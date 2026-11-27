@@ -44,16 +44,20 @@ basin importer) and is not part of this plan.
 ### T1 - `declare_station_targets` command
 
 `python -m sapphire_flow.cli.declare_station_targets --tenant T --network N
---code C --targets discharge[,water_level] --operator O [--apply]`.
+--code C --target discharge|water_level --operator O [--apply]`.
+**Exactly one target** (review finding 3): promotion writes a single target, and
+training/hindcast choose the observation parameter with `next(iter(targets))`,
+which is hash-order dependent for a set of two.
 
 - Dry run by default; `--apply` writes. Same conventions as `create_station` and
   `promote_station`: `--config`/`SAPPHIRE_CONFIG`, `resolve_run_principal`,
   `enforce_tenant_isolation` (refusal audit row on mismatch), exit codes
-  0 ok / 2 usage / 3 refused.
+  0 ok / 2 usage / 3 refused. The `TenantIsolationError` is caught INSIDE the
+  `engine.begin()` block, as `promote_station` does, so the refusal row commits.
 - Refuse unless the station is ONBOARDING. An OPERATIONAL station's targets are
   not editable here (changing live forecasting is out of scope).
-- Targets must be a non-empty subset of the station's `measured_parameters`
-  and of the parameters `promote_station --target` accepts.
+- The target must be one of the station's `measured_parameters` and one of the
+  values `promote_station --target` accepts.
 - Writes `forecast_targets` only. Never changes status. One audit row (new
   `AuditEventType.STATION_TARGETS_DECLARED`; the column is plain text, so no
   migration, following Plan 540's note on the audit types) with the operator,
@@ -66,16 +70,26 @@ basin importer) and is not part of this plan.
 
 `_active_models` takes the union of ACTIVE station assignments
 (`fetch_model_assignments`) and ACTIVE group assignments, the same union
-`basin_importer` already uses. INACTIVE assignments stay excluded. Condition 4's
+`basin_importer` already uses. INACTIVE assignments stay excluded. Condition 4 additionally requires at least
+one active model outside `FALLBACK_MODEL_IDS` (`types/ids.py`): CAMELS-CH-style
+onboarding gives every station ACTIVE fallback assignments (persistence,
+climatology), which are weather-free, so without this a fallback-only station
+would promote with no real model (review finding 2). Condition 4's
 text and `check_group_and_model` wording say "assignment", not "group", where
-the station route applies. (If the readiness-report change exceeds a few lines,
-list it as a follow-up instead.)
+the station route applies. The readiness report's `check_group_and_model` gets the same union in this PR
+(about five lines; otherwise the readiness CLI contradicts a passing promotion
+dry run).
 
 ### T3 - Weather condition follows the model
 
-Condition 5 becomes not-applicable (passes, detail says why) when no resolved
-active model declares past or future dynamic weather features, so neither
-`--weather-scope` nor a Gateway polygon is needed. If any active model needs
+Condition 5 is relaxed only when the active model set is non-empty, every model
+is installed, and none declares past or future dynamic weather features (an empty
+set is not vacuously weather-free). In that case the `--weather-scope`/polygon
+naming check and the REANALYSIS/OPERATIONAL role requirements are dropped, but
+**exactly one FORECAST-role binding is still required**: the forecast cycle calls
+`fetch_forecast_binding` for every OPERATIONAL station and counts a station
+without one as failed (review finding 1, verified in
+`run_forecast_cycle.py` and `station_store.py`). If any active model needs
 weather, behaviour is exactly as today. Derived from the model's
 `data_requirements`, not from a new station flag. An uninstalled model is
 already a failing statics/lookback condition and keeps failing; for weather it
@@ -105,16 +119,30 @@ activates a station; activation stays the separate `promote_station --apply`.
 - T4: `--target` outside declared targets is REFUSED; inside passes.
 - Integration (testcontainer Postgres, as `test_promote_station_pg.py`): declare
   -> station-scoped assignment -> dry-run promotion, with a synthetic basin.
+- T2: a station whose only ACTIVE assignments are fallbacks is REFUSED.
+- T3: empty model set is not N/A; a weather-free model with no FORECAST binding
+  still fails condition 5.
 - Walkthrough acceptance (deployment agent reruns after merge): declared target,
   normal worker run produces the station artifact and assignment, promotion
-  dry run passes everything except what is truly absent (basin until imported).
+  dry run passes everything except what is truly absent (basin until imported),
+  and, on the synthetic tenant, one real forecast cycle produces a forecast for
+  the promoted station. UNVERIFIED by review: the per-track Gateway path for a
+  weather-free station with no polygon; the acceptance cycle settles it. If it
+  fails, that is cycle work and a separate plan.
+- Integration: the tenant-refusal audit row persists and `forecast_targets` is
+  unchanged.
 
 ## Docs
 
 `docs/operations/model-onboarding.md` and `docs/operations/new-station-by-hand.md`
 (exact command in the recipe, order: create -> observations -> declare targets ->
 train -> basin -> promote), `docs/plans/540-...` status note, plans README,
-`docs/touchpoint-maps.md` station-onboarding entry. Patch version bump.
+`docs/touchpoint-maps.md` station-onboarding entry. Notes in the recipe: promotion
+is the only writer of targets on the general route (Nepal onboarding and
+calculated-station onboarding also write them); re-running Nepal onboarding
+resets declared targets; `import_dhm_delivery stations` re-run refuses once
+targets are declared (as it already does after promotion); declaring discharge on
+a Swiss BAFU station changes the derived Caravan manifest. Patch version bump.
 
 ## Review
 
@@ -123,7 +151,17 @@ expertise (`AGENTS.md` review policy). Hold at PR; owner merges.
 
 ## Open points
 
-- Whether `declare_station_targets` should also accept `--clear` (reset to
-  none). Recommendation: no; not needed for MVP.
-- Readiness report (`check_group_and_model`) group-only blind spot: fold in only
-  if trivial (see T2).
+- `--clear` (reset to none): no, not needed for MVP.
+
+## Review log
+
+Round 1 (independent, station-promotion and tenant-authority lens): READY WITH
+CHANGES. Blocking finding 1 and findings 2, 3, 7, 8 folded above; nits 4-6 into
+the docs note. Not verifiable by reading: live hosts holding ONBOARDING stations
+with fallback-only assignments.
+
+## Follow-up (separate plan, not this PR)
+
+Station metadata onboarding: warning/danger thresholds (either parameter),
+rating-table onboarding and updates, an admin switch for operational
+water-level to discharge conversion, and cross-parameter warnings.
