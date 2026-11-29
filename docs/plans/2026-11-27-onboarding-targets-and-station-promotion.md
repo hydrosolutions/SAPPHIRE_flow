@@ -299,7 +299,18 @@ cycle), second abort path (time grid) covered, recipe order, enum test, size and
 wording notes. Unverified: non-daily weather-free model under
 `RECAP_COMPLETE_DAILY`; live `recap_combined` hosts with such assignments.
 
-## Follow-up (separate plan, not this PR)
+## Follow-ups (separate plans, not this PR)
+
+**F1 - Drop the placeholder forecast binding (owner asked to keep this, 2026-11-29).**
+The cycle demands exactly one FORECAST binding for every OPERATIONAL station
+(`run_forecast_cycle.py` `fetch_forecast_binding`, failing the station if absent),
+even when every active model of that station needs no weather. T5 exists only to
+satisfy that. Remove the requirement for stations whose active models are all
+weather-free, then retire T5's command and T3's binding rule. Touches station
+selection at the start of every cycle: own plan, own review. Revisit when T5/T6
+have merged; remove any binding written by T5 only if it is harmless to keep.
+
+**F2 - Station metadata onboarding.**
 
 Station metadata onboarding: warning/danger thresholds (either parameter),
 rating-table onboarding and updates, an admin switch for operational
