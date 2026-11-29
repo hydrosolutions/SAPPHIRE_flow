@@ -107,6 +107,8 @@ fetch from the newest watermark returned no new readings. A local configuration
 check admitted exactly 21 bindings, preserving the prior 17 and adding only the
 four selected mappings. These checks do not prove future flow changes or activation.
 Full review reports remain outside Git.
+The mixed-ingest database test scopes its station registry and row assertions to
+its own fixtures, and seeds unrelated data to guard against shared-database state.
 
 ## Independent review resolution
 

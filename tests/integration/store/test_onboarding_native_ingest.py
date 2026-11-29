@@ -18,10 +18,14 @@ from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import PipelineCheckType, QcStatus, StationStatus
-from tests.fakes.fake_stores import FakeClimBaselineStore, FakePipelineHealthStore
+from tests.fakes.fake_stores import (
+    FakeClimBaselineStore,
+    FakePipelineHealthStore,
+    FakeStationStore,
+)
 from tests.integration.store.test_rejected_forecast_store import savepoint_factory
 from tests.unit.adapters.test_dhm import NOW, FakeTime, reading, response, station
-from tests.unit.flows.test_ingest_observations_dhm import RULES
+from tests.unit.flows.test_ingest_observations_dhm import RULES, observation
 from tests.unit.flows.test_onboarding_observations import config_for
 
 if TYPE_CHECKING:
@@ -58,9 +62,17 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
         ),
     )
     stations = PgStationStore(db_connection)
+    selected_stations = FakeStationStore()
+    selected_ids = [item.id for item in [live, *candidates]]
     for item in [live, *candidates]:
         stations.store_station(item)
+        selected_stations.store_station(item)
     obs = PgObservationStore(db_connection)
+    unrelated = replace(station("unrelated-fixture"), network="bafu")
+    stations.store_station(unrelated)
+    [unrelated_observation_id] = obs.store_raw_observations(
+        [observation(unrelated, 5, parameter="discharge")]
+    )
     captures = PgNativeCaptureStore(
         savepoint_factory(db_connection), clock=lambda: NOW, id_gen=uuid4
     )
@@ -141,7 +153,7 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
         check_alerts,
     )
     kwargs = dict(
-        station_store=stations,
+        station_store=selected_stations,
         obs_store=obs,
         baseline_store=FakeClimBaselineStore(),
         native_capture_store=captures,
@@ -167,14 +179,24 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
         4 if case in ("storage_failure", "unexpected") else 0
     )
     assert alerted == [{(live.id, "water_level")}]
-    persisted = db_connection.execute(sa.select(observations)).mappings().all()
+    untouched = obs.fetch_observation_by_id(unrelated_observation_id)
+    assert untouched is not None and untouched.qc_status is QcStatus.RAW
+    persisted = (
+        db_connection.execute(
+            sa.select(observations).where(observations.c.station_id.in_(selected_ids))
+        )
+        .mappings()
+        .all()
+    )
     assert {row["parameter"] for row in persisted} == {"water_level"}
     raw = [row for row in persisted if row["station_id"] != live.id]
     assert len(raw) == (4 if case == "fresh" else 0)
     assert all(row["qc_status"] == QcStatus.RAW.value for row in raw)
     assert all((row["timestamp"], row["value"]) == (measurement, 3.217) for row in raw)
     assert db_connection.scalar(
-        sa.select(sa.func.count()).select_from(native_measurement_captures)
+        sa.select(sa.func.count())
+        .select_from(native_measurement_captures)
+        .where(native_measurement_captures.c.station_id.in_(selected_ids))
     ) == len(raw)
     for target in candidates:
         assert (
@@ -207,5 +229,7 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
                 call.url.params["water_level_on__gt"]
             ) == measurement - timedelta(seconds=1)
     assert db_connection.scalar(
-        sa.select(sa.func.count()).select_from(observations)
+        sa.select(sa.func.count())
+        .select_from(observations)
+        .where(observations.c.station_id.in_(selected_ids))
     ) == len(persisted)
