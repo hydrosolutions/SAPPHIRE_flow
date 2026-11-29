@@ -14,6 +14,10 @@ from prefect.runtime import flow_run, task_run
 
 from sapphire_flow.exceptions import ConfigurationError, DeliveryCollisionError
 from sapphire_flow.flows.bafu_ingest import dispatch_bafu_captures
+from sapphire_flow.flows.onboarding_observations import (
+    onboarding_capture_scopes,
+    restrict_onboarding_rows,
+)
 from sapphire_flow.services.qc import Stage1QualityChecker, resolve_selection
 from sapphire_flow.services.qc_datum import (
     add_observation_datum_details,
@@ -43,6 +47,7 @@ if TYPE_CHECKING:
     from sapphire_flow.config.dhm import DhmConfig
     from sapphire_flow.config.river_stations import HydroScraperConfig
     from sapphire_flow.flows.bafu_ingest import BafuCaptureWriter, BafuDispatchResult
+    from sapphire_flow.flows.native_ingest import NativeCaptureDispatch
     from sapphire_flow.protocols.adapters import BatchStationDataSource
     from sapphire_flow.protocols.native_capture import (
         NativeCaptureReader,
@@ -647,6 +652,8 @@ def _append_fetch_health_record(
     unit_dispatch: BafuDispatchResult | None = None,
     lookback_capped: list[dict[str, object]] | None = None,
     ingest_paused_station_ids: list[str] | None = None,
+    onboarding_raw_station_ids: list[str] | None = None,
+    onboarding_dispatch: NativeCaptureDispatch | None = None,
 ) -> None:
     # Best-effort (mirrors flows/collect_bafu_observations.py's identically
     # -shaped helper): a health-store outage must never fail the ingest run
@@ -664,6 +671,8 @@ def _append_fetch_health_record(
     detail["lookback_capped"] = lookback_capped or []
     # Informational only: paused stations are not polled and not failures.
     detail["ingest_paused_station_ids"] = ingest_paused_station_ids or []
+    if onboarding_raw_station_ids:
+        detail["onboarding_raw_station_ids"] = onboarding_raw_station_ids
     failed_station_ids = {
         outcome.station_id
         for outcome in outcomes
@@ -672,6 +681,12 @@ def _append_fetch_health_record(
     }
     if unit_dispatch is not None:
         failed_station_ids.update(unit_dispatch.failed_station_ids)
+    if onboarding_dispatch is not None:
+        failed_station_ids.update(onboarding_dispatch.failed_station_ids)
+        detail["onboarding_capture_failed_station_ids"] = sorted(
+            str(s) for s in onboarding_dispatch.failed_station_ids
+        )
+        detail["onboarding_capture_errors"] = list(onboarding_dispatch.errors)
     status = _fetch_health_status(
         stations_polled=detail["stations_polled"],  # type: ignore[arg-type]
         stations_fetch_failed=len(failed_station_ids),
@@ -1694,8 +1709,22 @@ def ingest_observations_flow(
     # let a WEATHER station pass by the `gauging_status` DEFAULT rather than
     # by decision (`Station.gauging_status` defaults to GAUGED).
     eligible = [s for s in all_stations if is_ingest_station_judged(s)]
+    onboarding_scopes = onboarding_capture_scopes(
+        dhm_config,
+        all_stations,
+        frozenset(
+            item.station_id
+            for item in getattr(deployment_config, "provisional_ratings", ())
+        ),
+    )
+    onboarding_ids = frozenset(scope.station_id for scope in onboarding_scopes)
+    onboarding = [s for s in all_stations if s.id in onboarding_ids]
+    if any(not s.ingest_paused for s in onboarding) and not callable(
+        getattr(native_capture_store, "commit_batch", None)
+    ):
+        raise ConfigurationError("DHM onboarding capture requires a native writer")
 
-    if not eligible:
+    if not eligible and not onboarding:
         log.info("ingest.no_stations")
         _append_fetch_health_record(pipeline_health_store, checked_at=now, outcomes=())
         return IngestResult(
@@ -1715,15 +1744,20 @@ def ingest_observations_flow(
 
     # Paused stations are not polled; they stay in `eligible` for QC, native
     # recovery and BAFU dispatch.
-    polled = [s for s in eligible if not s.ingest_paused]
-    paused_ids = sorted(str(s.id) for s in eligible if s.ingest_paused)
+    polled = [s for s in [*eligible, *onboarding] if not s.ingest_paused]
+    paused_ids = sorted(str(s.id) for s in [*eligible, *onboarding] if s.ingest_paused)
+    onboarding_health_ids = sorted(str(s) for s in onboarding_ids)
     log.info("ingest.starting", stations=len(polled), paused=len(paused_ids))
 
     # --- Build since dict ---
     default_since = ensure_utc(now - timedelta(hours=default_lookback_hours))
     since: dict[StationId, UtcDatetime] = {}
     for station in polled:
-        param = _cursor_parameter_for_station(station)
+        param = (
+            "water_level"
+            if station.id in onboarding_ids
+            else _cursor_parameter_for_station(station)
+        )
         latest = cast("ObservationStore", obs_store).fetch_latest_capture_timestamp(
             station.id, param
         )
@@ -1772,6 +1806,7 @@ def ingest_observations_flow(
         )
     else:
         batch_result = _fetch_observations_task(adapter, polled, since)
+    batch_result = restrict_onboarding_rows(batch_result, onboarding_ids)
     raw_obs = batch_result.observations
     log.info("ingest.fetch_complete", observations=len(raw_obs))
 
@@ -1791,6 +1826,7 @@ def ingest_observations_flow(
         outcomes=batch_result.outcomes,
         lookback_capped=lookback_capped,
         ingest_paused_station_ids=paused_ids,
+        onboarding_raw_station_ids=onboarding_health_ids,
     )
     fetch_failed = batch_result.failed
     fetch_failed_station_ids = {o.station_id for o in fetch_failed}
@@ -1812,6 +1848,23 @@ def ingest_observations_flow(
         cast("NativeCaptureWriter | None", native_capture_store),
         flow_run_id=UUID(str(flow_run.id)) if flow_run.id else None,
     )
+    onboarding_dispatch = dispatch_native_captures(
+        batch_result,
+        onboarding_scopes,
+        dhm_config,
+        cast("NativeCaptureWriter | None", native_capture_store),
+        flow_run_id=UUID(str(flow_run.id)) if flow_run.id else None,
+    )
+    if onboarding_dispatch.failed_station_ids:
+        _append_fetch_health_record(
+            pipeline_health_store,
+            checked_at=now,
+            outcomes=batch_result.outcomes,
+            lookback_capped=lookback_capped,
+            ingest_paused_station_ids=paused_ids,
+            onboarding_raw_station_ids=onboarding_health_ids,
+            onboarding_dispatch=onboarding_dispatch,
+        )
     native_recovery = discover_native_recovery(
         cast("NativeCaptureReader | None", native_capture_store),
         native_bindings,
@@ -1832,6 +1885,8 @@ def ingest_observations_flow(
             unit_dispatch=unit_dispatch,
             lookback_capped=lookback_capped,
             ingest_paused_station_ids=paused_ids,
+            onboarding_raw_station_ids=onboarding_health_ids,
+            onboarding_dispatch=onboarding_dispatch,
         )
     if (
         not raw_obs
@@ -1850,9 +1905,15 @@ def ingest_observations_flow(
             stations_failed=len(
                 fetch_failed_station_ids
                 | native_dispatch.failed_station_ids
+                | onboarding_dispatch.failed_station_ids
                 | native_recovery.failed_station_ids
             ),
-            errors=fetch_errors + native_dispatch.errors + native_recovery.errors,
+            errors=(
+                fetch_errors
+                + native_dispatch.errors
+                + onboarding_dispatch.errors
+                + native_recovery.errors
+            ),
             native_capture_backlog=native_recovery.backlog,
             rating_results=(
                 _reconcile_native_ratings_task(
@@ -1872,16 +1933,21 @@ def ingest_observations_flow(
         row
         for row in raw_obs
         if row.station_id not in unit_dispatch.captured_station_ids
+        and row.station_id not in onboarding_ids
         and not (
             row.station_id in native_dispatch.station_ids
             and row.parameter == "water_level"
             and row.source.value == "measured"
         )
     ]
-    storage_failed_station_ids = set(unit_dispatch.failed_station_ids) | set(
-        native_dispatch.failed_station_ids
+    storage_failed_station_ids = (
+        set(unit_dispatch.failed_station_ids)
+        | set(native_dispatch.failed_station_ids)
+        | set(onboarding_dispatch.failed_station_ids)
     )
-    storage_errors = list(unit_dispatch.errors + native_dispatch.errors)
+    storage_errors = list(
+        unit_dispatch.errors + native_dispatch.errors + onboarding_dispatch.errors
+    )
     generic_stored = 0
     if generic_obs:
         try:
@@ -1901,6 +1967,7 @@ def ingest_observations_flow(
         generic_stored
         + unit_dispatch.observations_written
         + native_dispatch.observations_written
+        + onboarding_dispatch.observations_written
     )
     stored_obs = [
         row for row in generic_obs if row.station_id not in storage_failed_station_ids

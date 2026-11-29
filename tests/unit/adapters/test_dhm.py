@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import json as json_module
 import random
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,7 +16,11 @@ from sapphire_flow.adapters.dhm import DhmAdapter
 from sapphire_flow.config.dhm import parse_dhm_config
 from sapphire_flow.protocols.adapters import BatchStationDataSource, StationDataSource
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import FetchOutcomeCause, ObservationSource
+from sapphire_flow.types.enums import (
+    FetchOutcomeCause,
+    ObservationSource,
+    StationStatus,
+)
 from tests.conftest import make_station_config
 
 if TYPE_CHECKING:
@@ -27,6 +32,43 @@ if TYPE_CHECKING:
 NOW = ensure_utc(datetime(2026, 5, 5, 18, 10, tzinfo=UTC))
 START = ensure_utc(NOW - timedelta(days=1))
 CAPTURES = Path(__file__).resolve().parents[3] / "docs/requirements/dhm-api-examples"
+
+
+class TestOnboardingBudget:
+    @pytest.mark.parametrize("oversized", [False, True])
+    def test_optional_work_cannot_discard_operational_results(
+        self, oversized: bool
+    ) -> None:
+        from tests.unit.flows.test_onboarding_observations import config_for
+
+        live = station("live")
+        candidate = replace(
+            station("candidate"), station_status=StationStatus.ONBOARDING
+        )
+        config = replace(config_for(live, candidate), max_requests_per_batch=1)
+        requested: list[str] = []
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            requested.append(request.url.params["station"])
+            return response(200, json={"results": [reading(station=25)]})
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+            result = DhmAdapter(
+                config=config,
+                http_client=client,
+                clock=lambda: NOW,
+                sleeper=lambda _: None,
+            ).fetch_observations_batch(
+                [candidate, live],
+                {
+                    live.id: START,
+                    candidate.id: START - timedelta(days=2) if oversized else START,
+                },
+            )
+        assert requested == ["25"]
+        assert [row.station_id for row in result.observations] == [live.id]
+        assert result.failed[0].station_id == candidate.id
+        assert result.failed[0].failure_cause is FetchOutcomeCause.RESOURCE_LIMIT
 
 
 def station(code: str = "DHM-1") -> StationConfig:

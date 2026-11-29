@@ -788,6 +788,13 @@ max_cache_age_hours = 24
 # station_code = "CONFIRMED-DHM-CODE"   # official code, not inferred from portal title
 # api_station_id = 168                 # explicit positive integer mapping
 # level_reference = "unknown"          # gauge_zero | masl | unknown
+# onboarding_station_id = "00000000-0000-0000-0000-000000000001"
+# Optional exact existing UUID: collect RAW levels while that river is onboarding.
+# Requires unknown reference, measured water_level, unit m, null datum and native
+# capture writer. Pausing still wins. No QC, alerts, ratings or forecast activation.
+# Operational stations poll first under the same budget; onboarding is best effort.
+# Remove the opt-in before enabling a provisional-rating binding for this station.
+# See docs/operations/nepal-provisional-observation-mappings.md for activation.
 # gauge_zero/unknown require unit "m" and a null QC datum. masl permits "m"
 # or "m a.s.l.". Null/incompatible units fail that station before any request.
 # No auth scheme is assumed; direct-DHM secret wiring is a deployment follow-on.

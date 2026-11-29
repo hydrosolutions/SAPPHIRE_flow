@@ -13,7 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from sapphire_flow.exceptions import AdapterError, ConfigurationError
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import FetchOutcomeCause, ObservationSource, StationKind
+from sapphire_flow.types.enums import (
+    FetchOutcomeCause,
+    ObservationSource,
+    StationKind,
+    StationStatus,
+)
 from sapphire_flow.types.native_capture import (
     CanonicalProviderIdentity,
     CaptureBatchId,
@@ -205,8 +210,18 @@ class DhmAdapter:
             for s in station_configs
             if s.network == "dhm" and s.station_kind == StationKind.RIVER
         ]
-        work, failures = self._preflight(supported, since, end, budget, bounds_mode)
-        work = [replace(item, bounds_mode=bounds_mode) for item in work]
+        optional_ids = {
+            binding.onboarding_station_id for binding in self._config.bindings
+        }
+        optional = [
+            station
+            for station in supported
+            if bounds_mode is DhmBoundsMode.POLLING
+            and station.station_status is StationStatus.ONBOARDING
+            and station.id in optional_ids
+        ]
+        mandatory = [station for station in supported if station not in optional]
+        work, failures = self._preflight(mandatory, since, end, budget, bounds_mode)
         if failures:
             return HydroScraperBatchResult(
                 outcomes=tuple(
@@ -220,6 +235,15 @@ class DhmAdapter:
                 )
             )
         outcomes: list[StationFetchOutcome] = []
+        for station in optional:
+            extra_work, extra_failures = self._preflight(
+                [station], since, end, budget, bounds_mode
+            )
+            if extra_failures:
+                outcomes.extend(extra_failures.values())
+            else:
+                work.extend(extra_work)
+        work = [replace(item, bounds_mode=bounds_mode) for item in work]
         stop: FetchOutcomeCause | None = None
         for item in work:
             trace = _RequestTrace()
