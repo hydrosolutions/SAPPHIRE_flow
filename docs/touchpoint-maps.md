@@ -3197,4 +3197,7 @@ frozen evidence separately from the unchanged period-context list. Score/diagram
 readers accept both threshold schemas; the reviewer generation-context route
 exposes bounded provenance and unavailable-stratum diagnostics. Check the rated
 unit/flow tests, skill-store and migration tests, scoped API and map contract.
+Pin migration 0098 in the head, downgrade-refusal and Nepal isolation checks;
+ordinary skill-generation isolation must retain a null threshold manifest. Include
+the new reviewer route in the exhaustive authorization matrix.
 See `docs/operations/rated-threshold-skills.md` for rollout/rollback restrictions.
