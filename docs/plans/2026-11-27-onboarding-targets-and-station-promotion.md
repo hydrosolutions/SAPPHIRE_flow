@@ -41,7 +41,8 @@ basin importer) and is not part of this plan.
 - **Forecast binding: option A** — a small command writes one FORECAST binding
   (T5). A weather-free model must not abort the cycle (T6 fixes the cycle
   instead of refusing at promotion); forecast sources are `icon_ch2_eps` for Swiss
-  walkthroughs and `ifs_ecmwf` (with ERA5-Land reanalysis) for every other one
+  walkthroughs and `ifs_ecmwf` for every other one (its ERA5-Land reanalysis binding comes from the
+  full weather setup, not from T5)
   (owner, 2026-11-28).
 
 ## Scope
@@ -142,10 +143,18 @@ station cannot satisfy T3 (round 2 finding 1, verified).
   FORECAST binding differs from what it would write (`nepal_onboarding.py`), and no
   command removes a binding. A binding written here must therefore be identical
   to the later full-setup binding.
-- Conflict rule: any existing FORECAST binding that is not identical (other
-  source, other extraction type, INACTIVE status) is REFUSED; an identical one is
-  NO CHANGE. The store's role-conflict `ConfigurationError` maps to exit 3
-  (refused), not 2.
+- Conflict rule (pre-check, before any write): any existing FORECAST binding that
+  is not identical (other source, other extraction type, INACTIVE status) is
+  REFUSED, and so is any existing row with the same `nwp_source` in another role
+  (e.g. `ifs_ecmwf` as REANALYSIS); an identical FORECAST binding is NO CHANGE.
+  The store's role-conflict `ConfigurationError` stays a backstop and is mapped
+  explicitly to exit 3 (refused); `promote_station`'s generic handler would give
+  2. The audit row is written after a successful store call, so a refusal inside
+  `engine.begin()` never commits a success row. An unknown `--nwp-source` is a
+  usage error, exit 2 (argparse `choices`, as `promote_station --target`).
+  RIVER stations only (CAMELS skips weather stations; the cycle selects rivers).
+  No row lock: two concurrent runs naming different sources could leave two
+  FORECAST bindings, deferred under MVP (Nepal admission locks its rows).
 - Dry run by default; tenant isolation with the refusal row committed (same
   pattern as T1); ONBOARDING stations only; one audit row (new
   `AuditEventType.STATION_WEATHER_SOURCE_BOUND`, plain text, no migration; update
@@ -172,20 +181,27 @@ turns the exception into a fatal exit, so one promoted weather-free POINT statio
 second abort path: the time-grid check runs over all scheduled pairs, weather-free
 ones included.
 
-Fix (smallest): decide weather need first, from `data_requirements`
-(`past_dynamic_features | future_dynamic_features`, and for FI models the future
-feature horizons). For a weather-free pair: record
+Fix (smallest): decide weather need first. **Weather-free means
+`past_dynamic_features | future_dynamic_features` is empty** (the T3 definition);
+FI models never qualify (the FI adapter requires future forcing), and feature
+horizons are not consulted for this decision, so no past-only FI requirement can
+be dropped. For a weather-free pair: record
 `AssignmentWeatherRequirement(past=None, future=None, ensemble_mode=...)`, skip
 the daily/basin-average raise, and leave the pair out of the time-grid
 `declarations`. Downstream already handles no requirement
 (`assemble_selected_weather` returns empty frames; per-track projection gives
 `NoForcingRequired`: no fetch, no polygon lookup). Weather-using assignments keep
-every existing refusal unchanged. This touches the live Nepal cycle path, so it
+every existing refusal unchanged. **Scope: station-scoped pairs only.** Group
+pairs share the loop and the `declarations` set, so the exemption is applied to
+pairs scheduled from station assignments; group-model behaviour is unchanged
+("Not changed" stands). The recorded requirement is mandatory, not optional: a
+pair missing from `prepared.assignments` becomes `ASSEMBLY_FAILED`. This touches the live Nepal cycle path, so it
 is its own commit with its own regression tests, and the independent code review
 covers it explicitly.
 
-No promotion refusal is added. Unverified: a non-daily weather-free model under the
-`RECAP_COMPLETE_DAILY` policy (no such model exists today).
+No promotion refusal is added. Non-daily weather-free models: the
+`RECAP_COMPLETE_DAILY` policy only reaches the future-frame builder, which a
+`NoForcingRequired` assignment never calls (read-verified round 4).
 
 ## Not changed
 
@@ -196,62 +212,71 @@ activates a station; activation stays the separate `promote_station --apply`.
 
 ## Tests (contracts)
 
-- T1: dry run writes nothing; apply writes targets and one audit row, status
-  stays ONBOARDING; refuses OPERATIONAL, unmeasured parameter, empty set, wrong
-  tenant (refusal audit); repeat is NO CHANGE.
-- T2: station-assigned ACTIVE model satisfies condition 4; INACTIVE does not;
-  group assignment still does; both present yields the sorted union.
-- T3: a weather-free model with one ACTIVE FORECAST binding promotes with no
-  scope and no other roles; a model with weather features still needs all roles
-  and scope; uninstalled model fails closed; two FORECAST bindings fail the
-  relaxed condition; a weather-using group model plus a weather-free station
-  model gets the full condition.
-- T5: dry run writes nothing; apply writes one ACTIVE BASIN_AVERAGE FORECAST
+- **T1:** dry run writes nothing; apply writes the target and one audit row,
+  status stays ONBOARDING; refuses OPERATIONAL, a parameter neither measured nor
+  derivable, and a wrong tenant (the tenant check runs first, so nothing about
+  another tenant's station leaks and the refusal row is written); repeat is NO
+  CHANGE; `discharge` on a water-level-only station is accepted.
+- **T2:** a station-assigned ACTIVE model satisfies condition 4; INACTIVE does
+  not; a group assignment still does; both give the sorted union; a station whose
+  only ACTIVE assignments are fallbacks is REFUSED. Readiness
+  `check_group_and_model` sees a direct station assignment with no group.
+- **T3:** a weather-free model with one ACTIVE FORECAST binding passes with no
+  scope and no other roles; the same station without a FORECAST binding fails; an
+  empty model set is not relaxed; two FORECAST bindings fail the relaxed
+  condition; a model with weather features still needs all roles and scope; an
+  uninstalled model fails closed; a weather-using group model plus a weather-free
+  station model gets the full condition.
+- **T4:** `--target` outside the declared target is REFUSED, inside passes; the
+  condition is evaluated after the already-operational short-circuit and appears
+  in the audit `conditions` map.
+- **T5:** dry run writes nothing; apply writes one ACTIVE BASIN_AVERAGE FORECAST
   binding (`icon_ch2_eps` and `ifs_ecmwf` each equal to the existing writers'
-  binding) and one audit row, status stays ONBOARDING; unknown source,
-  OPERATIONAL station, any non-identical existing FORECAST binding (other
-  source, other extraction type, INACTIVE) and wrong tenant (committed refusal
-  row) are refused with exit 3; repeat is NO CHANGE; a station bound by T5 is
-  accepted unchanged by the later Nepal full weather setup.
-- T6 (red first, both against the unfixed code): `prepare_weather_refresh` with a
-  weather-free daily-or-not POINT station assignment no longer raises and yields
-  no forcing requirement for it; a weather-free assignment whose model declares a
-  `time_grid` no longer trips the grid check; a weather-using POINT assignment
-  still raises exactly as before; mixed weather-free and weather-using schedules
-  keep the weather-using requirements intact.
-- Readiness: `check_group_and_model` sees a direct station assignment with no
-  group.
-- T4: refusal is evaluated after the already-operational short-circuit and
-  appears in the audit `conditions` map.
-- T1: tenant check runs before the status and parameter refusals, so nothing
-  about another tenant's station leaks and the refusal row is still written;
-  `discharge` declared on a water-level-only station is accepted.
-- T4: `--target` outside declared targets is REFUSED; inside passes.
-- Integration (testcontainer Postgres, as `test_promote_station_pg.py`): declare
-  -> station-scoped assignment -> dry-run promotion, with a synthetic basin.
-- T2: a station whose only ACTIVE assignments are fallbacks is REFUSED.
-- T3: empty model set is not N/A; a weather-free model with no FORECAST binding
-  still fails condition 5.
-- Walkthrough acceptance (deployment agent reruns after merge; its host uses
-  `stored_reanalysis`, so it does not exercise T6; T6 is covered by its own
-  unit tests): create -> observations ->
-  declare target -> bind forecast source -> normal worker run produces the
-  station artifact and assignment -> promotion dry run passes everything except
-  what is truly absent (basin until imported) -> after basin import and
-  `--apply`, one real forecast cycle produces a forecast for the promoted
-  station. Read-verified (round 3): that host has no forecast adapter configured,
-  so the cycle runs observation-only and a binding naming a non-ingested source
+  binding) and one audit row, status stays ONBOARDING; refused with exit 3:
+  OPERATIONAL station, any non-identical existing FORECAST binding (other source,
+  other extraction type, INACTIVE), same source in another role, wrong tenant
+  (committed refusal row); unknown source is exit 2; repeat is NO CHANGE; a
+  station bound by T5 is accepted unchanged by the later Nepal full weather setup.
+- **T6** (red first against the unfixed code, at both levels):
+  - Unit, `prepare_weather_refresh`: a weather-free POINT (and a non-daily)
+    station-scoped assignment no longer raises; the pair IS in
+    `prepared.assignments` with `past` and `future` both `None` and is absent from
+    `specs`, `projections` and the resolver's bindings; a weather-free assignment
+    whose (fake) model declares a `time_grid` no longer trips the grid check
+    (no real model sets one); a weather-using POINT assignment still raises exactly
+    as before; a mixed schedule keeps the weather-using requirements intact; group
+    pairs behave as before.
+  - Cycle level: one case reusing `_run_selected_cycle`
+    (`tests/unit/flows/test_selected_weather_cycle.py`) with `group_run=False`,
+    `weather_legs="unused"` and a POINT model asserts the cycle does not abort and
+    a forecast is stored, next to a weather-using station that still forecasts.
+- **Integration** (testcontainer Postgres, as `test_promote_station_pg.py`):
+  declare -> station-scoped assignment -> dry-run promotion with a synthetic
+  basin; for T1 and for T5 the tenant-refusal audit row persists and the target or
+  bindings are unchanged.
+- **Walkthrough acceptance** (deployment agent reruns after merge; its host uses
+  `stored_reanalysis`, so it does not exercise T6, which the tests above cover):
+  create -> observations -> declare target -> bind forecast source -> normal
+  worker run produces the station artifact and assignment -> promotion dry run
+  passes everything except what is truly absent (basin until imported) -> after
+  basin import and `--apply`, one real forecast cycle produces a forecast for the
+  promoted station. Read-verified: that host has no forecast adapter configured, so
+  the cycle runs observation-only and a binding naming a non-ingested source
   causes no failure; the run confirms it.
-- Integration: the tenant-refusal audit row persists and `forecast_targets` is
-  unchanged.
+- Enum pin: update `tests/unit/types/test_enums.py` for the two new audit types.
 
 ## Docs
 
 `docs/operations/model-onboarding.md` and `docs/operations/new-station-by-hand.md`
-(exact command in the recipe, order: create -> observations -> declare targets ->
-train -> basin -> promote), `docs/plans/540-...` status note, plans README,
+(exact commands in the recipe), `docs/plans/540-...` status note, plans README,
 `docs/touchpoint-maps.md` station-onboarding entry, `docs/spec/types-and-protocols.md`
-(`AuditEventType` list), and the cycle note for T6. The recipe order becomes
+(`AuditEventType` list, with both new members, as `RATING_CURVE_STORED` has), the
+`AuditEventType` docstring in `types/enums.py`, the audit-type list in
+`docs/touchpoint-maps.md`, and a cycle note for T6 in
+`docs/standards/orchestration.md`. Also state: the readiness report's
+`weather_bindings` check still requires every role, so a T5-only weather-free
+station shows weather FAIL there while promotion passes it (report facts, not
+verdicts). The recipe order becomes
 create -> observations -> declare targets -> bind forecast source -> train ->
 basin -> promote, with the exact `--nwp-source` per region (`icon_ch2_eps` Swiss,
 `ifs_ecmwf` otherwise). Notes in the recipe: `declare_station_targets` is the general-route writer of targets
@@ -270,9 +295,12 @@ expertise (`AGENTS.md` review policy). Hold at PR; owner merges.
 
 - `--clear` (reset to none): no, not needed for MVP.
 - Size: five small changes in one PR is at the upper end. If the diff passes
-  roughly 800 lines, split T5 and T6 into a second PR; T5 is independent of
-  T1-T4 except that the walkthrough acceptance then waits for the second PR, and
-  T6 is independent of everything else (own commit either way).
+  roughly 800 lines, split T5 and T6 into a second PR. Ordering rule: T6 must land with or before
+  T3, because T3 makes weather-free stations promotable and, on a `recap_combined`
+  host, one such station would abort every forecast until T6 is deployed; T3's
+  binding rule also has no supported writer without T5. Otherwise PR 1 must not be
+  deployed on `recap_combined` hosts until PR 2 has merged. The walkthrough
+  acceptance waits for both. T6 is its own commit either way.
 
 ## Review log
 
@@ -299,6 +327,15 @@ cycle), second abort path (time grid) covered, recipe order, enum test, size and
 wording notes. Unverified: non-daily weather-free model under
 `RECAP_COMPLETE_DAILY`; live `recap_combined` hosts with such assignments.
 
+Round 4 (fresh narrow review of T5/T6): READY WITH CHANGES, nothing blocking. T5
+and T6 designs verified against the code (downstream handling of a recorded
+weather-free pair, binding reuse, circular imports, enum pin). Folded: same-source
+other-role pre-check and audit-after-store ordering, exit codes, station-only T6
+scope, weather-free definition pinned to T3, cycle-level and Postgres tests,
+split-PR ordering rule, consolidated test list, docs and wording fixes. Deferred as
+nits: row lock. Unverified: group-path consumers (out of scope after the station-only
+scope), live `recap_combined` hosts, legacy-adapter host with a wrong-region source.
+
 ## Follow-ups (separate plans, not this PR)
 
 **F1 - Drop the placeholder forecast binding (owner asked to keep this, 2026-11-29).**
@@ -308,7 +345,7 @@ even when every active model of that station needs no weather. T5 exists only to
 satisfy that. Remove the requirement for stations whose active models are all
 weather-free, then retire T5's command and T3's binding rule. Touches station
 selection at the start of every cycle: own plan, own review. Revisit when T5/T6
-have merged; remove any binding written by T5 only if it is harmless to keep.
+have merged; a binding already written by T5 can simply stay (harmless).
 
 **F2 - Station metadata onboarding.**
 
