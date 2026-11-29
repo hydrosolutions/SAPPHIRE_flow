@@ -14,6 +14,35 @@ from tests.unit.adapters.test_dhm import NOW, START, response, settings, station
 
 class TestParseDhmConfig:
     @pytest.mark.parametrize(
+        "identity",
+        [
+            True,
+            "not-a-uuid",
+            "123456781234123412341234567890ab",
+            "12345678-1234-1234-1234-1234567890AB",
+        ],
+    )
+    def test_onboarding_requires_canonical_uuid(self, identity: object) -> None:
+        binding = dict(parse_binding(), onboarding_station_id=identity)
+        with pytest.raises(ConfigurationError, match="Invalid DHM"):
+            parse_dhm_config(settings(bindings=[binding]))
+
+    @pytest.mark.parametrize("conflict", ["uuid", "provider", "reference"])
+    def test_onboarding_rejects_ambiguous_or_referenced_bindings(
+        self, conflict: str
+    ) -> None:
+        first = dict(parse_binding(), onboarding_station_id=str(station().id))
+        second = dict(parse_binding(), station_code="other", api_station_id=169)
+        if conflict == "uuid":
+            second["onboarding_station_id"] = first["onboarding_station_id"]
+        elif conflict == "provider":
+            second["api_station_id"] = first["api_station_id"]
+        else:
+            first["level_reference"] = "gauge_zero"
+        with pytest.raises(ConfigurationError, match="Invalid DHM"):
+            parse_dhm_config(settings(bindings=[first, second]))
+
+    @pytest.mark.parametrize(
         "override",
         [
             {"endpoint": "http://dhm.example/api/v1/"},
@@ -162,3 +191,12 @@ class TestDhmBudgetConfig:
             5,
             30,
         )
+
+
+def parse_binding() -> dict[str, object]:
+    return {
+        "network": "dhm",
+        "station_code": "DHM-1",
+        "api_station_id": 168,
+        "level_reference": "unknown",
+    }

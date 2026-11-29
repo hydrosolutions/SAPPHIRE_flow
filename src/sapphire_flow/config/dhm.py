@@ -4,11 +4,13 @@ import math
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.types.ids import StationId
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -17,6 +19,7 @@ class DhmBinding:
     station_code: str
     api_station_id: int
     level_reference: Literal["gauge_zero", "masl", "unknown"]
+    onboarding_station_id: StationId | None = None
 
     def __post_init__(self) -> None:
         if self.network != "dhm" or not self.station_code.strip():
@@ -25,6 +28,13 @@ class DhmBinding:
             raise ValueError("DHM API station ID must be a positive integer")
         if self.level_reference not in ("gauge_zero", "masl", "unknown"):
             raise ValueError("Invalid DHM level reference")
+        if self.onboarding_station_id is not None and (
+            type(self.onboarding_station_id) is not UUID
+            or self.level_reference != "unknown"
+        ):
+            raise ValueError(
+                "DHM onboarding capture requires UUID and unknown reference"
+            )
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -88,6 +98,17 @@ class DhmConfig:
         keys = [(b.network, b.station_code) for b in self.bindings]
         if len(set(keys)) != len(keys):
             raise ValueError("Duplicate DHM binding key")
+        onboarding_ids = [
+            b.onboarding_station_id
+            for b in self.bindings
+            if b.onboarding_station_id is not None
+        ]
+        if len(set(onboarding_ids)) != len(onboarding_ids):
+            raise ValueError("Duplicate DHM onboarding station UUID")
+        if onboarding_ids and len({b.api_station_id for b in self.bindings}) != len(
+            self.bindings
+        ):
+            raise ValueError("DHM onboarding requires unique provider station mappings")
 
 
 class _BindingPayload(BaseModel):
@@ -96,6 +117,15 @@ class _BindingPayload(BaseModel):
     station_code: str = Field(min_length=1)
     api_station_id: int = Field(gt=0)
     level_reference: Literal["gauge_zero", "masl", "unknown"]
+    onboarding_station_id: str | None = None
+
+    def onboarding_identity(self) -> StationId | None:
+        if self.onboarding_station_id is None:
+            return None
+        identity = UUID(self.onboarding_station_id)
+        if str(identity) != self.onboarding_station_id:
+            raise ValueError("DHM onboarding UUID must be canonical")
+        return StationId(identity)
 
 
 class _ConfigPayload(BaseModel):
@@ -124,6 +154,7 @@ def parse_dhm_config(raw: object) -> DhmConfig:
                     station_code=b.station_code,
                     api_station_id=b.api_station_id,
                     level_reference=b.level_reference,
+                    onboarding_station_id=b.onboarding_identity(),
                 )
                 for b in parsed.bindings
             ),

@@ -16,6 +16,11 @@ Each such station is listed in the `observation_ingest_fetch` health record unde
 
 A capped station is not a failure and raises no WARNING.
 
+Explicit capture-only collection for a station still onboarding is documented in
+[Nepal provisional observation mappings](nepal-provisional-observation-mappings.md).
+It shares these limits, polls after operational stations and does not enable QC,
+ratings or forecasts.
+
 ## Which case applies
 
 1. **The same gauge comes back** (repaired, power restored). The first routine poll
