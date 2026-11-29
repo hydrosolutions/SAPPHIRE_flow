@@ -114,7 +114,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0095 retains declared rating periods and database availability.
 # Migration 0096 adds the per-station ingest-paused switch.
 # Migration 0097 retains declared hindcast and verification period identity.
-_RELEASE_B_HEAD = "0097"
+# Migration 0098 retains frozen rated-threshold evaluation evidence.
+_RELEASE_B_HEAD = "0098"
 
 
 def _down_revisions() -> dict[str, str | None]:
