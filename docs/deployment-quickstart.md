@@ -35,7 +35,8 @@ For a separate system with operational ingestion and local forecast variants,
 use the [operational comparison preparation guide](deployment/operational-comparison.md)
 with deployment support. The [current plan](plans/2026-11-27-small-deployment-validation.md)
 targets one station, a small regression model and separate ingestion-scheduling
-checks. Its executable walkthrough is still pending; the guide remains a
+checks. Its local synthetic command walkthrough has passed; the cloud comparison
+and ingestion checks remain pending. The guide remains a
 preparation checklist, not an available operational installer.
 
 ## 1. Copy the generic examples into private storage

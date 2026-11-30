@@ -4,9 +4,11 @@ Use this guide with deployment support to prepare a separate temporary system.
 Keep the existing system running unchanged. The immediate scope is
 [one station and a small regression model](../plans/2026-11-27-small-deployment-validation.md),
 with separate proof that required ingestion is scheduled and runs. Full historical
-reconstruction and multi-model parity are deferred. The public procedure remains
-**preparation-only** until that walkthrough is complete; execution needs a reviewed
-private runbook. The [implementation history](../plans/2026-11-22-operational-deployment-recipe.md#disposable-paused-startup-qualification)
+reconstruction and multi-model parity are deferred. The small-model route has passed
+a local synthetic walkthrough. A fresh cloud comparison and required ingestion
+remain **preparation-only**; execution needs a reviewed private runbook. The
+[walkthrough record](../plans/2026-11-27-small-deployment-validation.md#v2-local-walkthrough--30-november)
+states exactly what passed. The [implementation history](../plans/2026-11-22-operational-deployment-recipe.md#disposable-paused-startup-qualification)
 records the already completed disposable paused startup and its limits.
 
 Select the latest canonical published release once at the start, retaining the
@@ -160,12 +162,94 @@ sequence below. Keep the source read-only, record concurrent source changes, and
 verify deletion of every owned server, disk, address, network resource and temporary
 key when the disposable test ends, including failed provisioning attempts.
 
-## Reconstruct inputs, then commission
+## Run one small model
+
+Use `linear_regression_daily` for this bounded wiring check. It needs seven daily
+discharge values for prediction and produces five daily steps. The local route
+used 90 observations, with 83 in the training window; this is a tested example,
+not a universal minimum or evidence of forecasting skill. Preserve the deployment's
+skill requirements. Neutral defaults have no numerical skill thresholds, so an
+automatic promotion under those defaults is not scientific acceptance.
+
+Deployment support supplies the isolated runtime and paused jobs through the
+private runbook above. Use a selected release containing `declare_station_targets`
+and `bind_station_forecast_source`, plus station-scoped promotion support. If the
+latest publication predates these capabilities, wait for a release containing
+them; do not patch a running image. For a local source rehearsal, label the result
+as source-level evidence. Keep this separate from release-image qualification.
+
+For this no-provider walkthrough, verify the actual forecast worker child's
+effective configuration has `[operational_weather].route = "stored_reanalysis"`
+and `[adapters.weather_forecast].enabled = false`, with `SAPPHIRE_REQUIRE_NWP`
+unset. Selecting only the regression model does not disable provider setup or
+acquisition earlier in the cycle. Supply this through the private test recipe's
+complete configuration chain; keep the required weather-ingestion jobs and their
+configuration separate. Do not change a live deployment's weather settings for
+this rehearsal.
+
+Prepare the tenant, station identity, timezone, daily observation interpretation,
+QC rules, training window and issue time explicitly. Use the normal
+[station and observation commands](../operations/new-station-by-hand.md), then:
+
+1. Declare the forecast target while the station is still onboarding. Measured
+   discharge and a declared discharge forecast target are separate settings.
+2. Bind the required forecast-source label. The supported choices and conflict
+   rules are in the [station guide](../operations/new-station-by-hand.md#declare-the-forecast-target-and-bind-a-forecast-source).
+   Even this weather-free route currently needs one ACTIVE FORECAST binding.
+   It does not need a Gateway registration, weather scope or weather retrieval.
+   The label does not prove a provider is configured or ingestion is scheduled.
+3. Import an accepted basin package with the existing
+   [basin importer](../operations/basin-static-importer-runbook.md). For a synthetic
+   rehearsal, use an explicitly synthetic package matching the synthetic station's
+   code and network. For a real station, obtain its reviewed real basin package.
+4. Run the normal `onboard-model/onboard-model` job with model
+   `linear_regression_daily`, the exact station UUID, explicit UTC `period_start`
+   and `period_end`, `time_step_hours=24`, `tenant_code` and `operator`. Follow the
+   [model-onboarding reference](../operations/model-onboarding.md). A Completed
+   Prefect state is insufficient: confirm a promoted artifact and ACTIVE direct
+   station assignment. Training alone must leave the station in onboarding.
+5. Run `promote_station` as a dry run. Apply only after all ordinary conditions
+   pass, including basin, usable lookback and the declared target. A weather-free
+   station needs no artificial group assignment. The broader readiness report
+   can still show missing weather roles; the promotion report owns this decision.
+
+The three station commands below run in the application environment selected by
+the private runbook. Set the variables to the explicit private inputs above;
+`NWP_SOURCE` is an operator choice, not an agency default. Inspect each dry run
+before repeating it with `--apply`:
+
+```bash
+python -m sapphire_flow.cli.declare_station_targets --tenant "$TENANT" --network "$NETWORK" --code "$CODE" --target discharge --operator "$OPERATOR"
+python -m sapphire_flow.cli.bind_station_forecast_source --tenant "$TENANT" --network "$NETWORK" --code "$CODE" --nwp-source "$NWP_SOURCE" --operator "$OPERATOR"
+# After normal model onboarding and basin import:
+python -m sapphire_flow.cli.promote_station --tenant "$TENANT" --network "$NETWORK" --code "$CODE" --target discharge --operator "$OPERATOR"
+```
+
+With automatic schedules still disabled, run one normal `forecast-cycle` job with
+the fixed UTC `cycle_time` and `model_ids=["linear_regression_daily"]`. Verify the
+stored station, model and artifact IDs, five expected valid times and all finite
+values. This model returns 50 members, so expect 250 member/time values. Check
+the actual input dates/values against the supplied discharge, and retain QC and
+freshness warnings rather than removing them to make the result look healthier.
+
+Deployment support can replay the direct model using the existing captured input
+snapshot, artifact and RNG state saved before prediction. Require exact equality
+for this same-runtime example, then compare every stored value with the authenticated
+host-loopback API response. Verify unauthenticated denial and denial after revoking
+the temporary scoped token. A source-only run can retain usable snapshots while
+truthfully reporting `runtime_image_digest_unavailable`; never invent an image
+digest or relabel that evidence complete.
+
+This proves the small forecast path. Verify required observation/weather scheduling
+separately, then complete the private runbook's cleanup even after a failed check.
+
+## Deferred full reconstruction
 
 The full reconstruction procedure below is retained for the deferred historical
 comparison. The smaller test uses a bounded fresh discharge import and checks
-against that export; it does not require reconstructing the old database. Its
-supported command walkthrough is still pending in the current plan.
+against that export; it does not require reconstructing the old database. Use the
+small-model route above for that scope. The following historical procedure is
+not a prerequisite for the smaller test.
 
 Prepare a bounded input manifest before transferring data. Use existing
 [station onboarding](../operations/new-station-by-hand.md) and
