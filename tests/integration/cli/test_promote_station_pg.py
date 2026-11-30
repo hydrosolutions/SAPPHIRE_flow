@@ -10,7 +10,9 @@ import pytest
 import sqlalchemy as sa
 from shapely.geometry import box
 
+from sapphire_flow.cli import declare_station_targets as declare
 from sapphire_flow.cli import promote_station as cli
+from sapphire_flow.config.deployment_identity import DeploymentIdentityConfig
 from sapphire_flow.services.station_promotion import (
     PromotionAction,
     PromotionPlan,
@@ -26,6 +28,7 @@ from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.store.recap_gateway_polygon_store import RecapGatewayPolygonStore
 from sapphire_flow.store.station_group_store import PgStationGroupStore
 from sapphire_flow.store.station_store import PgStationStore
+from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.basin import Basin
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
@@ -41,6 +44,7 @@ from sapphire_flow.types.model import ModelRecord
 from sapphire_flow.types.station import (
     GatewayPolygonBindingRow,
     GroupModelAssignment,
+    ModelAssignment,
     StationGroup,
     StationWeatherSource,
 )
@@ -164,7 +168,9 @@ class _Engine:
             yield self._conn
 
 
-def _seed_ready(conn: sa.Connection, *, days: int) -> StationConfig:
+def _seed_ready(
+    conn: sa.Connection, *, days: int, station_scoped: bool = False
+) -> StationConfig:
     basin = Basin(
         id=BasinId(uuid4()),
         code="b1",
@@ -217,25 +223,39 @@ def _seed_ready(conn: sa.Connection, *, days: int) -> StationConfig:
             created_at=NOW,
         )
     )
-    groups = PgStationGroupStore(conn, transaction_factory=lambda: nullcontext(conn))
-    group = StationGroup(
-        id=StationGroupId(uuid4()),
-        name="g1",
-        station_ids=frozenset({station.id}),
-        created_at=NOW,
-        tenant_id=station.tenant_id,
-    )
-    groups.store_group(group)
-    groups.store_group_model_assignment(
-        GroupModelAssignment(
-            group_id=group.id,
-            model_id=MODEL,
-            time_step=timedelta(hours=24),
-            status=ModelAssignmentStatus.ACTIVE,
-            priority=1,
-            created_at=NOW,
+    if station_scoped:
+        stations.store_model_assignment(
+            ModelAssignment(
+                station_id=station.id,
+                model_id=MODEL,
+                time_step=timedelta(hours=24),
+                status=ModelAssignmentStatus.ACTIVE,
+                priority=1,
+                created_at=NOW,
+            )
         )
-    )
+    else:
+        groups = PgStationGroupStore(
+            conn, transaction_factory=lambda: nullcontext(conn)
+        )
+        group = StationGroup(
+            id=StationGroupId(uuid4()),
+            name="g1",
+            station_ids=frozenset({station.id}),
+            created_at=NOW,
+            tenant_id=station.tenant_id,
+        )
+        groups.store_group(group)
+        groups.store_group_model_assignment(
+            GroupModelAssignment(
+                group_id=group.id,
+                model_id=MODEL,
+                time_step=timedelta(hours=24),
+                status=ModelAssignmentStatus.ACTIVE,
+                priority=1,
+                created_at=NOW,
+            )
+        )
     now = datetime.now(UTC)
     rng = random.Random(1)
     PgObservationStore(conn).store_observations(
@@ -306,5 +326,43 @@ class TestMainAgainstPostgres:
     ) -> None:
         _seed_ready(db_connection, days=6)
         assert _main(db_connection, monkeypatch, tmp_path, "--apply") == 3
+        assert _status(db_connection) is StationStatus.ONBOARDING
+        assert _audit_rows(db_connection) == 0
+
+
+class TestStationScopedRoute:
+    def test_declared_target_and_station_assignment_pass_a_dry_run(
+        self,
+        db_connection: sa.Connection,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        _seed_ready(db_connection, days=7, station_scoped=True)
+        declared = declare.run_declare(
+            declare._build_parser().parse_args(  # pyright: ignore[reportPrivateUsage]
+                [
+                    "--tenant",
+                    "sapphire",
+                    "--network",
+                    "research",
+                    "--code",
+                    "00001",
+                    "--target",
+                    "discharge",
+                    "--operator",
+                    "bea",
+                    "--apply",
+                ]
+            ),  # fmt: skip
+            identity=DeploymentIdentityConfig(
+                writable_tenants=frozenset({"sapphire"}), global_admin=False
+            ),
+            tenants=PgTenantStore(db_connection),
+            stations=PgStationStore(db_connection),
+            audit=PgAuditLogStore(db_connection),
+            clock=lambda: NOW,
+        )
+        assert declared == 0
+        assert _main(db_connection, monkeypatch, tmp_path) == 0
         assert _status(db_connection) is StationStatus.ONBOARDING
         assert _audit_rows(db_connection) == 0

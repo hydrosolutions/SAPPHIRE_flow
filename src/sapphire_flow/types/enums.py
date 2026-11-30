@@ -411,6 +411,12 @@ class AuditEventType(Enum):
     per applied `load_station_observations` run; plain-text column, no migration.
     RATING_CURVE_STORED is additive too (Plan 540 M3c) — one system-actor row per
     applied `rating` command; plain-text column, no migration.
+    STATION_TARGETS_DECLARED is additive too (onboarding-targets plan T1) — one
+    system-actor row per applied `declare_station_targets` run (and one refusal
+    row on a tenant mismatch); plain-text column, no migration.
+    STATION_WEATHER_SOURCE_BOUND is additive too (onboarding-targets plan T5) —
+    one system-actor row per applied `bind_station_forecast_source` run (and one
+    refusal row on a tenant mismatch); plain-text column, no migration.
     """
 
     LOGIN = "login"
@@ -435,6 +441,8 @@ class AuditEventType(Enum):
     FINE_TUNING_RECEIPT = "fine_tuning_receipt"
     FINE_TUNING_DECISION = "fine_tuning_decision"
     STATION_STATUS_CHANGE = "station_status_change"
+    STATION_TARGETS_DECLARED = "station_targets_declared"
+    STATION_WEATHER_SOURCE_BOUND = "station_weather_source_bound"
     OBSERVATION_REPROCESSED = "observation_reprocessed"
     STATION_ONBOARDED = "station_onboarded"
     MODEL_ASSIGNED = "model_assigned"

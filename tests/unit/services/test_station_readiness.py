@@ -43,6 +43,7 @@ from sapphire_flow.types.rating_curve import RatingCurve
 from sapphire_flow.types.station import (
     GatewayPolygonBindingRow,
     GroupModelAssignment,
+    ModelAssignment,
     StationConfig,
     StationGroup,
     StationWeatherSource,
@@ -368,6 +369,30 @@ class TestGroupAndModel:
     def test_inactive_assignment_fails(self) -> None:
         world = World()
         self._group(world, ModelAssignmentStatus.INACTIVE)
+        assert world.line("group_and_model", model_id=MODEL_ID)[0] is CheckStatus.FAIL
+
+    def _direct(self, world: World, status: ModelAssignmentStatus) -> None:
+        world.stations.store_model_assignment(
+            ModelAssignment(
+                station_id=world.station.id,
+                model_id=MODEL_ID,
+                time_step=timedelta(hours=24),
+                status=status,
+                priority=1,
+                created_at=NOW,
+            )
+        )
+
+    def test_direct_station_assignment_without_a_group_passes(self) -> None:
+        world = World()
+        self._direct(world, ModelAssignmentStatus.ACTIVE)
+        status, detail = world.line("group_and_model", model_id=MODEL_ID)
+        assert status is CheckStatus.PASS
+        assert f"station:{MODEL_ID}(active)" in detail
+
+    def test_inactive_direct_assignment_without_a_group_fails(self) -> None:
+        world = World()
+        self._direct(world, ModelAssignmentStatus.INACTIVE)
         assert world.line("group_and_model", model_id=MODEL_ID)[0] is CheckStatus.FAIL
 
 

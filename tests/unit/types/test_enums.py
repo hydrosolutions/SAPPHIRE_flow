@@ -99,9 +99,11 @@ class TestAuditEventType:
         Issue 538 adds fine-tuning start, receipt and admin-decision events.
         Issue 630 adds thresholds_imported.
         Issue 501 adds station_ingest_pause_changed.
+        Onboarding-targets plan T1 adds station_targets_declared and T5
+        station_weather_source_bound.
         """
         audit_event_type = _require_audit_event_type()
-        assert len(audit_event_type) == 31
+        assert len(audit_event_type) == 33
 
     def test_values_match_spec_plus_additive_members(self) -> None:
         audit_event_type = _require_audit_event_type()
@@ -137,6 +139,8 @@ class TestAuditEventType:
             "fine_tuning_started",
             "fine_tuning_receipt",
             "fine_tuning_decision",
+            "station_targets_declared",
+            "station_weather_source_bound",
         }
         assert {e.value for e in audit_event_type} == expected
 

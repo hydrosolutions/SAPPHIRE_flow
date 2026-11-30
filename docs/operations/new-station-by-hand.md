@@ -48,6 +48,7 @@ what must exist before the step works.
 | 7 | Step 5b: weather scope and weather bindings | group, basin import | config file, `onboard_nepal weather-bindings` |
 | 8 | Step 5c: weather history | bindings, subscription, ERA5 job finished, workers running | `onboard_nepal history` |
 | 9 | Step 6: observations, rating curve, derived discharge | the station record with its datum | `load_station_observations` |
+| 9a | Declare the forecast target; bind a forecast source (station-scoped, weather-free route) | the station record | `declare_station_targets`, `bind_station_forecast_source` |
 | 10 | Step 7: readiness report | steps above (it reports what is missing) | `station_readiness` |
 | 11 | Model: import the artifact, assign it to the group | group | `import-model-artifact`, `assign_group_model` |
 | 12 | Step 8: switch the station on | everything above, including the assigned model | `promote_station` |
@@ -484,7 +485,38 @@ steps" lines, it is not stored on the station. The command prints `DRY RUN (noth
 prints `id assigned on apply` instead of an id (a new one is drawn when `--apply` writes the
 station); `--apply` prints the stored id. Exit 0 ok, 1 refused or
 failed (the reason is in the log), 2 bad options. `forecast_targets` (what the station is
-forecast for) is not set here; Step 8 sets it.
+forecast for) is not set here; `declare_station_targets` (below) or Step 8 sets it.
+
+## Declare the forecast target and bind a forecast source
+
+Station-scoped route (a model trained for this one station). Recipe order: create station,
+observations, declare targets, bind forecast source, train, basin, promote. Both commands are
+dry run by default, need `--tenant`, `--network`, `--code`, `--operator`, and exit 0 ok, 2 usage,
+3 refused:
+
+```bash
+uv run python -m sapphire_flow.cli.declare_station_targets \
+  --tenant chwrr --network research --code 00001 --target discharge --operator "admin test" [--apply]
+uv run python -m sapphire_flow.cli.bind_station_forecast_source \
+  --tenant chwrr --network research --code 00001 --nwp-source ifs_ecmwf --operator "admin test" [--apply]
+```
+
+- `--target` is exactly one of `discharge` / `water_level`. It must be measured, or `discharge` on
+  a station that measures `water_level` (derived through a rating curve; promotion still needs the
+  active curve). Only onboarding stations; it never changes the status; an identical repeat prints
+  NO CHANGE. One `STATION_TARGETS_DECLARED` audit row. `declare_station_targets` is the
+  general-route writer of targets (Nepal onboarding, calculated-station onboarding and the CAMELS
+  adapter also write them). Re-running Nepal onboarding resets declared targets;
+  `import_dhm_delivery stations` re-run refuses once targets are declared (as after promotion);
+  declaring discharge on a Swiss BAFU station changes the derived Caravan manifest.
+- `--nwp-source` is `icon_ch2_eps` (Swiss) or `ifs_ecmwf` (every other region). It writes one
+  ACTIVE BASIN_AVERAGE FORECAST binding, identical to what the Nepal full weather setup would
+  write, and no REANALYSIS/OPERATIONAL binding, polygon or Gateway object. River stations in
+  onboarding only. Any different existing FORECAST binding, or the same source in another role,
+  is refused (exit 3); no command removes a binding. One `STATION_WEATHER_SOURCE_BOUND` audit row.
+  Models that need weather still need the full weather setup. The readiness report's
+  `weather_bindings` check still requires every role, so a station bound only this way shows
+  weather FAIL there while promotion can pass it (the report states facts, not verdicts).
 
 ## Step 4: import the basin
 
@@ -812,22 +844,31 @@ uv run python -m sapphire_flow.cli.promote_station \
   --weather-scope trishuli [--target discharge] [--apply]
 ```
 
-It prints seven blocking conditions, all of which must hold, and lists every failing one:
+It prints eight blocking conditions, all of which must hold, and lists every failing one:
 
 1. status is `onboarding` (`suspended` / `decommissioned` are refused; a station that is already
    `operational` with forecast targets set is a no-op, exit 0);
 2. datum and gauge type set if `water_level` is measured;
 3. basin set and present;
-4. the station is in a group with an ACTIVE model assignment (the model is derived from it, there
-   is no `--model`);
+4. the station has an ACTIVE model assignment, station-scoped or through a group (the models are
+   derived from them, there is no `--model`), and at least one is not a fallback model
+   (persistence, climatology). Known limit: this counts an ACTIVE assignment, not a trained
+   artifact; CAMELS-CH-style onboarding writes ACTIVE station assignments before training, so such
+   a station passes this condition untrained;
 5. reanalysis, forecast and operational weather bindings ACTIVE, and the polygon binding's
    Gateway name and polygon name equal the `--weather-scope` entry's (without `--weather-scope`
-   this condition fails);
+   this condition fails). When every active model is installed and declares no past or future
+   dynamic weather features, only exactly one ACTIVE FORECAST binding is required (no scope, no
+   other roles; see `bind_station_forecast_source`); an empty or uninstalled model set is never
+   relaxed;
 6. the model's static features all resolve;
 7. every day of the model's lookback has a usable discharge value (window ends yesterday, like
    the cycle), and an active rating curve exists when water level is measured and the target is
    discharge (with `--target water_level` and measured discharge it is required only if discharge
-   derived from level appears in the last 60 days).
+   derived from level appears in the last 60 days);
+8. if targets were declared, `--target` must be one of them. `--target` still defaults to
+   `discharge`: a station declared `water_level` must pass `--target water_level` (earlier,
+   promotion silently overwrote such a station's target).
 
 `--apply` writes `forecast_targets`, the `operational` status and one `STATION_STATUS_CHANGE`
 audit row in one transaction. Exit 0 ok, 2 usage / unknown station, 3 refused (blocking

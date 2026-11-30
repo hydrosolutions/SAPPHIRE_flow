@@ -520,6 +520,14 @@ or day refusals finalize no-output claims as `INCOMPLETE`, not abandoned ACTIVE
 claims. See the [operational runbook](../operations/recap-gateway-runbook.md#opt-in-daily-operational-weather-issuance)
 for configuration-chain, deadline and activation gates.
 
+Weather-free station assignments do not abort the selected weather cycle. In
+`prepare_weather_refresh`, a station-scoped assignment whose model is not a
+ForecastInterface adapter and declares no past or future dynamic features records
+an empty weather requirement (`past=None`, `future=None`), skips the daily
+basin-average refusal and stays out of the time-grid declarations; the cycle
+forecasts it without any weather fetch. Weather-using and group-scheduled
+assignments keep every existing refusal.
+
 ### Nepal operational ERA5 refresh
 
 `refresh-operational-era5-history` is an opt-in CHWRR-only deployment on the

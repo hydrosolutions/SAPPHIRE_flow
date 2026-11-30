@@ -25,6 +25,7 @@ from sapphire_flow.db.engine import create_engine_from_env
 from sapphire_flow.exceptions import ConfigurationError, TenantIsolationError
 from sapphire_flow.logging import configure_cli_logging
 from sapphire_flow.services.station_promotion import (
+    PROMOTION_TARGETS,
     PromotionAction,
     PromotionPlan,
     apply_promotion,
@@ -161,9 +162,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--network", required=True)
     parser.add_argument("--code", required=True)
     parser.add_argument("--operator", required=True)
-    parser.add_argument(
-        "--target", default="discharge", choices=["discharge", "water_level"]
-    )
+    parser.add_argument("--target", default="discharge", choices=PROMOTION_TARGETS)
     parser.add_argument("--weather-scope", default=None)
     parser.add_argument("--apply", action="store_true")
     return parser
