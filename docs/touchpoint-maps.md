@@ -1,5 +1,18 @@
 # SAPPHIRE Flow — Touchpoint Maps
 
+### Provisional forecast admission during onboarding
+
+`config/provisional_rating.py` → `services/provisional_station_admission.py`
+→ `flows/onboarding_observations.py`, `flows/ingest_observations.py`,
+`flows/run_forecast_cycle.py` and `store/rating_derived_store.py`.
+Default admission remains operational-only. Explicit onboarding evaluation keeps
+raw capture separate from ordinary QC and forecasts limited to approved group
+pairs with actual provisional lineage. No standard output/rejection or model
+state for onboarding stations; inactive lifecycle refuses conversion as well as
+forecasting. Test default/identity/lifecycle admission, mixed group dispatch,
+missing-input purpose isolation, repeated raw capture and real PostgreSQL
+reconciliation. See `docs/native-provisional-rating.md` for operator handoff.
+
 ### Operational threshold probabilities
 
 `api/routes/api_forecasts.py` enriches detail only after station, publication and

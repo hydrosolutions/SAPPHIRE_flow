@@ -73,12 +73,15 @@ All four latest tables inventoried on 29 November are expired. Aarughat's last
 reading (8.4314 m) also exceeds its latest table's 8 m upper endpoint; retain
 expiry/range warnings under the existing provisional policy.
 
-Remove `onboarding_station_id` before enabling the corresponding operational
-native provisional-rating binding. Follow normal station readiness/promotion
-gates; use existing bounded QC recovery and reconciliation to reuse retained
-captures. The handoff must not refetch history merely to obtain provenance or
-duplicate observations. Test actual discharge inputs before model activation.
-Stale Aarughat remains stale even after a provisional conversion is possible.
+For owner-approved evaluation before ordinary promotion, retain
+`onboarding_station_id` and use the explicit `onboarding_evaluation` admission
+described in [Native provisional rating discharge](../native-provisional-rating.md#explicit-evaluation-during-station-onboarding).
+Raw observations keep their QC and unknown reference; bounded reconciliation
+can supply provisional inputs. Standard promotion still requires removing both
+onboarding opt-ins and satisfying its normal readiness gates. The handoff must
+not refetch history merely to obtain provenance or duplicate observations. Test
+actual discharge inputs before claiming successful forecast activation. A stale
+or empty feed remains stale or empty, and can prevent a forecast.
 
 The owner traced 280/104 and 695/58 to the September station-priorities workbook
 sent to NHW, followed by additional gauge data. Direct local workbook reading

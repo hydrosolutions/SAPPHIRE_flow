@@ -54,6 +54,10 @@ from tests.unit.services.test_rating_inputs import NOW, samples
         "pretrack_fatal",
         "missing_optin",
         "duplicate_optin",
+        "onboarding",
+        "onboarding_unapproved",
+        "onboarding_default",
+        "onboarding_standard",
     ],
 )
 def test_native_cycle_group_dispatch_isolated_and_stateless(
@@ -196,6 +200,51 @@ def test_native_cycle_group_dispatch_isolated_and_stateless(
             "provisional_ifs_tail_mode": ProvisionalIfsTailMode.CONTROL_3H,
         }
     )
+    if mode.startswith("onboarding"):
+        from sapphire_flow.types.enums import StationStatus
+        from tests.unit.types.test_rating_reference import assumed_reference
+
+        target = station.fetch_station(sid)
+        assert target is not None
+        station.update_station(
+            replace(
+                target,
+                tenant_id=reference.tenant_id,
+                code="450",
+                network="dhm",
+                station_status=StationStatus.ONBOARDING,
+                forecast_targets=None,
+                measured_parameters=frozenset({"water_level"}),
+                water_level_unit="m",
+                water_level_datum_masl=None,
+            )
+        )
+        opt = ProvisionalRatingConfig(
+            tenant_id=reference.tenant_id,
+            station_id=sid,
+            station_code="450",
+            model_ids=("other-model",)
+            if mode == "onboarding_unapproved"
+            else (str(mid),),
+            reference_content=canonical_content(asdict(assumed_reference(reference))),
+            reconciliation_days=2,
+            evidence_mode="native_capture",
+            station_admission="operational_only"
+            if mode == "onboarding_default"
+            else "onboarding_evaluation",
+        )
+        dhm = replace(
+            dhm,
+            bindings=(
+                replace(
+                    dhm.bindings[0],
+                    level_reference="unknown",
+                    onboarding_station_id=sid,
+                ),
+            ),
+        )
+        native_inputs = replace(native_inputs, bindings=(opt.to_domain(),), dhm=dhm)
+        config = config.model_copy(update={"provisional_ratings": (opt,)})
     kwargs = dict(
         pipeline_health_store=health,
         station_store=station,
@@ -224,6 +273,23 @@ def test_native_cycle_group_dispatch_isolated_and_stateless(
         rating_inputs=native_inputs,
         data_use=ForecastDataUse.PROVISIONAL_RATING,
     )
+    if mode.startswith("onboarding"):
+        if mode == "onboarding_unapproved":
+            kwargs["models"] = {mid: model, ModelId("other-model"): model}
+        if mode == "onboarding_standard":
+            kwargs.update(
+                data_use=ForecastDataUse.STANDARD,
+                rating_inputs=None,
+                forecast_store=FakeForecastStore(),
+            )
+        result = cycle.run_forecast_cycle_flow(**kwargs)
+        assert result.forecasts_stored == (1 if mode == "onboarding" else 0)
+        assert recorded == (
+            [GroupStatePolicy.STATELESS_ONLY] if mode == "onboarding" else []
+        )
+        assert kwargs["model_state_store"].fetch_latest_state(sid, mid) is None
+        assert result.alerts_checked is False
+        return
     if mode in ("missing_optin", "duplicate_optin"):
         healthy_mid = ModelId("healthy-native-sibling")
         healthy_group = _store_group_run(

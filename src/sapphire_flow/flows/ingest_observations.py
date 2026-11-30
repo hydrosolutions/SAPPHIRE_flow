@@ -12,6 +12,7 @@ from prefect import flow, task
 from prefect.cache_policies import NO_CACHE
 from prefect.runtime import flow_run, task_run
 
+from sapphire_flow.config.provisional_rating import RatingStationAdmission
 from sapphire_flow.exceptions import ConfigurationError, DeliveryCollisionError
 from sapphire_flow.flows.bafu_ingest import dispatch_bafu_captures
 from sapphire_flow.flows.onboarding_observations import (
@@ -1504,6 +1505,7 @@ def ingest_observations_flow(
             binding
             for binding in native_capture_bindings(deployment_config)
             if binding.station_id in requested
+            and binding.station_admission is RatingStationAdmission.OPERATIONAL_ONLY
         )
         totals = _empty_qc_counts()
         failed_qc: set[StationId] = set()
@@ -1709,15 +1711,23 @@ def ingest_observations_flow(
     # let a WEATHER station pass by the `gauging_status` DEFAULT rather than
     # by decision (`Station.gauging_status` defaults to GAUGED).
     eligible = [s for s in all_stations if is_ingest_station_judged(s)]
+    rating_bindings = tuple(
+        item.to_domain()
+        for item in getattr(deployment_config, "provisional_ratings", ())
+    )
     onboarding_scopes = onboarding_capture_scopes(
         dhm_config,
         all_stations,
-        frozenset(
-            item.station_id
-            for item in getattr(deployment_config, "provisional_ratings", ())
-        ),
+        frozenset(binding.station_id for binding in rating_bindings),
+        rating_bindings=rating_bindings,
     )
     onboarding_ids = frozenset(scope.station_id for scope in onboarding_scopes)
+    reconciliation_station_ids = [
+        str(binding.station_id)
+        for binding in rating_bindings
+        if binding.station_admission is RatingStationAdmission.OPERATIONAL_ONLY
+        or binding.station_id in onboarding_ids
+    ]
     onboarding = [s for s in all_stations if s.id in onboarding_ids]
     if any(not s.ingest_paused for s in onboarding) and not callable(
         getattr(native_capture_store, "commit_batch", None)
@@ -1917,7 +1927,10 @@ def ingest_observations_flow(
             native_capture_backlog=native_recovery.backlog,
             rating_results=(
                 _reconcile_native_ratings_task(
-                    rating_derived_store, deployment_config, now
+                    rating_derived_store,
+                    deployment_config,
+                    now,
+                    station_ids=reconciliation_station_ids,
                 )
                 if getattr(deployment_config, "provisional_ratings", ())
                 else ()
@@ -2099,7 +2112,12 @@ def ingest_observations_flow(
     )
 
     rating_results = (
-        _reconcile_native_ratings_task(rating_derived_store, deployment_config, now)
+        _reconcile_native_ratings_task(
+            rating_derived_store,
+            deployment_config,
+            now,
+            station_ids=reconciliation_station_ids,
+        )
         if getattr(deployment_config, "provisional_ratings", ())
         else ()
     )

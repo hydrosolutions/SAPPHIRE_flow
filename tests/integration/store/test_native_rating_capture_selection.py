@@ -123,7 +123,12 @@ def source_binding(
     return binding, dhm, observation
 
 
-def capture(conn: sa.Connection, binding: NativeRatingBinding) -> None:
+def capture(
+    conn: sa.Connection,
+    binding: NativeRatingBinding,
+    *,
+    level_reference: CapturedLevelReference = CapturedLevelReference.GAUGE_ZERO,
+) -> None:
     rows = (
         RawObservation(
             station_id=binding.station_id,
@@ -154,7 +159,7 @@ def capture(conn: sa.Connection, binding: NativeRatingBinding) -> None:
         tenant_id=binding.tenant_id,
         flow_run_id=None,
         accepted_input_sha256=accepted_capture_input_digest(rows),
-        level_reference=CapturedLevelReference.GAUGE_ZERO,
+        level_reference=level_reference,
     )
     PgNativeCaptureStore(
         savepoint_factory(conn), clock=lambda: _NOW, id_gen=uuid4
@@ -172,6 +177,75 @@ def native_binding(binding: NativeRatingBinding) -> NativeRatingBinding:
 
 
 class TestNativeRatingCaptureSelection:
+    def test_onboarding_raw_capture_reconciles_without_promotion_or_qc(
+        self,
+        db_connection: sa.Connection,
+        source_binding: tuple[NativeRatingBinding, DhmConfig, Observation],
+    ) -> None:
+        from sapphire_flow.config.provisional_rating import RatingStationAdmission
+        from sapphire_flow.db.metadata import observations, rating_derived_discharge
+        from sapphire_flow.types.enums import StationStatus
+        from tests.unit.types.test_rating_reference import assumed_reference
+
+        binding, dhm, observation = source_binding
+        station_store = PgStationStore(db_connection)
+        station = station_store.fetch_station(binding.station_id)
+        assert station is not None
+        station = replace(
+            station,
+            station_status=StationStatus.ONBOARDING,
+            measured_parameters=frozenset({"water_level"}),
+            forecast_targets=None,
+            water_level_datum_masl=None,
+        )
+        station_store.update_station(station)
+        station_store.update_station_status(station.id, StationStatus.ONBOARDING)
+        db_connection.execute(
+            sa.update(observations)
+            .where(observations.c.id == observation.id)
+            .values(qc_status="raw")
+        )
+        binding = replace(
+            native_binding(binding),
+            reference=replace(
+                assumed_reference(binding.reference), assumed_at=_NOW, binding_at=_NOW
+            ),
+            station_admission=RatingStationAdmission.ONBOARDING_EVALUATION,
+        )
+        dhm = replace(
+            dhm,
+            bindings=(
+                replace(
+                    dhm.bindings[0],
+                    level_reference="unknown",
+                    onboarding_station_id=station.id,
+                ),
+            ),
+        )
+        capture(db_connection, binding, level_reference=CapturedLevelReference.UNKNOWN)
+        store = PgRatingDerivedStore(savepoint_factory(db_connection))
+        window = dict(start=_NOW, end=_NOW + timedelta(hours=1), at=_NOW)
+        [sample] = store.reconcile_chunk(binding, dhm, **window)
+        assert sample.discharge == pytest.approx(4.0)
+        assert "qc_unassessed" in sample.warnings
+        assert "owner_assumed_same_zero_unverified" in sample.warnings
+        assert store.reconcile_chunk(binding, dhm, **window) == (sample,)
+        assert (
+            db_connection.scalar(
+                sa.select(sa.func.count()).select_from(rating_derived_discharge)
+            )
+            == 1
+        )
+        stored = PgObservationStore(db_connection).fetch_observation_by_id(
+            observation.id
+        )
+        assert stored is not None and stored.qc_status is QcStatus.RAW
+        assert station_store.fetch_station(station.id) == station
+        station_store.update_station_status(station.id, StationStatus.SUSPENDED)
+        outcome = store.reconcile_chunk_outcome(binding, dhm, **window)
+        assert outcome.accepted == outcome.inserted == 0
+        assert outcome.held[0].reason is RatingHoldReason.SOURCE_IDENTITY_MISMATCH
+
     def test_missing_capture_is_a_typed_hold(
         self,
         db_connection: sa.Connection,

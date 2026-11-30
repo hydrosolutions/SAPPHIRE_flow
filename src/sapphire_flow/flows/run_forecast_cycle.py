@@ -71,6 +71,9 @@ from sapphire_flow.protocols.adapters import (
     CandidateAwareForecastSource,
     SnowForecastSource,
 )
+from sapphire_flow.services.provisional_station_admission import (
+    admitted_onboarding_bindings,
+)
 from sapphire_flow.types.daily_forecast_claim import DailyFailureReason
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
@@ -162,6 +165,7 @@ if TYPE_CHECKING:
         WeatherForecastStore,
     )
     from sapphire_flow.services.daily_forecast_preflight import DailyRuntimeStore
+    from sapphire_flow.services.rating_inputs import NativeRatingInputs
     from sapphire_flow.services.run_station_forecast import (
         AssignmentFailure,
         StationForecastResult,
@@ -182,7 +186,10 @@ if TYPE_CHECKING:
     )
     from sapphire_flow.types.forecast import OperationalForecast
     from sapphire_flow.types.rating_curve import RatingCurve
-    from sapphire_flow.types.rejected_forecast import RejectedForecastEntry
+    from sapphire_flow.types.rejected_forecast import (
+        RejectedAssignmentPayload,
+        RejectedForecastEntry,
+    )
     from sapphire_flow.types.station import (
         ModelAssignment,
         StationConfig,
@@ -279,6 +286,109 @@ def _station_issuance_errors(
             AssignmentFailureCause.ISSUE_DAY_MISMATCH,
         )
     )
+
+
+def _cycle_station_admission(
+    stations: list[StationConfig],
+    config: DeploymentConfig,
+    rating_inputs: NativeRatingInputs | None,
+    data_use: ForecastDataUse,
+) -> tuple[
+    list[StationConfig],
+    frozenset[StationId],
+    frozenset[tuple[StationId, ModelId]],
+]:
+    bindings = ()
+    if data_use is ForecastDataUse.PROVISIONAL_RATING:
+        if rating_inputs is None:
+            raise ConfigurationError("provisional cycle requires native rating inputs")
+        bindings = admitted_onboarding_bindings(
+            stations,
+            tuple(binding.to_domain() for binding in config.provisional_ratings),
+            rating_inputs.dhm,
+        )
+    onboarding_ids = frozenset(binding.station_id for binding in bindings)
+    pairs = frozenset(
+        (binding.station_id, model_id)
+        for binding in bindings
+        for model_id in binding.model_ids
+    )
+    candidates = [
+        station
+        for station in stations
+        if station.station_status is StationStatus.OPERATIONAL
+        or station.id in onboarding_ids
+    ]
+    return candidates, onboarding_ids, pairs
+
+
+def _admit_group_output(
+    station_id: StationId,
+    purposes: Iterable[ForecastDataUse],
+    onboarding_ids: frozenset[StationId],
+    errors: list[str],
+) -> bool:
+    if station_id in onboarding_ids and any(
+        purpose is not ForecastDataUse.PROVISIONAL_RATING for purpose in purposes
+    ):
+        errors.append(
+            f"Station {station_id}: onboarding_requires_provisional_rating_input"
+        )
+        return False
+    return True
+
+
+def _admitted_group_results(
+    results: dict[StationId, StationForecastResult],
+    model_id: ModelId,
+    onboarding_ids: frozenset[StationId],
+    errors: list[str],
+    failures: set[tuple[StationId, ModelId]],
+) -> dict[StationId, StationForecastResult]:
+    admitted: dict[StationId, StationForecastResult] = {}
+    for sid, result in results.items():
+        if not _admit_group_output(
+            sid, (fc.data_use for fc in result.forecasts), onboarding_ids, errors
+        ):
+            failures.add((sid, model_id))
+            continue
+        admitted[sid] = (
+            replace(result, new_state=None) if sid in onboarding_ids else result
+        )
+    return admitted
+
+
+def _admitted_group_members(
+    station_ids: Iterable[StationId],
+    model_id: ModelId,
+    operational_ids: set[StationId],
+    onboarding_ids: frozenset[StationId],
+    onboarding_pairs: frozenset[tuple[StationId, ModelId]],
+    weather_pairs: frozenset[tuple[StationId, ModelId]] | None,
+) -> list[StationId]:
+    return [
+        sid
+        for sid in sorted(station_ids, key=str)
+        if sid in operational_ids
+        and (sid not in onboarding_ids or (sid, model_id) in onboarding_pairs)
+        and (weather_pairs is None or (sid, model_id) in weather_pairs)
+    ]
+
+
+def _collect_group_rejections(
+    buffer: list[RejectedForecastEntry],
+    attempt_id: UUID,
+    rejected: tuple[RejectedAssignmentPayload, ...],
+    onboarding_ids: frozenset[StationId],
+    errors: list[str],
+) -> None:
+    from sapphire_flow.types.rejected_forecast import RejectedForecastEntry
+
+    for payload in rejected:
+        if _admit_group_output(
+            payload.station_id, (payload.data_use,), onboarding_ids, errors
+        ):
+            buffer.append(RejectedForecastEntry(attempt_id=attempt_id, payload=payload))
 
 
 def _collect_rejected_forecasts(
@@ -3339,9 +3449,12 @@ def run_forecast_cycle_flow(
 
         # --- Batch pre-fetch: operational stations ---
         all_stations = station_store.fetch_all_stations(kind=StationKind.RIVER)  # type: ignore[union-attr]
-        operational = [
-            s for s in all_stations if s.station_status == StationStatus.OPERATIONAL
-        ]
+        operational, onboarding_ids, onboarding_pairs = _cycle_station_admission(
+            all_stations,
+            config,
+            cast("NativeRatingInputs | None", rating_inputs),
+            data_use,
+        )
 
         if not operational:
             return _no_operational_result(
@@ -3373,6 +3486,11 @@ def run_forecast_cycle_flow(
             cast("StationGroupStore | None", group_store),
             selected_model_ids,
         )
+        # Onboarding evaluation uses only the explicitly admitted GROUP pairs.
+        active_model_assignments = {
+            sid: [] if sid in onboarding_ids else assignments
+            for sid, assignments in active_model_assignments.items()
+        }
 
         selected_group_weather_pairs = _scoped_group_weather_pairs(
             selected_model_ids,
@@ -3998,7 +4116,6 @@ def run_forecast_cycle_flow(
             run_station_forecast,
         )
         from sapphire_flow.types.enums import ModelCombinationStrategy
-        from sapphire_flow.types.rejected_forecast import RejectedForecastEntry
 
         # stations_failed / errors accumulate from the up-front forecast-binding
         # resolution above (Phase A containment) as well as this loop.
@@ -4686,15 +4803,14 @@ def run_forecast_cycle_flow(
                         continue
                     assignment = active_assignments[0]
 
-                    member_ids = [
-                        sid
-                        for sid in sorted(group.station_ids, key=str)
-                        if sid in operational_ids
-                        and (
-                            provisional_weather_pairs is None
-                            or (sid, model_id) in provisional_weather_pairs
-                        )
-                    ]
+                    member_ids = _admitted_group_members(
+                        group.station_ids,
+                        model_id,
+                        operational_ids,
+                        onboarding_ids,
+                        onboarding_pairs,
+                        provisional_weather_pairs,
+                    )
                     dropped_station_ids = sorted(
                         (
                             sid
@@ -4873,14 +4989,22 @@ def run_forecast_cycle_flow(
                             if result.forecasts
                         }
                     )
-                    for rejected_payload in group_outcome.rejected:
-                        rejected_buffer.append(
-                            RejectedForecastEntry(
-                                attempt_id=attempt_id, payload=rejected_payload
-                            )
-                        )
+                    _collect_group_rejections(
+                        rejected_buffer,
+                        attempt_id,
+                        group_outcome.rejected,
+                        onboarding_ids,
+                        errors,
+                    )
 
-                    for sid, result in group_outcome.results.items():
+                    admitted_results = _admitted_group_results(
+                        group_outcome.results,
+                        model_id,
+                        onboarding_ids,
+                        errors,
+                        selected_group_failures,
+                    )
+                    for sid, result in admitted_results.items():
                         # Plan 327 T2: the GROUP path is deliberately NOT the
                         # station path. An IDENTICAL re-run (decision-table
                         # row 4) now returns the stored identity and no longer
@@ -4987,12 +5111,13 @@ def run_forecast_cycle_flow(
                     # The group is skipped exactly as the generic handler
                     # does, with the SAME logged text (the original
                     # exception, not this wrapper).
-                    for rejected_payload in exc.rejected:
-                        rejected_buffer.append(
-                            RejectedForecastEntry(
-                                attempt_id=attempt_id, payload=rejected_payload
-                            )
-                        )
+                    _collect_group_rejections(
+                        rejected_buffer,
+                        attempt_id,
+                        exc.rejected,
+                        onboarding_ids,
+                        errors,
+                    )
                     log.warning(
                         "forecast_cycle.group_forecast_failed",
                         error=str(exc.original),
