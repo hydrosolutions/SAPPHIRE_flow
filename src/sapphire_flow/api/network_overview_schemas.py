@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
+from sapphire_flow.api.overview_probabilities import OverviewProbabilitiesResponse
 from sapphire_flow.api.schemas import ThresholdResponse
 from sapphire_flow.api.swiss_overview_schemas import RetainedResultOut
 from sapphire_flow.store.forecast_period_codec import ForecastPeriodPayload
@@ -15,6 +16,7 @@ from sapphire_flow.types.network_overview import (
     ObservationAvailability,
     OverviewAvailability,
     OverviewFreshness,
+    OverviewView,
     QuartileMethod,
 )
 
@@ -55,6 +57,12 @@ class OverviewObservationResponse(OverviewSchema):
     )
     latest_failed_at: datetime | None
     newer_failed: bool | None
+    chart_state: Literal[
+        "original",
+        "omitted",
+        "original_slots_gap_extrema_anchors",
+        "older_chart_unavailable",
+    ] = "original"
     hourly: tuple[ObservationSlotResponse, ...] = Field(
         description=(
             "72 completed UTC hourly slots, oldest first; "
@@ -93,6 +101,10 @@ class OverviewForecastResponse(OverviewSchema):
     availability: (
         Literal["no_forecast", "withheld_or_ineligible"] | OverviewAvailability
     )
+    absence_reason: (
+        Literal["no_active_artifact", "no_eligible_forecast_in_lookback"] | None
+    ) = None
+    event_likelihood: OverviewProbabilitiesResponse | None = None
     freshness: OverviewFreshness = Field(
         default=OverviewFreshness.UNKNOWN,
         description=(
@@ -128,6 +140,7 @@ class OverviewForecastResponse(OverviewSchema):
     peak: ForecastPointResponse | None = None
     support_start: datetime | None = None
     support_end: datetime | None = None
+    chart_state: Literal["included", "omitted"] = "included"
     series: tuple[ForecastPointResponse, ...] = Field(
         default=(),
         description=(
@@ -170,6 +183,13 @@ class UndisclosedWaterLevelDatumResponse(OverviewSchema):
     availability: Literal["not_disclosed"] = "not_disclosed"
 
 
+class OverviewComparatorResponse(OverviewSchema):
+    availability: Literal["available", "unavailable", "not_configured", "withheld"]
+    reason: str | None = None
+    issued_at: datetime | None = None
+    detail_url: str | None = None
+
+
 class OverviewStationResponse(OverviewSchema):
     station_id: str
     code: str
@@ -184,12 +204,14 @@ class OverviewStationResponse(OverviewSchema):
     thresholds: tuple[ThresholdResponse, ...]
     water_level: OverviewObservationResponse
     discharge: OverviewObservationResponse
+    bafu_comparison: OverviewComparatorResponse | None = None
     forecasts: tuple[OverviewForecastResponse, ...]
     forecast_availability: Literal["no_forecast", "outputs"]
 
 
 class NetworkOverviewResponse(OverviewSchema):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.1"] = "1.1"
+    view: OverviewView = OverviewView.FULL
     generated_at: datetime = Field(
         description=(
             "Generation time of this response body, not source "

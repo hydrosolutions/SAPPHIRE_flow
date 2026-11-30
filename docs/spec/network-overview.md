@@ -201,3 +201,52 @@ Example for the November 23 static-encoder model:
 
 Map contract 3.4 adds these fields. Existing forecast values, identity, visibility
 and publication rules are unchanged. Overview ETags include both labels.
+
+## Summary and compact views (contract 3.16)
+
+`view=full` (the default) keeps the existing chart projection. `view=summary`
+keeps station/model metadata, latest observations, peaks and list summaries but
+sets chart arrays empty with `chart_state=omitted`. It skips hourly observation
+queries; it still reads admitted forecast values to calculate peaks/probabilities.
+`view=compact` reduces the 72 observation slots to at most24 existing slots.
+The true latest is separate; all six most recent completed slots are retained,
+including gaps and ambiguous-source markers. Older reduction retains endpoints,
+extrema and gap boundaries without interpolation. Too many mandatory anchors gives
+`older_chart_unavailable` and only the recent six slots. Forecasts reuse the existing
+24-point reducer. Response schema1.1 echoes `view`; ETags distinguish all views.
+`hourly_count=72` describes the source window, not the reduced array length.
+
+Nepal trend views must use compact or full, not summary. Recent timestamps, QC,
+latest-failed markers and oldest-first order are preserved so the frontend's
+60-minute/±20-minute provisional trend rule is unchanged, including near its
+180-minute staleness boundary. The backend does not calculate this trend.
+
+Each visible forecast has `event_likelihood`: per-threshold maximum marginal
+strict-exceedance probability over remaining periods, current threshold snapshot
+and provenance, bounds, methods, time where uniquely identifiable, and missing
+counts/reasons. It is not probability of any event over the entire horizon.
+Unknown tails never become point values. Missing periods suppress upper/point
+claims; resolved maxima keep bounds. Unknown period support is not called daily.
+Parent model/artifact/issue identity applies. Withheld forecasts expose no values.
+
+Assigned models with no forecast can state `absence_reason=no_active_artifact`
+or `no_eligible_forecast_in_lookback` (seven days). Publication-withheld entries
+retain nondisclosure. Unassigned models are absent, not fabricated registry rows.
+
+`bafu_comparison` contains availability/reason and issue time only. For an
+available reference its detail URL uses the existing scoped
+`/api/v1/forecast-lab/snapshot?station_code=...` route, only on station selection.
+Publication-gated stations remain withheld; other networks report not configured.
+This is a shared projection, not a second Nepal/Swiss reader. The shared observation
+policy above remains unchanged; it is broader than the legacy Swiss QC-passed-only
+selection. No new QC filtering is introduced by compact mode.
+
+Current admission allows3200 assignments/outputs per requested purpose, not the
+historical four-model limit quoted in the original benchmark section above.
+Performance qualification for the new views must report wire size, SQL/assembly
+and concurrent latency before advertising the five-second list target as achieved.
+
+An included forecast chart can still be unavailable under its existing `availability`
+field (expired, invalid or too many anchors); `chart_state=included` only means the
+view requested it. The selected-station three-call frontend integration is not yet
+verified. Comparator links are emitted only for operational BAFU river stations.

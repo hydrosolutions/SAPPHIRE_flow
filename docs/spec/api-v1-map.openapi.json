@@ -4345,14 +4345,18 @@
             "type": "string"
           },
           "schema_version": {
-            "const": "1.0",
-            "default": "1.0",
+            "const": "1.1",
+            "default": "1.1",
             "title": "Schema Version",
             "type": "string"
           },
           "station_count": {
             "title": "Station Count",
             "type": "integer"
+          },
+          "view": {
+            "$ref": "#/components/schemas/OverviewView",
+            "default": "full"
           }
         },
         "required": [
@@ -4844,6 +4848,60 @@
         "title": "OverviewAvailability",
         "type": "string"
       },
+      "OverviewComparatorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable",
+              "not_configured",
+              "withheld"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "detail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Url"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "availability"
+        ],
+        "title": "OverviewComparatorResponse",
+        "type": "object"
+      },
       "OverviewFlowClass": {
         "properties": {
           "availability": {
@@ -4889,6 +4947,21 @@
       "OverviewForecastResponse": {
         "additionalProperties": false,
         "properties": {
+          "absence_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_active_artifact",
+                  "no_eligible_forecast_in_lookback"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Absence Reason"
+          },
           "availability": {
             "anyOf": [
               {
@@ -4919,6 +4992,15 @@
             ],
             "title": "Band Availability"
           },
+          "chart_state": {
+            "default": "included",
+            "enum": [
+              "included",
+              "omitted"
+            ],
+            "title": "Chart State",
+            "type": "string"
+          },
           "data_use": {
             "$ref": "#/components/schemas/ForecastDataUse"
           },
@@ -4945,6 +5027,16 @@
             ],
             "description": "Relative URL for this forecast including its data-use category; use unchanged for detail retrieval.",
             "title": "Detail Url"
+          },
+          "event_likelihood": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewProbabilitiesResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expected_issue": {
             "anyOf": [
@@ -5328,6 +5420,17 @@
       "OverviewObservationResponse": {
         "additionalProperties": false,
         "properties": {
+          "chart_state": {
+            "default": "original",
+            "enum": [
+              "original",
+              "omitted",
+              "original_slots_gap_extrema_anchors",
+              "older_chart_unavailable"
+            ],
+            "title": "Chart State",
+            "type": "string"
+          },
           "hourly": {
             "description": "72 completed UTC hourly slots, oldest first; values are last eligible readings, not hourly means.",
             "items": {
@@ -5389,6 +5492,59 @@
           "hourly"
         ],
         "title": "OverviewObservationResponse",
+        "type": "object"
+      },
+      "OverviewProbabilitiesResponse": {
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "partial",
+              "unavailable",
+              "thresholds_not_configured"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "definition": {
+            "default": "Maximum marginal P(stored forecast value > threshold) over remaining forecast periods; not probability of any event across the horizon. Bounds are maxima of marginal bounds. Unknown tails have no point value.",
+            "title": "Definition",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "temporal_support": {
+            "enum": [
+              "declared_period",
+              "unknown"
+            ],
+            "title": "Temporal Support",
+            "type": "string"
+          },
+          "thresholds": {
+            "items": {
+              "$ref": "#/components/schemas/ThresholdMaximumResponse"
+            },
+            "title": "Thresholds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "availability",
+          "reason",
+          "temporal_support",
+          "thresholds"
+        ],
+        "title": "OverviewProbabilitiesResponse",
         "type": "object"
       },
       "OverviewReportedLevel": {
@@ -5486,6 +5642,16 @@
       "OverviewStationResponse": {
         "additionalProperties": false,
         "properties": {
+          "bafu_comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewComparatorResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -5574,6 +5740,15 @@
         ],
         "title": "OverviewStationResponse",
         "type": "object"
+      },
+      "OverviewView": {
+        "enum": [
+          "full",
+          "summary",
+          "compact"
+        ],
+        "title": "OverviewView",
+        "type": "string"
       },
       "PaginatedResponse_ForecastSummary_": {
         "properties": {
@@ -10512,6 +10687,123 @@
         "title": "SwissOverviewResponse",
         "type": "object"
       },
+      "ThresholdMaximumResponse": {
+        "properties": {
+          "lower": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lower"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "period_count": {
+            "title": "Period Count",
+            "type": "integer"
+          },
+          "probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probability"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "support_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support End"
+          },
+          "support_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Start"
+          },
+          "threshold": {
+            "$ref": "#/components/schemas/ReviewThresholdResponse"
+          },
+          "unavailable_count": {
+            "title": "Unavailable Count",
+            "type": "integer"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper"
+          },
+          "valid_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Time"
+          }
+        },
+        "required": [
+          "threshold",
+          "probability",
+          "lower",
+          "upper",
+          "valid_time",
+          "support_start",
+          "support_end",
+          "reason",
+          "period_count",
+          "unavailable_count",
+          "methods"
+        ],
+        "title": "ThresholdMaximumResponse",
+        "type": "object"
+      },
       "ThresholdReferenceBasis": {
         "enum": [
           "verified_common_zero",
@@ -10866,7 +11158,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.15"
+    "version": "3.16"
   },
   "openapi": "3.1.0",
   "paths": {

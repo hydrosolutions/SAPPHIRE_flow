@@ -3201,3 +3201,13 @@ Pin migration 0098 in the head, downgrade-refusal and Nepal isolation checks;
 ordinary skill-generation isolation must retain a null threshold manifest. Include
 the new reviewer route in the exhaustive authorization matrix.
 See `docs/operations/rated-threshold-skills.md` for rollout/rollback restrictions.
+
+### Shared overview response views
+
+`OverviewView` crosses route → reader → observation store. Summary excludes hourly
+SQL; compact reduces existing authorized slots through `compact_observation_slots`.
+Keep latest and six recent slots intact, including failed/ambiguous markers.
+`api/overview_probabilities.py` summarizes existing forecast probability semantics,
+not chart points. Comparator flags reuse Swiss archive reads after publication scope.
+Update network-overview schemas, map contract and view-aware ETags together. Verify
+unit reduction/probability cases and native-role overview/store/conditional tests.

@@ -14,6 +14,12 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ids import ModelId, StationId, TenantId
 
 
+class OverviewView(Enum):
+    FULL = "full"
+    SUMMARY = "summary"
+    COMPACT = "compact"
+
+
 class OverviewAvailability(Enum):
     AVAILABLE = "available"
     EXPIRED = "expired"
@@ -124,3 +130,11 @@ class OverviewObservations:
     latest: OverviewObservationSlot
     latest_failed_at: UtcDatetime | None
     hourly: tuple[OverviewObservationSlot, ...]
+
+
+ObservationChartState = Literal[
+    "original",
+    "omitted",
+    "original_slots_gap_extrema_anchors",
+    "older_chart_unavailable",
+]

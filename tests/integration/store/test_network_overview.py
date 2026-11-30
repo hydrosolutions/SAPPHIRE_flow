@@ -196,3 +196,57 @@ class TestOverviewObservations:
         assert result.latest.sample is not None
         assert result.latest.sample.timestamp == older
         assert result.hourly[-1].sample == result.latest.sample
+
+
+def test_summary_omits_hourly_sql_but_preserves_latest(
+    db_connection: sa.Connection,
+) -> None:
+    from sapphire_flow.types.network_overview import OverviewView
+
+    sid = _seed_station(db_connection)
+    store = PgObservationStore(db_connection)
+    store.store_observations(
+        [
+            make_observation(station_id=sid, timestamp=NOW, value=3),
+            make_observation(
+                station_id=sid,
+                timestamp=ensure_utc(NOW - timedelta(minutes=5)),
+                value=99,
+                qc_status=QcStatus.QC_FAILED,
+                rng=random.Random(92),
+            ),
+        ]
+    )
+    full = store.fetch_overview_observations(
+        [sid], as_of=NOW, protected_visibility=ProtectedObservationVisibility.EXCLUDE
+    )
+    statements: list[str] = []
+
+    def capture(
+        conn: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    sa.event.listen(db_connection, "before_cursor_execute", capture)
+    try:
+        summary = store.fetch_overview_observations(
+            [sid],
+            as_of=NOW,
+            protected_visibility=ProtectedObservationVisibility.EXCLUDE,
+            view=OverviewView.SUMMARY,
+        )
+    finally:
+        sa.event.remove(db_connection, "before_cursor_execute", capture)
+    assert all("overview_slots" not in statement for statement in statements)
+    for parameter in ("discharge", "water_level"):
+        assert summary[sid, parameter].latest == full[sid, parameter].latest
+        assert (
+            summary[sid, parameter].latest_failed_at
+            == full[sid, parameter].latest_failed_at
+        )
+        assert summary[sid, parameter].hourly == ()

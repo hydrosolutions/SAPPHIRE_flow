@@ -55,3 +55,26 @@ class TestOverviewValidators:
             )
             != tag
         )
+
+
+@pytest.mark.parametrize("view", ["full", "summary", "compact"])
+def test_scope_is_part_of_every_view_validator(view: str) -> None:
+    from sapphire_flow.types.ids import StationId
+    from sapphire_flow.types.network_overview import OverviewView
+
+    principal = Principal(
+        token_id=AccessTokenId(UUID(int=1)),
+        role=AccessTokenRole.REVIEWER,
+        tenant_id=TenantId(UUID(int=2)),
+        station_ids=frozenset({StationId(UUID(int=3))}),
+    )
+    body = NetworkOverviewResponse(
+        view=OverviewView(view),
+        generated_at=datetime(2026, 11, 10, tzinfo=UTC),
+        hourly_end=datetime(2026, 11, 10, tzinfo=UTC),
+        network="dhm",
+        station_count=0,
+        items=(),
+    )
+    changed = replace(principal, station_ids=frozenset({StationId(UUID(int=4))}))
+    assert overview_etag(body, principal, ()) != overview_etag(body, changed, ())
