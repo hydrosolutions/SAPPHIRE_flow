@@ -1,5 +1,5 @@
 ---
-status: DRAFT
+status: READY
 created: 2026-11-27
 owner: station-onboarding agent
 parent: 2026-11-27-small-deployment-validation.md
@@ -8,7 +8,7 @@ related: 540-general-station-onboarding-tools.md
 
 # Declare station targets while onboarding; promote station-scoped, weather-free models
 
-Base: `origin/main` `90ad22d40`. One PR, MVP scope (hardening deferred).
+Base: `origin/main` `d1e81c0da` (rebased 2026-11-30; no overlap with T1-T6 files). One PR, MVP scope (hardening deferred).
 
 ## Why
 
