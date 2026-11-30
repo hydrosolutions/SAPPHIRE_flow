@@ -250,3 +250,9 @@ An included forecast chart can still be unavailable under its existing `availabi
 field (expired, invalid or too many anchors); `chart_state=included` only means the
 view requested it. The selected-station three-call frontend integration is not yet
 verified. Comparator links are emitted only for operational BAFU river stations.
+
+The bounded forecast store shares the overview's3,200-header per-purpose budget.
+An obsolete800-header store guard previously rejected valid larger rosters even
+though overview admission succeeded; this is corrected at the shared boundary.
+The8MiB header-evidence and250,000-value limits remain unchanged. The store tests
+read801 real persisted forecasts and verify the3,201-header refusal boundary.

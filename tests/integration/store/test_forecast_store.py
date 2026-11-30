@@ -1133,3 +1133,78 @@ class TestDeclaredForecastPeriods:
                 .where(forecasts.c.id == forecast.id)
                 .values(period_definition=None)
             )
+
+
+class TestBoundedOverviewAdmission:
+    def test_more_than_eight_hundred_authorized_forecasts_are_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        from sapphire_flow.db.metadata import forecasts
+        from tests.integration.store.test_rejected_forecast_store import (
+            savepoint_factory,
+        )
+
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        aid = _seed_artifact(db_connection, sid, mid)
+        original = _make_forecast(sid, mid, aid, n_members=1, n_steps=1)
+        store = PgForecastStore(
+            db_connection, transaction_factory=savepoint_factory(db_connection)
+        )
+        store.store_forecast(original)
+        header = dict(
+            db_connection.execute(
+                sa.select(forecasts).where(forecasts.c.id == original.id)
+            )
+            .mappings()
+            .one()
+        )
+        values = (
+            db_connection.execute(
+                sa.select(forecast_values).where(
+                    forecast_values.c.forecast_id == original.id
+                )
+            )
+            .mappings()
+            .all()
+        )
+        ids = [ForecastId(uuid4()) for _ in range(801)]
+        db_connection.execute(
+            sa.insert(forecasts),
+            [
+                {
+                    **header,
+                    "id": fid,
+                    "issued_at": original.issued_at - timedelta(days=i + 1),
+                }
+                for i, fid in enumerate(ids)
+            ],
+        )
+        db_connection.execute(
+            sa.insert(forecast_values),
+            [
+                {
+                    **dict(value),
+                    "id": uuid4(),
+                    "forecast_id": fid,
+                    "valid_time": value["valid_time"] - timedelta(days=i + 1),
+                }
+                for i, fid in enumerate(ids)
+                for value in values
+            ],
+        )
+        result = store.fetch_bounded_forecasts_by_ids(ids)
+        assert set(result) == set(ids)
+        assert all(
+            r.station_id == sid and r.model_id == mid and r.ensemble.values.height == 1
+            for r in result.values()
+        )
+
+    def test_request_wide_header_limit_still_refuses_oversized_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store = PgForecastStore(db_connection)
+        with pytest.raises(ValueError, match="forecast header admission exceeded"):
+            store.fetch_bounded_forecasts_by_ids(
+                [ForecastId(uuid4()) for _ in range(3201)]
+            )
