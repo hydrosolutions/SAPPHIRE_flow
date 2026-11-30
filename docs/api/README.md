@@ -35,6 +35,13 @@ curl --fail --silent --show-error \
   "${API_BASE}/stations?kind=river&limit=200"
 ```
 
+Copy commands from a plain-text source. Word processors, chat tools and some
+web pages turn `"` and `'` into curly quotes (`“ ” ‘ ’`); the shell then does not
+treat them as quotes and `curl` fails with a confusing URL or header error. Use
+`--fail-with-body` instead of `--fail` to see the server's explanation of an error.
+A hands-on [workshop notebook](workshop/sapphire_api_workshop.ipynb) walks through
+stations, the network overview and a full ensemble.
+
 The dashboard's emailed one-time login code is **not** an API key. Your API key
 is reusable until it expires or is revoked; a one-time link used to retrieve it
 does not make the key single-use. Dashboard access can have additional deployment

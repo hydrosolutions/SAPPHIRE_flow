@@ -151,6 +151,8 @@ select = ["E", "F", "I", "N", "UP", "B", "A", "SIM", "TCH", "T20"]
 [tool.ruff.lint.per-file-ignores]
 "src/sapphire_flow/api/**/*.py" = ["B008", "TCH002", "TCH003"]
 "scripts/**/*.py" = ["T201"]
+# Workshop notebook: teaching code prints results, imports where first used.
+"docs/api/workshop/*.ipynb" = ["T201", "E402", "E501", "B905", "B007", "UP017"]
 # The Dudh Koshi handover README is a markdown document embedded as an
 # f-string; its tables are one row per line and cannot be wrapped without
 # breaking them, so E501 is off for this file only. Code lines here are still
