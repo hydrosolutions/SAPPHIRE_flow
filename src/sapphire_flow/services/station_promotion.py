@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services.station_observation_qc import USABLE_STATUSES
@@ -44,6 +44,8 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ids import ModelId
     from sapphire_flow.types.station import StationConfig
     from sapphire_flow.types.write_principal import WritePrincipal
+
+PROMOTION_TARGETS: Final = ("discharge", "water_level")
 
 BRIDGE_SENSOR_WARNING = (
     "live raw-distance feed for a bridge-sensor station is not supported by "
