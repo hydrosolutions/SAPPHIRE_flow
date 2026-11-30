@@ -115,6 +115,8 @@ def prepare_weather_refresh(
         and assignment.model_id in models
         and sid in forecast_bindings
     }
+    station_pairs = frozenset(scheduled)
+    group_pairs: set[tuple[StationId, ModelId]] = set()
     if group_store is not None:
         for group, mid in discover_group_runs(dict(models), group_store):
             active = sorted(
@@ -129,18 +131,27 @@ def prepare_weather_refresh(
                 key=lambda item: item.priority,
             )
             if active:
-                scheduled.update(
-                    {
-                        (sid, mid): active[0].time_step
-                        for sid in group.station_ids
-                        if sid in forecast_bindings
-                        and (
-                            eligible_group_pairs is None
-                            or (sid, mid) in eligible_group_pairs
-                        )
-                    }
-                )
-    declarations = {models[mid].data_requirements.time_grid for _, mid in scheduled}
+                group_scheduled = {
+                    (sid, mid): active[0].time_step
+                    for sid in group.station_ids
+                    if sid in forecast_bindings
+                    and (
+                        eligible_group_pairs is None
+                        or (sid, mid) in eligible_group_pairs
+                    )
+                }
+                scheduled.update(group_scheduled)
+                group_pairs |= group_scheduled.keys()
+    weather_free = {
+        pair
+        for pair in station_pairs - group_pairs
+        if _declares_no_weather(models[pair[1]])
+    }
+    declarations = {
+        models[mid].data_requirements.time_grid
+        for sid, mid in scheduled
+        if (sid, mid) not in weather_free
+    }
     grid = None
     if declarations and declarations != {None}:
         if len(declarations) != 1 or None in declarations:
@@ -175,6 +186,11 @@ def prepare_weather_refresh(
     for (sid, mid), step in scheduled.items():
         model = models[mid]
         requirements = model.data_requirements
+        if (sid, mid) in weather_free:
+            assignments[(sid, mid)] = AssignmentWeatherRequirement(
+                past=None, future=None, ensemble_mode=requirements.ensemble_mode
+            )
+            continue
         if (
             step != timedelta(days=1)
             or requirements.spatial_input_type
@@ -439,6 +455,13 @@ def prepare_weather_refresh(
         projections=tuple(projections),
         refusal_messages=tuple(refusals),
         grid=grid,
+    )
+
+
+def _declares_no_weather(model: ForecastModel) -> bool:
+    requirements = model.data_requirements
+    return not isinstance(model, ForecastInterfaceAdapter) and not (
+        requirements.past_dynamic_features | requirements.future_dynamic_features
     )
 
 

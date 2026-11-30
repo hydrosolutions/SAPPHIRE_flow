@@ -1035,6 +1035,105 @@ class TestSelectedWeatherIssuance:
             verify_cycle=verify,
         )
 
+    def test_weather_free_station_model_does_not_abort_the_cycle(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        free_id = ModelId("weather_free_point")
+        free = FakeStationForecastModel()
+        free.alert_eligibility = AlertEligibility.SKILL_FORECAST
+        free.data_requirements = replace(
+            free.data_requirements,
+            supported_time_steps=frozenset({timedelta(days=1)}),
+            lookback_steps=2,
+            forecast_horizon_steps=10,
+            past_dynamic_features=frozenset(),
+            future_dynamic_features=frozenset(),
+            static_features=frozenset(),
+            spatial_input_type=SpatialRepresentation.POINT,
+        )
+
+        free_station_id = StationId(UUID(int=99))
+
+        def configure(
+            stores: dict[str, object],
+            groups: object,
+            config: DeploymentConfig,
+            mid: ModelId,
+        ) -> dict[str, object]:
+            station_store = stores["station_store"]
+            station_store.store_station(
+                make_station_config(
+                    station_id=free_station_id,
+                    basin_id=BasinId(uuid4()),
+                    measured_parameters=frozenset({"discharge"}),
+                    forecast_targets=frozenset({"discharge"}),
+                )
+            )
+            binding = make_binding()
+            station_store.store_weather_source(
+                replace(binding, station_id=free_station_id)
+            )
+            station_store.store_weather_source(
+                replace(
+                    binding,
+                    station_id=free_station_id,
+                    nwp_source="ifs_ecmwf",
+                    role=WeatherSourceRole.FORECAST,
+                )
+            )
+            station_store.store_model_assignment(
+                ModelAssignment(
+                    station_id=free_station_id,
+                    model_id=free_id,
+                    time_step=timedelta(days=1),
+                    status=ModelAssignmentStatus.ACTIVE,
+                    priority=1,
+                    created_at=ISSUE,
+                )
+            )
+            stores["artifact_store"].store_artifact(
+                model_id=free_id,
+                artifact_bytes=b"fake_artifact",
+                training_period_start=ensure_utc(ISSUE - timedelta(days=100)),
+                training_period_end=ensure_utc(ISSUE - timedelta(days=10)),
+                trained_at=ISSUE,
+                status=ModelArtifactStatus.ACTIVE,
+                station_id=free_station_id,
+            )
+            stores["obs_store"].store_observations(
+                make_observations(
+                    n=48,
+                    rng=random.Random(99),
+                    station_id=free_station_id,
+                    parameter="discharge",
+                    start=ensure_utc(ISSUE - timedelta(days=2)),
+                    interval=timedelta(hours=1),
+                )
+            )
+            return {}
+
+        def verify(result: ForecastCycleResult, stores: dict[str, object]) -> None:
+            stored = {
+                (forecast.station_id, forecast.model_id)
+                for forecast in stores["forecast_store"].fetch_forecasts_for_cycle(
+                    ISSUE
+                )
+            }
+            assert stored == {
+                (_DEFAULT_STATION_ID, _DEFAULT_MODEL_ID),
+                (free_station_id, free_id),
+            }, result.errors
+            assert result.forecasts_stored == 2
+
+        _run_selected_cycle(
+            monkeypatch,
+            group_run=False,
+            capture_fault="none",
+            configure_cycle=configure,
+            additional_models={free_id: free},
+            verify_cycle=verify,
+        )
+
     @pytest.mark.parametrize("group_run", [False, True])
     def test_automatic_tick_uses_midnight_and_same_actual_created_at(
         self,

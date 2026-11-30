@@ -249,3 +249,154 @@ def test_declared_grid_refuses_incompatible_or_unscoped_assignments(case: str) -
             mixed=case == "mixed",
             explicitly_selected=case != "unscoped",
         )
+
+
+def _prepare_station_models(
+    models: dict[ModelId, FakeStationForecastModel | FakeGroupForecastModel],
+    *,
+    steps: dict[ModelId, timedelta] | None = None,
+    group_ids: frozenset[ModelId] = frozenset(),
+) -> PreparedWeatherRefresh:
+    source = make_binding()
+    steps = steps or {}
+    assignments = [
+        ModelAssignment(
+            station_id=source.station_id,
+            model_id=mid,
+            time_step=steps.get(mid, timedelta(days=1)),
+            status=ModelAssignmentStatus.ACTIVE,
+            priority=i,
+            created_at=ISSUE,
+        )
+        for i, mid in enumerate(models)
+        if mid not in group_ids
+    ]
+    groups = None
+    if group_ids:
+        groups = FakeStationGroupStore()
+        gid = StationGroupId(uuid4())
+        groups.store_group(
+            StationGroup(
+                id=gid,
+                name="g",
+                station_ids=frozenset({source.station_id}),
+                created_at=ISSUE,
+            )
+        )
+        for mid in group_ids:
+            groups.store_group_model_assignment(
+                GroupModelAssignment(
+                    group_id=gid,
+                    model_id=mid,
+                    time_step=timedelta(days=1),
+                    status=ModelAssignmentStatus.ACTIVE,
+                    priority=1,
+                    created_at=ISSUE,
+                )
+            )
+    resolver = PolygonResolver()
+    adapter = RecapGatewayForecastAdapter(
+        client=SimpleNamespace(), resolver=resolver, interval_qualification=_QUALIFIED
+    )
+    return prepare_weather_refresh(
+        active_model_assignments={source.station_id: assignments},
+        models=dict(models),
+        forecast_bindings={
+            source.station_id: replace(
+                source, nwp_source="ifs_ecmwf", role=WeatherSourceRole.FORECAST
+            )
+        },
+        station_store=SimpleNamespace(fetch_operational_binding=lambda _: source),
+        group_store=groups,
+        resolver=resolver,
+        adapter=adapter,
+        issue_time=ISSUE,
+    )
+
+
+def _weather_free_model(
+    *,
+    spatial: SpatialRepresentation = SpatialRepresentation.POINT,
+    grid: ModelTimeGrid | None = None,
+) -> FakeStationForecastModel:
+    model = FakeStationForecastModel()
+    model.data_requirements = replace(
+        model.data_requirements,
+        spatial_input_type=spatial,
+        past_dynamic_features=frozenset(),
+        future_dynamic_features=frozenset(),
+        time_grid=grid,
+    )
+    return model
+
+
+def _weather_model() -> FakeStationForecastModel:
+    model = FakeStationForecastModel()
+    model.data_requirements = replace(
+        model.data_requirements,
+        spatial_input_type=SpatialRepresentation.BASIN_AVERAGE,
+        past_dynamic_features=frozenset({"precipitation", "temperature"}),
+        future_dynamic_features=frozenset({"precipitation", "temperature"}),
+    )
+    return model
+
+
+class TestWeatherFreeStationAssignment:
+    @pytest.mark.parametrize(
+        "spatial,step",
+        [
+            (SpatialRepresentation.POINT, timedelta(days=1)),
+            (SpatialRepresentation.BASIN_AVERAGE, timedelta(hours=6)),
+        ],
+    )
+    def test_records_empty_requirement_instead_of_raising(
+        self, spatial: SpatialRepresentation, step: timedelta
+    ) -> None:
+        mid = ModelId("free")
+        prepared = _prepare_station_models(
+            {mid: _weather_free_model(spatial=spatial)}, steps={mid: step}
+        )
+        [(key, requirement)] = prepared.assignments.items()
+        assert key[1] == mid
+        assert requirement.past is None and requirement.future is None
+        assert prepared.specs == ()
+        assert prepared.projections == ()
+        assert prepared.resolver.bindings == ()
+
+    def test_declared_time_grid_does_not_trip_the_grid_check(self) -> None:
+        mid = ModelId("free")
+        prepared = _prepare_station_models({mid: _weather_free_model(grid=_GRID)})
+        assert prepared.grid is None
+        assert len(prepared.assignments) == 1
+
+    def test_weather_using_point_assignment_still_raises(self) -> None:
+        point = _weather_model()
+        point.data_requirements = replace(
+            point.data_requirements, spatial_input_type=SpatialRepresentation.POINT
+        )
+        with pytest.raises(ConfigurationError, match="daily basin-average"):
+            _prepare_station_models({ModelId("wx"): point})
+
+    def test_weather_using_non_daily_assignment_still_raises(self) -> None:
+        mid = ModelId("wx")
+        with pytest.raises(ConfigurationError, match="daily basin-average"):
+            _prepare_station_models(
+                {mid: _weather_model()}, steps={mid: timedelta(hours=6)}
+            )
+
+    def test_mixed_schedule_keeps_weather_using_requirements(self) -> None:
+        prepared = _prepare_station_models(
+            {ModelId("wx"): _weather_model(), ModelId("free"): _weather_free_model()}
+        )
+        wx = prepared.assignments[(make_binding().station_id, ModelId("wx"))]
+        free = prepared.assignments[(make_binding().station_id, ModelId("free"))]
+        assert wx.past is not None and wx.future is not None
+        assert free.past is None and free.future is None
+        assert len(prepared.specs) == 1
+
+    def test_group_pair_with_weather_free_model_keeps_group_behaviour(self) -> None:
+        mid = ModelId("free_group")
+        model = FakeGroupForecastModel()
+        model.data_requirements = _weather_free_model().data_requirements
+        with pytest.raises(ConfigurationError, match="daily basin-average"):
+            _prepare_station_models({mid: model}, group_ids=frozenset({mid}))
