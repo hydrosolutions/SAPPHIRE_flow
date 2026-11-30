@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
@@ -28,10 +29,17 @@ from sapphire_flow.types.enums import (
     WeatherSourceRole,
     WeatherSourceStatus,
 )
-from sapphire_flow.types.ids import RatingCurveId, TenantId
+from sapphire_flow.types.ids import (
+    LINEAR_REGRESSION_DAILY_MODEL_ID,
+    PERSISTENCE_FALLBACK_MODEL_ID,
+    ModelId,
+    RatingCurveId,
+    TenantId,
+)
 from sapphire_flow.types.rating_curve import RatingCurve
 from sapphire_flow.types.station import (
     GatewayPolygonBindingRow,
+    ModelAssignment,
     StationWeatherSource,
 )
 from sapphire_flow.types.write_principal import WritePrincipal
@@ -45,6 +53,9 @@ from tests.unit.services.test_station_readiness import (
     _basin,  # pyright: ignore[reportPrivateUsage]
     _model,  # pyright: ignore[reportPrivateUsage]
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 HRU = "hru1"
 ANY = WritePrincipal(id=None, tenant_id=None)
@@ -111,15 +122,21 @@ def _plan(
     code: str | None = None,
     statics: frozenset[str] = frozenset(),
     installed: bool = True,
+    target: str = "discharge",
+    model_factory: Callable[[], object] | None = None,
 ) -> PromotionPlan:
     return plan_promotion(
         station_code=code or world.station.code,
         network="research",
-        target="discharge",
+        target=target,
         principal=principal,
         stores=_stores(world),
         audit=audit,
-        resolve_model=lambda _m: _model(statics) if installed else None,  # type: ignore[return-value]
+        resolve_model=lambda _m: (  # type: ignore[return-value]
+            (model_factory() if model_factory else _model(statics))
+            if installed
+            else None
+        ),
         scope_hru_name=scope,
         scope_polygon_name=scope,
         clock=lambda: NOW,
@@ -386,3 +403,219 @@ class TestReviewFixes:
         )
         plan = _plan(world, FakeAuditLogStore())
         assert plan.action is PromotionAction.REFUSED
+
+
+def _assign(
+    world: World,
+    model_id: ModelId,
+    status: ModelAssignmentStatus = ModelAssignmentStatus.ACTIVE,
+) -> None:
+    world.stations.store_model_assignment(
+        ModelAssignment(
+            station_id=world.station.id,
+            model_id=model_id,
+            time_step=timedelta(hours=24),
+            status=status,
+            priority=1,
+            created_at=NOW,
+        )
+    )
+
+
+def _station_scoped(
+    status: ModelAssignmentStatus = ModelAssignmentStatus.ACTIVE,
+) -> World:
+    world = _ready()
+    _break_group(world)
+    _assign(world, MODEL_ID, status)
+    return world
+
+
+def _forecast(
+    world: World,
+    source: str = "ifs_ecmwf",
+    status: WeatherSourceStatus = WeatherSourceStatus.ACTIVE,
+) -> None:
+    world.stations.store_weather_source(
+        StationWeatherSource(
+            station_id=world.station.id,
+            nwp_source=source,
+            extraction_type=SpatialRepresentation.BASIN_AVERAGE,
+            status=status,
+            role=WeatherSourceRole.FORECAST,
+        )
+    )
+
+
+def _weather_free_world(
+    *, models: tuple[ModelId, ...] = (MODEL_ID,), forecast: bool = True
+) -> World:
+    world = World(station_status=StationStatus.ONBOARDING)
+    basin = _basin({})
+    world.basins.store_basin(basin)
+    _set_station(world, basin_id=basin.id)
+    for model_id in models:
+        _assign(world, model_id)
+    world.add_discharge(5)
+    if forecast:
+        _forecast(world)
+    return world
+
+
+def _free_model() -> object:
+    model = _model()
+    model.data_requirements = dataclasses.replace(  # type: ignore[attr-defined]
+        model.data_requirements,  # type: ignore[attr-defined]
+        past_dynamic_features=frozenset(),
+        future_dynamic_features=frozenset(),
+    )
+    return model
+
+
+def _failing(plan: PromotionPlan) -> list[int]:
+    return [c.number for c in plan.failing()]
+
+
+class TestStationScopedAssignments:
+    def test_active_station_assignment_satisfies_the_model_condition(self) -> None:
+        world = _station_scoped()
+        plan = _plan(world, FakeAuditLogStore())
+        assert plan.action is PromotionAction.PROMOTE
+        assert plan.models == (MODEL_ID,)
+
+    def test_inactive_station_assignment_does_not(self) -> None:
+        plan = _plan(
+            _station_scoped(ModelAssignmentStatus.INACTIVE), FakeAuditLogStore()
+        )
+        assert 4 in _failing(plan)
+        assert plan.models == ()
+
+    def test_group_assignment_still_counts(self) -> None:
+        assert _plan(_ready(), FakeAuditLogStore()).models == (MODEL_ID,)
+
+    def test_station_and_group_models_are_a_sorted_union(self) -> None:
+        world = _ready()
+        _assign(world, ModelId("a_station_model"))
+        plan = _plan(world, FakeAuditLogStore())
+        assert plan.models == (ModelId("a_station_model"), MODEL_ID)
+
+    def test_fallback_only_assignments_are_refused(self) -> None:
+        world = _ready()
+        _break_group(world)
+        _assign(world, PERSISTENCE_FALLBACK_MODEL_ID)
+        plan = _plan(world, FakeAuditLogStore())
+        assert 4 in _failing(plan)
+        assert plan.models == (PERSISTENCE_FALLBACK_MODEL_ID,)
+
+    def test_a_real_model_next_to_a_fallback_passes(self) -> None:
+        world = _station_scoped()
+        _assign(world, PERSISTENCE_FALLBACK_MODEL_ID)
+        assert _plan(world, FakeAuditLogStore()).action is PromotionAction.PROMOTE
+
+
+class TestWeatherFreeCondition:
+    def _plan(
+        self, world: World, *, scope: str | None = None, installed: bool = True
+    ) -> PromotionPlan:
+        return _plan(
+            world,
+            FakeAuditLogStore(),
+            scope=scope,
+            installed=installed,
+            model_factory=_free_model,
+        )
+
+    def test_one_active_forecast_binding_passes_without_scope_or_roles(self) -> None:
+        plan = self._plan(_weather_free_world())
+        assert plan.action is PromotionAction.PROMOTE
+
+    def test_missing_forecast_binding_fails(self) -> None:
+        plan = self._plan(_weather_free_world(forecast=False))
+        assert _failing(plan) == [5]
+
+    def test_inactive_forecast_binding_fails(self) -> None:
+        world = _weather_free_world(forecast=False)
+        _forecast(world, status=WeatherSourceStatus.INACTIVE)
+        assert _failing(self._plan(world)) == [5]
+
+    def test_two_forecast_bindings_fail(self) -> None:
+        world = _weather_free_world()
+        _forecast(world, "icon_ch2_eps")
+        assert _failing(self._plan(world)) == [5]
+
+    def test_empty_model_set_is_not_relaxed(self) -> None:
+        world = _weather_free_world(models=())
+        plan = self._plan(world)
+        assert {4, 5} <= set(_failing(plan))
+
+    def test_weather_using_model_still_needs_all_roles_and_scope(self) -> None:
+        world = _weather_free_world()
+        plan = _plan(world, FakeAuditLogStore(), scope=None)
+        assert _failing(plan) == [5]
+        assert "pass --weather-scope" in plan.failing()[0].detail
+
+    def test_uninstalled_model_fails_closed_on_weather(self) -> None:
+        plan = self._plan(_weather_free_world(), installed=False)
+        assert {5, 6, 7} <= set(_failing(plan))
+        assert "pass --weather-scope" in next(
+            c.detail for c in plan.conditions if c.number == 5
+        )
+
+    def test_weather_using_group_model_makes_the_full_condition_apply(self) -> None:
+        world = _weather_free_world()
+        TestGroupAndModel()._group(world, ModelAssignmentStatus.ACTIVE)  # pyright: ignore[reportPrivateUsage]
+        _assign(world, LINEAR_REGRESSION_DAILY_MODEL_ID)
+        weather_free = {LINEAR_REGRESSION_DAILY_MODEL_ID}
+        plan = plan_promotion(
+            station_code=world.station.code,
+            network="research",
+            target="discharge",
+            principal=ANY,
+            stores=_stores(world),
+            audit=FakeAuditLogStore(),
+            resolve_model=lambda m: (  # type: ignore[return-value]
+                _free_model() if m in weather_free else _model()
+            ),
+            scope_hru_name=None,
+            scope_polygon_name=None,
+            clock=lambda: NOW,
+        )
+        assert 5 in _failing(plan)
+        assert "pass --weather-scope" in next(
+            c.detail for c in plan.conditions if c.number == 5
+        )
+
+
+class TestTargetCondition:
+    def test_target_outside_the_declared_one_is_refused(self) -> None:
+        world = _ready()
+        _set_station(world, forecast_targets=frozenset({"water_level"}))
+        plan = _plan(world, FakeAuditLogStore(), target="discharge")
+        assert _failing(plan) == [8]
+
+    def test_target_inside_the_declared_one_passes(self) -> None:
+        world = _ready()
+        _set_station(
+            world,
+            forecast_targets=frozenset({"water_level"}),
+            measured_parameters=frozenset({"discharge", "water_level"}),
+            water_level_datum_masl=100.0,
+            water_level_gauge_type=WaterLevelGaugeType.STAFF_OR_PRESSURE,
+        )
+        plan = _plan(world, FakeAuditLogStore(), target="water_level")
+        assert 8 not in _failing(plan)
+
+    def test_without_declared_targets_behaviour_is_unchanged(self) -> None:
+        plan = _plan(_ready(), FakeAuditLogStore())
+        assert plan.action is PromotionAction.PROMOTE
+        assert any(c.number == 8 and c.ok for c in plan.conditions)
+
+    def test_condition_is_after_the_short_circuit_and_in_the_audit_map(self) -> None:
+        world, audit = _ready(), FakeAuditLogStore()
+        _apply(world, audit, _plan(world, audit))
+        assert _plan(world, audit, target="water_level").action is (
+            PromotionAction.ALREADY_OPERATIONAL
+        )
+        (entry,) = audit.entries
+        assert entry.detail is not None
+        assert entry.detail["conditions"]["target"] is True

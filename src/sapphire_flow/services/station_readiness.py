@@ -314,11 +314,19 @@ def check_discharge_series(
 
 
 def check_group_and_model(
-    station: StationConfig, model_id: ModelId | None, groups: StationGroupStore
+    station: StationConfig,
+    model_id: ModelId | None,
+    groups: StationGroupStore,
+    stations: StationStore,
 ) -> ReadinessCheck:
     member_of = groups.fetch_groups_for_station(station.id)
-    if not member_of:
-        return _check("group_and_model", _FAIL, "station is in no group")
+    direct = stations.fetch_model_assignments(station.id)
+    if not member_of and not direct:
+        return _check(
+            "group_and_model",
+            _FAIL,
+            "station is in no group and has no station model assignment",
+        )
     described: list[str] = []
     assigned = False
     for group in member_of:
@@ -327,6 +335,11 @@ def check_group_and_model(
             assigned = assigned or (
                 a.status is ModelAssignmentStatus.ACTIVE and a.model_id == model_id
             )
+    for a in direct:
+        described.append(f"station:{a.model_id}({a.status.value})")
+        assigned = assigned or (
+            a.status is ModelAssignmentStatus.ACTIVE and a.model_id == model_id
+        )
     text = f"groups={[g.name for g in member_of]} assignments={described or 'none'}"
     if model_id is None:
         note = (
@@ -644,7 +657,7 @@ def build_station_readiness(
         check_observations(observations, now=now),
         check_rating_curve(station, stores),
         check_discharge_series(observations),
-        check_group_and_model(station, model_id, stores.groups),
+        check_group_and_model(station, model_id, stores.groups, stores.stations),
         check_discharge_lookback(station, model, stores.observations, now=now),
         check_naming(
             station,

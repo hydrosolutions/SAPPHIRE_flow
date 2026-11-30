@@ -31,7 +31,10 @@ from sapphire_flow.types.enums import (
     ObservationSource,
     StationStatus,
     WaterLevelGaugeType,
+    WeatherSourceRole,
+    WeatherSourceStatus,
 )
+from sapphire_flow.types.ids import FALLBACK_MODEL_IDS
 from sapphire_flow.types.station_readiness import CheckStatus
 
 if TYPE_CHECKING:
@@ -89,17 +92,62 @@ def _cond(number: int, name: str, ok: bool, detail: str) -> PromotionCondition:
 
 
 def _active_models(station: StationConfig, stores: ReadinessStores) -> list[ModelId]:
-    found = {
+    group_models = {
         a.model_id
         for group in stores.groups.fetch_groups_for_station(station.id)
         for a in stores.groups.fetch_group_model_assignments(group.id)
         if a.status is ModelAssignmentStatus.ACTIVE
     }
-    return sorted(found)
+    station_models = {
+        a.model_id
+        for a in stores.stations.fetch_model_assignments(station.id)
+        if a.status is ModelAssignmentStatus.ACTIVE
+    }
+    return sorted(group_models | station_models)
+
+
+def _weather_free(
+    models: list[ModelId], resolve_model: Callable[[ModelId], ForecastModel | None]
+) -> bool:
+    resolved = [resolve_model(model_id) for model_id in models]
+    return bool(models) and all(
+        model is not None
+        and not (
+            model.data_requirements.past_dynamic_features
+            | model.data_requirements.future_dynamic_features
+        )
+        for model in resolved
+    )
 
 
 def _passed(check_status: CheckStatus) -> bool:
     return check_status is not CheckStatus.FAIL
+
+
+def _forecast_binding_condition(
+    station: StationConfig, stores: ReadinessStores
+) -> PromotionCondition:
+    forecast = [
+        s
+        for s in stores.stations.fetch_weather_sources(station.id)
+        if s.role is WeatherSourceRole.FORECAST
+    ]
+    prefix = "no active model needs weather; only the FORECAST binding is required"
+    if len(forecast) != 1:
+        return _cond(
+            5,
+            "weather_bindings",
+            False,
+            f"{prefix}; found {len(forecast)} FORECAST bindings, need exactly one "
+            "(see bind_station_forecast_source)",
+        )
+    [binding] = forecast
+    return _cond(
+        5,
+        "weather_bindings",
+        binding.status is WeatherSourceStatus.ACTIVE,
+        f"{prefix}; forecast={binding.nwp_source}({binding.status.value})",
+    )
 
 
 def _weather_condition(
@@ -107,7 +155,11 @@ def _weather_condition(
     stores: ReadinessStores,
     scope_hru_name: str | None,
     scope_polygon_name: str | None,
+    *,
+    weather_free: bool,
 ) -> PromotionCondition:
+    if weather_free:
+        return _forecast_binding_condition(station, stores)
     bindings = check_weather_bindings(station, stores.stations)
     if scope_hru_name is None:
         return _cond(
@@ -191,6 +243,21 @@ def _model_conditions(
     ]
 
 
+def _target_condition(station: StationConfig, target: str) -> PromotionCondition:
+    declared = station.forecast_targets
+    ok = not declared or target in declared
+    return _cond(
+        8,
+        "target",
+        ok,
+        f"--target {target} matches the declared targets {sorted(declared)}"
+        if ok and declared
+        else f"no declared targets; --target {target} will be written"
+        if ok
+        else f"--target {target} is not a declared target {sorted(declared or ())}",
+    )
+
+
 def _datum_condition(station: StationConfig) -> PromotionCondition:
     datum = check_datum(station)
     missing_type = (
@@ -253,13 +320,20 @@ def plan_promotion(
         _cond(
             4,
             "group_and_model",
-            bool(models),
+            any(m not in FALLBACK_MODEL_IDS for m in models),
             f"active models: {', '.join(models)}"
             if models
-            else "station is in no group with an ACTIVE model assignment",
+            else "station has no ACTIVE model assignment (station or group)",
         ),
-        _weather_condition(station, stores, scope_hru_name, scope_polygon_name),
+        _weather_condition(
+            station,
+            stores,
+            scope_hru_name,
+            scope_polygon_name,
+            weather_free=_weather_free(models, resolve_model),
+        ),
         *_model_conditions(station, stores, models, resolve_model, target, clock()),
+        _target_condition(station, target),
     )
     warnings = (
         (BRIDGE_SENSOR_WARNING,)
