@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -22,6 +23,27 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdSkillContext
     from sapphire_flow.types.threshold_skill import ThresholdSkillContext
+
+
+class SkillBreakdown(StrEnum):
+    ALL = "all"
+    OVERALL = "overall"
+    SEASON = "season"
+    FLOW_REGIME = "flow_regime"
+    SEASON_FLOW_REGIME = "season_flow_regime"
+
+    def includes(self, season: str | None, flow_regime: FlowRegime | None) -> bool:
+        match self:
+            case SkillBreakdown.ALL:
+                return True
+            case SkillBreakdown.OVERALL:
+                return season is None and flow_regime is None
+            case SkillBreakdown.SEASON:
+                return season is not None and flow_regime is None
+            case SkillBreakdown.FLOW_REGIME:
+                return season is None and flow_regime is not None
+            case SkillBreakdown.SEASON_FLOW_REGIME:
+                return season is not None and flow_regime is not None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

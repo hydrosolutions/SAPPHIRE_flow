@@ -136,6 +136,7 @@ from sapphire_flow.types.rejected_forecast import (
 )
 from sapphire_flow.types.skill import (  # noqa: TC001
     FlowRegimeConfig,
+    SkillBreakdown,
     SkillDiagram,
     SkillEvaluationContext,
     SkillScore,
@@ -1778,6 +1779,9 @@ class FakeSkillStore:
         model_id: ModelId,
         skill_source: SkillSource | None = None,
         parameter: str | None = None,
+        *,
+        artifact_id: ArtifactId | None = None,
+        breakdown: SkillBreakdown = SkillBreakdown.ALL,
     ) -> list[SkillScore]:
         matches = [
             s
@@ -1786,6 +1790,8 @@ class FakeSkillStore:
             and s.model_id == model_id
             and (skill_source is None or s.skill_source == skill_source)
             and (parameter is None or s.parameter == parameter)
+            and (artifact_id is None or s.model_artifact_id == artifact_id)
+            and breakdown.includes(s.season, s.flow_regime)
         ]
         return [
             s

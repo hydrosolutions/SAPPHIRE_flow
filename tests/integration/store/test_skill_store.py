@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -29,7 +30,12 @@ from sapphire_flow.types.ids import (
     ModelId,
     StationId,
 )
-from sapphire_flow.types.skill import SkillDiagram, SkillEvaluationContext, SkillScore
+from sapphire_flow.types.skill import (
+    SkillBreakdown,
+    SkillDiagram,
+    SkillEvaluationContext,
+    SkillScore,
+)
 from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 
 _T0 = ensure_utc(datetime(2024, 1, 1, tzinfo=UTC))
@@ -2273,3 +2279,99 @@ class TestSkillEvaluationIdentity:
             store.publish_generation(
                 **arguments, evaluation_contexts=(_period_context(900),)
             )
+
+
+class TestSkillBreakdownReads:
+    @pytest.mark.parametrize("displacement", [None, 0, 900])
+    def test_partition_matches_all_and_preserves_other_artifacts(
+        self, db_connection: sa.Connection, displacement: int | None
+    ) -> None:
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        active = _seed_artifact(db_connection, sid, mid)
+        candidate = _seed_artifact(db_connection, sid, mid, status="pending_approval")
+        store = PgSkillStore(db_connection)
+        context = _period_context(displacement) if displacement is not None else None
+        strata = [
+            (None, None),
+            ("summer", None),
+            (None, FlowRegime.HIGH),
+            ("summer", FlowRegime.HIGH),
+        ]
+        for aid in (active, candidate):
+            store.store_skill_scores(
+                [
+                    replace(
+                        _make_score(
+                            sid,
+                            mid,
+                            aid,
+                            phase_offset_seconds=64800 if context else None,
+                        ),
+                        season=season,
+                        flow_regime=regime,
+                        evaluation_context=context,
+                    )
+                    for season, regime in strata
+                ]
+            )
+        all_rows = store.fetch_latest_scores(sid, mid, artifact_id=candidate)
+        assert len(all_rows) == 4
+        partitions = [
+            store.fetch_latest_scores(sid, mid, artifact_id=candidate, breakdown=b)
+            for b in SkillBreakdown
+            if b is not SkillBreakdown.ALL
+        ]
+        assert all(len(part) == 1 for part in partitions)
+        assert [(part[0].season, part[0].flow_regime) for part in partitions] == strata
+        assert all(s.evaluation_context == context for part in partitions for s in part)
+        assert {s.id for part in partitions for s in part} == {s.id for s in all_rows}
+        assert all(
+            s.model_artifact_id == candidate for part in partitions for s in part
+        )
+        assert len(store.fetch_latest_scores(sid, mid)) == 8
+
+    def test_missing_overall_in_new_generation_does_not_revive_old_score(
+        self, db_connection: sa.Connection
+    ) -> None:
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        aid = _seed_artifact(db_connection, sid, mid)
+        store = PgSkillStore(db_connection)
+        for published, season in [(_T2, None), (_T3, "summer")]:
+            generation = uuid.uuid4()
+            store.store_skill_scores(
+                [
+                    replace(
+                        _make_score(sid, mid, aid, generation_id=generation),
+                        season=season,
+                    )
+                ]
+            )
+            store.publish_generation(
+                generation_id=generation,
+                station_id=sid,
+                model_id=mid,
+                model_artifact_id=aid,
+                parameter="discharge",
+                skill_source=SkillSource.HINDCAST_NWP_ARCHIVE,
+                forcing_type=None,
+                computation_version=1,
+                published_at=published,
+                score_count=1,
+                diagram_count=0,
+            )
+        assert (
+            store.fetch_latest_scores(
+                sid, mid, artifact_id=aid, breakdown=SkillBreakdown.OVERALL
+            )
+            == []
+        )
+        assert (
+            len(
+                store.fetch_latest_scores(
+                    sid, mid, artifact_id=aid, breakdown=SkillBreakdown.SEASON
+                )
+            )
+            == 1
+        )

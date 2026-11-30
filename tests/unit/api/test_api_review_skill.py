@@ -12,13 +12,14 @@ import pytest
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
     AccessTokenRole,
+    FlowRegime,
     ModelArtifactStatus,
     ModelAssignmentStatus,
     SkillSource,
     TrainingProvenance,
 )
 from sapphire_flow.types.ids import ModelId, StationGroupId, StationId
-from sapphire_flow.types.skill import SkillScore
+from sapphire_flow.types.skill import SkillBreakdown, SkillScore
 from sapphire_flow.types.station import (
     GroupModelAssignment,
     ModelAssignment,
@@ -139,6 +140,91 @@ def _seed_station_with_group_artifact(fake_stores: dict, *, model_id: ModelId):
 
 
 class TestStationSkill:
+    @pytest.mark.parametrize(
+        "breakdown, expected",
+        [
+            (
+                SkillBreakdown.ALL,
+                {(None, None), ("summer", None), (None, "high"), ("summer", "high")},
+            ),
+            (SkillBreakdown.OVERALL, {(None, None)}),
+            (SkillBreakdown.SEASON, {("summer", None)}),
+            (SkillBreakdown.FLOW_REGIME, {(None, "high")}),
+            (SkillBreakdown.SEASON_FLOW_REGIME, {("summer", "high")}),
+        ],
+    )
+    def test_breakdown_is_a_subset_of_the_same_artifact_evaluation(
+        self,
+        client: TestClient,
+        fake_stores: dict,
+        breakdown: SkillBreakdown,
+        expected: set[tuple[str | None, str | None]],
+    ) -> None:
+        mid = ModelId("skill_breakdowns")
+        station, aid = _seed_station_with_active_artifact(fake_stores, model_id=mid)
+        strata = [
+            (None, None),
+            ("summer", None),
+            (None, FlowRegime.HIGH),
+            ("summer", FlowRegime.HIGH),
+        ]
+        fake_stores["skill_store"].store_skill_scores(
+            [
+                _make_score(
+                    station_id=station.id,
+                    model_id=mid,
+                    model_artifact_id=aid,
+                    season=season,
+                    flow_regime=regime,
+                )
+                for season, regime in strata
+            ]
+        )
+        url = f"/api/v1/stations/{station.id}/skill"
+        default = client.get(url, params={"artifact_id": str(aid)}).json()["rows"]
+        response = client.get(
+            url, params={"artifact_id": str(aid), "breakdown": breakdown.value}
+        )
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["selection"] == "explicit_artifact"
+        assert response.json()["rows"] == [
+            row for row in default if (row["season"], row["flow_regime"]) in expected
+        ]
+        assert len(response.json()["rows"]) == (
+            4 if breakdown is SkillBreakdown.ALL else 1
+        )
+
+    def test_empty_breakdown_does_not_fall_back_to_overall(
+        self, client: TestClient, fake_stores: dict
+    ) -> None:
+        mid = ModelId("skill_no_regimes")
+        station, aid = _seed_station_with_active_artifact(fake_stores, model_id=mid)
+        fake_stores["skill_store"].store_skill_scores(
+            [_make_score(station_id=station.id, model_id=mid, model_artifact_id=aid)]
+        )
+        response = client.get(
+            f"/api/v1/stations/{station.id}/skill?breakdown=flow_regime"
+        )
+        assert response.status_code == 200
+        assert response.json()["rows"] == []
+
+    def test_unknown_breakdown_is_422(self, client: TestClient) -> None:
+        response = client.get(f"/api/v1/stations/{uuid4()}/skill?breakdown=unknown")
+        assert response.status_code == 422
+        assert response.headers["cache-control"] == "no-store"
+
+    @pytest.mark.parametrize("breakdown", list(SkillBreakdown))
+    def test_breakdown_does_not_expand_reviewer_scope(
+        self, client: TestClient, breakdown: SkillBreakdown
+    ) -> None:
+        _set_principal(AccessTokenRole.REVIEWER, frozenset())
+        response = client.get(
+            f"/api/v1/stations/{uuid4()}/skill?breakdown={breakdown.value}"
+        )
+        assert response.status_code == 404
+        assert response.headers["cache-control"] == "no-store"
+
     def test_malformed_station_id_is_400(self, client: TestClient) -> None:
         resp = client.get("/api/v1/stations/not-a-uuid/skill")
         assert resp.status_code == 400

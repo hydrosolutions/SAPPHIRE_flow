@@ -61,6 +61,7 @@ from sapphire_flow.store.threshold_skill_codec import (
 )
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
+from sapphire_flow.types.skill import SkillBreakdown
 
 if TYPE_CHECKING:
     from sapphire_flow.types.domain import (
@@ -357,7 +358,15 @@ def get_station_skill(
     station_id: str,
     model_id: str | None = Query(None),
     artifact_id: UUID | None = Query(None),
+    breakdown: SkillBreakdown = Query(
+        SkillBreakdown.ALL,
+        description=(
+            "Select stored overall, season-only, flow-regime-only or joint rows; "
+            "all preserves the complete response. No scores are recomputed."
+        ),
+    ),
     stores: dict[str, Any] = Depends(get_stores),
+    conn: sa.Connection = Depends(get_connection),
     principal: Principal = Depends(require_reviewer),
     now: datetime = Depends(get_observation_clock),
 ) -> StationSkillResponse:
@@ -367,6 +376,8 @@ def get_station_skill(
     if station is None:
         raise HTTPException(status_code=404, detail="Station not found")
 
+    # The stores share this request transaction; the setting resets on exit.
+    conn.execute(sa.text("SET LOCAL jit = off"))
     rows = fetch_station_skill_rows(
         forecast_lab_stores_from_dict(stores),
         stores["artifact_store"],
@@ -377,6 +388,7 @@ def get_station_skill(
         requested_artifact_id=ArtifactId(artifact_id)
         if artifact_id is not None
         else None,
+        breakdown=breakdown,
     )
     return StationSkillResponse(
         station_id=str(sid),

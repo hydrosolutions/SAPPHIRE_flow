@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal
 from sapphire_flow.services.forecast_lab.db_sources import (
     fetch_active_model_assignments,
 )
+from sapphire_flow.types.skill import SkillBreakdown
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -139,6 +140,7 @@ def fetch_station_skill_rows(
     now: UtcDatetime,
     model_id: ModelId | None = None,
     requested_artifact_id: ArtifactId | None = None,
+    breakdown: SkillBreakdown = SkillBreakdown.ALL,
 ) -> list[StationSkillRow]:
     assignments = fetch_active_model_assignments(stores, station_id)
     # De-duplicate while keeping first-seen order — `fetch_active_model_assignments`
@@ -159,7 +161,13 @@ def fetch_station_skill_rows(
         record = artifact_store.fetch_artifact_record(artifact_id)
         if record is None or record.model_id != mid:
             continue
-        scores = skill_store.fetch_latest_scores(station_id, mid, parameter=_DISCHARGE)
+        scores = skill_store.fetch_latest_scores(
+            station_id,
+            mid,
+            parameter=_DISCHARGE,
+            artifact_id=artifact_id,
+            breakdown=breakdown,
+        )
         for score in scores:
             if score.model_artifact_id != artifact_id:
                 continue

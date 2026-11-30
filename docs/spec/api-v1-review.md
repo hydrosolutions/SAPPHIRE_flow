@@ -225,6 +225,24 @@ per-lead or per-threshold HTTP fan-out is needed. The synthetic
 
 ## Skill (`GET /api/v1/stations/{id}/skill`)
 
+Contract 3.17 adds optional `breakdown=all|overall|season|flow_regime|season_flow_regime`.
+Default `all` preserves the existing response. `overall` requires both season and
+flow regime null; `season` selects only a non-null season; `flow_regime` selects
+only a non-null regime; `season_flow_regime` selects both non-null. These four
+partitions are disjoint and their union is `all` for a fixed station, model,
+artifact and request time. Empty partitions return `rows: []`, without falling
+back to other strata. No new score or response projection is calculated.
+
+Explicit/active artifact selection, reviewer scope, generation precedence and
+evaluation-end cutoff are unchanged. Scalar skill now joins the existing no-store
+route classifier, closing its earlier omission for success, errors and preflight.
+Filters are applied
+before database JSON transfer. The API disables PostgreSQL JIT only within the
+skill request transaction, avoiding compilation cost on this read; the setting
+resets at transaction completion, including errors. Shared store callers and
+database/session defaults are unchanged. A smaller response is not a guaranteed
+latency bound: deployments must measure full HTTP response time and bytes.
+
 Optional `artifact_id=<UUID>` selects stored skill for that artifact, including
 inactive, rejected or failed artifacts with stored results, without activation. Response `selection` is
 `explicit_artifact`; omission preserves `latest_generation_on_forecast_artifact`.
@@ -273,28 +291,44 @@ skill rows come from the station-scoped one (the two can disagree).
 configures its own season names ([architecture context](../architecture-context.md)); do not
 hardcode a fixed set of seasons in the map.
 
-**Metrics** (`metric` values actually emitted, `services/skill/service.py`),
-each in the served parameter's unit (discharge m³/s, water level m) unless
-noted:
+**Metric interpretation** reflects the implemented definitions in
+`services/skill/metrics.py`, `quantiles.py` and the threshold scoring paths.
+Not every representation or evaluation emits every metric. Undefined values
+remain null or absent, never zero.
 
-| `metric` | direction | notes |
+| `metric` | direction | range and unit |
 |---|---|---|
-| `crps` | lower is better | Continuous Ranked Probability Score |
-| `nse` | higher is better | Nash-Sutcliffe Efficiency, dimensionless, max 1.0 |
-| `kge` | higher is better | Kling-Gupta Efficiency, dimensionless, max 1.0 |
-| `pbias` | closer to 0 is better | percent bias, `%`, signed — neither higher nor lower alone is "better" |
-| `mae` | lower is better | Mean Absolute Error |
-| `sharpness_p10_p90`, `sharpness_p25_p75` | narrower is more informative | ensemble spread width — only "better" alongside good calibration; a narrow but wrong ensemble is worse than a wide correct one |
-| `ensemble_range` | context-dependent | full ensemble spread |
-| `peak_timing_error` | closer to 0 is better | hours, signed (early/late) |
-| `bss_danger_<level>` | higher is better | Brier Skill Score for that danger level, dimensionless, max 1.0 |
-| `pod_danger_<level>` | higher is better | probability of detection, 0-1 |
-| `far_danger_<level>` | lower is better | false alarm ratio, 0-1 |
-| `csi_danger_<level>` | higher is better | critical success index, 0-1 |
+| `nse`, `kge` | higher; ideal 1 | (−∞, 1], dimensionless |
+| `mae` | lower; ideal 0 | [0, ∞), m³/s |
+| `pbias` | closer to 0 | signed %, no universal display bounds; positive means overprediction |
+| `crps` | lower; ideal 0 | [0, ∞), m³/s; member output only |
+| `quantile_score_trapz_p05_p95` | lower; ideal 0 | [0, ∞), m³/s; normalized partial quantile score, **not full CRPS** |
+| `sharpness_p10_p90`, `sharpness_p25_p75` | descriptive spread | [0, ∞), m³/s; narrower is useful only alongside calibration |
+| `ensemble_range` | descriptive spread | [0, ∞), m³/s; member output only |
+| `peak_timing_error` | lower; ideal 0 | [0, ∞), **sample steps**, unsigned; not hours |
+| `brier_{threshold_suffix}` | lower; ideal 0 | [0, 1], dimensionless |
+| `bss_{threshold_suffix}` | higher; ideal 1 | (−∞, 1], dimensionless |
+| `pod_{threshold_suffix}`, `csi_{threshold_suffix}` | higher; ideal 1 | [0, 1], dimensionless |
+| `far_{threshold_suffix}` | lower; ideal 0 | [0, 1], false alarm **ratio**, not ROC false positive rate |
 
-[Architecture context](../architecture-context.md) § S.4 carries the full definitions and
-interpretation-band literature references (Moriasi et al. 2007) — this
-table is the map's quick-reference, not the source of truth.
+Ordinary threshold suffixes are `danger_<level>`. Rated water-level threshold
+suffixes are `stage_equivalent_warning` and `stage_equivalent_danger`, producing
+names such as `brier_stage_equivalent_warning`. These are distinct methodologies;
+do not alias their names or combine their scores. Use `threshold_context` and the
+generation's [rated-threshold evidence](../operations/rated-threshold-skills.md)
+to label frozen levels, source, historical curves and owner assumptions.
+Rated scores compare discharge to the dated curve's discharge equivalent of a
+level. For daily discharge, this is the water-level equivalent of the discharge
+aggregate, not a daily mean water level or instantaneous flood-peak event.
+
+BSS uses the event rate in the same scored subset as an in-sample reference;
+it is undefined when that subset contains only events or only non-events.
+It is not skill against the separately fitted climatology model.
+`peak_timing_error` measures mean nearest threshold-exceedance index distance
+on the scored sample sequence. Missing dates or seasonal filtering mean those
+steps cannot generally be relabelled as elapsed days, even for daily models.
+Compare score generations, sample populations and computation versions before
+comparing model values; see the [quantile correction notes](../operations/quantile-skill-recomputation.md).
 
 ## Observations and forecasts (existing routes, D13's two additive fields)
 
