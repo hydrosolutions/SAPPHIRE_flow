@@ -6,6 +6,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
+import pytest
+import sqlalchemy as sa
+
 from sapphire_flow.store.alert_store import PgAlertStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.types.datetime import ensure_utc
@@ -14,8 +17,6 @@ from sapphire_flow.types.ids import AlertId
 from tests.conftest import make_alert, make_station_config
 
 if TYPE_CHECKING:
-    import sqlalchemy as sa
-
     from sapphire_flow.types.ids import StationId
 
 
@@ -194,3 +195,52 @@ class TestFetchAlertHistory:
         assert "High" in levels
         assert "Low" not in levels
         assert "Extreme" not in levels
+
+
+class TestPreparedAlertUpsert:
+    @pytest.mark.parametrize("scope", ["station", "system"])
+    def test_generic_plan_preserves_active_deduplication(
+        self, db_engine: sa.Engine, scope: str
+    ) -> None:
+        engine = sa.create_engine(db_engine.url, connect_args={"prepare_threshold": 0})
+        try:
+            with engine.connect() as conn, conn.begin():
+                conn.exec_driver_sql("SET LOCAL plan_cache_mode = force_generic_plan")
+                sid = _seed_station(conn) if scope == "station" else None
+                store = PgAlertStore(conn)
+                first = replace(
+                    make_alert(
+                        source=AlertSource.OBSERVATION, alert_level=str(uuid4())
+                    ),
+                    station_id=sid,
+                )
+                first_id = store.upsert_alert(first)
+                acknowledged = replace(
+                    first, id=AlertId(uuid4()), status=AlertStatus.ACKNOWLEDGED
+                )
+                assert store.upsert_alert(acknowledged) == first_id
+                for value in range(8):
+                    updated = replace(
+                        acknowledged, id=AlertId(uuid4()), trigger_value=float(value)
+                    )
+                    assert store.upsert_alert(updated) == first_id
+                active = [
+                    alert
+                    for alert in store.fetch_active_alerts(
+                        source=AlertSource.OBSERVATION
+                    )
+                    if alert.alert_level == first.alert_level
+                ]
+                assert len(active) == 1
+                assert active[0].status is AlertStatus.ACKNOWLEDGED
+                assert active[0].trigger_value == 7.0
+
+                store.resolve_alert(first_id)
+                replacement = replace(first, id=AlertId(uuid4()))
+                assert store.upsert_alert(replacement) == replacement.id
+                resolved = store.fetch_alert(first_id)
+                assert resolved is not None
+                assert resolved.status is AlertStatus.RESOLVED
+                conn.rollback()
+        finally:
+            engine.dispose()
