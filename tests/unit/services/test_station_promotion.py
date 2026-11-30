@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
 from sapphire_flow.exceptions import TenantIsolationError
 from sapphire_flow.services.station_promotion import (
     BRIDGE_SENSOR_WARNING,
@@ -547,6 +548,22 @@ class TestWeatherFreeCondition:
         world = _weather_free_world(models=())
         plan = self._plan(world)
         assert {4, 5} <= set(_failing(plan))
+
+    def test_forecast_interface_model_is_never_weather_free(self) -> None:
+        class FiLike(ForecastInterfaceAdapter):
+            def __init__(self) -> None:
+                self.data_requirements = _free_model().data_requirements  # type: ignore[attr-defined]
+
+        plan = _plan(
+            _weather_free_world(),
+            FakeAuditLogStore(),
+            scope=None,
+            model_factory=FiLike,
+        )
+        assert 5 in _failing(plan)
+        assert "pass --weather-scope" in next(
+            c.detail for c in plan.conditions if c.number == 5
+        )
 
     def test_weather_using_model_still_needs_all_roles_and_scope(self) -> None:
         world = _weather_free_world()

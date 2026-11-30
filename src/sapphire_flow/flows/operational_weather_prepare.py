@@ -14,6 +14,7 @@ from sapphire_flow.adapters.recap_operational import (
 )
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.flows.operational_weather_refresh import StationWeatherRefresh
+from sapphire_flow.services.model_weather import declares_no_weather
 from sapphire_flow.services.retained_operational_weather import RetainedPastRequirement
 from sapphire_flow.services.run_group_forecast import discover_group_runs
 from sapphire_flow.services.weather_gap_fill import weather_fill_parameters
@@ -145,7 +146,7 @@ def prepare_weather_refresh(
     weather_free = {
         pair
         for pair in station_pairs - group_pairs
-        if _declares_no_weather(models[pair[1]])
+        if declares_no_weather(models[pair[1]])
     }
     declarations = {
         models[mid].data_requirements.time_grid
@@ -455,13 +456,6 @@ def prepare_weather_refresh(
         projections=tuple(projections),
         refusal_messages=tuple(refusals),
         grid=grid,
-    )
-
-
-def _declares_no_weather(model: ForecastModel) -> bool:
-    requirements = model.data_requirements
-    return not isinstance(model, ForecastInterfaceAdapter) and not (
-        requirements.past_dynamic_features | requirements.future_dynamic_features
     )
 
 

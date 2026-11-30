@@ -14,6 +14,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Final
 
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.model_weather import declares_no_weather
 from sapphire_flow.services.station_observation_qc import USABLE_STATUSES
 from sapphire_flow.services.station_readiness import (
     check_basin,
@@ -111,12 +112,7 @@ def _weather_free(
 ) -> bool:
     resolved = [resolve_model(model_id) for model_id in models]
     return bool(models) and all(
-        model is not None
-        and not (
-            model.data_requirements.past_dynamic_features
-            | model.data_requirements.future_dynamic_features
-        )
-        for model in resolved
+        model is not None and declares_no_weather(model) for model in resolved
     )
 
 
