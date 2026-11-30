@@ -11,7 +11,11 @@
 
   Marked "not built yet" in the page: forecast pause switch, model rollback, model assignment
   switch-off, hydrologist model approval screen, retire/reactivate, rating-table upload from the
-  dashboard, and the time-limited offset between training and live data (2026-11-30 addition). Open the file in a browser;
+  dashboard, and the time-limited offset between training and live data (2026-11-30 addition).
+
+  Naming: DHM was split into CHWRR (hydrology) and NMD (meteorology), so the page says CHWRR for
+  hydrology data. Command lines keep the code's own names (--network dhm, import_dhm_delivery).
+  Boxes labelled "Assumption" or "Documented workflow" are where partner feedback is wanted. Open the file in a browser;
   the web fonts load from Google Fonts and fall back to system fonts offline.
 -->
 <html lang="en">
@@ -239,7 +243,7 @@ details[open] summary{margin-bottom:8px}
 const THR = 0.5;
 const PHASES = [
   {t:'Basins',tool:'Basin review tool'},{t:'Weather service',tool:'Data Gateway'},{t:'Station setup',tool:'SAPPHIRE'},
-  {t:'Observations',tool:'SAPPHIRE + DHM files'},{t:'Readiness',tool:'SAPPHIRE'},{t:'Model',tool:'SAPPHIRE + model team'},{t:'Go live',tool:'SAPPHIRE'}
+  {t:'Observations',tool:'SAPPHIRE + CHWRR files'},{t:'Readiness',tool:'SAPPHIRE'},{t:'Model',tool:'SAPPHIRE + model team'},{t:'Go live',tool:'SAPPHIRE'}
 ];
 const A='Administrator', H='Hydrologist';
 const STEPS = [
@@ -255,7 +259,7 @@ const STEPS = [
   {id:'st_basin',ph:2,t:'Import basin and static attributes',who:[A],kind:'tool',where:'SAPPHIRE'},
   {id:'st_wx',ph:2,t:'Group and weather connections',who:[A],kind:'tool',where:'SAPPHIRE'},
   {id:'st_hist',ph:2,t:'Load the weather history',who:[A],kind:'tool',where:'SAPPHIRE'},
-  {id:'obs_load',ph:3,t:'Load observations, run quality checks',who:[A],kind:'tool',where:'SAPPHIRE, DHM files'},
+  {id:'obs_load',ph:3,t:'Load observations, run quality checks',who:[A],kind:'tool',where:'SAPPHIRE, CHWRR files'},
   {id:'ready',ph:4,t:'Read the readiness report',who:[A,H],kind:'review',where:'SAPPHIRE'},
   {id:'model',ph:5,t:'Import and assign the model',who:[A,'Model team'],kind:'tool',where:'SAPPHIRE'},
   {id:'approve',ph:5,t:'Evaluate and approve the model',who:[H],kind:'future',where:'Model review'},
@@ -285,11 +289,11 @@ function seedAlign(o){
   o.stations.forEach(s=>{
     const n=+s.id.slice(3), has=s.step>IDX.obs_load&&!s.dhmMissing;
     const mk=(v,from,to,src)=>({v,from,to,src,pts:34+(n%7)*2,lo:0.25,hi:Math.round((1.5+Math.log10(s.area)*1.6)*10)/10,interp:'log-linear'});
-    s.rt=has?[mk(1,'2000-01-01',null,'DHM delivery 2026_10')]:[];
+    s.rt=has?[mk(1,'2000-01-01',null,'CHWRR delivery 2026_10')]:[];
     s.of=[];
   });
   const by=(id)=>o.stations.find(s=>s.id===id);
-  by('NP-0101').rt=[Object.assign(mk0(),{v:1,from:'2000-01-01',to:'2026-09-11',src:'DHM delivery 2026_06'}),Object.assign(mk0(),{v:2,from:'2026-09-12',to:null,src:'DHM delivery 2026_10'})];
+  by('NP-0101').rt=[Object.assign(mk0(),{v:1,from:'2000-01-01',to:'2026-09-11',src:'CHWRR delivery 2026_06'}),Object.assign(mk0(),{v:2,from:'2026-09-12',to:null,src:'CHWRR delivery 2026_10'})];
   function mk0(){const s=by('NP-0101');return {pts:40,lo:0.25,hi:Math.round((1.5+Math.log10(s.area)*1.6)*10)/10,interp:'log-linear'};}
   by('NP-0107').of=[
     {id:'o1',par:'wl',from:'2026-06-01',to:'2026-09-30',val:0.05,why:'Sensor swapped; compared with manual staff-gauge readings.',who:'Sita Gurung',when:'2 Jun 2026'},
@@ -329,11 +333,11 @@ function initial0(){
       st('NP-0103','Bhulbhule','Marsyangdi',3190,IDX.approve,{lon:84.42,lat:28.27,datum:840,last:'Model assigned 26 Nov',
         A:{kge:.41,nse:.38,bias:18,cov:88},B:{kge:.52,nse:.49,bias:11,cov:88},thr:[360,600]}),
       st('NP-0104','Devghat','Narayani',31100,IDX.ready,{lon:84.43,lat:27.72,datum:165,dhmMissing:true,last:'Readiness report 26 Nov',
-        block:{type:'held',who:'DHM',text:'Datum, rating curve and discharge series are missing. The data request to DHM is open.'},thr:[4800,7200]}),
+        block:{type:'held',who:'CHWRR',text:'Datum, rating curve and discharge series are missing. The data request to CHWRR is open.'},thr:[4800,7200]}),
       st('NP-0105','Seti Beni','Kali Gandaki',6630,IDX.gw_verify,{lon:83.57,lat:28.34,datum:830,last:'History job started 24 Nov',
         block:{type:'waiting',who:'Gateway',text:'Precipitation and temperature are missing for 3 of 30 days (14–16 Nov). The Gateway is still processing; try again later.'},thr:[520,880]}),
       st('NP-0106','Banga','Seti',7460,IDX.obs_load,{lon:81.27,lat:29.02,datum:690,last:'Basin imported 20 Nov',
-        block:{type:'held',who:'DHM',text:'The delivered discharge file covers 41% of the period; the model needs at least 70%. Waiting for DHM to send the missing years.'},thr:[310,520]}),
+        block:{type:'held',who:'CHWRR',text:'The delivered discharge file covers 41% of the period; the model needs at least 70%. Waiting for CHWRR to send the missing years.'},thr:[310,520]}),
       st('NP-0107','Sundarijal','Bagmati',150,N,{lon:85.43,lat:27.77,datum:1490,last:'Went live 14 Nov',fallback:true,A:{kge:.69,nse:.66,bias:2,cov:97},thr:[180,320]}),
       st('NP-0108','Chisapani','Karnali',42890,N,{lon:81.28,lat:28.64,datum:225,last:'Retired 20 Nov',fallback:true,poll:'paused',fc:'paused',
         pz:{poll:{who:'Lukas Meier',when:'20 Nov 2026',days:8,why:'Gauge relocated; rating curve outdated.'},fc:{who:'Lukas Meier',when:'20 Nov 2026',days:8,why:'Gauge relocated; rating curve outdated.'}},A:{kge:.73,nse:.70,bias:-2,cov:93},thr:[5200,8100]}),
@@ -342,13 +346,13 @@ function initial0(){
       st('NP-0111','Pachuwarghat','Sunkoshi',4530,IDX.basin_approve,{lon:85.86,lat:27.57,datum:790,last:'Package attached 26 Nov',thr:[260,430]}),
       st('NP-0112','Bahrabise','Bhotekoshi',2110,IDX.gw_confirm,{lon:85.90,lat:27.79,datum:850,last:'Basins registered 26 Nov',thr:[210,350]}),
       st('NP-0113','Chatara','Koshi',54100,N,{lon:87.16,lat:26.87,datum:110,last:'Polling paused 26 Nov',fallback:true,poll:'paused',
-        pz:{poll:{who:'Lukas Meier',when:'26 Nov 2026',days:1,why:'DHM server very slow; polling paused while the ingest fix is rolled out.'},fc:null},A:{kge:.74,nse:.71,bias:1,cov:95},thr:[6100,9000]}),
+        pz:{poll:{who:'Lukas Meier',when:'26 Nov 2026',days:1,why:'CHWRR server very slow; polling paused while the ingest fix is rolled out.'},fc:null},A:{kge:.74,nse:.71,bias:1,cov:95},thr:[6100,9000]}),
       st('NP-0114','Banbasa','Mahakali',15260,N,{lon:80.10,lat:28.99,datum:195,last:'Forecasts paused 25 Nov',fc:'paused',
         pz:{poll:null,fc:{who:'Sita Gurung',when:'25 Nov 2026',days:2,why:'Forecasts look too low after the gauge was re-levelled; under review.'}},A:{kge:.58,nse:.52,bias:-14,cov:91},thr:[2100,3400]})
     ],
     audit:[
       {sid:'NP-0108',t:'20 Nov 2026, 08:15',who:'Lukas Meier',what:'Retired: forecasts and polling paused',why:'Gauge relocated; rating curve outdated.'},
-      {sid:'NP-0113',t:'26 Nov 2026, 11:02',who:'Lukas Meier',what:'Polling paused',why:'DHM server very slow; polling paused while the ingest fix is rolled out.'},
+      {sid:'NP-0113',t:'26 Nov 2026, 11:02',who:'Lukas Meier',what:'Polling paused',why:'CHWRR server very slow; polling paused while the ingest fix is rolled out.'},
       {sid:'NP-0114',t:'25 Nov 2026, 16:40',who:'Sita Gurung',what:'Forecasts paused',why:'Forecasts look too low after the gauge was re-levelled; under review.'},
       {sid:'NP-0107',t:'14 Nov 2026, 10:41',who:'Sita Gurung',what:'Model approved; station went live',why:''}
     ],
@@ -416,7 +420,7 @@ function content(s,id){
     plan:['Record the decision for '+s.name,'Create the approved-only handover folder (cannot be edited later)'],
     result:['Basin approved by the hydrologist','Approved-only handover saved'],
     cmd:'# In the basin review page:\n#   record a decision per basin, then\n#   "Create immutable approved-only handover"',
-    stops:[['Coordinates look swapped or off the river','Reject the basin and ask DHM to confirm the coordinate. Never pick the point that gives the nicer basin.']]},
+    stops:[['Coordinates look swapped or off the river','Reject the basin and ask CHWRR to confirm the coordinate. Never pick the point that gives the nicer basin.']]},
   gw_prepare:{
     intro:'Decide what to fetch: which weather variables, how many years of history, which forecast cycles. The proposal comes from what the model needs. The hydrologist can change it.',
     inputs:[['Model','cmal_small'],['Weather variables','Precipitation, 2 m temperature'],['History window','2010 – 2023 (14 years)'],['Forecast cycles','00 and 12 UTC, 10-day lead'],['Review reference','Integration review #450']],
@@ -494,14 +498,14 @@ function content(s,id){
     stops:[['Job fails with only "Operational ERA5 history failed"','Usually the name is not subscribed, or the Gateway ERA5 job has not finished. Check the two Gateway steps.']],
     note:'Once the station is in the weather scope, the host refreshes the last 30 days daily at 00:35 UTC.'},
   obs_load:{
-    intro:'Load the observation history that DHM delivered and run the quality checks. Without the gauge datum the range checks are skipped, so SAPPHIRE refuses to continue without it.',
-    needs:[['Delivered observation file from DHM',!s.block],['Gauge datum stored (step "Create the station record")',1],['Rating table, if discharge is derived from level',1]],
+    intro:'Load the observation history that CHWRR delivered and run the quality checks. Without the gauge datum the range checks are skipped, so SAPPHIRE refuses to continue without it.',
+    needs:[['Delivered observation file from CHWRR',!s.block],['Gauge datum stored (step "Create the station record")',1],['Rating table, if discharge is derived from level',1]],
     inputs:[['Observation file','dhm_delivery_2026_10/'+c+'.csv'],['Value type','Gauge reading (m)'],['Rating table','rating_'+c+'.csv']],
     plan:['Convert readings to m above sea level using the datum','Derive discharge from level with the rating table (never extrapolated)','Run quality checks and flag odd values. Nothing is written until you apply.'],
     result:['4 812 daily values stored','3.1% flagged suspect, flags visible','Discharge derived with the rating table'],
     cmd:'uv run python -m sapphire_flow.cli.load_station_observations --tenant chwrr \\\n  --network dhm --code '+c+' --file "$DELIVERED_FILE" --rating "$RATING" [--apply]',
-    stops:[['The delivered file covers too little of the period','The station stays held. Ask DHM for the missing years; gaps are never filled in.'],['Quality checks report "datum-skip"','The datum is missing. Ask for it, store it, load again.']],
-    note:'Delivered DHM files stay on the host. This screen shows counts only.'},
+    stops:[['The delivered file covers too little of the period','The station stays held. Ask CHWRR for the missing years; gaps are never filled in.'],['Quality checks report "datum-skip"','The datum is missing. Ask for it, store it, load again.']],
+    note:'Delivered CHWRR files stay on the host. This screen shows counts only.'},
   model:{
     intro:'Import the trained model file and assign it to the station\'s group. A station cannot go live without an assigned model.',
     inputs:[['Model','cmal_small v3'],['Model file','cmal_small_v3.bin (SHA-256 checked against the source)'],['Provenance','Training period and config hash from the model team'],['Group','nepal-batch3'],['Time step','24 hours']],
@@ -530,7 +534,7 @@ function content(s,id){
     intro:'One report of 13 facts about this station. It states facts, not a verdict. Hand it to the hydrologist, who decides whether to continue.',
     result:['Readiness report reviewed by the hydrologist'],
     cmd:'uv run python -m sapphire_flow.cli.station_readiness --tenant chwrr --network dhm --code '+c+' \\\n  [--model cmal_small] [--weather-scope nepal-b3] [--check-gateway]',
-    stops:[['Many lines FAIL','Read the lines, not the count. Missing DHM data (datum, rating curve, discharge) keeps the station held until it arrives.']]}
+    stops:[['Many lines FAIL','Read the lines, not the count. Missing CHWRR data (datum, rating curve, discharge) keeps the station held until it arrives.']]}
   };
   return C[id];
 }
@@ -614,7 +618,7 @@ function login(){
       <div class="field"><label for="em">Email (fallback account)</label><input id="em" type="email" placeholder="name@organisation.org"></div>
       <div class="field"><label for="pw">Password</label><input id="pw" type="password" placeholder="••••••••"></div>
       <button class="btn" data-act="login" type="button">Sign in with email</button>
-      <div class="ask" style="margin-top:6px"><b>Open question</b><span>Can we reuse the login NHS already gives its staff (for example OpenID Connect or SAML), so nobody needs a second password? The email option would only be a fallback for people outside NHS.</span></div>
+      <div class="ask" style="margin-top:6px"><b>Assumption</b><span>We can reuse the login NHS already gives its staff (for example OpenID Connect or SAML), so nobody needs a second password. The email option is only a fallback for people outside NHS. Please tell us if this does not fit.</span></div>
     </div></div></div>`;
 }
 
@@ -644,7 +648,7 @@ function overview(){
       <div class="tile"><b class="num">${grp('wait').length}</b><span class="muted">waiting on someone else</span></div></div>
     <div class="cols2"><div class="stack">${sec('Ready for an administrator','Run the next step',grp('admin').map(li).join(''),grp('admin').length,S.role===A)}
       ${sec('Ready for a hydrologist','Review and decide',pend.map(artLi).join('')+grp('hydro').map(li).join(''),grp('hydro').length+pend.length,S.role===H)}</div>
-    <div class="stack">${sec('Waiting on someone else','DHM data, the Gateway, the owner',grp('wait').map(li).join(''),grp('wait').length,false)}
+    <div class="stack">${sec('Waiting on someone else','CHWRR data, the Gateway, the owner',grp('wait').map(li).join(''),grp('wait').length,false)}
       ${sec('Paused and retired','Stations that are not running normally',paused.map(pauseLi).join(''),paused.length,false)}
       <div class="panel panel-pad stack"><h2>Stations still being set up</h2>
         ${perPhase.map(p=>`<div class="bar"><span style="width:130px">${p.t}</span><i style="width:${p.n/max*100}%"></i><b class="num">${p.n}</b></div>`).join('')}</div>
@@ -685,7 +689,7 @@ function stationsPage(){
       <div class="seg" role="group" aria-label="View"><button data-act="sview" data-v="ops" aria-pressed="${S.sview==='ops'}" type="button">Operations</button><button data-act="sview" data-v="journey" aria-pressed="${S.sview==='journey'}" type="button">Setup journey</button></div></div>
     <div class="panel"><div class="scroll"><table>${S.sview==='ops'?ops:journey}</table></div></div>
     ${S.sview==='journey'?`<div class="legend"><span>${cell('done')}Done</span><span>${cell('cur')}Next step is ready</span><span>${cell('warn')}Waiting on others</span><span>${cell('bad')}Held, with a reason</span><span>${cell('todo')}Not reached yet</span><span>${cell('stopped')}Retired</span></div>`:''}</div>
-    <div class="ask"><b>For discussion</b><span>Is this the right day-to-day view: collecting, forecasting, model, and who is next? How should the forecast map and the API show a station whose forecasts are paused or that is retired?</span></div>`;
+    <div class="ask"><b>Assumption</b><span>The day-to-day view is: collecting, forecasting, model, and who is next. Not decided yet: how the forecast map and the API show a station whose forecasts are paused or that is retired. Please tell us what you would expect.</span></div>`;
 }
 function stepState(s,i){ return finished(s)||i<s.step?'done':i===s.step?(s.block?(s.block.type==='held'?'bad':'warn'):'cur'):'todo'; }
 function station(){
@@ -842,6 +846,31 @@ function alField(label,key,type,extra){
   const z=S.al, f=z.f, d=z.preview?' disabled':'';
   return `<div class="field" style="max-width:260px"><label for="alf-${key}">${label}</label><input id="alf-${key}" data-alf="${key}" type="${type}" value="${esc(f[key]||'')}"${extra||''}${d}></div>`;
 }
+function alChart(s){
+  const f=S.al.f, v=parseFloat(f.val)||0, wl=f.par==='wl', end=f.to&&f.to<TODAY?f.to:TODAY, n=45;
+  const W=640,H=220,L=48,R=12,T=14,B=28, r=rng(+s.id.slice(3)*13+5);
+  const iso=(i)=>{const d=new Date(end+'T00:00:00');d.setDate(d.getDate()-(n-1-i));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+  const base=wl?2.3:120, amp=wl?.55:70;
+  const truth=Array.from({length:n},(_,i)=>base+amp*Math.sin(i/6.5)+amp*.35*Math.sin(i/2.3+1)+(r()-.5)*amp*.1);
+  const inP=(i)=>iso(i)>=f.from&&(!f.to||iso(i)<=f.to);
+  const raw=truth.map((x,i)=>x-(inP(i)?v:0)), fix=truth;
+  const man=[3,10,16,23,30,37,43].map(i=>[i,truth[i]+(r()-.5)*amp*.05]);
+  const all=raw.concat(fix), lo0=Math.min(...all), hi0=Math.max(...all), pad=(hi0-lo0)*.12, lo=lo0-pad, hi=hi0+pad;
+  const x=i=>L+(W-L-R)*i/(n-1), y=q=>T+(H-T-B)*(1-(q-lo)/(hi-lo));
+  const line=a=>a.map((q,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1)).join('');
+  const dec=wl?1:0; let grid='';
+  for(let k=0;k<=3;k++){const q=lo+(hi-lo)*k/3;grid+=`<line x1="${L}" x2="${W-R}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)"/><text x="${L-8}" y="${y(q)+4}" text-anchor="end">${q.toFixed(dec)}</text>`;}
+  const idx=[...Array(n).keys()].filter(inP), shade=idx.length?`<rect x="${x(idx[0])}" y="${T}" width="${Math.max(2,x(idx[idx.length-1])-x(idx[0]))}" height="${H-T-B}" fill="var(--band)"/>`:'';
+  const xt=[[0,'start'],[22,'middle'],[n-1,'end']].map(([i,a])=>`<text x="${x(i)}" y="${H-8}" text-anchor="${a}">${fmtD(iso(i))}</text>`).join('');
+  return `<div class="stack"><b>Hydrograph of the observations (example data)</b>
+    <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Example hydrograph at ${esc(s.name)}: live readings, readings with the offset applied, and manual readings">
+    ${grid}<text x="${L}" y="${T-3}" style="font-size:10px">${OPAR[f.par][1]}</text>${shade}
+    <path d="${line(fix)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 3"/>
+    <path d="${line(raw)}" fill="none" stroke="var(--obs)" stroke-width="1.6"/>
+    ${man.map(([i,q])=>`<circle cx="${x(i)}" cy="${y(q)}" r="3.5" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>`).join('')}${xt}</svg>
+    <div class="legend"><span><i style="background:var(--obs)"></i>Live readings (raw)</span><span><i style="background:var(--accent)"></i>With the offset applied</span><span>○ Manual staff-gauge readings</span><span><i style="background:var(--band);height:12px"></i>Offset period</span></div>
+    <span class="muted">Example data. The real page would show this station's own readings and the manual readings a hydrologist entered.</span></div>`;
+}
 function alForm(s){
   const z=S.al; if(!z||z.id!==s.id) return '';
   const f=z.f, d=z.preview?' disabled':'', isR=z.kind==='rating', ok=can('approve');
@@ -854,14 +883,14 @@ function alForm(s){
   return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3><span class="tag ${isR?'warn':'warn'}">${isR?'Dashboard upload not built yet':'Not built yet'}</span></div>
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">${fields}</div>
     <label class="switch"><input type="checkbox" id="alf-re" data-alf="re"${f.re?' checked':''}${d}> <span>Recompute derived discharge and quality checks for the affected readings</span></label>
-    ${pl?`<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
-      <div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="${isR?'e.g. DHM re-surveyed the cross-section in October':'e.g. compared 12 manual readings with the live sensor; mean difference 0.18 m'}">${esc(f.why)}</textarea></div>
+    ${pl?`${z.kind==='offset'?alChart(s):''}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
+      <div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="${isR?'e.g. CHWRR re-surveyed the cross-section in October':'e.g. compared 12 manual readings with the live sensor; mean difference 0.18 m'}">${esc(f.why)}</textarea></div>
       <div class="field" style="max-width:320px"><label for="alf-who">Hydrologist approving (a label, not a login)</label><input id="alf-who" data-alf="who" type="text" value="${esc(f.who)}"></div>
       ${ok?'':`<div class="callout info">You are viewing as ${S.role}. An administrator can prepare and preview this; a hydrologist applies it, because it changes discharge and alerts.</div>`}
       <div class="row"><button class="btn primary" data-act="al-do" type="button"${ok?'':' disabled title="Your role cannot do this"'}>Apply</button><button class="btn" data-act="al-back" type="button">Back</button></div>`
       :`<div class="row"><button class="btn primary" data-act="al-preview" type="button">Preview what will happen</button><button class="btn" data-act="al-cancel" type="button">Cancel</button></div>`}
     <details><summary>Under the hood</summary><pre>${esc(isR
-      ?'# Today: rating tables arrive as DHM deliveries (hash-checked manifest), not from the dashboard.\nuv run python -m sapphire_flow.cli.import_dhm_delivery ratings-only \\\n  --manifest "$MANIFEST" --tenant chwrr [--dry-run]\n# Valid-from and valid-to are stored per table version; the older table is kept.'
+      ?'# Today: rating tables arrive as CHWRR deliveries (hash-checked manifest), not from the dashboard.\nuv run python -m sapphire_flow.cli.import_dhm_delivery ratings-only \\\n  --manifest "$MANIFEST" --tenant chwrr [--dry-run]\n# Valid-from and valid-to are stored per table version; the older table is kept.'
       :'# Not available yet. On main a station has one fixed gauge datum (m a.s.l.) for all readings.\n# An offset that is valid for a period of time, and can be changed, is a new feature.')}</pre></details></div>`;
 }
 function alignTab(s){
@@ -879,7 +908,7 @@ function alignTab(s){
       <div class="scroll"><table><thead><tr><th>Valid</th><th>Applies to</th><th>Offset</th><th>Why, who</th><th>State</th><th></th></tr></thead><tbody>${orows}</tbody></table></div>
       <div class="row"><button class="btn primary" data-act="al-open" data-kind="offset" type="button"${dis(can_)}>Add an offset period…</button></div>
       ${f&&f.kind==='offset'?alForm(s):''}</div>
-    <div class="ask"><b>For discussion</b><span>Should an offset apply to water level (before the rating table) or to discharge, or both? Who decides the value, and from what evidence (manual readings, a re-levelling survey)? Should a change to a past period recompute stored history and re-run forecasts, or apply only from now on? How does it relate to the gauge datum already stored for the station?</span></div></div>`;
+    <div class="ask"><b>Assumption</b><span>An offset is set by a hydrologist, applies to water level before the rating table, and is valid for a stated period. A change to a past period recomputes the stored history; forecasts already issued are not rewritten. <b style="white-space:normal">Open question: do hydrologists need to see a hydrograph of the observations (live readings against manual readings) before they apply an offset?</b> The preview shows one as an example. Please also tell us how an offset should relate to the gauge datum stored for the station.</span></div></div>`;
 }
 function setupTab(s){
   const v=S.viewStep===null?Math.min(s.step,N-1):S.viewStep;
@@ -893,7 +922,7 @@ function setupTab(s){
     <div class="stack">${pane(s,v,stateV)}
       ${ev.length?`<div class="panel"><div class="panel-pad"><h2>Recorded in this session</h2><span class="muted">Kept in the evidence folder, outside any code repository.</span></div><div class="scroll"><table><tbody>${ev.map(e=>`<tr><td class="muted" style="white-space:nowrap">${esc(e.t)}</td><td>${esc(e.who)}</td><td>${esc(e.step)}</td><td class="muted">${esc(e.note)}</td></tr>`).join('')}</tbody></table></div></div>`:''}
     </div></div>
-    <div class="ask"><b>For discussion</b><span>Steps that happen in the Gateway can only be recorded here, not performed. Is a written confirmation enough, or should the Gateway developer confirm them? And who may switch a station live: the owner only, or an administrator after a hydrologist has approved?</span></div>`;
+    <div class="ask"><b>Documented workflow</b><span>Steps in the Gateway are done in the Gateway admin panel and job dashboard, as the onboarding guides describe today. This page can record that they were done, not perform them. Assumption: a written confirmation is enough, and an administrator may switch a station live after a hydrologist has approved. Please tell us if the Gateway developer or the owner must confirm.</span></div>`;
 }
 function stModelTab(s){
   if(!inGroup(s)) return `<div class="panel panel-pad"><p>No model is assigned yet. This happens in the setup step "Import and assign the model".</p></div>`;
@@ -965,7 +994,7 @@ function actionArea(s,i,stp,c,perm){
     const pub=Math.round(s.area*(1+(parseInt(s.id.slice(-2),10)%5-2)/100));
     return `<div class="cols2"><div>${basinSvg(s)}</div><div class="stack"><dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0"><dt class="muted">Delineated area</dt><dd style="margin:0;text-align:right" class="num">${s.area.toLocaleString('en-GB')} km²</dd><dt class="muted">Published area</dt><dd style="margin:0;text-align:right" class="num">${pub.toLocaleString('en-GB')} km²</dd><dt class="muted">Difference</dt><dd style="margin:0;text-align:right" class="num">${(((s.area-pub)/pub)*100).toFixed(1)}%</dd><dt class="muted">Outlet snapped by</dt><dd style="margin:0;text-align:right" class="num">210 m</dd></dl>
       <p class="muted">Compare with the river and a trusted drainage area. The extractor's snap audit is a review aid, not proof.</p></div></div>${why}
-      <div class="stack">${actorField()}${batchBox}<div class="row"><button class="btn primary" data-act="apply" data-decide="1" type="button"${gate}>Approve basin</button><button class="btn danger" data-act="fake" data-t="Basin rejected (concept). The coordinate goes back to DHM." type="button"${gate}>Reject</button></div></div>`;
+      <div class="stack">${actorField()}${batchBox}<div class="row"><button class="btn primary" data-act="apply" data-decide="1" type="button"${gate}>Approve basin</button><button class="btn danger" data-act="fake" data-t="Basin rejected (concept). The coordinate goes back to CHWRR." type="button"${gate}>Reject</button></div></div>`;
   }
   if(stp.id==='ready'){
     return `${factsTable(s,false)}${why}<div class="stack">${actorField()}<div class="row"><button class="btn" data-act="fake" data-t="Report sent to the hydrologist (concept)." type="button">Share report with the hydrologist</button>
@@ -1026,7 +1055,7 @@ function review(){
       ${focusPanel}
       <div class="panel"><div class="panel-pad row between"><h2>Decision log</h2><span class="muted">Kept permanently; every decision names the model version.</span></div><div class="scroll"><table><thead><tr><th>When</th><th>Reviewer</th><th>Station</th><th>Model</th><th>Decision</th><th>Reason</th></tr></thead><tbody>${logRows}</tbody></table></div></div>
     </div>
-    <div class="ask"><b>For discussion</b><span>Is one hydrologist's approval enough, or should a second person confirm? Is a skill threshold of KGE 0.50 a sensible starting point for the first evaluation forecasts?</span></div>`;
+    <div class="ask"><b>Assumption</b><span>One hydrologist's approval is enough, and a skill threshold of KGE 0.50 is a sensible starting point for the first evaluation forecasts. Please tell us if a second person should confirm or the threshold should differ.</span></div>`;
 }
 const verdict = (s)=>{
   const m=s[S.model]; if(!m) return null;
@@ -1076,7 +1105,7 @@ function alerts(){
         <div class="scroll"><table><thead><tr><th>Station</th><th class="r">Warning</th><th class="r">Danger</th><th>Source</th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="muted">No forecasting stations yet.</td></tr>'}</tbody></table></div></div>
     </div>
     <div class="panel panel-pad stack"><h2>Example message</h2><p class="muted">Marked as a test message until the NHS agrees the format.</p><pre id="cap-pre" tabindex="0">${capPreview()}</pre></div></div>
-    <div class="ask"><b>For discussion</b><span>Which CAP fields does the NHS pipeline expect (sender, area codes, languages)? Should we push to them, or let them collect a feed? Who sets the levels, and where do official levels come from?</span></div>`;
+    <div class="ask"><b>Assumption</b><span>Alerts are produced in CAP format for the NHS pipeline, and an administrator sets the thresholds here. Not known yet: which CAP fields the pipeline expects (sender, area codes, languages), whether we push or they collect a feed, and where official levels come from. Please tell us.</span></div>`;
 }
 function people(){
   const urows=S.users.map(u=>`<tr><td class="sname"><b>${esc(u.name)}</b><span class="muted">${esc(u.org)}</span></td>
@@ -1095,7 +1124,7 @@ function people(){
         <div class="row"><span class="pill idle">Fallback</span><span>Email and password held by SAPPHIRE Flow, for people outside NHS.</span></div>
         <div class="row"><span class="pill idle">Machines</span><span>API tokens with read-only forecast access, for tools such as the flow map.</span></div></div>
     </div>
-    <div class="ask"><b>For discussion</b><span>Can the NHS organisation login be reused (OpenID Connect or SAML)? Who at NHS decides which colleague gets which role? Should a person be allowed to both run a step and approve it?</span></div>`;
+    <div class="ask"><b>Assumption</b><span>The NHS organisation login can be reused (OpenID Connect or SAML), NHS decides which colleague gets which role, and nobody both runs a step and approves it. Please tell us if this does not match how NHS works.</span></div>`;
 }
 function logTable(){
   const rows=S.log.slice().reverse().map(l=>`<tr><td class="muted" style="white-space:nowrap">${esc(l.t)}</td><td>${esc(l.who)} <span class="tag" title="Self-declared name, not a verified login">self-declared</span></td><td>${esc(l.st)}</td><td>${esc(l.model)}</td><td>${esc(l.what)}</td><td class="muted">${esc(l.note)}</td></tr>`).join('');
@@ -1116,7 +1145,7 @@ function models(){
       <div class="panel panel-pad stack"><h2>Other models</h2><div class="row between"><span><b>linreg</b> <span class="muted">· one simple baseline per station, fallback priority 2</span></span><span class="pill ok">9 active versions</span></div></div></div>
       ${artPanel(a)}</div>
     ${logTable()}</div>
-    <div class="ask"><b>For discussion</b><span>Importing a trained file activates it at once and replaces the current version, with no approval step. Should an import wait for a hydrologist the way a fine-tuned candidate does? And may a hydrologist go back to an earlier version in one click?</span></div>`;
+    <div class="ask"><b>Documented workflow</b><span>Today, importing a trained file activates it at once and replaces the current version, with no approval step (model import runbook). Assumption for the dashboard: an import waits for a hydrologist, like a fine-tuned candidate, and a hydrologist can go back to an earlier version in one click. Please tell us if this is right.</span></div>`;
 }
 function artPanel(a){
   const f=S.artForm&&S.artForm.id===a.id?S.artForm.kind:null, inc=S.arts.find(x=>x.status==='active'&&x.id!==a.id);
