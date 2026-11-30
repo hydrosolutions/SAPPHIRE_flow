@@ -1,5 +1,5 @@
 ---
-status: V1 COMPLETE_LOCAL; V2 preparation READY; V3 execution remains gated
+status: V1 MERGED; V2 local walkthrough complete; V3 execution remains gated
 created: 2026-11-27
 owner: deployment orchestrator
 parent: 2026-11-22-fresh-deployment-comparison.md
@@ -31,10 +31,10 @@ cloud resources after success or failure. No production cutover is included.
 | Existing and reusable | Remaining work in this plan |
 | --- | --- |
 | Private profiles, ordered overlays, safe preview/provenance and manager-neutral credential files | One documented route through the supported commands; actual private inputs stay outside Git |
-| Canonical release identity in `refs/heads/release-state`, delivery receipts and source-CI reuse | A read-only latest-release selector; select once and retain the exact result |
+| Canonical release identity, merged read-only latest-release selector, delivery receipts and source-CI reuse | Select once for V3 and retain the exact source/delivery binding |
 | Credential-free [hello world](../deployment/hello-world.md) with a real worker and authenticated API | Reuse its diagnostics; do not rebuild this smoke test or call it operational ingestion proof |
 | [Paused installer](../deployment/profile-installation.md), and the separately tested broader private paused-startup recipe | Select the applicable route explicitly; the two-job installer still cannot commission the broader recipe |
-| Station/observation commands, normal model onboarding, worker forecasts and API readers | A bounded walkthrough using one small model, plus separate scheduling evidence |
+| Station/observation commands and completed local small-model worker/API walkthrough | Fresh-host real-station comparison plus separate scheduling evidence |
 | Received source inventory and earlier reconstruction experiments | Compare the selected inputs and one forecast; defer full restoration and multi-model parity |
 
 ## Release policy
@@ -62,23 +62,25 @@ do not claim a historical host result proves an untested release.
 
 Prefer the existing `linear_regression_daily` model: seven daily lookback steps,
 five forecast days, no weather or static model inputs. Its training implementation
-accepts at least eight observations. Start with the existing 90-day synthetic
-discharge fixture for the walkthrough; this is a candidate end-to-end dataset,
-not yet proof that every onboarding gate can complete with 90 days.
+accepts at least eight observations. The local walkthrough passed with the existing
+90-day synthetic discharge fixture. That is a tested example, not a universal
+minimum or proof that another station's scientific requirements are satisfied.
 
 Use normal station creation, observation load/QC, model training and promotion.
-The station-promotion command currently also checks basin, group/model and weather
-bindings; absence of weather inputs in the model does not waive those command
-requirements. Confirm the complete route in V2 before cloud execution. Keep all
-required metadata explicit. Do not insert operational status/artifacts directly,
+The merged station route now supports target declaration before training and
+promotion with a direct station assignment. It still requires a basin and one
+ACTIVE FORECAST source binding for a weather-free model. Keep all required metadata
+explicit. Do not insert operational status/artifacts directly,
 disable configured skill gates, or forge external-artifact configuration hashes.
 The native climatology model requires a year of training data and cannot currently
 use the external-artifact importer unchanged; it is not the default shortcut.
 
-V2 runs in isolated local Compose with synthetic data only; use the existing CI
+V2 uses isolated local Compose with synthetic data only; use the existing CI
 qualification runner if the local machine cannot run the supported Docker setup.
-Record whether promotion's weather checks need bindings alone or actual weather
-data, and how the ACTIVE group assignment and basin are supplied normally. If the
+The completed route used a normal ACTIVE station assignment, an imported basin
+and a FORECAST label without weather data. Its effective worker configuration used
+`stored_reanalysis`, a disabled weather-forecast adapter and no require-NWP flag;
+model selection alone does not prevent earlier provider setup or acquisition. If the
 90-day fixture lacks required history/sample coverage, extend the same deterministic
 fixture method up to 366 daily values and record the reason. Do not tune inputs or
 lower thresholds merely to obtain a passing scientific skill verdict. A rejection is an
@@ -92,8 +94,10 @@ rating lineage or database identities. Do not silently derive daily measurements
 using a different hydrological convention. Missing suitable data is reported, not
 replaced with synthetic data under a real-data success label.
 
-Freeze the training/input windows, forecast issue time, seed and numerical tolerance
-before the run. Compare the normal worker's result with a direct reference prediction
+Freeze the training/input windows, forecast issue time and numerical comparison
+rule before the run. Reuse the existing RNG state captured immediately before
+prediction as the replay's random-state identity; no new seed interface is needed.
+Compare the normal worker's result with a direct reference prediction
 from the same trained artifact and inputs, and compare stored output with the
 authenticated API result. Verify station/model/artifact identity, all expected
 valid times and finite quantiles; a completed Prefect flow alone is insufficient.
@@ -195,3 +199,51 @@ patch review returned READY with no blockers; its two context questions were
 confirmed by the existing parser/CLI and the passing tests. Full reports remain
 private. V1 is locally complete; final CI and owner merge remain required. No
 release was selected for a live installation and no deployment occurred in this pass.
+
+## V2 local walkthrough — 30 November
+
+PR #708 merged as `dad51ef6940090991a4d45383deaf6188d65228e` with required CI passing.
+An isolated clone at that source ran against two disposable local Compose services
+(PostGIS and Prefect), using a real host process worker and host-loopback API.
+This was source-level preparation, not a released application image or cloud test.
+
+The existing 90-day synthetic discharge fixture retained its values, with an explicit
+date shift to 1 September–29 November. All 90 observations passed Stage 1 QC; the
+baseline-dependent check remained unavailable for a new station. A separately
+labelled synthetic square basin passed the ordinary package loader/importer. The
+normal commands declared the target and bound a forecast-source label without
+activating the station or contacting a weather provider.
+
+Normal model onboarding trained on 83 daily rows, promoted one artifact and created
+one ACTIVE station assignment. The station remained ONBOARDING until all eight
+ordinary promotion checks passed and the promotion command was applied. The first
+six hindcast issues had insufficient lookback and were reported. Neutral code
+defaults contain no numerical skill thresholds; no threshold was lowered, and this
+result establishes no scientific skill verdict.
+
+One normal worker forecast for the fixed 30 November UTC issue stored 250 finite,
+QC-passed member values across five daily steps. Its seven consumed daily values
+and dates matched the fixture. A direct model replay from the existing captured
+inputs, artifact and pre-prediction RNG state matched all values exactly (zero
+absolute error). No model or random-seed interface changed. The station-scoped
+consumer API returned the identical values through host loopback; missing and
+revoked tokens both returned 401. Existing degraded-input warnings stayed visible
+(daily observation age, runoff-only operation and cold start). The source run's
+evidence correctly retained `runtime_image_digest_unavailable` despite usable
+input/artifact snapshots; it was not relabelled complete.
+
+All owned workers/API processes, containers, volume and network were removed;
+their ports were closed and generated credentials deleted. Evidence stays private.
+No cloud host, provider request, release publication or live-system change occurred.
+The administrator route is documented in the operational-comparison guide. One
+independent patch review found a missing no-provider configuration prerequisite;
+the instructions now require the actual worker's weather-disabled configuration,
+since selecting a weather-free model alone does not prevent provider setup. The
+reviewer confirmed the correction with no remaining material findings. The full
+report stays private; owner approval and merge remain required.
+
+V3 remains unperformed: choose the latest published release once when preparing
+that installation, require it to contain the merged station route, and admit the
+concrete private execution record. Required scheduled ingestion, actual service-role
+permissions, released-image runtime provenance and the real-station comparison are
+separate remaining checks. The source-level success does not satisfy them.
