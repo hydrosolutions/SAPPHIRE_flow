@@ -467,6 +467,8 @@ class AuditEventType(Enum):     # Plan 147 Slice B: promoted from design-intent 
     THRESHOLDS_IMPORTED = "thresholds_imported"  # authoritative threshold import (#630)
     OPERATIONAL_WEATHER_REFRESH = "operational_weather_refresh"  # cache tenant rejection
     STATION_INGEST_PAUSE_CHANGED = "station_ingest_pause_changed"  # #501 ingest switch
+    STATION_TARGETS_DECLARED = "station_targets_declared"  # onboarding-targets plan T1
+    STATION_WEATHER_SOURCE_BOUND = "station_weather_source_bound"  # onboarding-targets plan T5
     FINE_TUNING_STARTED = "fine_tuning_started"  # resolved fit request and source evidence
     FINE_TUNING_RECEIPT = "fine_tuning_receipt"  # inactive candidate / evaluation evidence
     FINE_TUNING_DECISION = "fine_tuning_decision"  # reviewed digest, operator and reason

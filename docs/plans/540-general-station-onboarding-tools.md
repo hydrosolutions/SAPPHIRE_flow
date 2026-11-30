@@ -24,6 +24,8 @@ Status notes only (2026-11-20); the plan text below is otherwise unchanged. PR n
 
 **Merged:** M0 (#541), M1 (#542), M2 (#551, migration 0087), M3a (#552), M3b (#557), M3c (#559), M3d-1 (#554, the synthetic discharge generator and fully synthetic onboarding scenario in tests), M4a (#563), M4b (#587), M5a (#574), M5-assign (#561), M5b (#580), M6(a) (#545), M7a (#566), M8 item 1 (#546).
 
+**Follow-on (2026-11-30):** `2026-11-27-onboarding-targets-and-station-promotion` adds `declare_station_targets` and `bind_station_forecast_source`, and makes `promote_station` read station-scoped assignments and relax the weather condition for weather-free models.
+
 **Deferred:** M3d-2 (a synthetic-series command; the guide keeps a sandbox snippet), M6(b) (verify-only overlay documentation), M8 items 2 to 4, and M7b (the dashboard promotion action, a separate plan).
 
 **Owner decision 2026-11-19:** for the MVP the only promotion approval is the host switch `[deployment] promotion_allowed` (off by default; the owner turns it on for one run and back off). No per-person admin approval; it belongs to the M7b plan.

@@ -50,8 +50,9 @@ For each run, record the model/image version, scope, training/evaluation windows
 source/QC restrictions and existing gate/assignment-priority settings. There is
 no universal minimum history length for all models.
 
-Declare station forecast targets and supply the model's required weather and
-static attributes before training. Do not lower gates, fabricate reference data
+Declare station forecast targets (`python -m sapphire_flow.cli.declare_station_targets`,
+see the [station guide](new-station-by-hand.md)) and supply the model's required
+weather and static attributes before training. Do not lower gates, fabricate reference data
 or substitute variables merely to make onboarding pass. Use the installed
 model's qualified time convention; UTC storage timestamps do not establish the
 physical daily period. Pending local-day qualification still applies.
