@@ -29,8 +29,10 @@ from tests.integration.store.test_native_rating_forecasts import native_pair
 from tests.integration.store.test_rejected_forecast_store import savepoint_factory
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
+    from pathlib import Path
 
+    from sapphire_flow.types.datetime import UtcDatetime
     from tests.integration.db.test_role_bootstrap import _RoleBootstrapHarness
 
 
@@ -193,6 +195,11 @@ class TestCombinedPurposeAdmission:
         entries = response.json()["items"][0]["forecasts"]
         assert len(entries) == model_count * len(purposes)
         assert all(entry["model_display_name"] for entry in entries)
+        assert all(
+            entry["absence_reason"] == "no_active_artifact"
+            for entry in entries
+            if entry["availability"] == "no_forecast"
+        )
         assert all(entry["model_display_name_short"] is None for entry in entries)
         assert all(
             entry["model_artifact_id"] is None
@@ -536,8 +543,9 @@ class TestNetworkOverviewNativeRole:
 
 
 class TestOverviewIsolationAndCors:
+    @pytest.mark.parametrize("view", ["full", "summary", "compact"])
     def test_protected_supplied_discharge_is_detail_equivalent_only(
-        self, overview_case: tuple
+        self, overview_case: tuple, view: str
     ) -> None:
         import random
 
@@ -574,7 +582,7 @@ class TestOverviewIsolationAndCors:
         app.dependency_overrides[get_observation_clock] = lambda: ensure_utc(
             native.issued_at + timedelta(minutes=2)
         )
-        path = f"/api/v1/networks/{network}/overview"
+        path = f"/api/v1/networks/{network}/overview?view={view}"
         reviewer = client.get(path)
         assert reviewer.status_code == 200, reviewer.text
         q = reviewer.json()["items"][0]["discharge"]
@@ -595,7 +603,7 @@ class TestOverviewIsolationAndCors:
         assert q["latest_failed_at"] is None
         assert all(slot["sample"] is None for slot in q["hourly"])
         denied = client.get(
-            path + "?data_use=provisional_rating", headers={"If-None-Match": "*"}
+            path + "&data_use=provisional_rating", headers={"If-None-Match": "*"}
         )
         assert denied.status_code == 403
         assert denied.headers["cache-control"] == "no-store"
@@ -819,8 +827,13 @@ def daily_overview_case(
 
 class TestDailyOverviewAuthority:
     @pytest.mark.parametrize("role", ["consumer", "reviewer", "admin"])
+    @pytest.mark.parametrize("view", ["full", "summary", "compact"])
     def test_publication_intersection_before_daily_values(
-        self, daily_overview_case: tuple, role: str, monkeypatch: pytest.MonkeyPatch
+        self,
+        daily_overview_case: tuple,
+        role: str,
+        view: str,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from sapphire_flow.api.publication_gate import (
             PublicationGate,
@@ -863,7 +876,7 @@ class TestDailyOverviewAuthority:
         app.dependency_overrides[get_publication_gate] = lambda: PublicationGate(
             active_tenant_ids=frozenset({tenant})
         )
-        path = f"/api/v1/networks/{network}/overview"
+        path = f"/api/v1/networks/{network}/overview?view={view}"
         first = client.get(path)
         assert first.status_code == 200, first.text
         daily = next(
@@ -875,6 +888,8 @@ class TestDailyOverviewAuthority:
         assert daily["availability"] == "withheld_or_ineligible"
         assert daily["forecast_id"] is None and daily["peak"] is None
         assert daily["model_artifact_id"] is None
+        assert daily["absence_reason"] is None
+        assert daily["event_likelihood"] is None
         assert record.id not in selected
         conn.execute(sa.text("RESET ROLE"))
         conn.execute(
@@ -1284,3 +1299,153 @@ def test_model_labels_across_overview_listing_detail_and_etag(
     for item in [*entries, detail.json(), *listing.json()["items"]]:
         assert item["model_display_name"] == "CMAL Static Encoder"
         assert item["model_display_name_short"] == "CMAL SE"
+
+
+class TestOverviewViews:
+    def test_summary_and_compact_preserve_headlines_and_scope(
+        self, overview_case: tuple
+    ) -> None:
+        _, client, _, _, network, _ = overview_case
+        path = f"/api/v1/networks/{network}/overview"
+        full = client.get(path)
+        summary = client.get(path, params={"view": "summary"})
+        compact = client.get(path, params={"view": "compact"})
+        assert full.status_code == summary.status_code == compact.status_code == 200
+        assert len({r.headers["etag"] for r in (full, summary, compact)}) == 3
+        station = full.json()["items"][0]
+        for response in (summary, compact):
+            item = response.json()["items"][0]
+            assert item["station_id"] == station["station_id"]
+            assert item["water_level"]["latest"] == station["water_level"]["latest"]
+            assert (
+                item["water_level"]["newer_failed"]
+                == station["water_level"]["newer_failed"]
+            )
+            assert item["forecasts"][0]["peak"] == station["forecasts"][0]["peak"]
+        item = summary.json()["items"][0]
+        assert item["water_level"]["hourly"] == []
+        assert item["forecasts"][0]["series"] == []
+        assert item["forecasts"][0]["chart_state"] == "omitted"
+        assert len(compact.json()["items"][0]["water_level"]["hourly"]) <= 24
+
+    @pytest.mark.parametrize("query", ["view=bad", "view=full&view=summary"])
+    def test_invalid_views_rejected(self, overview_case: tuple, query: str) -> None:
+        _, client, _, _, network, _ = overview_case
+        assert (
+            client.get(f"/api/v1/networks/{network}/overview?{query}").status_code
+            == 422
+        )
+
+
+@pytest.mark.parametrize(
+    "state", ["available", "unavailable", "not_configured", "withheld", "lake"]
+)
+def test_comparator_metadata_preserves_scope_and_eligibility(
+    overview_case: tuple, state: str, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sapphire_flow.api.deps import get_deployment_config
+    from sapphire_flow.api.publication_gate import PublicationGate, get_publication_gate
+    from sapphire_flow.config.deployment import DeploymentConfig
+    from sapphire_flow.services.forecast_lab.bafu_archive import BafuArchiveRun
+    from sapphire_flow.types.swiss_overview import HeadlineAbsence, MedianPeak
+
+    conn, client, native, _, _, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    conn.execute(
+        sa.update(stations)
+        .where(stations.c.id == native.station_id)
+        .values(
+            network="bafu",
+            station_kind="lake" if state == "lake" else "river",
+            station_status="operational",
+        )
+    )
+    row = conn.execute(
+        sa.select(stations.c.code, stations.c.tenant_id).where(
+            stations.c.id == native.station_id
+        )
+    ).one()
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+    config = DeploymentConfig(
+        max_retention_days=1000,
+        bafu_forecast_archive_path=None if state == "not_configured" else tmp_path,
+    )
+    app.dependency_overrides[get_deployment_config] = lambda: config
+    if state == "withheld":
+        app.dependency_overrides[get_publication_gate] = lambda: PublicationGate(
+            active_tenant_ids=frozenset({row.tenant_id})
+        )
+    calls: list[list[str]] = []
+
+    def read_archive(
+        path: Path | None, codes: Sequence[str], *, as_of: UtcDatetime
+    ) -> dict[str, tuple[BafuArchiveRun, MedianPeak] | HeadlineAbsence]:
+        calls.append(list(codes))
+        if state == "unavailable":
+            return {row.code: HeadlineAbsence.MISSING_ARCHIVE}
+        run = BafuArchiveRun(
+            station_code=row.code,
+            run_id="test",
+            issued_at=as_of,
+            inventory_produced_at=as_of,
+            unit="m³/s",
+            native_step_seconds=3600,
+            horizon_start=as_of,
+            horizon_end=as_of + timedelta(days=1),
+            points=(),
+            quality_flags=(),
+        )
+        return {
+            row.code: (
+                run,
+                MedianPeak(
+                    value=2,
+                    valid_time=as_of,
+                    horizon_start=as_of,
+                    horizon_end=as_of + timedelta(days=1),
+                ),
+            )
+        }
+
+    monkeypatch.setattr(
+        "sapphire_flow.api.network_overview.read_bafu_headlines", read_archive
+    )
+    response = client.get("/api/v1/networks/bafu/overview?view=summary")
+    assert response.status_code == 200, response.text
+    result = response.json()["items"][0]["bafu_comparison"]
+    assert result["availability"] == ("not_configured" if state == "lake" else state)
+    if state in {"withheld", "not_configured", "lake"}:
+        assert calls == []
+        assert result["detail_url"] is None
+    else:
+        assert calls == [[row.code]]
+    if state == "available":
+        assert result["detail_url"].startswith(
+            "/api/v1/forecast-lab/snapshot?station_code="
+        )
+    if state == "unavailable":
+        assert result["reason"] == "missing_archive"
+
+
+def test_assigned_active_artifact_without_output_has_specific_reason(
+    overview_case: tuple,
+) -> None:
+    conn, client, native, _, network, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    model = _seed_model(conn, "active-without-output")
+    _seed_artifact(conn, native.station_id, model)
+    conn.execute(
+        sa.insert(model_assignments).values(
+            station_id=native.station_id,
+            model_id=model,
+            time_step=timedelta(days=1),
+            status="active",
+        )
+    )
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+    response = client.get(f"/api/v1/networks/{network}/overview?view=summary")
+    assert response.status_code == 200, response.text
+    entry = next(
+        f for f in response.json()["items"][0]["forecasts"] if f["model_id"] == model
+    )
+    assert entry["absence_reason"] == "no_eligible_forecast_in_lookback"

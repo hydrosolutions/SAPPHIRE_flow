@@ -8,10 +8,12 @@ from typing import TYPE_CHECKING
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import EnsembleRepresentation
 from sapphire_flow.types.network_overview import (
+    ObservationChartState,
     OverviewAvailability,
     OverviewFreshness,
     OverviewFreshnessResult,
     OverviewGap,
+    OverviewObservationSlot,
     OverviewPoint,
     OverviewSeries,
     QuartileMethod,
@@ -201,3 +203,28 @@ def forecast_freshness(
         expected_issue=expected,
         deadline=deadline,
     )
+
+
+def compact_observation_slots(
+    slots: tuple[OverviewObservationSlot, ...],
+) -> tuple[tuple[OverviewObservationSlot, ...], ObservationChartState]:
+    if len(slots) <= 24:
+        return slots, "original"
+    anchors = {0, len(slots) - 1, *range(max(0, len(slots) - 6), len(slots))}
+    samples = [(i, slot.sample.value) for i, slot in enumerate(slots) if slot.sample]
+    if samples:
+        anchors.update(
+            (min(samples, key=lambda x: x[1])[0], max(samples, key=lambda x: x[1])[0])
+        )
+    for i in range(1, len(slots)):
+        if slots[i].availability != slots[i - 1].availability:
+            anchors.update((i - 1, i))
+    if len(anchors) > 24:
+        return slots[-6:], "older_chart_unavailable"
+    for i in range(24):
+        if len(anchors) >= 24:
+            break
+        anchors.add(round(i * (len(slots) - 1) / 23))
+    return tuple(
+        slots[i] for i in sorted(anchors)
+    ), "original_slots_gap_extrema_anchors"

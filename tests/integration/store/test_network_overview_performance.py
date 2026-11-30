@@ -43,6 +43,7 @@ OBSERVATION_STEPS = 168 * 6
     "station_count",
     [
         21,
+        pytest.param(183, marks=pytest.mark.slow),
         pytest.param(160, marks=pytest.mark.slow),
         pytest.param(200, marks=pytest.mark.slow),
     ],
@@ -229,28 +230,51 @@ def test_native_overview_capacity(
             "last_query_seconds": query_times,
         }
         structlog.get_logger().info("overview_benchmark", **receipt)
+        for view in ("summary", "compact"):
+            queries.clear()
+            query_times.clear()
+            start = perf_counter()
+            reduced = client.get(
+                f"/api/v1/networks/overview_{station_count}/overview?view={view}",
+                headers={"Accept-Encoding": "gzip"},
+            )
+            elapsed = perf_counter() - start
+            assert reduced.status_code == 200, reduced.text
+            assert reduced.json()["station_count"] == station_count
+            assert len(reduced.content) < len(response.content)
+            structlog.get_logger().info(
+                "overview_view_benchmark",
+                stations=station_count,
+                view=view,
+                seconds=elapsed,
+                raw_bytes=len(reduced.content),
+                gzip_bytes=int(reduced.headers["content-length"]),
+                query_seconds=query_times,
+                query_count=sum(not sql.startswith("SET ") for sql in queries),
+            )
         sa.event.remove(db_engine, "before_cursor_execute", observed)
         sa.event.remove(db_engine, "after_cursor_execute", finished)
 
-        def concurrent_request(_: int) -> tuple[int, float]:
+        def concurrent_request(index: int) -> tuple[int, float]:
+            view = ("full", "summary", "compact")[index]
             started_at = perf_counter()
             with_client = TestClient(app, raise_server_exceptions=False)
             try:
                 result = with_client.get(
-                    f"/api/v1/networks/overview_{station_count}/overview",
+                    f"/api/v1/networks/overview_{station_count}/overview?view={view}",
                     headers={"Accept-Encoding": "gzip"},
                 )
                 return result.status_code, perf_counter() - started_at
             finally:
                 with_client.close()
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            concurrent = list(pool.map(concurrent_request, range(4)))
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            concurrent = list(pool.map(concurrent_request, range(3)))
         structlog.get_logger().info(
             "overview_concurrent_benchmark",
             stations=station_count,
             refresh_period_seconds=60,
-            concurrent_requests=4,
+            concurrent_requests=3,
             results=concurrent,
         )
         assert all(status == 200 for status, _ in concurrent)

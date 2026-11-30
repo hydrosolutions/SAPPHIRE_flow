@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from fastapi import HTTPException
@@ -20,11 +21,13 @@ from sapphire_flow.api.network_overview_schemas import (
     NetworkOverviewResponse,
     ObservationSampleResponse,
     ObservationSlotResponse,
+    OverviewComparatorResponse,
     OverviewForecastResponse,
     OverviewObservationResponse,
     OverviewStationResponse,
     UndisclosedWaterLevelDatumResponse,
 )
+from sapphire_flow.api.overview_probabilities import overview_probabilities
 from sapphire_flow.api.provisional_forecasts import ProvisionalHeader, rating_metadata
 from sapphire_flow.api.schemas import ThresholdResponse
 from sapphire_flow.api.swiss_overview_schemas import retained_result_out
@@ -33,6 +36,7 @@ from sapphire_flow.db.metadata import (
     forecast_values,
     forecasts,
     group_model_assignments,
+    model_artifacts,
     model_assignments,
     station_group_members,
     station_groups,
@@ -46,8 +50,10 @@ from sapphire_flow.services.evaluation_forecasts import (
 )
 from sapphire_flow.services.network_overview import (
     compact_forecast_series,
+    compact_observation_slots,
     forecast_freshness,
 )
+from sapphire_flow.services.swiss_overview import read_bafu_headlines
 from sapphire_flow.store.daily_forecast_store import PgDailyForecastStore
 from sapphire_flow.store.forecast_period_codec import ForecastPeriodPayload
 from sapphire_flow.store.forecast_publication_store import PgForecastPublicationStore
@@ -71,15 +77,21 @@ from sapphire_flow.types.enums import (
 from sapphire_flow.types.evaluation_forecast import RetainedResult
 from sapphire_flow.types.ids import ForecastId, ModelId, StationId, TenantId
 from sapphire_flow.types.network_overview import (
+    ObservationChartState,
     OverviewAvailability,
     OverviewSeries,
+    OverviewView,
     ProtectedObservationVisibility,
 )
+from sapphire_flow.types.swiss_overview import HeadlineAbsence
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from sapphire_flow.api.publication_gate import PublicationGate
     from sapphire_flow.api.security import Principal
     from sapphire_flow.config.deployment import DeploymentConfig
+    from sapphire_flow.services.forecast_lab.bafu_archive import BafuArchiveRun
     from sapphire_flow.types.daily_forecast_outcome import DailyOutputReference
     from sapphire_flow.types.daily_forecast_snapshot import DailyAttemptSnapshot
     from sapphire_flow.types.datetime import UtcDatetime
@@ -88,6 +100,7 @@ if TYPE_CHECKING:
         OverviewObservations,
         OverviewObservationSlot,
     )
+    from sapphire_flow.types.swiss_overview import MedianPeak
 
 _HEADER_NAMES = (
     "period_definition",
@@ -129,7 +142,15 @@ def _slot(value: OverviewObservationSlot) -> ObservationSlotResponse:
     )
 
 
-def _observations(value: OverviewObservations) -> OverviewObservationResponse:
+def _observations(
+    value: OverviewObservations, view: OverviewView = OverviewView.FULL
+) -> OverviewObservationResponse:
+    state: ObservationChartState
+    slots, state = (
+        compact_observation_slots(value.hourly)
+        if view is OverviewView.COMPACT
+        else (value.hourly, "original")
+    )
     sample = value.latest.sample
     return OverviewObservationResponse(
         parameter=value.parameter,
@@ -143,7 +164,10 @@ def _observations(value: OverviewObservations) -> OverviewObservationResponse:
             if sample is not None
             else None
         ),
-        hourly=tuple(_slot(slot) for slot in value.hourly),
+        hourly=()
+        if view is OverviewView.SUMMARY
+        else tuple(_slot(slot) for slot in slots),
+        chart_state="omitted" if view is OverviewView.SUMMARY else state,
     )
 
 
@@ -177,6 +201,7 @@ class NetworkOverviewReader:
         network: str,
         purposes: tuple[ForecastDataUse, ...],
         as_of: UtcDatetime,
+        view: OverviewView = OverviewView.FULL,
     ) -> NetworkOverviewResponse:
         self.conn.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
         roster = (
@@ -187,6 +212,8 @@ class NetworkOverviewReader:
                     stations.c.code,
                     stations.c.name,
                     stations.c.network,
+                    stations.c.station_kind,
+                    stations.c.station_status,
                     stations.c.measured_parameters,
                     (
                         stations.c.water_level_datum_masl
@@ -237,6 +264,9 @@ class NetworkOverviewReader:
         if any(count > MAX_OUTPUTS_PER_PURPOSE for count in projected_counts.values()):
             raise ValueError("overview output admission exceeded")
         records = self._records(headers)
+        active_keys: set[tuple[StationId, ModelId]] = (
+            self._active_artifact_keys(ids) if missing else set()
+        )
         output: dict[StationId, list[OverviewForecastResponse]] = {
             sid: [] for sid in ids
         }
@@ -264,15 +294,36 @@ class NetworkOverviewReader:
             forecast = self._forecast(
                 record, network, tenants[key[0]], as_of, header["time_step_seconds"]
             )
+            forecast = forecast.model_copy(
+                update={
+                    "event_likelihood": overview_probabilities(
+                        record, thresholds[key[0]], as_of
+                    )
+                }
+            )
             if key in retained:
                 forecast = forecast.model_copy(
                     update={"retained_result": retained_result_out(retained[key])}
+                )
+            if view is OverviewView.SUMMARY:
+                forecast = forecast.model_copy(
+                    update={
+                        "series": (),
+                        "gaps": (),
+                        "returned_point_count": 0,
+                        "chart_state": "omitted",
+                    }
                 )
             output[key[0]].append(forecast)
         for sid, model, parameter, purpose in missing:
             output[sid].append(
                 OverviewForecastResponse(
                     model_id=model,
+                    absence_reason=None
+                    if sid in gated and purpose is ForecastDataUse.STANDARD
+                    else "no_eligible_forecast_in_lookback"
+                    if (sid, model) in active_keys
+                    else "no_active_artifact",
                     parameter=parameter,
                     data_use=purpose,
                     availability=(
@@ -295,6 +346,7 @@ class NetworkOverviewReader:
         observations = PgObservationStore(self.conn).fetch_overview_observations(
             ids,
             as_of=as_of,
+            view=view,
             protected_visibility=(
                 ProtectedObservationVisibility.DETAIL_AUTHORIZED
                 if self.principal.can_review
@@ -317,6 +369,7 @@ class NetworkOverviewReader:
             ]
             for sid, entries in output.items()
         }
+        comparators = self._comparators(network, roster, tenants, as_of)
         items = tuple(
             OverviewStationResponse(
                 station_id=str(row["id"]),
@@ -342,8 +395,9 @@ class NetworkOverviewReader:
                     )
                     for threshold in thresholds[StationId(row["id"])]
                 ),
-                water_level=_observations(observations[row["id"], "water_level"]),
-                discharge=_observations(observations[row["id"], "discharge"]),
+                water_level=_observations(observations[row["id"], "water_level"], view),
+                discharge=_observations(observations[row["id"], "discharge"], view),
+                bafu_comparison=comparators[row["id"]],
                 forecasts=tuple(
                     sorted(
                         output[row["id"]],
@@ -361,12 +415,82 @@ class NetworkOverviewReader:
             for row in roster
         )
         return NetworkOverviewResponse(
+            view=view,
             generated_at=as_of,
             hourly_end=as_of.replace(minute=0, second=0, microsecond=0),
             network=network,
             station_count=len(items),
             items=items,
         )
+
+    def _active_artifact_keys(
+        self, ids: list[StationId]
+    ) -> set[tuple[StationId, ModelId]]:
+        direct = sa.select(
+            model_artifacts.c.station_id, model_artifacts.c.model_id
+        ).where(
+            model_artifacts.c.station_id.in_(ids), model_artifacts.c.status == "active"
+        )
+        grouped = (
+            sa.select(station_group_members.c.station_id, model_artifacts.c.model_id)
+            .join(
+                model_artifacts,
+                model_artifacts.c.group_id == station_group_members.c.group_id,
+            )
+            .where(
+                station_group_members.c.station_id.in_(ids),
+                model_artifacts.c.status == "active",
+            )
+        )
+        rows = self.conn.execute(direct.union(grouped).limit(MAX_ASSIGNMENTS + 1)).all()
+        if len(rows) > MAX_ASSIGNMENTS:
+            raise ValueError("overview artifact admission exceeded")
+        return {(StationId(sid), ModelId(mid)) for sid, mid in rows}
+
+    def _comparators(
+        self,
+        network: str,
+        roster: Sequence[sa.RowMapping],
+        tenants: dict[StationId, TenantId],
+        as_of: UtcDatetime,
+    ) -> dict[StationId, OverviewComparatorResponse]:
+        path = self.config.bafu_forecast_archive_path if self.config else None
+        codes = [
+            row["code"]
+            for row in roster
+            if not self.gate.active(tenants[row["id"]])
+            and row["station_kind"] == "river"
+            and row["station_status"] == "operational"
+        ]
+        runs: Mapping[str, tuple[BafuArchiveRun, MedianPeak] | HeadlineAbsence] = (
+            read_bafu_headlines(path, codes, as_of=as_of)
+            if network == "bafu" and path is not None and codes
+            else {}
+        )
+        result: dict[StationId, OverviewComparatorResponse] = {}
+        for row in roster:
+            if self.gate.active(tenants[row["id"]]):
+                value = OverviewComparatorResponse(availability="withheld")
+            elif (
+                network != "bafu"
+                or path is None
+                or row["station_kind"] != "river"
+                or row["station_status"] != "operational"
+            ):
+                value = OverviewComparatorResponse(availability="not_configured")
+            elif isinstance(run := runs[row["code"]], HeadlineAbsence):
+                value = OverviewComparatorResponse(
+                    availability="unavailable", reason=run.value
+                )
+            else:
+                value = OverviewComparatorResponse(
+                    availability="available",
+                    issued_at=run[0].issued_at,
+                    detail_url="/api/v1/forecast-lab/snapshot?"
+                    + urlencode({"station_code": row["code"]}),
+                )
+            result[StationId(row["id"])] = value
+        return result
 
     def _missing_outputs(
         self,

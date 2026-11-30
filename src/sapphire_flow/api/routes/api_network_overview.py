@@ -28,6 +28,7 @@ from sapphire_flow.config.deployment import DeploymentConfig
 from sapphire_flow.exceptions import StoreError
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import ForecastDataUse
+from sapphire_flow.types.network_overview import OverviewView
 
 router = APIRouter(prefix="/api/v1/networks", tags=["network-overview"])
 
@@ -49,8 +50,12 @@ def network_overview(
 ) -> NetworkOverviewResponse | Response:
     if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", network) is None:
         raise HTTPException(422, "Invalid network identity")
-    if set(request.query_params) - {"data_use"}:
+    if set(request.query_params) - {"data_use", "view"}:
         raise HTTPException(422, "Unsupported overview query")
+    views = request.query_params.getlist("view") or ["full"]
+    if len(views) != 1 or views[0] not in {v.value for v in OverviewView}:
+        raise HTTPException(422, "Invalid overview view")
+    view = OverviewView(views[0])
     raw = request.query_params.getlist("data_use") or ["standard"]
     if (
         len(raw) > 2
@@ -65,7 +70,7 @@ def network_overview(
         raise HTTPException(403, "reviewer role required")
     try:
         body = NetworkOverviewReader(conn, principal, config, gate).read(
-            network, purposes, ensure_utc(now)
+            network, purposes, ensure_utc(now), view
         )
         tag = overview_etag(body, principal, purposes)
     except (ValueError, StoreError, SQLAlchemyError) as exc:

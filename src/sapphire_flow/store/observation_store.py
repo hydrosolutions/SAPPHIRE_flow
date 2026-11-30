@@ -31,6 +31,7 @@ from sapphire_flow.types.network_overview import (
     OverviewObservation,
     OverviewObservations,
     OverviewObservationSlot,
+    OverviewView,
     ProtectedObservationVisibility,
 )
 from sapphire_flow.types.observation import (
@@ -852,6 +853,7 @@ class PgObservationStore:
         *,
         as_of: UtcDatetime,
         protected_visibility: ProtectedObservationVisibility,
+        view: OverviewView = OverviewView.FULL,
     ) -> dict[tuple[StationId, str], OverviewObservations]:
         if self._purpose is not ObservationReadPurpose.TRUSTED:
             raise ValueError("overview observations require trusted read purpose")
@@ -978,7 +980,9 @@ class PgObservationStore:
         # takes longer than the early-stopping index walks it would speed up.
         self._conn.execute(sa.text("SET LOCAL jit = off"))
         rows = self._conn.execute(
-            latest_query.union_all(hourly_query, failed_query)
+            latest_query.union_all(failed_query)
+            if view is OverviewView.SUMMARY
+            else latest_query.union_all(hourly_query, failed_query)
         ).mappings()
         selected: dict[tuple[StationId, str, int], list[OverviewObservation]] = {}
         failed_times: dict[tuple[StationId, str], UtcDatetime | None] = {}
@@ -1022,7 +1026,9 @@ class PgObservationStore:
                 parameter=parameter,
                 latest=slot(sid, parameter, 0),
                 latest_failed_at=failed_times.get((sid, parameter)),
-                hourly=tuple(slot(sid, parameter, index) for index in range(1, 73)),
+                hourly=()
+                if view is OverviewView.SUMMARY
+                else tuple(slot(sid, parameter, index) for index in range(1, 73)),
             )
             for sid in station_ids
             for parameter in ("water_level", "discharge")

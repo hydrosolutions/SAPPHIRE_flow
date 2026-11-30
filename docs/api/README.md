@@ -448,3 +448,13 @@ start; the definition states how the model labels that interval. Legacy history
 has null period metadata and UTC-midnight days. Optional support `available_at`
 is a conservative system-recording bound, not a claimed provider publication time.
 Native timestamps and partial-support warnings remain unchanged.
+
+### Network list views
+
+Use `GET /api/v1/networks/{network}/overview?view=summary` for lists without charts
+or `view=compact` for bulk mini-charts and Nepal's existing water-level trend.
+Omitting view preserves existing full chart projection. Latest readings, model
+identity, peaks, threshold probability summaries and comparator availability remain
+in all views. Do not treat omitted chart arrays as missing measurements. See
+[the view contract](../spec/network-overview.md#summary-and-compact-views-contract-316)
+for gap/overflow states, probability bounds and selected-station comparator reads.
