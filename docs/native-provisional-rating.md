@@ -133,3 +133,39 @@ Actual station units and datum bindings must be checked before activation.
 When no native binding is configured, ordinary ingest does not invoke a native
 reconciliation task at all, including empty-fetch runs. Explicit backfill still
 requires scoped opt-ins and bounds. Enabled empty-fetch runs still reconcile.
+
+## Explicit evaluation during station onboarding
+
+`station_admission = "onboarding_evaluation"` on a provisional-rating binding
+admits its exact station/model pairs to a `provisional_rating` group cycle while
+the station remains `onboarding`. The default `operational_only` keeps the
+existing behavior. This is a private operator configuration choice after owner
+approval, not ordinary station promotion or a verified datum.
+
+Admission requires native capture, an exact owner-assumed reference, metre water
+levels, and the same explicit raw-onboarding provider mapping. Legacy custody
+segments are not accepted for this mode. Tenant, canonical UUID, code, network
+and provider identity must agree. Model assignment, artifact, weather, static
+attributes, declared input requirements and QC still apply.
+
+Keep the raw `onboarding_station_id` mapping in this mode. Collection still uses
+the raw-onboarding writer exactly once, preserving bounds, cursors, pause and
+unknown reference. It remains outside ordinary QC, derived observations and
+alerts. Native reconciliation can use these retained unassessed captures without
+refetching them. Explicit rating backfill also leaves their source QC unchanged.
+Suspended/decommissioned stations are excluded, including from conversion; moving
+to ordinary operational status requires removing both onboarding opt-ins.
+
+Only outputs or rejections with actual provisional rating input are persisted
+for an onboarding station. Missing or measured-only input cannot create a
+standard-purpose forecast through this opt-in: the cycle reports
+`onboarding_requires_provisional_rating_input` and withholds that result. Thus
+enabling a station may still produce no forecast when its inputs are unavailable.
+Existing operational stations retain their mixed standard/provisional output
+behavior. Model state, ordinary publication and alerting remain excluded.
+
+Roll out matching private complete binding arrays to the ingest worker, forecast
+worker/provider chain and API. Arrays replace rather than append. Verify a dry
+configuration load, bounded reconciliation, a forecast run, actual persisted
+purpose/lineage and API reads. Removing the evaluation binding disables future
+runs without deleting retained evidence. It does not withdraw existing forecasts.

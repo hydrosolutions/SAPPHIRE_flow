@@ -4,7 +4,11 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from sapphire_flow.adapters.dhm import validate_dhm_station_binding
+from sapphire_flow.config.provisional_rating import RatingStationAdmission
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.provisional_station_admission import (
+    admitted_onboarding_bindings,
+)
 from sapphire_flow.types.enums import (
     FetchOutcomeCause,
     ObservationSource,
@@ -20,6 +24,7 @@ from sapphire_flow.types.observation import HydroScraperBatchResult
 
 if TYPE_CHECKING:
     from sapphire_flow.config.dhm import DhmConfig
+    from sapphire_flow.config.provisional_rating import NativeRatingBinding
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.station import StationConfig
 
@@ -28,10 +33,21 @@ def onboarding_capture_scopes(
     config: DhmConfig | None,
     stations: list[StationConfig],
     rating_station_ids: frozenset[StationId],
+    *,
+    rating_bindings: tuple[NativeRatingBinding, ...] = (),
 ) -> tuple[NativeCaptureScope, ...]:
     if config is None:
         return ()
     by_id = {station.id: station for station in stations}
+    evaluation_ids = {
+        binding.station_id
+        for binding in rating_bindings
+        if binding.station_admission is RatingStationAdmission.ONBOARDING_EVALUATION
+    }
+    admitted_ids = {
+        binding.station_id
+        for binding in admitted_onboarding_bindings(stations, rating_bindings, config)
+    }
     scopes: list[NativeCaptureScope] = []
     for binding in config.bindings:
         if binding.onboarding_station_id is None:
@@ -42,7 +58,12 @@ def onboarding_capture_scopes(
             binding.station_code,
         ):
             raise ConfigurationError("DHM onboarding station identity mismatch")
-        if station.id in rating_station_ids:
+        if station.id in evaluation_ids and station.station_status in (
+            StationStatus.SUSPENDED,
+            StationStatus.DECOMMISSIONED,
+        ):
+            continue
+        if station.id in rating_station_ids and station.id not in admitted_ids:
             raise ConfigurationError(
                 "DHM onboarding capture conflicts with rating binding"
             )

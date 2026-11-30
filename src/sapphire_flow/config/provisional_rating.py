@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING, Literal, Self
 from uuid import UUID  # noqa: TC003
 
@@ -15,7 +16,15 @@ from sapphire_flow.types.rating_evidence import (
     ApprovedLegacyRatingSegment,
     RatingEvidenceMode,
 )
-from sapphire_flow.types.rating_reference import canonical_content
+from sapphire_flow.types.rating_reference import (
+    OwnerAssumedZeroReference,
+    canonical_content,
+)
+
+
+class RatingStationAdmission(Enum):
+    OPERATIONAL_ONLY = "operational_only"
+    ONBOARDING_EVALUATION = "onboarding_evaluation"
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -31,6 +40,7 @@ class NativeRatingBinding:
     reconciliation_days: int
     evidence_mode: RatingEvidenceMode = RatingEvidenceMode.LEGACY_CUSTODY
     legacy_segments: tuple[ApprovedLegacyRatingSegment, ...] = ()
+    station_admission: RatingStationAdmission = RatingStationAdmission.OPERATIONAL_ONLY
 
 
 class _LegacyFeedConfig(BaseModel):
@@ -87,6 +97,9 @@ class ProvisionalRatingConfig(BaseModel):
     custody_reference: str | None = Field(default=None, min_length=1)
     evidence_mode: Literal["legacy_custody", "native_capture"] = "legacy_custody"
     legacy_segments: tuple[ApprovedLegacySegmentConfig, ...] = ()
+    station_admission: Literal["operational_only", "onboarding_evaluation"] = (
+        "operational_only"
+    )
 
     @model_validator(mode="after")
     def validate_binding(self) -> Self:
@@ -101,6 +114,16 @@ class ProvisionalRatingConfig(BaseModel):
         ):
             raise ValueError("rating reference scope differs from configured opt-in")
         mode = RatingEvidenceMode(self.evidence_mode)
+        admission = RatingStationAdmission(self.station_admission)
+        if admission is RatingStationAdmission.ONBOARDING_EVALUATION and (
+            mode is not RatingEvidenceMode.NATIVE_CAPTURE
+            or not isinstance(reference, OwnerAssumedZeroReference)
+            or self.legacy_segments
+        ):
+            raise ValueError(
+                "onboarding evaluation requires native capture and an owner-assumed "
+                "reference without legacy segments"
+            )
         if mode is RatingEvidenceMode.LEGACY_CUSTODY:
             if (
                 self.custody_start is None
@@ -147,6 +170,7 @@ class ProvisionalRatingConfig(BaseModel):
             reconciliation_days=self.reconciliation_days,
             evidence_mode=mode,
             legacy_segments=segments,
+            station_admission=admission,
         )
 
 

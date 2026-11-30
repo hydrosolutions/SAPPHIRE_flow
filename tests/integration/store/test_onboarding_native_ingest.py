@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta
+from dataclasses import asdict, replace
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -38,7 +38,9 @@ if TYPE_CHECKING:
     from sapphire_flow.types.station import StationConfig
 
 
-@pytest.mark.parametrize("case", ["fresh", "empty", "storage_failure", "unexpected"])
+@pytest.mark.parametrize(
+    "case", ["fresh", "provisional", "empty", "storage_failure", "unexpected"]
+)
 def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
     db_connection: sa.Connection, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -165,6 +167,64 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
             max_retention_days=3650, enable_observation_alerts=True
         ),
     )
+    if case == "provisional":
+        from sapphire_flow.config.provisional_rating import ProvisionalRatingConfig
+        from sapphire_flow.services.rating_delivery import admit_rating_deliveries
+        from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
+        from sapphire_flow.store.rating_derived_store import PgRatingDerivedStore
+        from sapphire_flow.types.rating_reference import (
+            canonical_content,
+            curve_snapshot,
+        )
+        from tests.integration.cli.test_rating_only import delivery
+        from tests.unit.services.test_provisional_discharge import inputs
+        from tests.unit.types.test_rating_reference import assumed_reference
+
+        target = candidates[0]
+        admit_rating_deliveries(
+            db_connection,
+            target.tenant_id,
+            (delivery("onboarding-fixture", date(2026, 9, 8)),),
+            now=NOW,
+        )
+        curve = max(
+            PgRatingCurveStore(db_connection).fetch_all_curves_for_station(target.id),
+            key=lambda c: c.valid_from,
+        )
+        proof = replace(
+            inputs()[3],
+            tenant_id=target.tenant_id,
+            station_id=target.id,
+            rating_curve_id=curve.id,
+            curve=curve_snapshot(curve),
+            endpoint=config.endpoint,
+            api_station_id=25,
+        )
+        opt = ProvisionalRatingConfig(
+            tenant_id=target.tenant_id,
+            station_id=target.id,
+            station_code=target.code,
+            model_ids=("fixture",),
+            reference_content=canonical_content(
+                asdict(
+                    replace(assumed_reference(proof), assumed_at=NOW, binding_at=NOW)
+                )
+            ),
+            reconciliation_days=1,
+            evidence_mode="native_capture",
+            station_admission="onboarding_evaluation",
+        )
+        kwargs["deployment_config"] = kwargs["deployment_config"].model_copy(
+            update={"provisional_ratings": (opt,)}
+        )
+        kwargs["rating_derived_store"] = PgRatingDerivedStore(
+            savepoint_factory(db_connection)
+        )
+        monkeypatch.setattr(
+            flow,
+            "_reconcile_native_ratings_task",
+            flow._reconcile_native_ratings_task.fn,
+        )
     first = flow.ingest_observations_flow.fn(**kwargs)
     assert calls[0].url.params["station"] == "168"
     assert {call.url.params["station"] for call in calls} == {
@@ -190,7 +250,7 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
     )
     assert {row["parameter"] for row in persisted} == {"water_level"}
     raw = [row for row in persisted if row["station_id"] != live.id]
-    assert len(raw) == (4 if case == "fresh" else 0)
+    assert len(raw) == (4 if case in ("fresh", "provisional") else 0)
     assert all(row["qc_status"] == QcStatus.RAW.value for row in raw)
     assert all((row["timestamp"], row["value"]) == (measurement, 3.217) for row in raw)
     assert db_connection.scalar(
@@ -223,8 +283,11 @@ def test_raw_capture_isolated_repeatable_and_preserves_operational_work(
     repeated = flow.ingest_observations_flow.fn(**kwargs)
     assert repeated.observations_stored == 0
     assert repeated.stations_failed == 0
+    if case == "provisional":
+        assert first.rating_results[0].accepted == 1
+        assert repeated.rating_results[0].accepted == 1
     for call in calls:
-        if call.url.params["station"] == "168" or case == "fresh":
+        if call.url.params["station"] == "168" or case in ("fresh", "provisional"):
             assert datetime.fromisoformat(
                 call.url.params["water_level_on__gt"]
             ) == measurement - timedelta(seconds=1)

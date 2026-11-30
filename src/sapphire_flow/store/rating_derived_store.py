@@ -11,6 +11,7 @@ import structlog
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.pool import NullPool
 
+from sapphire_flow.config.provisional_rating import RatingStationAdmission
 from sapphire_flow.db.metadata import (
     native_measurement_captures,
     observations,
@@ -18,6 +19,10 @@ from sapphire_flow.db.metadata import (
     rating_delivery_curves,
     rating_delivery_files,
     rating_derived_discharge,
+)
+from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.provisional_station_admission import (
+    admitted_onboarding_bindings,
 )
 from sapphire_flow.services.rating_derived import (
     derive_rating_sample,
@@ -434,6 +439,16 @@ class PgRatingDerivedStore:
                 RatingHoldReason.SOURCE_IDENTITY_MISMATCH,
                 "native rating station identity mismatch",
             )
+        if binding.station_admission is RatingStationAdmission.ONBOARDING_EVALUATION:
+            try:
+                admitted = admitted_onboarding_bindings([station], (binding,), dhm)
+            except ConfigurationError:
+                admitted = ()
+            if not admitted:
+                raise RatingEvidenceError(
+                    RatingHoldReason.SOURCE_IDENTITY_MISMATCH,
+                    "onboarding evaluation admission is no longer valid",
+                )
         matches = [item for item in dhm.bindings if item.station_code == station.code]
         reference = binding.reference
         if len(matches) != 1 or (dhm.endpoint, matches[0].api_station_id) != (

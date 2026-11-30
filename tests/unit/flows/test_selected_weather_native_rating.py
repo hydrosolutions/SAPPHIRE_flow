@@ -30,7 +30,14 @@ if TYPE_CHECKING:
 
 
 def rating_fixture(
-    station: StationConfig, mid: ModelId, lookback_days: int
+    station: StationConfig,
+    mid: ModelId,
+    lookback_days: int,
+    *,
+    admission: Literal[
+        "operational_only", "onboarding_evaluation"
+    ] = "operational_only",
+    provider_id: int = 1,
 ) -> tuple[NativeRatingInputs, tuple[ProvisionalRatingConfig, ...]]:
     observation, curve, _, reference = inputs()
     curve = replace(curve, station_id=station.id)
@@ -39,7 +46,12 @@ def rating_fixture(
         tenant_id=station.tenant_id,
         station_id=station.id,
         curve=curve_snapshot(curve),
+        api_station_id=provider_id,
     )
+    if admission == "onboarding_evaluation":
+        from tests.unit.types.test_rating_reference import assumed_reference
+
+        reference = assumed_reference(reference)
     start = ISSUE - timedelta(days=lookback_days)
     feed = NativeFeedCustody(
         tenant_id=station.tenant_id,
@@ -71,9 +83,15 @@ def rating_fixture(
         model_ids=(str(mid),),
         reference_content=canonical_content(asdict(reference)),
         reconciliation_days=lookback_days,
-        custody_start=start,
-        custody_end=ISSUE,
-        custody_reference=feed.evidence_reference,
+        custody_start=start if admission == "operational_only" else None,
+        custody_end=ISSUE if admission == "operational_only" else None,
+        custody_reference=feed.evidence_reference
+        if admission == "operational_only"
+        else None,
+        evidence_mode="legacy_custody"
+        if admission == "operational_only"
+        else "native_capture",
+        station_admission=admission,
     )
     dhm = DhmConfig(
         endpoint=reference.endpoint,
@@ -82,7 +100,12 @@ def rating_fixture(
                 network="dhm",
                 station_code=station.code,
                 api_station_id=reference.api_station_id,
-                level_reference="gauge_zero",
+                level_reference="gauge_zero"
+                if admission == "operational_only"
+                else "unknown",
+                onboarding_station_id=station.id
+                if admission == "onboarding_evaluation"
+                else None,
             ),
         ),
         max_requests_per_batch=1,
@@ -150,12 +173,22 @@ def test_provisional_selected_capture_failure_is_failed(
     )
 
 
-@pytest.mark.parametrize("reject_ordinary", [False, True])
+@pytest.mark.parametrize(
+    "reject_ordinary,group_error", [(False, False), (True, False), (True, True)]
+)
+@pytest.mark.parametrize("admission", ["operational", "onboarding", "mixed"])
 def test_mixed_rating_and_missing_discharge_outputs_use_matching_stores(
-    monkeypatch: pytest.MonkeyPatch, reject_ordinary: bool
+    monkeypatch: pytest.MonkeyPatch,
+    reject_ordinary: bool,
+    group_error: bool,
+    admission: str,
 ) -> None:
     from sapphire_flow.types.domain import ForecastQcRuleParams, ForecastQcRuleSet
-    from sapphire_flow.types.enums import AlertEligibility, SpatialRepresentation
+    from sapphire_flow.types.enums import (
+        AlertEligibility,
+        SpatialRepresentation,
+        StationStatus,
+    )
     from tests.fakes.fake_models import FakeGroupForecastModel
     from tests.fakes.fake_stores import FakeForecastStore
     from tests.unit.flows.test_run_forecast_cycle_rejected_capture import _StubStore
@@ -164,6 +197,25 @@ def test_mixed_rating_and_missing_discharge_outputs_use_matching_stores(
     class TolerantGroupModel(FakeGroupForecastModel):
         def assess_group_inputs(self, inputs: GroupModelInputs) -> tuple:
             return ()
+
+    if group_error:
+        from sapphire_flow.exceptions import GroupForecastError
+        from sapphire_flow.services import run_group_forecast
+
+        original_run = run_group_forecast.run_group_forecast
+
+        def fail_after_rejection(*args: object, **kwargs: object) -> object:
+            outcome = original_run(*args, **kwargs)
+            assert len(outcome.rejected) == 2
+            raise GroupForecastError(
+                "later member failed",
+                rejected=outcome.rejected,
+                original=ValueError("later member failed"),
+            )
+
+        monkeypatch.setattr(
+            run_group_forecast, "run_group_forecast", fail_after_rejection
+        )
 
     model = TolerantGroupModel()
     model.alert_eligibility = AlertEligibility.SKILL_FORECAST
@@ -203,13 +255,35 @@ def test_mixed_rating_and_missing_discharge_outputs_use_matching_stores(
         nonlocal missing_sid
         stations = stores["station_store"].fetch_all_stations()
         stations = [
-            replace(station, code=f"fixture-{index}")
+            replace(
+                station,
+                code=f"fixture-{index}",
+                network="dhm",
+                station_status=StationStatus.ONBOARDING
+                if admission == "onboarding" or (admission == "mixed" and index == 1)
+                else StationStatus.OPERATIONAL,
+                measured_parameters=frozenset({"water_level"}),
+                water_level_unit="m",
+                water_level_datum_masl=None,
+                forecast_targets=None,
+            )
             for index, station in enumerate(stations)
         ]
         for station in stations:
             stores["station_store"].update_station(station)
         missing_sid = stations[-1].id
-        fixtures = [rating_fixture(station, mid, 2) for station in stations]
+        fixtures = [
+            rating_fixture(
+                station,
+                mid,
+                2,
+                admission="onboarding_evaluation"
+                if station.station_status is StationStatus.ONBOARDING
+                else "operational_only",
+                provider_id=index + 1,
+            )
+            for index, station in enumerate(stations)
+        ]
         native = fixtures[0][0]
         native = replace(
             native,
@@ -255,20 +329,26 @@ def test_mixed_rating_and_missing_discharge_outputs_use_matching_stores(
     def verify(result: object, stores: dict) -> None:
         if reject_ordinary:
             assert result.forecasts_stored == 0
-            assert len(ordinary_rejected.calls[0]) == 1
-            assert (
-                ordinary_rejected.calls[0][0].payload.data_use
-                is ForecastDataUse.STANDARD
-            )
+            ordinary_rows = [
+                entry for batch in ordinary_rejected.calls for entry in batch
+            ]
+            assert len(ordinary_rows) == (1 if admission == "operational" else 0)
             assert len(native_rejected.calls[0]) == 1
         else:
-            assert result.forecasts_stored == 2
+            assert result.forecasts_stored == (2 if admission == "operational" else 1)
             forecasts = ordinary.fetch_forecasts_for_cycle(ISSUE)
-            assert len(forecasts) == 1
-            assert forecasts[0].station_id == missing_sid
-            assert forecasts[0].input_lineage is None
-            assert forecasts[0].weather_evidence_version == 1
+            assert len(forecasts) == (1 if admission == "operational" else 0)
+            if forecasts:
+                assert forecasts[0].station_id == missing_sid
+                assert forecasts[0].input_lineage is None
+                assert forecasts[0].weather_evidence_version == 1
             assert len(stores["forecast_store"].fetch_forecasts_for_cycle(ISSUE)) == 1
+        if admission != "operational":
+            assert any(
+                "onboarding_requires_provisional_rating_input" in e
+                for e in result.errors
+            )
+        assert result.alerts_checked is False
 
     _run_selected_cycle(
         monkeypatch,
