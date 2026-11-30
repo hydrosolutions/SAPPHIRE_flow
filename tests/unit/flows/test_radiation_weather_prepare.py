@@ -256,6 +256,7 @@ def _prepare_station_models(
     *,
     steps: dict[ModelId, timedelta] | None = None,
     group_ids: frozenset[ModelId] = frozenset(),
+    also_station: frozenset[ModelId] = frozenset(),
 ) -> PreparedWeatherRefresh:
     source = make_binding()
     steps = steps or {}
@@ -269,7 +270,7 @@ def _prepare_station_models(
             created_at=ISSUE,
         )
         for i, mid in enumerate(models)
-        if mid not in group_ids
+        if mid not in group_ids or mid in also_station
     ]
     groups = None
     if group_ids:
@@ -400,3 +401,25 @@ class TestWeatherFreeStationAssignment:
         model.data_requirements = _weather_free_model().data_requirements
         with pytest.raises(ConfigurationError, match="daily basin-average"):
             _prepare_station_models({mid: model}, group_ids=frozenset({mid}))
+
+    def test_pair_scheduled_from_station_and_group_keeps_group_behaviour(self) -> None:
+        mid = ModelId("both")
+        model = FakeGroupForecastModel()
+        model.data_requirements = _weather_free_model().data_requirements
+        with pytest.raises(ConfigurationError, match="daily basin-average"):
+            _prepare_station_models(
+                {mid: model},
+                group_ids=frozenset({mid}),
+                also_station=frozenset({mid}),
+            )
+
+    def test_station_and_group_pair_keeps_its_time_grid_declaration(self) -> None:
+        mid = ModelId("both")
+        model = FakeGroupForecastModel()
+        model.data_requirements = _weather_free_model(grid=_GRID).data_requirements
+        with pytest.raises(ConfigurationError, match="daily START groups"):
+            _prepare_station_models(
+                {mid: model},
+                group_ids=frozenset({mid}),
+                also_station=frozenset({mid}),
+            )
