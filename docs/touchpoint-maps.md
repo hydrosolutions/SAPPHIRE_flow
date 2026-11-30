@@ -1025,6 +1025,13 @@ When this map applies, the context packet should name:
 
 ### Touchpoint map: Persistence / API write path
 
+**Prepared alert upserts (#705):** the fixed active-status predicate in
+`PgAlertStore.upsert_alert` uses SQL literals matching the partial unique indexes.
+Do not bind those status constants: PostgreSQL generic prepared plans cannot infer
+these indexes from parameter values. Alert payload values remain parameterized.
+Regression: `tests/integration/store/test_alert_store.py::TestPreparedAlertUpsert`.
+
+
 Use this map when a task touches the store-write layer — how domain objects are persisted or mutated: the `Pg*Store` write methods, transaction / commit scoping, optimistic locking / `ConflictError`, idempotency / `ON CONFLICT`, the JSONB↔domain (de)serialization boundary, PostGIS geometry (de)serialization, `ensure_utc` at the write edge, `StoreError` classification, or the one API mutation endpoint. For *what triggers* a write during a forecast run — cycle phases, where `store_forecast` / `store_state` attach — use the **Forecast cycle / assignment selection** map; for output normalization *before* persistence, use the **ForecastInterface / model execution** map.
 
 **The API is read-only as of v1.0 (Plan 147 Slice C, G4).** `POST /api/v1/alerts/{alert_id}/acknowledge` — the former sole write endpoint — now unconditionally returns `501` and reaches `PgAlertStore.acknowledge_alert` through no route. The real write path is **Prefect flows via stores** (ingest, QC, forecast cycle, group forecast, training/skill flows) plus the `access_tokens` CLI (`cli/access_tokens.py`, a write path of its own, gated by shell access not a bearer token). Route write-behavior questions to flows/CLI, not to the API.

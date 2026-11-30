@@ -29,8 +29,12 @@ class PgAlertStore:
             ).scalar_one()
             return AlertId(row)
 
+        # Fixed index predicate must remain literal for generic prepared plans.
+        active_statuses = (
+            sa.literal_column("'raised'", type_=sa.String()),
+            sa.literal_column("'acknowledged'", type_=sa.String()),
+        )
         if alert.station_id is not None:
-            active_statuses = ["raised", "acknowledged"]
             stmt = (
                 pg_insert(alerts)
                 .values(**_to_values(alert))
@@ -49,7 +53,6 @@ class PgAlertStore:
                 .returning(alerts.c.id)
             )
         else:
-            active_statuses = ["raised", "acknowledged"]
             stmt = (
                 pg_insert(alerts)
                 .values(**_to_values(alert))
