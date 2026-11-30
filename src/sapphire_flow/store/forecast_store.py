@@ -70,6 +70,8 @@ from sapphire_flow.types.ids import (
     StationId,
 )
 
+MAX_BOUNDED_FORECAST_HEADERS = 3200
+
 log = structlog.get_logger(__name__)
 
 
@@ -547,7 +549,7 @@ class PgForecastStore:
         """Caller supplies authorized IDs; do not repeat lineage for every value."""
         if not forecast_ids:
             return {}
-        if len(forecast_ids) > 800:
+        if len(forecast_ids) > MAX_BOUNDED_FORECAST_HEADERS:
             raise ValueError("forecast header admission exceeded")
         with protect_lineage_errors(self._data_use):
             headers = (

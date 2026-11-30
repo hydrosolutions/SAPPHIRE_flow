@@ -57,7 +57,10 @@ from sapphire_flow.services.swiss_overview import read_bafu_headlines
 from sapphire_flow.store.daily_forecast_store import PgDailyForecastStore
 from sapphire_flow.store.forecast_period_codec import ForecastPeriodPayload
 from sapphire_flow.store.forecast_publication_store import PgForecastPublicationStore
-from sapphire_flow.store.forecast_store import PgForecastStore
+from sapphire_flow.store.forecast_store import (
+    MAX_BOUNDED_FORECAST_HEADERS,
+    PgForecastStore,
+)
 from sapphire_flow.store.model_store import PgModelStore
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.station_store import PgStationStore
@@ -172,7 +175,7 @@ def _observations(
 
 
 MAX_ASSIGNMENTS = 3200
-MAX_OUTPUTS_PER_PURPOSE = 3200
+MAX_OUTPUTS_PER_PURPOSE = MAX_BOUNDED_FORECAST_HEADERS
 
 
 class NetworkOverviewReader:

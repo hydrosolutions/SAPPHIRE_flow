@@ -121,3 +121,13 @@ match the chart without claiming declared support, added view-specific publicati
 protected-observation, comparator/absence and store-query tests, and restrict archive
 links to operational BAFU rivers. Review reports remain local. Three-call frontend
 integration and live-server latency remain unverified; no deployment performed.
+
+### Deployment finding: bulk-store admission
+
+The BAFU deployment exposed an older800-header guard inside the store, below the
+already-reviewed3,200-output overview admission. It exists in the prior deployment
+as well. Share one3,200 constant between overview and its sole bulk-store consumer;
+retain the8MiB header-evidence and250,000-value bounds. Add persisted801-forecast
+coverage and oversized refusal, independent patch review and full CI before owner
+merge. This completes the existing all-model admission requirement; no new limit
+policy, station filtering or runtime bypass is introduced.
