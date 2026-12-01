@@ -3253,3 +3253,12 @@ station history, latest/overview observation stores and API routes use
 Verify real operator-role import/retry/rollback, altered evidence/cross-scope
 denials, manifest integrity, local-day offsets and both deliveries' API visibility.
 No forecast status, model assignment or September replacement change is involved.
+
+### Station model priority projection
+
+`api/routes/api_stations.py::get_station` reads direct assignments and same-tenant
+group assignments through the existing stores. Preserve inactive rows and cadence;
+lower active priority sorts first in clients. Scope the station before memberships,
+reject mismatched tenant/membership/assignment identity without exposing metadata.
+Tests: `tests/unit/api/test_api_stations.py::TestGetStation`. This read-only inventory
+does not change station/group forecast execution or live priority configuration.
