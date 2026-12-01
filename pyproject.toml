@@ -64,7 +64,7 @@ check = "sapphire_flow.cli.check:main"
 requires = [
     "setuptools==84.2.1",
     "setuptools-scm==10.3.4",
-    "packaging==26.3",
+    "packaging==26.4",
     "vcs-versioning==2.6.0",
 ]
 build-backend = "setuptools.build_meta"
