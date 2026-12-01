@@ -610,6 +610,8 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     "src/sapphire_flow/flows/compute_skills.py": ("QcStatus.QC_PASSED",),
     "src/sapphire_flow/flows/ingest_observations.py": ("<unfiltered>", "<unfiltered>"),
     "src/sapphire_flow/services/calculated_station_onboarding.py": ("<unfiltered>",),
+    # Import collision detection must see all QC states, never model inputs.
+    "src/sapphire_flow/services/dhm_discharge_delivery.py": ("<unfiltered>",),
     "src/sapphire_flow/services/forecast_lab/db_sources.py": ("QcStatus.QC_PASSED",),
     "src/sapphire_flow/services/hindcast.py": (
         "QcStatus.QC_PASSED",

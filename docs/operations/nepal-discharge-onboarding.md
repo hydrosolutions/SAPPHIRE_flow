@@ -43,6 +43,8 @@ not change existing QC or add duplicate audits. Changed values, cross-delivery
 collisions or a mismatch on read-back abort the station transaction. No delete or
 replacement mode exists. Retain originals and the run report privately.
 The database requires incoming October rows to be raw, without preassigned QC.
+Empty QC flags may use SQL NULL or JSON null, matching the observation store's
+serialization; populated flags or a preassigned QC version remain refused.
 The report and audit retain the effective QC rule versions and thresholds, skipped
 rules and isolated-day counts. An overlapping other-source discharge is refused
 so the import cannot silently create duplicate verification references.

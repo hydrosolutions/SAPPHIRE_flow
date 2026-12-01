@@ -57,6 +57,15 @@ def october(db: OperatorDb) -> Iterator[OperatorDb]:
 
 
 class TestOctoberOperatorGuard:
+    @pytest.mark.parametrize("flags", ["NULL", "'null'::jsonb"])
+    def test_raw_insert_accepts_empty_sql_and_json_flags(
+        self, october: OperatorDb, flags: str
+    ) -> None:
+        statement = INSERT.replace(
+            "source,delivery_id)", "source,delivery_id,qc_flags)"
+        ).replace("'dhm-barkhk-2026-10-04')", f"'dhm-barkhk-2026-10-04',{flags})")
+        assert october.attempt([statement]).ok
+
     @pytest.mark.parametrize(
         "column,value",
         [

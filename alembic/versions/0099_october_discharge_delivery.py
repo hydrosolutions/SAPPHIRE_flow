@@ -110,7 +110,8 @@ BEGIN
                 USING ERRCODE = 'insufficient_privilege';
         END IF;
         IF TG_OP = 'INSERT' AND (
-            NEW.qc_status IS DISTINCT FROM 'raw' OR NEW.qc_flags IS NOT NULL
+            NEW.qc_status IS DISTINCT FROM 'raw'
+            OR (NEW.qc_flags IS NOT NULL AND NEW.qc_flags <> 'null'::jsonb)
             OR NEW.qc_rule_version IS NOT NULL
         ) THEN
             RAISE EXCEPTION 'October discharge must enter as raw without QC'
