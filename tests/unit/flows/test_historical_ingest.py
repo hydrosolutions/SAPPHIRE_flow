@@ -205,6 +205,33 @@ def native_preflight(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 
 
 class TestHistoricalPreflight:
+    @pytest.mark.parametrize("status", ["onboarding", "suspended", "decommissioned"])
+    def test_unadmitted_status_is_rejected_before_http(
+        self, native_preflight: dict[str, object], status: str
+    ) -> None:
+        from dataclasses import replace
+
+        from sapphire_flow.types.enums import StationStatus
+
+        store = native_preflight["station_store"]
+        station = store.fetch_station(None)
+        store.fetch_station = lambda identity: replace(
+            station, station_status=StationStatus(status)
+        )
+        with pytest.raises(ConfigurationError, match="preflight failed"):
+            ingest_observations_flow.fn(**FIELDS)
+
+    def test_paused_station_is_rejected_before_http(
+        self, native_preflight: dict[str, object]
+    ) -> None:
+        from dataclasses import replace
+
+        store = native_preflight["station_store"]
+        station = store.fetch_station(None)
+        store.fetch_station = lambda identity: replace(station, ingest_paused=True)
+        with pytest.raises(ConfigurationError, match="preflight failed"):
+            ingest_observations_flow.fn(**FIELDS)
+
     @pytest.mark.parametrize(
         "store",
         [

@@ -5,6 +5,10 @@
 `config/provisional_rating.py` → `services/provisional_station_admission.py`
 → `flows/onboarding_observations.py`, `flows/ingest_observations.py`,
 `flows/run_forecast_cycle.py` and `store/rating_derived_store.py`.
+`flows/historical_ingest.py` reuses explicit onboarding capture admission for
+bounded history behind a newer cursor. Keep per-station mapping checks, paused
+station refusal, raw-only storage and exclusion from ordinary QC/recovery/backlog.
+Verify historical preflight tests and the real PostgreSQL historical capture tests.
 Default admission remains operational-only. Explicit onboarding evaluation keeps
 raw capture separate from ordinary QC and forecasts limited to approved group
 pairs with actual provisional lineage. No standard output/rejection or model

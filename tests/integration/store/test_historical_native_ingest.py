@@ -26,8 +26,13 @@ from sapphire_flow.store.pipeline_health_store import PgPipelineHealthStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.domain import QcRuleParams, QcRuleSet
-from sapphire_flow.types.enums import PipelineCheckType, PipelineHealthStatus, QcStatus
-from sapphire_flow.types.ids import ObservationId
+from sapphire_flow.types.enums import (
+    PipelineCheckType,
+    PipelineHealthStatus,
+    QcStatus,
+    StationStatus,
+)
+from sapphire_flow.types.ids import ObservationId, StationId
 from sapphire_flow.types.pipeline import PipelineHealthRecord
 from sapphire_flow.types.rating_reference import canonical_content
 from tests.conftest import make_observation
@@ -49,7 +54,16 @@ if TYPE_CHECKING:
 @pytest.mark.parametrize("configured_rating", [False, True])
 @pytest.mark.parametrize(
     "fetch_case",
-    ["fresh", "empty", "failure", "collision", "override", "bad_threshold"],
+    [
+        "fresh",
+        "empty",
+        "failure",
+        "collision",
+        "override",
+        "bad_threshold",
+        "onboarding",
+        "mixed",
+    ],
 )
 def test_real_atomic_capture_and_old_only_qc_without_conversion(
     db_connection: sa.Connection,
@@ -57,7 +71,14 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
     source_binding: tuple[NativeRatingBinding, DhmConfig, Observation],
     configured_rating: bool,
     fetch_case: Literal[
-        "fresh", "empty", "failure", "collision", "override", "bad_threshold"
+        "fresh",
+        "empty",
+        "failure",
+        "collision",
+        "override",
+        "bad_threshold",
+        "onboarding",
+        "mixed",
     ],
     tmp_path: Path,
 ) -> None:
@@ -65,6 +86,20 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
     station_store = PgStationStore(db_connection)
     station = station_store.fetch_station(binding.station_id)
     assert station is not None
+    onboarding = fetch_case in ("onboarding", "mixed")
+    if onboarding:
+        station = replace(station, station_status=StationStatus.ONBOARDING)
+        station_store.update_station_status(station.id, StationStatus.ONBOARDING)
+        dhm = replace(
+            dhm,
+            bindings=(
+                replace(
+                    dhm.bindings[0],
+                    onboarding_station_id=station.id,
+                    level_reference="unknown",
+                ),
+            ),
+        )
     if fetch_case == "override":
         station = replace(station, water_level_datum_masl=0.0)
         dhm = replace(dhm, bindings=(replace(dhm.bindings[0], level_reference="masl"),))
@@ -112,6 +147,35 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
     )
     cursor = replace(cursor, id=ObservationId(uuid4()))
     obs.store_observations([cursor])
+    requested_ids = [str(station.id)]
+    operational = None
+    if fetch_case == "mixed":
+        operational = replace(
+            station,
+            id=StationId(uuid4()),
+            code="mixed-operational",
+            station_status=StationStatus.OPERATIONAL,
+            measured_parameters=frozenset({"water_level"}),
+        )
+        station_store.store_station(operational)
+        requested_ids.append(str(operational.id))
+        obs.store_observations(
+            [replace(cursor, id=ObservationId(uuid4()), station_id=operational.id)]
+        )
+        dhm = replace(
+            dhm,
+            max_requests_per_batch=2,
+            max_bytes_per_batch=2000,
+            bindings=(
+                *dhm.bindings,
+                replace(
+                    dhm.bindings[0],
+                    station_code=operational.code,
+                    api_station_id=2,
+                    onboarding_station_id=None,
+                ),
+            ),
+        )
     tenant_store = PgTenantStore(db_connection)
     tenant = tenant_store.fetch_tenant(station.tenant_id)
     assert tenant is not None
@@ -217,7 +281,7 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
             json={
                 "results": [
                     {
-                        "station": 1,
+                        "station": int(request.url.params["station"]),
                         "waterLevel": 0.3,
                         "waterLevelOn": (_NOW + timedelta(minutes=minute)).isoformat(),
                     }
@@ -245,7 +309,7 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
         "_append_threshold_config_health_record",
     ):
         monkeypatch.setattr(flow, name, forbidden)
-    if fetch_case == "bad_threshold":
+    if fetch_case == "bad_threshold" or (onboarding and configured_rating):
         from sapphire_flow.exceptions import ConfigurationError
 
         with pytest.raises(
@@ -253,7 +317,7 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
         ):
             flow.ingest_observations_flow.fn(
                 historical_tenant_code=tenant.code,
-                historical_station_ids=[str(station.id)],
+                historical_station_ids=requested_ids,
                 historical_start=_NOW,
                 historical_end=_NOW + timedelta(hours=1),
             )
@@ -271,13 +335,19 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
         return
     result = flow.ingest_observations_flow.fn(
         historical_tenant_code=tenant.code,
-        historical_station_ids=[str(station.id)],
+        historical_station_ids=requested_ids,
         historical_start=_NOW,
         historical_end=_NOW + timedelta(hours=1),
     )
-    assert len(calls) == 1
+    assert len(calls) == len(requested_ids)
     assert result.stations_failed == int(fetch_case in ("failure", "collision"))
-    expected_written = 3 if fetch_case == "override" else int(fetch_case == "fresh")
+    expected_written = (
+        3
+        if fetch_case == "override"
+        else 2
+        if fetch_case == "mixed"
+        else int(fetch_case in ("fresh", "onboarding"))
+    )
     assert result.observations_stored == expected_written
     if fetch_case == "override":
         assert len(resolved) == 1
@@ -304,11 +374,15 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
             assert ordinary.counts["failed"] == 3
             assert obs.fetch_observation_by_id(old.id) == before
             comparison.rollback()
-    assert result.qc_unchecked == int(fetch_case == "fresh")
+    assert result.qc_unchecked == int(fetch_case in ("fresh", "mixed"))
     assert result.rating_results == ()
     assert db_connection.scalar(
         sa.select(sa.func.count()).select_from(native_capture_batches)
-    ) == int(fetch_case in ("fresh", "empty", "override"))
+    ) == (
+        2
+        if fetch_case == "mixed"
+        else int(fetch_case in ("fresh", "empty", "override", "onboarding"))
+    )
     assert (
         db_connection.scalar(
             sa.select(sa.func.count()).select_from(native_measurement_captures)
@@ -324,15 +398,30 @@ def test_real_atomic_capture_and_old_only_qc_without_conversion(
     revised = obs.fetch_observation_by_id(old.id)
     untouched = obs.fetch_observation_by_id(cursor.id)
     assert revised is not None
-    assert revised.value == (0.3 if fetch_case in ("fresh", "override") else old.value)
+    assert revised.value == (
+        0.3 if fetch_case in ("fresh", "override", "onboarding", "mixed") else old.value
+    )
     assert revised.qc_status is (
-        QcStatus.QC_UNCHECKED
+        QcStatus.RAW
+        if onboarding
+        else QcStatus.QC_UNCHECKED
         if fetch_case == "fresh"
         else QcStatus.QC_FAILED
         if fetch_case == "override"
         else old.qc_status
     )
     assert untouched == cursor
+    if onboarding:
+        assert result.native_capture_backlog == (
+            ((operational.id, 0),) if operational is not None else ()
+        )
+        assert revised.qc_rule_version is None
+    if operational is not None:
+        rows = obs.qc_context_reader().fetch_observations(
+            operational.id, "water_level", _NOW, _NOW + timedelta(hours=1)
+        )
+        assert len(rows) == 1
+        assert rows[0].qc_status is QcStatus.QC_UNCHECKED
     assert (
         health.fetch_recent(PipelineCheckType.OBSERVATION_QC_UNCHECKED, limit=1)
         == health_before
