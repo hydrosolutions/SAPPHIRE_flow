@@ -24,7 +24,7 @@ from sapphire_flow.config.deployment import DeploymentConfig
 from sapphire_flow.config.swiss_overview import load_swiss_roster
 from sapphire_flow.services.observation_history import summarize_history
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import RESTRICTED_DELIVERY_IDS
 from sapphire_flow.types.observation_history import (
     HistoryGrid,
     HistoryRead,
@@ -122,7 +122,7 @@ def get_swiss_observation_history(
         station_ids=tuple(entry.station_id for entry in scoped),
         start=grid.start,
         as_of=grid.as_of,
-        excluded_delivery_id=DELIVERY_ID,
+        excluded_delivery_ids=RESTRICTED_DELIVERY_IDS,
     )
     try:
         rows = stores["obs_store"].fetch_observation_history(request)

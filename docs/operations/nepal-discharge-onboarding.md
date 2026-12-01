@@ -1,0 +1,74 @@
+# October daily-discharge onboarding and skill
+
+The October DHM source delivery contains histories for 15 gauges absent from the
+ordinary observation store. This bounded command appends those original daily Q
+values; it does not derive discharge from current water level. It leaves station
+status, targets, assignments, ratings, water levels and September histories intact.
+It is narrower than the reusable delivery-admission proposal in the November draft.
+
+Deploy migration 0099 and matching readers **before importing**. Both September and
+October are restricted deliveries. Existing reviewer/admin exceptions are unchanged;
+Swiss observation/history routes still exclude restricted rows for everyone.
+Use the normal limited `sapphire_operator` service, not the owner or worker role.
+
+Keep original files and the manifest outside the checkout. The manifest is JSON:
+
+```json
+{
+  "tenant": "chwrr",
+  "network": "dhm",
+  "delivery_id": "dhm-barkhk-2026-10-04",
+  "files": [{"station_code": "445", "path": "DFL_445.txt", "sha256": "<original SHA256>"}]
+}
+```
+
+Supply up to 15 unique gauge codes. Only 225, 280, 350, 404.7, 439.7, 440, 445,
+550.05, 602, 602.5, 610, 620, 650, 652 and 695 are admitted. Codes stay strings.
+The source header and hash must agree. Inputs are parsed before database writes.
+Manifest size is limited to 64 KiB, each source to 4 MiB.
+
+Run each station separately, first without `--apply`:
+
+```sh
+uv run python -m sapphire_flow.cli.import_dhm_discharge \
+  --config /etc/sapphire/config.toml --manifest /private/dhm/manifest.json \
+  --station-code 445
+```
+
+The default dry run executes the real import and QC transaction and rolls it back.
+Inspect the aggregate `dhm_discharge.import_result` report, then repeat with
+`--apply`. Dry runs do not retain audit entries; applied changes record original
+file hash, actual delivery, operator, row counts and QC outcomes. Exact retries do
+not change existing QC or add duplicate audits. Changed values, cross-delivery
+collisions or a mismatch on read-back abort the station transaction. No delete or
+replacement mode exists. Retain originals and the run report privately.
+The database requires incoming October rows to be raw, without preassigned QC.
+The report and audit retain the effective QC rule versions and thresholds, skipped
+rules and isolated-day counts. An overlapping other-source discharge is refused
+so the import cannot silently create duplicate verification references.
+
+Timestamp conversion uses Nepal civil-day starts, including the historical offset.
+QC is evaluated on contiguous local-day segments with uniform 24-hour spacing.
+It uses configured daily DHM rules and applicable station overrides; no new ceiling
+is inferred from the delivered values. Reports distinguish station range overrides
+from network defaults. Gross-outlier checking is skipped without a qualified
+baseline, as for September. The configured permissive daily rate rule is not a
+claim of scientific validation. Unchecked, suspect and failed values remain stored
+with their flags; skill calculation uses QC-passed references only.
+
+For evaluation, call the existing `compute_skills_flow` for the exact station,
+model, artifact and hindcast run, with skill generations enabled. Do not use the
+six-station `qualify_discharge_targets` command. Reuse existing 2013–2019 SE CMAL
+hindcasts where references overlap. Gauges 280, 445 and 695 need hindcasts first;
+610's delivery ends in 2012 and requires an earlier forcing-covered period. Record
+model training exposure and temporal conventions; these are retrospective
+reanalysis evaluations, not archived operational performance.
+
+Completion evidence is per gauge: imported counts and hashes, QC counts, paired
+reference coverage, hindcast identity/period, score generation, and scalar/diagram
+API reconciliation. Preserve undefined metrics and missing threshold support as
+unavailable. API endpoints are the existing station-scoped `skill`, `skill-options`
+and `skill-diagrams` routes. No new observation access is granted by scoring.
+
+Rollback software must retain both restricted-delivery filters. Schema downgrade
+refuses while October observations remain. Do not delete evidence to force it.

@@ -56,7 +56,7 @@ from sapphire_flow.api.security import (
     require_principal,
 )
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import RESTRICTED_DELIVERY_IDS
 from sapphire_flow.types.enums import (
     ObservationSource,
     QcStatus,
@@ -270,7 +270,9 @@ def list_latest_observations(
         window_start,
         as_of,
         source=source,
-        excluded_delivery_id=None if principal.is_admin else DELIVERY_ID,
+        excluded_delivery_ids=frozenset()
+        if principal.is_admin
+        else RESTRICTED_DELIVERY_IDS,
     )
     return LatestObservationsResponse(
         parameter=parameter,
@@ -377,7 +379,9 @@ def list_observations(
         sid, parameter, start_dt, end_dt, qc_status=qc
     )
     if not principal.can_review:
-        observations = [o for o in observations if o.delivery_id != DELIVERY_ID]
+        observations = [
+            o for o in observations if o.delivery_id not in RESTRICTED_DELIVERY_IDS
+        ]
     return [_to_observation_response(o) for o in observations]
 
 

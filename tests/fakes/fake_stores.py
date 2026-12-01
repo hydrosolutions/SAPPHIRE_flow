@@ -412,7 +412,7 @@ class FakeObservationStore:
             and row.parameter == request.parameter
             and row.source is request.source
             and row.qc_status is request.qc_status
-            and row.delivery_id != request.excluded_delivery_id
+            and row.delivery_id not in request.excluded_delivery_ids
             and self._unit_visible(row)
             and row.value is not None
             and math.isfinite(row.value)
@@ -428,7 +428,7 @@ class FakeObservationStore:
         as_of: UtcDatetime,
         *,
         source: ObservationSource,
-        excluded_delivery_id: str | None = None,
+        excluded_delivery_ids: frozenset[str] = frozenset(),
         qc_status: QcStatus | None = None,
         window_start_bound: ObservationWindowStart = ObservationWindowStart.INCLUSIVE,
     ) -> dict[StationId, Observation | None]:
@@ -450,8 +450,8 @@ class FakeObservationStore:
                 or (qc_status is not None and observation.qc_status is not qc_status)
                 or not self._unit_visible(observation)
                 or (
-                    excluded_delivery_id is not None
-                    and observation.delivery_id == excluded_delivery_id
+                    excluded_delivery_ids
+                    and observation.delivery_id in excluded_delivery_ids
                 )
             ):
                 continue

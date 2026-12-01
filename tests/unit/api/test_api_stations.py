@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import DELIVERY_ID, OCTOBER_DELIVERY_ID
 from sapphire_flow.types.domain import InputQualityFlag, QcFlag
 from sapphire_flow.types.enums import (
     AccessTokenRole,
@@ -258,8 +258,9 @@ class TestGetStation:
 
 
 class TestListObservations:
+    @pytest.mark.parametrize("delivery_id", [DELIVERY_ID, OCTOBER_DELIVERY_ID])
     def test_restricted_delivery_values_are_visible_to_scoped_reviewers(
-        self, client: TestClient, fake_stores: dict[str, Any]
+        self, client: TestClient, fake_stores: dict[str, Any], delivery_id: str
     ) -> None:
         station = make_station_config(rng=random.Random(1))
         fake_stores["station_store"].store_station(station)
@@ -270,7 +271,7 @@ class TestListObservations:
                 timestamp=ensure_utc(datetime(2025, 1, 1, 6, tzinfo=UTC)),
                 rng=random.Random(2),
             ),
-            delivery_id=DELIVERY_ID,
+            delivery_id=delivery_id,
         )
         ordinary = make_observation(
             station_id=station.id,

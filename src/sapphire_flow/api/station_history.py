@@ -20,7 +20,7 @@ from sapphire_flow.db.metadata import observations, stations
 from sapphire_flow.services.station_history import build_station_history
 from sapphire_flow.store.bafu_unit_read_filter import unit_read_predicate
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import RESTRICTED_DELIVERY_IDS
 from sapphire_flow.types.enums import ForecastDataUse, QcStatus
 from sapphire_flow.types.ids import TenantId
 from sapphire_flow.types.station_history import (
@@ -161,7 +161,12 @@ class StationHistoryReader:
         if ForecastDataUse.STANDARD not in request.purposes:
             filters.append(sa.false())
         if not self.principal.can_review:
-            filters.append(observations.c.delivery_id.is_distinct_from(DELIVERY_ID))
+            filters.append(
+                sa.or_(
+                    observations.c.delivery_id.is_(None),
+                    observations.c.delivery_id.not_in(RESTRICTED_DELIVERY_IDS),
+                )
+            )
         source = sa.case(
             (observations.c.source == "measured", "measured"), else_="supplied"
         )
