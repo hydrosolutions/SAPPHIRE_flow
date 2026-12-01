@@ -28,6 +28,16 @@ both detail schemas, generated map contract and examples together. Verify
 
 ### Forecast artifact and stored-skill discovery
 
+`SkillBreakdown` is the typed selector for scalar `/skill` reads. The service
+passes it and the selected artifact to `SkillStore.fetch_latest_scores`; SQL
+applies these as outer filters without narrowing the shared generation predicate.
+Preserve partition equality with the default all read, including declared-period
+contexts and inactive artifacts. `get_station_skill` sets JIT off once on the
+shared request transaction, after station authorization. Do not move that setting
+into shared stores or AUTOCOMMIT flow connections. Verify API selection/scope,
+store generation/partition tests and `test_skill_read_transaction.py` (one pooled
+connection, commit and rollback reset), then regenerate the map contract.
+
 `api/network_overview.py` copies `model_artifact_id` only from the already admitted
 forecast. Keep absence/publication/provisional redaction equivalent to detail.
 `api/skill_options.py` projects scalar evaluation metadata using

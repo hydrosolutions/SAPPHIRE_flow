@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from sapphire_flow.types.enums import ModelArtifactStatus, TrainingProvenance
 from sapphire_flow.types.observation_read import ObservationWindowStart
+from sapphire_flow.types.skill import SkillBreakdown
 
 # Convention: all range queries use half-open intervals [start, end).
 # SQL: WHERE timestamp >= start AND timestamp < end
@@ -674,6 +675,9 @@ class SkillStore(Protocol):
         model_id: ModelId,
         skill_source: SkillSource | None = None,
         parameter: str | None = None,
+        *,
+        artifact_id: ArtifactId | None = None,
+        breakdown: SkillBreakdown = SkillBreakdown.ALL,
     ) -> list[SkillScore]:
         raise NotImplementedError
 

@@ -236,6 +236,37 @@ limit and use a five-second SQL timeout. Work/output overflow returns 422
 503 `review_query_timeout`. No per-issue requests, refresh timer, forecast execution
 or skill calculation is triggered. Period skill remains future scope.
 
+## Read stored model skill
+
+Reviewer/admin tokens can discover scored artifacts through
+`GET /api/v1/stations/{station_id}/skill-options?model_id={model_id}`.
+For a displayed forecast, retain its `model_artifact_id`; a currently active
+artifact can differ from the one that produced an older forecast.
+
+From contract 3.17, use
+`GET /api/v1/stations/{station_id}/skill?model_id={model_id}&artifact_id={artifact_id}&breakdown=overall`
+for the first view. Request `breakdown=season`, `flow_regime` or
+`season_flow_regime` separately when opening those breakdowns. Overall has both
+stratum fields null; season-only and regime-only each have one non-null field;
+the joint breakdown has both. Omitted `breakdown` (or `all`) returns the existing
+complete result. The response shape is unchanged; an empty `rows` list means
+that breakdown has no readable stored scores. Season names are deployment-defined.
+This selector requires deployment of the new backend contract.
+
+These are stored **discharge** scores with their own evaluation dates, sample
+counts, training-exposure labels and period context. They are not scores of the
+currently selected chart window or today's individual forecast. A historical
+discharge reference need not be the same data source as current operational
+rating-derived inputs. Do not combine different artifacts, generation/source
+cohorts or declared reference periods. Unknown training exposure remains unknown.
+
+Use the existing `skill-diagrams` read for ROC/reliability and a row's
+`generation_id` with `skill-generations/{generation_id}/threshold-context` for
+rated-threshold evidence. The [specialist reference](../spec/api-v1-review.md#skill-get-apiv1stationsidskill)
+documents selectors, metric interpretation and coverage limits. No read triggers
+hindcasts or score computation. All these reads retain reviewer station scope
+and `Cache-Control: no-store`.
+
 ## Get observations and discharge history
 
 Choose a bounded window appropriate to the selected station:

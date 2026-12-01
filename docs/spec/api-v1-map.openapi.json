@@ -9048,6 +9048,17 @@
         "title": "SkillArtifactOption",
         "type": "object"
       },
+      "SkillBreakdown": {
+        "enum": [
+          "all",
+          "overall",
+          "season",
+          "flow_regime",
+          "season_flow_regime"
+        ],
+        "title": "SkillBreakdown",
+        "type": "string"
+      },
       "SkillEvaluationOption": {
         "properties": {
           "computation_version": {
@@ -11158,7 +11169,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.16"
+    "version": "3.17"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13320,6 +13331,17 @@
                 }
               ],
               "title": "Artifact Id"
+            }
+          },
+          {
+            "description": "Select stored overall, season-only, flow-regime-only or joint rows; all preserves the complete response. No scores are recomputed.",
+            "in": "query",
+            "name": "breakdown",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SkillBreakdown",
+              "default": "all",
+              "description": "Select stored overall, season-only, flow-regime-only or joint rows; all preserves the complete response. No scores are recomputed."
             }
           }
         ],

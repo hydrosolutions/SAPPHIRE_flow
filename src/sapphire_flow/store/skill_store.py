@@ -36,7 +36,7 @@ from sapphire_flow.types.enums import (
     SkillSource,
 )
 from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
-from sapphire_flow.types.skill import SkillDiagram, SkillScore
+from sapphire_flow.types.skill import SkillBreakdown, SkillDiagram, SkillScore
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -494,12 +494,28 @@ class PgSkillStore:
         model_id: ModelId,
         skill_source: SkillSource | None = None,
         parameter: str | None = None,
+        *,
+        artifact_id: ArtifactId | None = None,
+        breakdown: SkillBreakdown = SkillBreakdown.ALL,
     ) -> list[SkillScore]:
         filters = [ss.c.station_id == station_id, ss.c.model_id == model_id]
         if skill_source is not None:
             filters.append(ss.c.skill_source == skill_source.value)
         if parameter is not None:
             filters.append(ss.c.parameter == parameter)
+        if artifact_id is not None:
+            filters.append(ss.c.model_artifact_id == artifact_id)
+        if breakdown is not SkillBreakdown.ALL:
+            filters.append(
+                ss.c.season.is_(None)
+                if breakdown in (SkillBreakdown.OVERALL, SkillBreakdown.FLOW_REGIME)
+                else ss.c.season.is_not(None)
+            )
+            filters.append(
+                ss.c.flow_regime.is_(None)
+                if breakdown in (SkillBreakdown.OVERALL, SkillBreakdown.SEASON)
+                else ss.c.flow_regime.is_not(None)
+            )
 
         stmt = sa.select(ss).where(*filters, latest_generation_predicate(ss))
         rows = self._conn.execute(stmt).mappings().all()
