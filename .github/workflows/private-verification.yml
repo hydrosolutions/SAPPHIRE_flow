@@ -119,7 +119,7 @@ jobs:
           exit-code: "1"
           cache: "false"
           cache-dir: ${{ runner.temp }}/private-trivy-bootstrap-cache
-      - uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56
         id: syft
         if: ${{ steps.route.outcome == 'success' && (inputs.delivery_mode == 'deliver-only' || inputs.delivery_mode == 'load-images') && (inputs.delivery_mode == 'exporter-smoke-only' || inputs.verification_profile == 'full' || steps.ci_proof.outcome == 'success') }}
         timeout-minutes: 3
