@@ -71,7 +71,7 @@ class HistoryRead:
     station_ids: tuple[StationId, ...]
     start: UtcDatetime
     as_of: UtcDatetime
-    excluded_delivery_id: str
+    excluded_delivery_ids: frozenset[str]
     parameter: str = "discharge"
     source: ObservationSource = ObservationSource.MEASURED
     qc_status: QcStatus = QcStatus.QC_PASSED
@@ -89,7 +89,7 @@ class HistoryRead:
             or self.start > self.as_of
         ):
             raise ValueError("history requires an inclusive UTC window")
-        if not self.excluded_delivery_id:
+        if not self.excluded_delivery_ids:
             raise ValueError("history requires protected delivery exclusion")
         if (
             self.parameter != "discharge"

@@ -3410,7 +3410,7 @@ class ObservationStore(Protocol):
     def fetch_latest_observations(
         self, station_ids: list[StationId], parameter: str,
         window_start: UtcDatetime, as_of: UtcDatetime, *,
-        source: ObservationSource, excluded_delivery_id: str | None = None,
+        source: ObservationSource, excluded_delivery_ids: frozenset[str] = frozenset(),
         qc_status: QcStatus | None = None,
         window_start_bound: ObservationWindowStart = ObservationWindowStart.INCLUSIVE,
     ) -> dict[StationId, Observation | None]: ...

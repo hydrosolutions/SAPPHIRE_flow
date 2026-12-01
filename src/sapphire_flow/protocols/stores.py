@@ -188,7 +188,7 @@ class ObservationStore(Protocol):
         as_of: UtcDatetime,
         *,
         source: ObservationSource,
-        excluded_delivery_id: str | None = None,
+        excluded_delivery_ids: frozenset[str] = frozenset(),
         qc_status: QcStatus | None = None,
         window_start_bound: ObservationWindowStart = ObservationWindowStart.INCLUSIVE,
     ) -> dict[StationId, Observation | None]:

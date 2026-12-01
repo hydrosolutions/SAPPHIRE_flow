@@ -3242,3 +3242,14 @@ Keep latest and six recent slots intact, including failed/ambiguous markers.
 not chart points. Comparator flags reuse Swiss archive reads after publication scope.
 Update network-overview schemas, map contract and view-aware ETags together. Verify
 unit reduction/probability cases and native-role overview/store/conditional tests.
+# October restricted discharge onboarding (1 December 2026)
+
+`cli/import_dhm_discharge.py` validates original hashes and station headers;
+`services/dhm_discharge_delivery.py` appends and applies configured daily QC.
+Migration 0099 retains the operator trigger identities and limits October writes
+to exact station-scope observation inserts and QC-only updates. All exclusions in
+station history, latest/overview observation stores and API routes use
+`RESTRICTED_DELIVERY_IDS`, including fakes and collection-based history contracts.
+Verify real operator-role import/retry/rollback, altered evidence/cross-scope
+denials, manifest integrity, local-day offsets and both deliveries' API visibility.
+No forecast status, model assignment or September replacement change is involved.

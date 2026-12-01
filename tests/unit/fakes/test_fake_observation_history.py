@@ -36,7 +36,7 @@ class TestFakeObservationHistory:
             station_ids=(sid,),
             start=ensure_utc(cutoff - timedelta(hours=1)),
             as_of=cutoff,
-            excluded_delivery_id=DELIVERY_ID,
+            excluded_delivery_ids=frozenset({DELIVERY_ID}),
             station_row_cap=1,
             fleet_row_cap=1,
         )

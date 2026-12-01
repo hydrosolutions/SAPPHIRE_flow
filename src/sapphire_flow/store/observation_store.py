@@ -22,7 +22,7 @@ from sapphire_flow.store.bafu_unit_read_filter import (
     unit_read_predicate,
 )
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import RESTRICTED_DELIVERY_IDS
 from sapphire_flow.types.domain import QcFlag
 from sapphire_flow.types.enums import ObservationSource, QcStatus
 from sapphire_flow.types.ids import ObservationId, RatingCurveId, StationId
@@ -758,7 +758,10 @@ class PgObservationStore:
                 table.c.qc_status == request.qc_status.value,
                 table.c.timestamp >= request.start,
                 table.c.timestamp <= request.as_of,
-                table.c.delivery_id.is_distinct_from(request.excluded_delivery_id),
+                sa.or_(
+                    table.c.delivery_id.is_(None),
+                    table.c.delivery_id.not_in(request.excluded_delivery_ids),
+                ),
                 table.c.value > float("-inf"),
                 table.c.value < float("inf"),
                 sa.select(unit_read_predicate(table, self._purpose))
@@ -795,7 +798,7 @@ class PgObservationStore:
         as_of: UtcDatetime,
         *,
         source: ObservationSource,
-        excluded_delivery_id: str | None = None,
+        excluded_delivery_ids: frozenset[str] = frozenset(),
         qc_status: QcStatus | None = None,
         window_start_bound: ObservationWindowStart = ObservationWindowStart.INCLUSIVE,
     ) -> dict[StationId, Observation | None]:
@@ -824,9 +827,12 @@ class PgObservationStore:
             .correlate(observations_table)
             .scalar_subquery(),
         )
-        if excluded_delivery_id is not None:
+        if excluded_delivery_ids:
             candidate = candidate.where(
-                observations_table.c.delivery_id.is_distinct_from(excluded_delivery_id)
+                sa.or_(
+                    observations_table.c.delivery_id.is_(None),
+                    observations_table.c.delivery_id.not_in(excluded_delivery_ids),
+                )
             )
         if qc_status is not None:
             candidate = candidate.where(
@@ -890,7 +896,12 @@ class PgObservationStore:
             .scalar_subquery(),
         ]
         if protected_visibility is ProtectedObservationVisibility.EXCLUDE:
-            eligible.append(obs.c.delivery_id.is_distinct_from(DELIVERY_ID))
+            eligible.append(
+                sa.or_(
+                    obs.c.delivery_id.is_(None),
+                    obs.c.delivery_id.not_in(RESTRICTED_DELIVERY_IDS),
+                )
+            )
         accepted = [
             obs.c.qc_status.in_(
                 [

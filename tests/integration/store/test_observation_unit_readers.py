@@ -813,7 +813,7 @@ class TestLatestObservationQueryEvidence:
                     NOW,
                     NOW + timedelta(days=1),
                     source=ObservationSource.MEASURED,
-                    excluded_delivery_id=DELIVERY_ID,
+                    excluded_delivery_ids=frozenset({DELIVERY_ID}),
                 )
             finally:
                 sa.event.remove(db_connection, "before_cursor_execute", capture)

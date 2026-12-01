@@ -1217,6 +1217,13 @@ creates two scoped, non-superuser roles and grants them per-table:
 
 ### Three levels of database identity (Plan 510)
 
+Migration 0099 additionally admits October delivered discharge at fifteen existing
+CHWRR/DHM gauges. Only observation INSERT and QC-only UPDATE are allowed for that
+delivery; its original values, identity and provenance are immutable to the operator.
+October DELETE and rating writes remain refused. September behavior is unchanged.
+All restricted observation reader exclusions cover both delivery IDs. See
+[October discharge onboarding](../operations/nepal-discharge-onboarding.md).
+
 No routine job runs on the owner (superuser) credential.
 
 1. **The owner** — deploy time only: migrations, `docker/bootstrap-roles.sql`, and the declared tenants

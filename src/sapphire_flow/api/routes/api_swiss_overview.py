@@ -55,7 +55,7 @@ from sapphire_flow.services.swiss_overview import (
     read_current_headlines,
 )
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
-from sapphire_flow.types.dhm_delivery import DELIVERY_ID
+from sapphire_flow.types.dhm_delivery import RESTRICTED_DELIVERY_IDS
 from sapphire_flow.types.enums import AccessTokenRole, ObservationSource, QcStatus
 from sapphire_flow.types.forecast import OperationalForecast
 from sapphire_flow.types.observation import Observation
@@ -186,7 +186,7 @@ def get_swiss_overview(
         ensure_utc(as_of - timedelta(hours=168)),
         as_of,
         source=ObservationSource.MEASURED,
-        excluded_delivery_id=DELIVERY_ID,
+        excluded_delivery_ids=RESTRICTED_DELIVERY_IDS,
         qc_status=QcStatus.QC_PASSED,
     )
     hour = as_of.replace(minute=0, second=0, microsecond=0)
@@ -198,7 +198,7 @@ def get_swiss_overview(
             ensure_utc(end - timedelta(hours=1)),
             end,
             source=ObservationSource.MEASURED,
-            excluded_delivery_id=DELIVERY_ID,
+            excluded_delivery_ids=RESTRICTED_DELIVERY_IDS,
             qc_status=QcStatus.QC_PASSED,
             window_start_bound=ObservationWindowStart.EXCLUSIVE,
         )

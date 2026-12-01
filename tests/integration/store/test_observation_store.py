@@ -646,7 +646,7 @@ class TestFetchLatestObservations:
             _utc(hour=0),
             _utc(hour=1),
             source=ObservationSource.MEASURED,
-            excluded_delivery_id=DELIVERY_ID,
+            excluded_delivery_ids=frozenset({DELIVERY_ID}),
         )
         admin = store.fetch_latest_observations(
             [sid],

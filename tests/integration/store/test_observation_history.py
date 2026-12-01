@@ -39,7 +39,7 @@ def history(db_connection: sa.Connection) -> tuple[Any, HistoryGrid, HistoryRead
         station_ids=(station.id,),
         start=grid.start,
         as_of=A,
-        excluded_delivery_id=DELIVERY_ID,
+        excluded_delivery_ids=frozenset({DELIVERY_ID}),
         station_row_cap=2,
         fleet_row_cap=2,
     )
@@ -220,7 +220,7 @@ class TestHistoryUnitEvidence:
             station_ids=(candidate.station_id,),
             start=candidate.received_at,
             as_of=candidate.received_at,
-            excluded_delivery_id=DELIVERY_ID,
+            excluded_delivery_ids=frozenset({DELIVERY_ID}),
             station_row_cap=1,
             fleet_row_cap=1,
         )
