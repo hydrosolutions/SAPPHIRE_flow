@@ -102,3 +102,16 @@ class TestSkillPeriodCodec:
         content["reference_displacement_seconds"] = 0
         with pytest.raises(ValueError, match="physical periods are incompatible"):
             parse_evaluation_context(content)
+
+
+def test_ordinary_canonical_identity_keeps_pre_evaluation_fields() -> None:
+    expected = {
+        "period_definition",
+        "reference_period_definition",
+        "reference_displacement_seconds",
+        "input_availability_policy",
+        "source_periods",
+        "source_periods_sha256",
+    }
+    assert set(evaluation_context_content(_context())) == expected
+    assert set(evaluation_context_content(None)) == expected

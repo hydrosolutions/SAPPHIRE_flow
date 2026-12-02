@@ -29,7 +29,7 @@ def _resolve_model_task(model_id: str) -> object:
     from sapphire_flow.services.model_registry import discover_models
     from sapphire_flow.types.ids import ModelId
 
-    models = discover_models()
+    models = discover_models(include_evaluation_models=True)
     model = models.get(ModelId(model_id))
     if model is None:
         raise ConfigurationError(

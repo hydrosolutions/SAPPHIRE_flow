@@ -56,6 +56,7 @@ from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import EnsembleRepresentation, FlowRegime, SkillFreshness
 from sapphire_flow.types.rated_threshold_skill import RatedThresholdDiagnostic
 from sapphire_flow.types.rating_reference import canonical_content, content_digest
+from sapphire_flow.types.skill_evaluation import ReferenceSupport, SkillEvaluation
 
 if TYPE_CHECKING:
     from sapphire_flow.types.datetime import UtcDatetime
@@ -808,6 +809,7 @@ def compute_skill_for_station(
     source_periods: tuple[HistoricalSourcePeriod, ...] = (),
     rated_thresholds: RatedThresholdManifest | None = None,
     rated_diagnostics: list[RatedThresholdDiagnostic] | None = None,
+    evaluation: SkillEvaluation | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     if not hindcasts:
         # Plan 228 fixer round (major): distinguish "nothing to score
@@ -838,6 +840,38 @@ def compute_skill_for_station(
         return [], []
 
     context = evaluation_context(hindcasts, reference_displacement, source_periods)
+    if evaluation is not None:
+        if context is None or generation_id is None:
+            raise ConfigurationError(
+                "bounded evaluations require declared periods and generations"
+            )
+        if evaluation.provisional:
+            raise ConfigurationError(
+                "provisional evaluation requires retained input/reference lineage"
+            )
+        if rated_thresholds is not None:
+            raise ConfigurationError(
+                "bounded rated-threshold evaluations are not supported"
+            )
+        if evaluation.knowledge.value != context.input_availability_policy.value:
+            expected = (
+                "recorded_only"
+                if evaluation.knowledge.value == "strict_as_of"
+                else evaluation.knowledge.value
+            )
+            if expected != context.input_availability_policy.value:
+                raise ConfigurationError(
+                    "evaluation knowledge differs from hindcast availability"
+                )
+        if (
+            evaluation.support is ReferenceSupport.NATIVE_AGGREGATE
+            and reference_displacement
+        ):
+            raise ConfigurationError(
+                "native aggregate references require exact support"
+            )
+        context = replace(context, evaluation=evaluation)
+
     mismatched = [hc for hc in hindcasts if hc.ensemble.parameter != parameter]
     if mismatched:
         raise ValueError(
@@ -884,6 +918,27 @@ def compute_skill_for_station(
         )
     )
 
+    if evaluation is not None and context is not None:
+        before = len(obs_lookup)
+        obs_lookup = {
+            stamp: value
+            for stamp, value in obs_lookup.items()
+            if evaluation.contains(
+                *(
+                    ensure_utc(bound + context.reference_displacement)
+                    for bound in context.forecast_period.bounds(
+                        cast("UtcDatetime", stamp)
+                    )
+                )
+            )
+        }
+        log.info(
+            "skill.evaluation_window_selected",
+            retained=len(obs_lookup),
+            excluded=before - len(obs_lookup),
+            evaluation_key=evaluation.key,
+        )
+
     if not obs_lookup:
         # Plan 228 per-run scope: distinguish "no observations available"
         # (this branch — `observations` is non-empty, but every resampled
@@ -923,8 +978,8 @@ def compute_skill_for_station(
 
     # Determine eval period from hindcast steps
     hindcast_steps = [hc.hindcast_step for hc in hindcasts]
-    eval_start = min(hindcast_steps)
-    eval_end = max(hindcast_steps)
+    eval_start = evaluation.start if evaluation is not None else min(hindcast_steps)
+    eval_end = evaluation.end if evaluation is not None else max(hindcast_steps)
 
     flow_regime_config_id = flow_regime_config.id if flow_regime_config else None
 

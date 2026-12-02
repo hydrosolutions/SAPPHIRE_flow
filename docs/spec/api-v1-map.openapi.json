@@ -1702,6 +1702,23 @@
         "title": "EvaluationInputFlag",
         "type": "object"
       },
+      "EvaluationInputPurpose": {
+        "enum": [
+          "ordinary",
+          "provisional_rating"
+        ],
+        "title": "EvaluationInputPurpose",
+        "type": "string"
+      },
+      "EvaluationKnowledge": {
+        "enum": [
+          "strict_as_of",
+          "retrospective_closure",
+          "retrospective_revised_rating"
+        ],
+        "title": "EvaluationKnowledge",
+        "type": "string"
+      },
       "EvaluationModelDiagnosticResponse": {
         "properties": {
           "age_seconds": {
@@ -2025,6 +2042,14 @@
         },
         "title": "EvaluationProvenance",
         "type": "object"
+      },
+      "EvaluationReference": {
+        "enum": [
+          "ordinary_discharge",
+          "provisional_rating_discharge"
+        ],
+        "title": "EvaluationReference",
+        "type": "string"
       },
       "EvaluationReferenceResponse": {
         "properties": {
@@ -7736,6 +7761,14 @@
         "title": "RatingHistorySupport",
         "type": "object"
       },
+      "ReferenceSupport": {
+        "enum": [
+          "manual_daily_archive",
+          "native_period_aggregate"
+        ],
+        "title": "ReferenceSupport",
+        "type": "string"
+      },
       "RejectedForecastResponse": {
         "properties": {
           "attempt_id": {
@@ -9149,9 +9182,68 @@
         "title": "SkillEvaluationOption",
         "type": "object"
       },
+      "SkillEvaluationPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "input_purpose": {
+            "$ref": "#/components/schemas/EvaluationInputPurpose"
+          },
+          "knowledge": {
+            "$ref": "#/components/schemas/EvaluationKnowledge"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/EvaluationReference"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "support": {
+            "$ref": "#/components/schemas/ReferenceSupport"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "reference",
+          "input_purpose",
+          "knowledge",
+          "support"
+        ],
+        "title": "SkillEvaluationPayload",
+        "type": "object"
+      },
       "SkillPeriodPayload": {
         "additionalProperties": false,
         "properties": {
+          "evaluation_descriptor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkillEvaluationPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluation_key": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation Key"
+          },
           "input_availability_policy": {
             "enum": [
               "recorded_only",
@@ -11169,7 +11261,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.17"
+    "version": "3.18"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13343,6 +13435,23 @@
               "default": "all",
               "description": "Select stored overall, season-only, flow-regime-only or joint rows; all preserves the complete response. No scores are recomputed."
             }
+          },
+          {
+            "in": "query",
+            "name": "evaluation_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Evaluation Key"
+            }
           }
         ],
         "responses": {
@@ -13483,6 +13592,23 @@
               "minItems": 1,
               "title": "Threshold Level",
               "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "evaluation_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Evaluation Key"
             }
           }
         ],
@@ -13694,6 +13820,16 @@
                 }
               ],
               "title": "Model Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_evaluations",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Evaluations",
+              "type": "boolean"
             }
           }
         ],

@@ -75,11 +75,13 @@ def read_skill_diagrams(
     lead_hours: tuple[int, ...],
     threshold_levels: tuple[str, ...],
     now: UtcDatetime,
+    evaluation_key: str | None = None,
 ) -> StationSkillDiagramsResponse:
     assigned = any(
         assignment.model_id == model_id
         for assignment in fetch_active_model_assignments(stores, station_id)
     )
+    assigned = assigned or evaluation_key is not None
     artifact = (
         stores.artifact_store.fetch_artifact_record(artifact_id) if assigned else None
     )
@@ -117,7 +119,7 @@ def read_skill_diagrams(
                     diagrams.c.generation_id.is_(None),
                     scores.c.forcing_type.is_not_distinct_from(ledger.c.forcing_type),
                 ),
-                latest_generation_predicate(scores),
+                latest_generation_predicate(scores, evaluation_key=evaluation_key),
             )
             .correlate(diagrams, ledger)
             .exists()
@@ -159,7 +161,9 @@ def read_skill_diagrams(
                     diagrams.c.season.is_(None),
                     diagrams.c.flow_regime.is_(None),
                     diagrams.c.eval_period_end <= now,
-                    latest_generation_predicate(diagrams),
+                    latest_generation_predicate(
+                        diagrams, evaluation_key=evaluation_key
+                    ),
                     matching_score,
                 )
                 .order_by(

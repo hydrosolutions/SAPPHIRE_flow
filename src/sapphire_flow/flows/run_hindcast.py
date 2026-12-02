@@ -248,7 +248,7 @@ def run_hindcast_flow(
     if model is None:
         from sapphire_flow.services.model_registry import discover_models
 
-        all_models = discover_models()
+        all_models = discover_models(include_evaluation_models=True)
         model = all_models.get(model_id)
         if model is None:
             raise ValueError(

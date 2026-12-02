@@ -141,6 +141,7 @@ def fetch_station_skill_rows(
     model_id: ModelId | None = None,
     requested_artifact_id: ArtifactId | None = None,
     breakdown: SkillBreakdown = SkillBreakdown.ALL,
+    evaluation_key: str | None = None,
 ) -> list[StationSkillRow]:
     assignments = fetch_active_model_assignments(stores, station_id)
     # De-duplicate while keeping first-seen order — `fetch_active_model_assignments`
@@ -148,6 +149,9 @@ def fetch_station_skill_rows(
     model_ids = list(dict.fromkeys(a.model_id for a in assignments))
     if model_id is not None:
         model_ids = [mid for mid in model_ids if mid == model_id]
+
+    if evaluation_key is not None and model_id is not None:
+        model_ids = [model_id]
 
     rows: list[StationSkillRow] = []
     for mid in model_ids:
@@ -161,13 +165,23 @@ def fetch_station_skill_rows(
         record = artifact_store.fetch_artifact_record(artifact_id)
         if record is None or record.model_id != mid:
             continue
-        scores = skill_store.fetch_latest_scores(
-            station_id,
-            mid,
-            parameter=_DISCHARGE,
-            artifact_id=artifact_id,
-            breakdown=breakdown,
-        )
+        if evaluation_key is None:
+            scores = skill_store.fetch_latest_scores(
+                station_id,
+                mid,
+                parameter=_DISCHARGE,
+                artifact_id=artifact_id,
+                breakdown=breakdown,
+            )
+        else:
+            scores = skill_store.fetch_latest_scores(
+                station_id,
+                mid,
+                parameter=_DISCHARGE,
+                artifact_id=artifact_id,
+                breakdown=breakdown,
+                evaluation_key=evaluation_key,
+            )
         for score in scores:
             if score.model_artifact_id != artifact_id:
                 continue

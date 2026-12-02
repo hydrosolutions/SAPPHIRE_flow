@@ -18,7 +18,10 @@ from sapphire_flow.store.rated_threshold_codec import (
     parse_rated_threshold_manifest,
     rated_evaluation_content,
 )
-from sapphire_flow.store.skill_period_codec import evaluation_context_content
+from sapphire_flow.store.skill_period_codec import (
+    SkillEvaluationPayload,
+    evaluation_context_content,
+)
 from sapphire_flow.types.rated_threshold_skill import (
     RatedPeriodSnapshot,
     RatedThresholdCompatibility,
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.skill_evaluation import SkillEvaluation
 
 # Plan 235: a REAL (not TYPE_CHECKING-only) import — these `@flow`/`@task`
 # functions have their parameters validated by Prefect via pydantic at
@@ -157,6 +161,7 @@ def compute_skills_task(
     rated_thresholds: RatedThresholdManifest | None = None,
     rated_compatibility: RatedThresholdCompatibility | None = None,
     rated_dry_run: bool = False,
+    evaluation: SkillEvaluation | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     from datetime import UTC, datetime
 
@@ -166,6 +171,11 @@ def compute_skills_task(
         station_id=str(station_id),
         parameter=parameter,
     )
+
+    if evaluation is not None and evaluation.provisional:
+        raise ConfigurationError(
+            "provisional evaluation requires retained input/reference lineage"
+        )
 
     if clock is None:
         clock = lambda: ensure_utc(datetime.now(UTC))  # noqa: E731
@@ -353,6 +363,7 @@ def compute_skills_task(
             source_periods=source_periods,
             rated_thresholds=rated_thresholds,
             rated_diagnostics=rated_diagnostics,
+            evaluation=evaluation,
         )
         if not scores and not diagrams:
             cohorts_missing += 1
@@ -954,7 +965,13 @@ def compute_skills_flow(
     rated_threshold_manifest: str | None = None,
     rated_compatibility_receipt: str | None = None,
     rated_dry_run: bool = False,
+    evaluation_descriptor: dict[str, str] | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
+    parsed_evaluation = (
+        SkillEvaluationPayload.model_validate(evaluation_descriptor).to_domain()
+        if evaluation_descriptor is not None
+        else None
+    )
     parsed_sources = parse_source_periods(source_periods)
     rated_manifest = (
         parse_rated_threshold_manifest(rated_threshold_manifest)
@@ -1024,4 +1041,5 @@ def compute_skills_flow(
         rated_thresholds=rated_manifest,
         rated_compatibility=rated_receipt,
         rated_dry_run=rated_dry_run,
+        evaluation=parsed_evaluation,
     )

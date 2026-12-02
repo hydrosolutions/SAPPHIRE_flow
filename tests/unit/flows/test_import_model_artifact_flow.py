@@ -136,7 +136,7 @@ class TestFullFlowInvocationEndToEnd:
         model = _FlowGroupModel()
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {ModelId(raw_model_id): model},
+            lambda *, include_evaluation_models: {ModelId(raw_model_id): model},
         )
 
         group_store = FakeStationGroupStore()

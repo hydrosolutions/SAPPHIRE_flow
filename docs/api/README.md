@@ -253,6 +253,15 @@ complete result. The response shape is unchanged; an empty `rows` list means
 that breakdown has no readable stored scores. Season names are deployment-defined.
 This selector requires deployment of the new backend contract.
 
+From contract3.18, bounded historical/modern evaluations are an explicit opt-in:
+request `skill-options?include_evaluations=true`, then copy the returned
+`evaluation_context.evaluation_key` into scalar and diagram requests. Scalar
+selection also requires `model_id` and `artifact_id`. The descriptor records
+half-open reference-period bounds, input purpose, reference class, support and
+knowledge policy. Default reads exclude these cohorts. Explicit bounded reads
+can show an unassigned evaluation model without enabling it operationally.
+See the [bounded evaluation runbook](../operations/nepal-skill-evaluation.md).
+
 These are stored **discharge** scores with their own evaluation dates, sample
 counts, training-exposure labels and period context. They are not scores of the
 currently selected chart window or today's individual forecast. A historical

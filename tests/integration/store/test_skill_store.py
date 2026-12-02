@@ -2375,3 +2375,170 @@ class TestSkillBreakdownReads:
             )
             == 1
         )
+
+
+class TestBoundedEvaluationIsolation:
+    def test_eras_and_default_reads_remain_independent(
+        self, db_connection: sa.Connection
+    ) -> None:
+        from sapphire_flow.store.skill_store import latest_generation_predicate
+        from tests.unit.types.test_skill_evaluation import evaluation
+
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        aid = _seed_artifact(db_connection, sid, mid)
+        store = PgSkillStore(db_connection)
+        legacy = _make_score(sid, mid, aid, computation_version=4)
+        store.store_skill_scores([legacy])
+        historical = evaluation()
+        modern = replace(historical, start=_T0, end=_T2)
+        generations = {}
+        for index, selected in enumerate((historical, modern)):
+            gid = uuid.uuid4()
+            generations[selected.key] = gid
+            context = replace(_period_context(), evaluation=selected)
+            score = replace(
+                _make_score(sid, mid, aid, computation_version=5, generation_id=gid),
+                evaluation_context=context,
+            )
+            store.store_skill_scores([score])
+            store.publish_generation(
+                generation_id=gid,
+                station_id=sid,
+                model_id=mid,
+                model_artifact_id=aid,
+                parameter="discharge",
+                skill_source=score.skill_source,
+                forcing_type=score.forcing_type,
+                computation_version=5,
+                published_at=_T2 if index == 0 else _T3,
+                score_count=1,
+                diagram_count=0,
+                evaluation_contexts=(context,),
+            )
+        assert [row.id for row in store.fetch_latest_scores(sid, mid)] == [legacy.id]
+        for key, gid in generations.items():
+            found = store.fetch_latest_scores(sid, mid, evaluation_key=key)
+            assert len(found) == 1
+            assert found[0].generation_id == gid
+        all_ids = (
+            db_connection.execute(
+                sa.select(skill_scores.c.id).where(
+                    skill_scores.c.station_id == sid,
+                    latest_generation_predicate(skill_scores, include_evaluations=True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(all_ids) == 3
+
+    @pytest.mark.parametrize(
+        "key, descriptor", [(None, {}), ("a" * 64, None), ("bad", {})]
+    )
+    def test_partial_identity_refused(
+        self,
+        db_connection: sa.Connection,
+        key: str | None,
+        descriptor: dict[str, object] | None,
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        aid = _seed_artifact(db_connection, sid, mid)
+        store = PgSkillStore(db_connection)
+        score = _make_score(sid, mid, aid)
+        store.store_skill_scores([score])
+        with (
+            pytest.raises(IntegrityError, match="evaluation_pair"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(
+                sa.update(skill_scores)
+                .where(skill_scores.c.id == score.id)
+                .values(evaluation_key=key, evaluation_descriptor=descriptor)
+            )
+
+
+@pytest.mark.parametrize("ordinary_first", [True, False])
+def test_published_ordinary_and_bounded_never_replace_each_other(
+    db_connection: sa.Connection, ordinary_first: bool
+) -> None:
+    from tests.unit.types.test_skill_evaluation import evaluation
+
+    sid = _seed_station(db_connection)
+    mid = _seed_model(db_connection)
+    aid = _seed_artifact(db_connection, sid, mid)
+    store = PgSkillStore(db_connection)
+    ordinary = _period_context()
+    bounded = replace(ordinary, evaluation=evaluation())
+    contexts = (ordinary, bounded) if ordinary_first else (bounded, ordinary)
+    ids = {}
+    for index, context in enumerate(contexts):
+        gid = uuid.uuid4()
+        ids[context] = gid
+        score = replace(
+            _make_score(sid, mid, aid, computation_version=5, generation_id=gid),
+            evaluation_context=context,
+        )
+        diagram = replace(
+            _make_diagram(sid, mid, aid, computation_version=5, generation_id=gid),
+            evaluation_context=context,
+        )
+        store.store_skill_scores([score])
+        store.store_skill_diagrams([diagram])
+        store.publish_generation(
+            generation_id=gid,
+            station_id=sid,
+            model_id=mid,
+            model_artifact_id=aid,
+            parameter="discharge",
+            skill_source=score.skill_source,
+            forcing_type=score.forcing_type,
+            computation_version=5,
+            published_at=_T2 if index == 0 else _T3,
+            score_count=1,
+            diagram_count=1,
+            evaluation_contexts=(context,),
+        )
+    assert {row.generation_id for row in store.fetch_latest_scores(sid, mid)} == {
+        ids[ordinary]
+    }
+    assert {row.generation_id for row in store.fetch_latest_diagrams(sid, mid)} == {
+        ids[ordinary]
+    }
+    assert {row.generation_id for row in store.fetch_skill_scores(mid, aid)} == {
+        ids[ordinary]
+    }
+    assert {
+        row.generation_id
+        for row in store.fetch_latest_scores(sid, mid, evaluation_key=evaluation().key)
+    } == {ids[bounded]}
+
+
+def test_migrated_skill_indexes_match_metadata(db_connection: sa.Connection) -> None:
+    from sqlalchemy.schema import CreateIndex
+
+    for table in (skill_scores, skill_diagrams):
+        for index in table.indexes:
+            if not index.name.startswith("uq_skill_"):
+                continue
+            proof_name = "proof_" + index.name
+            ddl = str(CreateIndex(index).compile(dialect=db_connection.dialect))
+            db_connection.execute(sa.text(ddl.replace(index.name, proof_name, 1)))
+            definitions = dict(
+                db_connection.execute(
+                    sa.text(
+                        "SELECT indexname, indexdef FROM pg_indexes "
+                        "WHERE indexname IN (:actual, :proof)"
+                    ),
+                    {"actual": index.name, "proof": proof_name},
+                )
+                .tuples()
+                .all()
+            )
+            assert definitions[index.name] == definitions[proof_name].replace(
+                proof_name, index.name, 1
+            )
+            db_connection.execute(sa.text(f'DROP INDEX "{proof_name}"'))
