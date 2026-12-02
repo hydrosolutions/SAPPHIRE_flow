@@ -5,6 +5,10 @@
 `config/provisional_rating.py` → `services/provisional_station_admission.py`
 → `flows/onboarding_observations.py`, `flows/ingest_observations.py`,
 `flows/run_forecast_cycle.py` and `store/rating_derived_store.py`.
+`flows/historical_ingest.py` reuses explicit onboarding capture admission for
+bounded history behind a newer cursor. Keep per-station mapping checks, paused
+station refusal, raw-only storage and exclusion from ordinary QC/recovery/backlog.
+Verify historical preflight tests and the real PostgreSQL historical capture tests.
 Default admission remains operational-only. Explicit onboarding evaluation keeps
 raw capture separate from ordinary QC and forecasts limited to approved group
 pairs with actual provisional lineage. No standard output/rejection or model
@@ -3271,3 +3275,12 @@ Default discovery excludes it; artifact import/hindcast resolution opt in. The
 existing `persistence_fallback` remains unchanged apart from its shared quantile
 constant name. Test the -6-hour straddling period separately from14 future bins,
 source availability, artifact portability and default discovery isolation.
+
+### Station model priority projection
+
+`api/routes/api_stations.py::get_station` reads direct assignments and same-tenant
+group assignments through the existing stores. Preserve inactive rows and cadence;
+lower active priority sorts first in clients. Scope the station before memberships,
+reject mismatched tenant/membership/assignment identity without exposing metadata.
+Tests: `tests/unit/api/test_api_stations.py::TestGetStation`. This read-only inventory
+does not change station/group forecast execution or live priority configuration.

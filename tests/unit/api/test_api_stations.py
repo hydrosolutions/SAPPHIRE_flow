@@ -30,9 +30,15 @@ from sapphire_flow.types.ids import (
     AccessTokenId,
     ForecastId,
     ModelId,
+    StationGroupId,
     StationId,
+    TenantId,
 )
-from sapphire_flow.types.station import ModelAssignment
+from sapphire_flow.types.station import (
+    GroupModelAssignment,
+    ModelAssignment,
+    StationGroup,
+)
 from tests.conftest import (
     make_forecast_ensemble,
     make_observation,
@@ -191,6 +197,126 @@ class TestListStations:
 
 
 class TestGetStation:
+    def test_mismatched_group_assignment_is_unavailable(
+        self, client: TestClient, fake_stores: dict[str, Any]
+    ) -> None:
+        station = make_station_config(rng=random.Random(1))
+        fake_stores["station_store"].store_station(station)
+        group = StationGroup(
+            id=StationGroupId(uuid4()),
+            name="forecast group",
+            station_ids=frozenset({station.id}),
+            tenant_id=station.tenant_id,
+            created_at=_EPOCH,
+        )
+        fake_stores["group_store"].store_group(group)
+        assignment = GroupModelAssignment(
+            group_id=StationGroupId(uuid4()),
+            model_id=ModelId("se_cmal"),
+            time_step=timedelta(days=1),
+            status=ModelAssignmentStatus.ACTIVE,
+            priority=50,
+            created_at=_EPOCH,
+        )
+        fake_stores["group_store"].seed_group_model_assignment(
+            group.id, assignment.model_id, assignment
+        )
+        response = client.get(f"/api/v1/stations/{station.id}")
+        assert response.status_code == 503
+        assert "Model assignments unavailable" in response.text
+        assert str(assignment.group_id) not in response.text
+
+    @pytest.mark.parametrize("with_station_assignment", [False, True])
+    def test_group_assignments_share_priority_order(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        with_station_assignment: bool,
+    ) -> None:
+        station = make_station_config(rng=random.Random(1))
+        fake_stores["station_store"].store_station(station)
+        group = StationGroup(
+            id=StationGroupId(uuid4()),
+            name="forecast group",
+            station_ids=frozenset({station.id}),
+            tenant_id=station.tenant_id,
+            created_at=_EPOCH,
+        )
+        fake_stores["group_store"].store_group(group)
+        fake_stores["group_store"].store_group_model_assignment(
+            GroupModelAssignment(
+                group_id=group.id,
+                model_id=ModelId("se_cmal"),
+                time_step=timedelta(days=1),
+                status=ModelAssignmentStatus.ACTIVE,
+                priority=50,
+                created_at=_EPOCH,
+            )
+        )
+        if with_station_assignment:
+            for model, priority in [("climatology_fallback", 100), ("se_cmal", 90)]:
+                fake_stores["station_store"].store_model_assignment(
+                    ModelAssignment(
+                        station_id=station.id,
+                        model_id=ModelId(model),
+                        time_step=timedelta(hours=12),
+                        status=ModelAssignmentStatus.ACTIVE,
+                        priority=priority,
+                        created_at=_EPOCH,
+                    )
+                )
+        response = client.get(f"/api/v1/stations/{station.id}")
+        assert response.status_code == 200
+        actual = [
+            (a["model_id"], a["priority"], a["time_step_hours"])
+            for a in response.json()["model_assignments"]
+        ]
+        expected = [("se_cmal", 50, 24)]
+        if with_station_assignment:
+            expected.extend([("se_cmal", 90, 12), ("climatology_fallback", 100, 12)])
+        assert actual == expected
+
+    @pytest.mark.parametrize("foreign_tenant", [False, True])
+    def test_group_metadata_is_scoped_and_preserves_inactive_status(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        foreign_tenant: bool,
+    ) -> None:
+        station = make_station_config(rng=random.Random(1))
+        fake_stores["station_store"].store_station(station)
+        group = StationGroup(
+            id=StationGroupId(uuid4()),
+            name="private group name",
+            station_ids=frozenset({station.id}),
+            tenant_id=TenantId(uuid4()) if foreign_tenant else station.tenant_id,
+            created_at=_EPOCH,
+        )
+        fake_stores["group_store"].store_group(group)
+        inactive = next(
+            s for s in ModelAssignmentStatus if s is not ModelAssignmentStatus.ACTIVE
+        )
+        fake_stores["group_store"].store_group_model_assignment(
+            GroupModelAssignment(
+                group_id=group.id,
+                model_id=ModelId("se_cmal"),
+                time_step=timedelta(days=1),
+                status=inactive,
+                priority=50,
+                created_at=_EPOCH,
+            )
+        )
+        response = client.get(f"/api/v1/stations/{station.id}")
+        if foreign_tenant:
+            assert response.status_code == 503
+            assert "Model assignments unavailable" in response.text
+            assert str(group.id) not in response.text
+            assert group.name not in response.text
+            assert str(group.tenant_id) not in response.text
+        else:
+            assert response.status_code == 200
+            assert response.json()["model_assignments"][0]["status"] == inactive.value
+
     def test_found(self, client: TestClient, fake_stores: dict[str, Any]) -> None:
         station = make_station_config(rng=random.Random(1))
         fake_stores["station_store"].store_station(station)

@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from sapphire_flow.types.model import ModelRecord
+    from sapphire_flow.types.station import GroupModelAssignment, ModelAssignment
 
 router = APIRouter(prefix="/api/v1", tags=["api-stations"])
 
@@ -101,7 +102,9 @@ def _to_threshold_response(t: Any) -> ThresholdResponse:
     )
 
 
-def _to_model_assignment_response(a: Any) -> ModelAssignmentResponse:
+def _to_model_assignment_response(
+    a: ModelAssignment | GroupModelAssignment,
+) -> ModelAssignmentResponse:
     return ModelAssignmentResponse(
         model_id=str(a.model_id),
         model_tier=model_tier_for_model_id(a.model_id).value,
@@ -315,7 +318,25 @@ def get_station(
         raise HTTPException(status_code=404, detail="Station not found")
 
     thresholds = stores["station_store"].fetch_thresholds(sid)
-    assignments = stores["station_store"].fetch_model_assignments(sid)
+    assignments: list[ModelAssignment | GroupModelAssignment] = list(
+        stores["station_store"].fetch_model_assignments(sid)
+    )
+    group_store = stores["group_store"]
+    for group in group_store.fetch_groups_for_station(sid):
+        if group.tenant_id != station.tenant_id or sid not in group.station_ids:
+            raise HTTPException(status_code=503, detail="Model assignments unavailable")
+        group_assignments = group_store.fetch_group_model_assignments(group.id)
+        if any(assignment.group_id != group.id for assignment in group_assignments):
+            raise HTTPException(status_code=503, detail="Model assignments unavailable")
+        assignments.extend(group_assignments)
+    assignments.sort(
+        key=lambda assignment: (
+            assignment.priority,
+            str(assignment.model_id),
+            assignment.time_step.total_seconds(),
+            assignment.status.value,
+        )
+    )
     weather_sources = stores["station_store"].fetch_weather_sources(sid)
 
     return StationDetail(
