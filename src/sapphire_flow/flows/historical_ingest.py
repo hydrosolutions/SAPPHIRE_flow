@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -21,12 +22,16 @@ from sapphire_flow.flows.native_ingest import (
     discover_native_recovery,
     dispatch_native_captures,
 )
+from sapphire_flow.flows.onboarding_observations import (
+    onboarding_capture_scopes,
+    restrict_onboarding_rows,
+)
 from sapphire_flow.protocols.native_capture import CaptureQcRecoveryReader
 from sapphire_flow.services.station_qc_overrides import is_ingest_station_judged
 from sapphire_flow.services.write_principal import resolve_run_principal
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.domain import QcRuleSet
-from sapphire_flow.types.enums import FetchOutcomeCause, StationKind
+from sapphire_flow.types.enums import FetchOutcomeCause, StationKind, StationStatus
 from sapphire_flow.types.historical_ingest import (
     HistoricalCaptureRequest,
     NativeCaptureScope,
@@ -53,6 +58,7 @@ if TYPE_CHECKING:
     )
     from sapphire_flow.store.clim_baseline_store import PgClimBaselineStore
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.station import StationConfig
     from sapphire_flow.types.write_principal import WritePrincipal
 
@@ -226,6 +232,7 @@ def run_historical_ingest(
                 raise ConfigurationError("Historical capture requires scoped identity")
             stations: list[StationConfig] = []
             scopes: list[NativeCaptureScope] = []
+            onboarding_ids: set[StationId] = set()
             for station_id in request.station_ids:
                 station = station_store.fetch_station(station_id)
                 if (
@@ -234,7 +241,11 @@ def run_historical_ingest(
                     or station.tenant_id != principal.tenant_id
                     or station.network != "dhm"
                     or station.station_kind is not StationKind.RIVER
-                    or not is_ingest_station_judged(station)
+                    or station.ingest_paused
+                    or (
+                        not is_ingest_station_judged(station)
+                        and station.station_status is not StationStatus.ONBOARDING
+                    )
                 ):
                     raise ConfigurationError("Historical station scope is unavailable")
                 binding = validate_dhm_station_binding(dhm, station)
@@ -254,6 +265,29 @@ def run_historical_ingest(
                         "Historical request requires a newer stored cursor"
                     )
                 stations.append(station)
+                if station.station_status is StationStatus.ONBOARDING:
+                    rating_bindings = tuple(
+                        item.to_domain()
+                        for item in operational.provisional_ratings
+                        if item.station_id == station.id
+                    )
+                    admitted = onboarding_capture_scopes(
+                        replace(dhm, bindings=(binding,)),
+                        [station],
+                        frozenset(item.station_id for item in rating_bindings),
+                        rating_bindings=rating_bindings,
+                    )
+                    if (
+                        len(admitted) != 1
+                        or admitted[0].station_id != station.id
+                        or admitted[0].tenant_id != principal.tenant_id
+                    ):
+                        raise ConfigurationError(
+                            "Historical onboarding scope unavailable"
+                        )
+                    scopes.append(admitted[0])
+                    onboarding_ids.add(station.id)
+                    continue
                 scopes.append(
                     NativeCaptureScope(
                         tenant_id=principal.tenant_id,
@@ -313,6 +347,7 @@ def run_historical_ingest(
                     for station in stations
                 )
             )
+        batch = restrict_onboarding_rows(batch, frozenset(onboarding_ids))
         dispatched = dispatch_native_captures(
             batch, tuple(scopes), dhm, capture, flow_run_id=run_id
         )
@@ -324,11 +359,19 @@ def run_historical_ingest(
             for item in batch.outcomes
             if item.failure_cause is not None
         ]
+        missing_onboarding = onboarding_ids - {
+            outcome.station_id for outcome in batch.outcomes
+        }
+        failed.update(missing_onboarding)
+        errors.extend(
+            f"historical_capture_missing_outcome:{station_id}"
+            for station_id in sorted(missing_onboarding, key=str)
+        )
         failed.update(dispatched.failed_station_ids)
         errors.extend(dispatched.errors)
         recovery = discover_native_recovery(
             cast("NativeCaptureReader", capture),
-            tuple(scopes),
+            tuple(scope for scope in scopes if scope.station_id not in onboarding_ids),
             now=now,
             start=request.start,
             end=request.end,
@@ -336,8 +379,9 @@ def run_historical_ingest(
         failed.update(recovery.failed_station_ids)
         errors.extend(recovery.errors)
         totals = flow._empty_qc_counts()
-        networks = {station.id: station.network for station in stations}
-        for station in stations:
+        judged = [station for station in stations if station.id not in onboarding_ids]
+        networks = {station.id: station.network for station in judged}
+        for station in judged:
             windows = tuple(
                 window for window in recovery.windows if window.station_id == station.id
             )
@@ -369,7 +413,7 @@ def run_historical_ingest(
             except Exception:
                 failed.add(station.id)
                 errors.append(f"native_qc_recovery_held:{station.id}:storage_error")
-        requested_keys = {(station.network, station.code) for station in stations}
+        requested_keys = {(station.network, station.code) for station in judged}
         result = flow.IngestResult(
             stations_polled=len(stations),
             observations_fetched=len(batch.observations),

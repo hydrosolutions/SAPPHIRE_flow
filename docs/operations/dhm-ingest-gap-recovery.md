@@ -27,8 +27,10 @@ ratings or forecasts.
    stores new readings and moves the cursor forward, so the abandoned interval is now
    behind the cursor and the existing historical ingest can fill it. This is the only
    case needing an operator action.
-   - Preconditions: the station is `operational` and gauged (a station suspended during
-     the outage must be reactivated first); the operator identity is a writable-tenant,
+   - Preconditions: the station is `operational` and gauged, or is `onboarding`
+     with the same explicit station/provider mapping admitted by live raw capture.
+     Paused, suspended and decommissioned stations are refused before provider calls.
+     The operator identity is a writable-tenant,
      non-global-admin one; the request does not overlap enabled legacy-custody ratings
      and does not end in the future.
    - Run `ingest_observations_flow` in historical mode (`historical_tenant_code`,
@@ -37,6 +39,12 @@ ratings or forecasts.
      call per slice of at most 31 days**, taking the dates from `start`/`end` in the
      health record. Without the record, use the last stored reading before the gap and
      the first after it.
+   - Onboarding recovery retains raw water levels only. It does not run ordinary
+     QC, count these captures as pending ordinary-QC backlog, convert discharge or
+     change station status. An existing rating binding must explicitly admit the
+     onboarding station; an ordinary rating binding conflicts with raw capture.
+     Any subsequent provisional conversion is a separate bounded reconciliation
+     with its own admission, rating provenance and rejection reporting.
 2. **Station still silent, but DHM holds data we never fetched.** The capped poll
    fetches the latest 7 days; if any arrive, the cursor moves and case 1 applies. If
    none arrive, the cursor stays old and historical ingest refuses the station
