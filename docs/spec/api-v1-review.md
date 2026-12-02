@@ -833,3 +833,14 @@ warning, and null reference; they cannot establish compatibility with an explici
 datum threshold. They may be displayed only with the same disclosed assumption.
 The Nepal overview currently exposes no backend thresholds for its 21 stations;
 this feature imports none and does not certify the frontend's threshold metadata.
+
+## Station model assignment priorities
+
+Station detail includes both direct station assignments and assignments inherited
+from same-tenant station groups. The existing `model_assignments` fields are
+unchanged. Rows sort by priority (lower first), model ID, cadence and status;
+inactive rows remain visible. A model can have multiple rows from different
+assignments/cadences. Clients ranking available models use the lowest active
+priority, not an inactive row. The projection does not change runtime dispatch or
+declare a model scientifically superior. Group identity/source is not exposed.
+Inconsistent membership or tenant identity returns a generic 503 without metadata.
