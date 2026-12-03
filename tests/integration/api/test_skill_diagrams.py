@@ -124,7 +124,15 @@ def test_readers_preserve_all_evaluation_contexts_in_one_generation(
             for row in rows
         } == {None, 0, 900}
         assert {
-            json.dumps(row["evaluation_context"], sort_keys=True)
+            json.dumps(
+                {
+                    key: value
+                    for key, value in row["evaluation_context"].items()
+                    if key not in {"evaluation_key", "evaluation_descriptor"}
+                    or value is not None
+                },
+                sort_keys=True,
+            )
             for row in rows
             if row["evaluation_context"] is not None
         } == {
@@ -475,4 +483,122 @@ def test_legacy_forcing_and_counts_stay_unknown(overview_case: tuple) -> None:
         and row["forcing_type"] is None
         and row["threshold_context"] is None
         for row in response.json()["diagrams"]
+    )
+
+
+def test_bounded_selection_is_explicit_across_all_three_readers(
+    overview_case: tuple,
+) -> None:
+    from dataclasses import replace
+
+    from sapphire_flow.store.skill_period_codec import evaluation_context_content
+    from sapphire_flow.store.skill_store import PgSkillStore
+    from sapphire_flow.types.datetime import ensure_utc
+    from sapphire_flow.types.enums import ForcingType, SkillSource
+    from tests.unit.types.test_skill_evaluation import evaluation
+
+    candidate = _seed_diagrams(overview_case)
+    conn, client, record, _, _, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    context = replace(_period_context(), evaluation=evaluation())
+    generation = uuid4()
+    for table in (scores, diagrams):
+        original = (
+            conn.execute(
+                sa.select(table)
+                .where(table.c.model_artifact_id == UUID(candidate))
+                .order_by(table.c.computation_version.desc())
+                .limit(1)
+            )
+            .mappings()
+            .one()
+        )
+        conn.execute(
+            sa.insert(table).values(
+                {
+                    **dict(original),
+                    "id": uuid4(),
+                    "generation_id": generation,
+                    "computation_version": 5,
+                    **evaluation_context_content(context),
+                }
+            )
+        )
+    PgSkillStore(conn).publish_generation(
+        generation_id=generation,
+        station_id=record.station_id,
+        model_id=record.model_id,
+        model_artifact_id=UUID(candidate),
+        parameter="discharge",
+        skill_source=SkillSource.HINDCAST_REANALYSIS,
+        forcing_type=ForcingType.REANALYSIS,
+        computation_version=5,
+        published_at=ensure_utc(datetime(2025, 7, 1, tzinfo=UTC)),
+        score_count=1,
+        diagram_count=1,
+        evaluation_contexts=(context,),
+    )
+    from sapphire_flow.db.metadata import model_assignments
+
+    conn.execute(
+        sa.delete(model_assignments).where(
+            model_assignments.c.station_id == record.station_id
+        )
+    )
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+    path = f"/api/v1/stations/{record.station_id}"
+    default_options = client.get(path + "/skill-options")
+    options = client.get(
+        path + "/skill-options", params={"include_evaluations": "true"}
+    )
+    assert default_options.status_code == options.status_code == 200
+    assert str(generation) not in default_options.text
+    selected = [
+        e
+        for a in options.json()["artifacts"]
+        for e in a["evaluations"]
+        if e["generation_id"] == str(generation)
+    ]
+    assert len(selected) == 1
+    key = selected[0]["evaluation_context"]["evaluation_key"]
+    assert key == evaluation().key
+    for suffix, params, collection in (
+        (
+            "/skill",
+            {"artifact_id": candidate, "model_id": str(record.model_id)},
+            "rows",
+        ),
+        ("/skill-diagrams", _params(record, candidate), "diagrams"),
+    ):
+        default = client.get(path + suffix, params=params)
+        explicit = client.get(path + suffix, params={**params, "evaluation_key": key})
+        assert default.status_code == explicit.status_code == 200
+        assert str(generation) not in default.text
+        assert len(explicit.json()[collection]) == 1
+        assert explicit.json()[collection][0]["generation_id"] == str(generation)
+
+    denied = f"/api/v1/stations/{uuid4()}"
+    assert (
+        client.get(
+            denied + "/skill-options", params={"include_evaluations": "true"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            denied + "/skill",
+            params={
+                "model_id": str(record.model_id),
+                "artifact_id": candidate,
+                "evaluation_key": key,
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            denied + "/skill-diagrams",
+            params={**_params(record, candidate), "evaluation_key": key},
+        ).status_code
+        == 404
     )

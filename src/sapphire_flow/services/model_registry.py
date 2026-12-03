@@ -189,19 +189,27 @@ def carry_model_classification(raw_model: object, adapted_model: object) -> None
             setattr(adapted_model, attribute, declared)
 
 
-def discover_models() -> dict[ModelId, ForecastModel]:
+def discover_models(
+    *, include_evaluation_models: bool = False
+) -> dict[ModelId, ForecastModel]:
     # adapt_if_fi wraps a `forecastinterface` model into the SAP3
     # StationForecastModel boundary; native SAP3 models pass through unchanged
     # (idempotent). Wrapping HERE means every discovery caller — train-models,
     # onboard-model, the forecast cycle — gets a SAP3-compatible model with
     # `data_requirements`, not a raw FI object exposing only `input_requirement`.
     from sapphire_flow.adapters.forecast_interface import adapt_if_fi
+    from sapphire_flow.types.ids import PERSISTENCE_DAILY_GRID_MODEL_ID
     from sapphire_flow.types.ids import ModelId as _ModelId
 
     eps = importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP)
     result: dict[ModelId, ForecastModel] = {}
     for ep in eps:
         model_id = _ModelId(ep.name)
+        if (
+            model_id == PERSISTENCE_DAILY_GRID_MODEL_ID
+            and not include_evaluation_models
+        ):
+            continue
         try:
             cls = ep.load()
             raw_instance = cls()

@@ -157,6 +157,25 @@ class TestDiscoverModels:
         assert isinstance(result, dict)
         assert "linear_regression_daily" in result
 
+    def test_grid_persistence_requires_explicit_discovery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from sapphire_flow.models.persistence_daily_grid import daily_grid_persistence
+
+        class EntryPoint:
+            name = "persistence_daily_grid"
+
+            def load(self):
+                return daily_grid_persistence
+
+        monkeypatch.setattr(
+            "importlib.metadata.entry_points", lambda group: [EntryPoint()]
+        )
+        assert discover_models() == {}
+        assert set(discover_models(include_evaluation_models=True)) == {
+            "persistence_daily_grid"
+        }
+
     def test_undeclared_model_fails_discovery(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

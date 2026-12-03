@@ -678,6 +678,7 @@ class SkillStore(Protocol):
         *,
         artifact_id: ArtifactId | None = None,
         breakdown: SkillBreakdown = SkillBreakdown.ALL,
+        evaluation_key: str | None = None,
     ) -> list[SkillScore]:
         raise NotImplementedError
 

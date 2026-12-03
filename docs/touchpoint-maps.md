@@ -3258,6 +3258,24 @@ Verify real operator-role import/retry/rollback, altered evidence/cross-scope
 denials, manifest integrity, local-day offsets and both deliveries' API visibility.
 No forecast status, model assignment or September replacement change is involved.
 
+### Bounded skill windows and grid persistence
+
+Migration0100, `types/skill_evaluation.py` and `store/skill_period_codec.py` retain
+window/reference/purpose/knowledge identity. Full native reference intervals decide
+membership; no issue-date split. `latest_generation_predicate` preserves legacy
+null contexts and excludes explicit bounded cohorts by default, including ordinary
+skill gates/weights. Catalogue opt-in and scalar/diagram keys are reviewer-scoped;
+only bounded selection admits unassigned evaluation models. Preserve all three
+readers and denied-station tests, natural indexes, atomic generations and downgrade
+refusal. API contract3.18 and operations/nepal-skill-evaluation.md describe usage.
+
+`persistence_daily_grid` is FI-compliant, fifteen daily18:00 START periods. Adapter
+output-horizon configuration supports past-only models without future placeholders.
+Default discovery excludes it; artifact import/hindcast resolution opt in. The
+existing `persistence_fallback` remains unchanged apart from its shared quantile
+constant name. Test the -6-hour straddling period separately from14 future bins,
+source availability, artifact portability and default discovery isolation.
+
 ### Station model priority projection
 
 `api/routes/api_stations.py::get_station` reads direct assignments and same-tenant

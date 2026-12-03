@@ -2446,3 +2446,91 @@ class TestThresholdContextScoring:
         else:
             assert math.isnan(score.score)
             assert diagrams == []
+
+
+class TestBoundedEvaluation:
+    @pytest.mark.parametrize("modern, expected_lead", [(False, -6), (True, 42)])
+    def test_selects_reference_period_not_issue_date(
+        self,
+        station_id: StationId,
+        model_id: ModelId,
+        artifact_id: ArtifactId,
+        modern: bool,
+        expected_lead: int,
+    ) -> None:
+        from sapphire_flow.types.enums import AggregationMethod
+        from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
+        from sapphire_flow.types.hindcast_inputs import (
+            HistoricalAvailabilityPolicy,
+            HistoricalSourcePeriod,
+        )
+        from sapphire_flow.types.time_grid import PeriodLabel, TimeGrid
+        from tests.unit.types.test_skill_evaluation import evaluation
+
+        period = ForecastPeriodDefinition(
+            grid=TimeGrid(step=timedelta(days=1), phase=timedelta(hours=18)),
+            label=PeriodLabel.START,
+            aggregation=AggregationMethod.MEAN,
+        )
+        labels = [_utc(2019, 12, 30, 18), _utc(2019, 12, 31, 18), _utc(2020, 1, 1, 18)]
+        hc = _make_hindcast_with_valid_times(
+            station_id=station_id,
+            model_id=model_id,
+            artifact_id=artifact_id,
+            hindcast_step=_utc(2019, 12, 31),
+            valid_times=labels,
+            time_step=timedelta(days=1),
+        )
+        source = HistoricalSourcePeriod(
+            station_id=station_id,
+            source="measured",
+            parameter="discharge",
+            period=replace(
+                period,
+                grid=TimeGrid(
+                    step=timedelta(days=1), phase=timedelta(hours=18, minutes=15)
+                ),
+            ),
+            evidence="daily reference",
+        )
+        hc = replace(
+            hc,
+            ensemble=replace(hc.ensemble, period_definition=period),
+            source_periods=(source,),
+            input_availability_policy=HistoricalAvailabilityPolicy.RETROSPECTIVE_CLOSURE,
+        )
+        selected = evaluation()
+        if modern:
+            selected = replace(selected, start=_utc(2020, 1, 1), end=_utc(2020, 1, 3))
+        scores, _ = compute_skill_for_station(
+            station_id=station_id,
+            model_id=model_id,
+            artifact_id=artifact_id,
+            hindcasts=[hc],
+            observations=[
+                _make_observation(
+                    station_id=station_id,
+                    timestamp=ensure_utc(t + timedelta(minutes=15)),
+                )
+                for t in labels
+            ],
+            thresholds=[],
+            flow_regime_config=None,
+            seasons=[],
+            skill_source=SkillSource.HINDCAST_REANALYSIS,
+            forcing_type=ForcingType.REANALYSIS,
+            clock=lambda: _EPOCH,
+            uuid_factory=uuid4,
+            parameter="discharge",
+            generation_id=uuid4(),
+            reference_displacement=timedelta(minutes=15),
+            evaluation=selected,
+        )
+        assert scores
+        assert {score.lead_time_hours for score in scores} == {expected_lead}
+        assert all(score.evaluation_context.evaluation == selected for score in scores)
+        assert all(
+            score.eval_period_start == selected.start
+            and score.eval_period_end == selected.end
+            for score in scores
+        )

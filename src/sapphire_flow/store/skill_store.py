@@ -53,7 +53,11 @@ sg = skill_generations
 
 
 def latest_generation_predicate(
-    data_table: sa.Table, generations_table: sa.Table | None = None
+    data_table: sa.Table,
+    generations_table: sa.Table | None = None,
+    *,
+    evaluation_key: str | None = None,
+    include_evaluations: bool = False,
 ) -> sa.ColumnElement[bool]:
     """Plan 235 D2/D2b — the ONE rule every reader of `skill_scores`/
     `skill_diagrams` must apply to see only the newest generation, unifying
@@ -179,12 +183,27 @@ def latest_generation_predicate(
                 _context_column(data_table, name),
             )
         ]
-        wanted = sa.func.jsonb_build_array(
-            sa.func.jsonb_build_object(*fields), type_=JSONB
+        wanted = sa.func.jsonb_strip_nulls(sa.func.jsonb_build_object(*fields))
+        contexts = (
+            sa.func.jsonb_array_elements(generation.c.evaluation_contexts)
+            .table_valued(sa.column("value", JSONB))
+            .alias("evaluation_context")
+        )
+        matching = (
+            sa.select(sa.literal(1))
+            .select_from(contexts)
+            .where(
+                contexts.c.value.op("@>")(wanted),
+                contexts.c.value["evaluation_key"].astext.is_not_distinct_from(
+                    _context_column(data_table, "evaluation_key")
+                ),
+            )
+            .correlate(generation, data_table)
+            .exists()
         )
         return sa.or_(
             sa.and_(generation.c.evaluation_contexts.is_(None), legacy),
-            generation.c.evaluation_contexts.op("@>")(wanted),
+            sa.and_(sa.not_(legacy), matching),
         )
 
     outranks = sa.or_(
@@ -283,7 +302,15 @@ def latest_generation_predicate(
         sa.not_(outranked_among_baselines),
     )
 
-    return sa.or_(is_current_generation, is_undisplaced_baseline)
+    current = sa.or_(is_current_generation, is_undisplaced_baseline)
+    if "evaluation_key" not in data_table.c or include_evaluations:
+        return current
+    return sa.and_(
+        current,
+        data_table.c.evaluation_key.is_(None)
+        if evaluation_key is None
+        else data_table.c.evaluation_key == evaluation_key,
+    )
 
 
 class PgSkillStore:
@@ -497,6 +524,7 @@ class PgSkillStore:
         *,
         artifact_id: ArtifactId | None = None,
         breakdown: SkillBreakdown = SkillBreakdown.ALL,
+        evaluation_key: str | None = None,
     ) -> list[SkillScore]:
         filters = [ss.c.station_id == station_id, ss.c.model_id == model_id]
         if skill_source is not None:
@@ -517,7 +545,9 @@ class PgSkillStore:
                 else ss.c.flow_regime.is_not(None)
             )
 
-        stmt = sa.select(ss).where(*filters, latest_generation_predicate(ss))
+        stmt = sa.select(ss).where(
+            *filters, latest_generation_predicate(ss, evaluation_key=evaluation_key)
+        )
         rows = self._conn.execute(stmt).mappings().all()
         return [_row_to_score(row) for row in rows]
 
@@ -628,6 +658,8 @@ def _score_to_row(s: SkillScore) -> dict[str, object]:
         "phase_offset_seconds": s.phase_offset_seconds,
         "generation_id": s.generation_id,
         "threshold_context": encode_threshold_context(s.threshold_context),
+        "evaluation_descriptor": None,
+        "evaluation_key": None,
         **evaluation_context_content(s.evaluation_context),
     }
 
@@ -655,6 +687,8 @@ def _diagram_to_row(d: SkillDiagram) -> dict[str, object]:
         "phase_offset_seconds": d.phase_offset_seconds,
         "generation_id": d.generation_id,
         "threshold_context": encode_threshold_context(d.threshold_context),
+        "evaluation_descriptor": None,
+        "evaluation_key": None,
         **evaluation_context_content(d.evaluation_context),
     }
 

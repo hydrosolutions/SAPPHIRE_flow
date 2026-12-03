@@ -164,7 +164,9 @@ class TestRunHindcastFlowStationPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeStationForecastModel()},
+            lambda *, include_evaluation_models: {
+                _MODEL_ID: FakeStationForecastModel()
+            },
         )
 
         results = run_hindcast_flow.fn(
@@ -200,7 +202,7 @@ class TestRunHindcastFlowStationPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {},
+            lambda *, include_evaluation_models: {},
         )
 
         with pytest.raises(ValueError, match="not found in registry"):
@@ -278,7 +280,9 @@ class TestRunHindcastFlowStationPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeStationForecastModel()},
+            lambda *, include_evaluation_models: {
+                _MODEL_ID: FakeStationForecastModel()
+            },
         )
 
         results = run_hindcast_flow.fn(
@@ -325,7 +329,9 @@ class TestRunHindcastFlowStationPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeStationForecastModel()},
+            lambda *, include_evaluation_models: {
+                _MODEL_ID: FakeStationForecastModel()
+            },
         )
 
         with pytest.raises(ValueError, match="not found in store"):
@@ -381,7 +387,9 @@ class TestRunHindcastFlowStationPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: (_ for _ in ()).throw(RuntimeError("should not be called")),
+            lambda *, include_evaluation_models: (_ for _ in ()).throw(
+                RuntimeError("should not be called")
+            ),
         )
 
         results = run_hindcast_flow.fn(
@@ -545,7 +553,7 @@ class TestRunHindcastFlowGroupPath:
 
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {},
+            lambda *, include_evaluation_models: {},
         )
 
         with pytest.raises(ValueError, match="not found in registry"):
@@ -646,7 +654,7 @@ class TestRunHindcastFlowGroupPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeGroupForecastModel()},
+            lambda *, include_evaluation_models: {_MODEL_ID: FakeGroupForecastModel()},
         )
 
         results = run_hindcast_flow.fn(
@@ -722,7 +730,9 @@ class TestRunHindcastFlowSelfResolution:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeStationForecastModel()},
+            lambda *, include_evaluation_models: {
+                _MODEL_ID: FakeStationForecastModel()
+            },
         )
 
         results = run_hindcast_flow.fn(
@@ -805,7 +815,9 @@ class TestRunHindcastFlowSelfResolution:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {_MODEL_ID: FakeStationForecastModel()},
+            lambda *, include_evaluation_models: {
+                _MODEL_ID: FakeStationForecastModel()
+            },
         )
 
         from sapphire_flow.adapters.hybrid_reanalysis_factories import (
@@ -1038,7 +1050,7 @@ class TestHindcastGroupFIStationCodes:
         if source == "discovered":
             monkeypatch.setattr(
                 "sapphire_flow.services.model_registry.discover_models",
-                lambda: {_MODEL_ID: model},
+                lambda *, include_evaluation_models: {_MODEL_ID: model},
             )
         run_id = uuid4()
         results = run_hindcast_flow.fn(

@@ -2146,6 +2146,15 @@ skill_scores = sa.Table(
     sa.Column("input_availability_policy", sa.Text, nullable=True),
     sa.Column("source_periods", JSONB(none_as_null=True), nullable=True),
     sa.Column("source_periods_sha256", sa.Text, nullable=True),
+    sa.Column("evaluation_descriptor", JSONB(none_as_null=True), nullable=True),
+    sa.Column("evaluation_key", sa.Text, nullable=True),
+    sa.CheckConstraint(
+        "(evaluation_key IS NULL AND evaluation_descriptor IS NULL) OR "
+        "(evaluation_key IS NOT NULL AND evaluation_key ~ '^[0-9a-f]{64}$' "
+        "AND evaluation_descriptor IS NOT NULL "
+        "AND period_definition IS NOT NULL AND generation_id IS NOT NULL)",
+        name="ck_skill_scores_evaluation_pair",
+    ),
     sa.CheckConstraint(
         "threshold_context IS NULL OR jsonb_typeof(threshold_context) = 'object'",
         name="ck_skill_scores_threshold_context",
@@ -2234,6 +2243,15 @@ skill_diagrams = sa.Table(
     sa.Column("input_availability_policy", sa.Text, nullable=True),
     sa.Column("source_periods", JSONB(none_as_null=True), nullable=True),
     sa.Column("source_periods_sha256", sa.Text, nullable=True),
+    sa.Column("evaluation_descriptor", JSONB(none_as_null=True), nullable=True),
+    sa.Column("evaluation_key", sa.Text, nullable=True),
+    sa.CheckConstraint(
+        "(evaluation_key IS NULL AND evaluation_descriptor IS NULL) OR "
+        "(evaluation_key IS NOT NULL AND evaluation_key ~ '^[0-9a-f]{64}$' "
+        "AND evaluation_descriptor IS NOT NULL "
+        "AND period_definition IS NOT NULL AND generation_id IS NOT NULL)",
+        name="ck_skill_diagrams_evaluation_pair",
+    ),
     sa.CheckConstraint(
         "threshold_context IS NULL OR jsonb_typeof(threshold_context) = 'object'",
         name="ck_skill_diagrams_threshold_context",
@@ -2349,6 +2367,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     # Plan 235 T1 (blocker avoided): `generation_id IS NULL` added to this
     # predicate. Without it, a raw nullable `generation_id` NOT in the key
@@ -2390,6 +2409,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     postgresql_where=sa.text("computation_version >= 2 AND generation_id IS NOT NULL"),
 )
@@ -2410,6 +2430,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     postgresql_where=sa.text("computation_version < 2"),
 )
@@ -2456,6 +2477,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     # Plan 235 T1: see `uq_skill_scores_natural_key` above — same
     # NULL/generation partial-index split, same rationale.
@@ -2482,6 +2504,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     postgresql_where=sa.text("computation_version >= 2 AND generation_id IS NOT NULL"),
 )
@@ -2502,6 +2525,7 @@ sa.Index(
     sa.text("COALESCE(reference_displacement_seconds, 0)"),
     sa.text("COALESCE(input_availability_policy, '')"),
     sa.text("COALESCE(source_periods_sha256, '')"),
+    sa.text("COALESCE(evaluation_key, '')"),
     unique=True,
     postgresql_where=sa.text("computation_version < 2"),
 )

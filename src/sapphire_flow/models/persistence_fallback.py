@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-_QUANTILE_LEVELS = [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
+PERSISTENCE_QUANTILE_LEVELS = [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -91,7 +91,7 @@ class PersistenceFallbackModel:
             for step in range(horizon):
                 valid_time = inputs.issue_time + (step + 1) * inputs.time_step
                 spread = abs(last_value) * self.spread_pct_per_step * (step + 1)
-                for q in _QUANTILE_LEVELS:
+                for q in PERSISTENCE_QUANTILE_LEVELS:
                     rows.append(
                         {
                             "valid_time": valid_time,

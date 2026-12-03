@@ -212,6 +212,7 @@ aquacast = ["aquacast"]
 linear_regression_daily = "sapphire_flow.models.linear_regression_daily:LinearRegressionDaily"
 climatology_fallback = "sapphire_flow.models.climatology_fallback:ClimatologyFallbackModel"
 persistence_fallback = "sapphire_flow.models.persistence_fallback:PersistenceFallbackModel"
+persistence_daily_grid = "sapphire_flow.models.persistence_daily_grid:daily_grid_persistence"
 nwp_regression = "sapphire_flow.models.nwp_regression:NwpRegression"
 nwp_rainfall_runoff = "sapphire_flow.models.nwp_regression:NwpRainfallRunoff"
 seasonal_precip_runoff_regression = "sapphire_flow.models.nwp_regression:SeasonalPrecipRunoffRegression"

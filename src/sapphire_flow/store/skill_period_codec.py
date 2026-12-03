@@ -1,7 +1,7 @@
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,8 +15,16 @@ from sapphire_flow.store.hindcast_period_codec import (
     parse_source_periods,
     source_periods_content,
 )
+from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.hindcast_inputs import HistoricalAvailabilityPolicy
 from sapphire_flow.types.skill import SkillEvaluationContext
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationKnowledge,
+    EvaluationReference,
+    ReferenceSupport,
+    SkillEvaluation,
+)
 
 SKILL_PERIOD_FIELDS = (
     "period_definition",
@@ -25,7 +33,29 @@ SKILL_PERIOD_FIELDS = (
     "input_availability_policy",
     "source_periods",
     "source_periods_sha256",
+    "evaluation_descriptor",
+    "evaluation_key",
 )
+
+
+class SkillEvaluationPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: datetime
+    end: datetime
+    reference: EvaluationReference
+    input_purpose: EvaluationInputPurpose
+    knowledge: EvaluationKnowledge
+    support: ReferenceSupport
+
+    def to_domain(self) -> SkillEvaluation:
+        return SkillEvaluation(
+            start=ensure_utc(self.start),
+            end=ensure_utc(self.end),
+            reference=self.reference,
+            input_purpose=self.input_purpose,
+            knowledge=self.knowledge,
+            support=self.support,
+        )
 
 
 class SkillPeriodPayload(BaseModel):
@@ -37,6 +67,8 @@ class SkillPeriodPayload(BaseModel):
     input_availability_policy: Literal["recorded_only", "retrospective_closure"]
     source_periods: tuple[HistoricalSourcePayload, ...] = Field(min_length=1)
     source_periods_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    evaluation_descriptor: SkillEvaluationPayload | None = None
+    evaluation_key: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @classmethod
     def from_domain(
@@ -64,6 +96,13 @@ def parse_evaluation_context(
     )
     if _source_digest(source_periods_content(sources)) != payload.source_periods_sha256:
         raise ValueError("evaluation native source digest mismatch")
+    evaluation = (
+        payload.evaluation_descriptor.to_domain()
+        if payload.evaluation_descriptor
+        else None
+    )
+    if (evaluation.key if evaluation else None) != payload.evaluation_key:
+        raise ValueError("evaluation descriptor digest mismatch")
     return SkillEvaluationContext(
         forecast_period=forecast,
         reference_period=reference,
@@ -74,6 +113,7 @@ def parse_evaluation_context(
             payload.input_availability_policy
         ),
         source_periods=sources,
+        evaluation=evaluation,
     )
 
 
@@ -87,7 +127,11 @@ def evaluation_context_content(
     context: SkillEvaluationContext | None,
 ) -> dict[str, object]:
     if context is None:
-        return {str(name): None for name in SKILL_PERIOD_FIELDS}
+        return {
+            str(name): None
+            for name in SKILL_PERIOD_FIELDS
+            if name not in ("evaluation_descriptor", "evaluation_key")
+        }
     sources = source_periods_content(context.source_periods)
     return {
         "period_definition": context.forecast_period.content,
@@ -98,6 +142,14 @@ def evaluation_context_content(
         "input_availability_policy": context.input_availability_policy.value,
         "source_periods": sources,
         "source_periods_sha256": _source_digest(sources),
+        **(
+            {
+                "evaluation_descriptor": context.evaluation.content,
+                "evaluation_key": context.evaluation.key,
+            }
+            if context.evaluation is not None
+            else {}
+        ),
     }
 
 

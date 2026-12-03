@@ -72,12 +72,24 @@ def read_skill_options(
     station_id: StationId,
     now: UtcDatetime,
     model_id: ModelId | None,
+    include_evaluations: bool = False,
 ) -> StationSkillOptionsResponse:
     model_ids = {
         assignment.model_id
         for assignment in fetch_active_model_assignments(stores, station_id)
         if model_id is None or assignment.model_id == model_id
     }
+    assigned_model_ids = set(model_ids)
+    if include_evaluations:
+        bounded_models = sa.select(scores.c.model_id).where(
+            scores.c.station_id == station_id, scores.c.evaluation_key.is_not(None)
+        )
+        if model_id is not None:
+            bounded_models = bounded_models.where(scores.c.model_id == model_id)
+        model_ids.update(
+            ModelId(value)
+            for value in conn.execute(bounded_models.distinct()).scalars()
+        )
     columns = [
         scores.c.model_id,
         scores.c.model_artifact_id,
@@ -111,8 +123,14 @@ def read_skill_options(
                 scores.c.station_id == station_id,
                 scores.c.model_id.in_(model_ids),
                 scores.c.parameter == "discharge",
+                sa.or_(
+                    scores.c.model_id.in_(assigned_model_ids),
+                    scores.c.evaluation_key.is_not(None),
+                ),
                 scores.c.eval_period_end <= now,
-                latest_generation_predicate(scores),
+                latest_generation_predicate(
+                    scores, include_evaluations=include_evaluations
+                ),
             )
             .distinct()
             .order_by(*columns)

@@ -1782,6 +1782,7 @@ class FakeSkillStore:
         *,
         artifact_id: ArtifactId | None = None,
         breakdown: SkillBreakdown = SkillBreakdown.ALL,
+        evaluation_key: str | None = None,
     ) -> list[SkillScore]:
         matches = [
             s
@@ -1792,6 +1793,13 @@ class FakeSkillStore:
             and (parameter is None or s.parameter == parameter)
             and (artifact_id is None or s.model_artifact_id == artifact_id)
             and breakdown.includes(s.season, s.flow_regime)
+            and (
+                s.evaluation_context.evaluation.key
+                if s.evaluation_context is not None
+                and s.evaluation_context.evaluation is not None
+                else None
+            )
+            == evaluation_key
         ]
         return [
             s

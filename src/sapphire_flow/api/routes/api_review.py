@@ -128,6 +128,7 @@ def get_station_skill_diagrams(
     threshold_level: list[Annotated[str, Field(min_length=1, max_length=64)]] = Query(
         min_length=1, max_length=8
     ),
+    evaluation_key: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
     stores: dict[str, Any] = Depends(get_stores),
     principal: Principal = Depends(require_reviewer),
     conn: sa.Connection = Depends(get_connection),
@@ -146,6 +147,7 @@ def get_station_skill_diagrams(
         lead_hours=tuple(sorted(set(lead_hours))),
         threshold_levels=tuple(sorted(set(threshold_level))),
         now=ensure_utc(now),
+        evaluation_key=evaluation_key,
     )
     return Response(
         content=encode_diagram_response(result), media_type="application/json"
@@ -158,6 +160,7 @@ def get_station_skill_diagrams(
 def get_station_skill_options(
     station_id: str,
     model_id: str | None = Query(None),
+    include_evaluations: bool = False,
     stores: dict[str, Any] = Depends(get_stores),
     principal: Principal = Depends(require_reviewer),
     conn: sa.Connection = Depends(get_connection),
@@ -173,6 +176,7 @@ def get_station_skill_options(
         station_id=sid,
         now=ensure_utc(now),
         model_id=ModelId(model_id) if model_id is not None else None,
+        include_evaluations=include_evaluations,
     )
 
 
@@ -365,11 +369,17 @@ def get_station_skill(
             "all preserves the complete response. No scores are recomputed."
         ),
     ),
+    evaluation_key: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
     stores: dict[str, Any] = Depends(get_stores),
     conn: sa.Connection = Depends(get_connection),
     principal: Principal = Depends(require_reviewer),
     now: datetime = Depends(get_observation_clock),
 ) -> StationSkillResponse:
+    if evaluation_key is not None and (model_id is None or artifact_id is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Bounded evaluation requires model_id and artifact_id",
+        )
     sid = _parse_station_id(station_id)
     ensure_station_in_scope(principal, sid)
     station = stores["station_store"].fetch_station(sid)
@@ -389,6 +399,7 @@ def get_station_skill(
         if artifact_id is not None
         else None,
         breakdown=breakdown,
+        evaluation_key=evaluation_key,
     )
     return StationSkillResponse(
         station_id=str(sid),

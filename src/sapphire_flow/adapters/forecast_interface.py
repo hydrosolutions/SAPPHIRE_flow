@@ -601,7 +601,14 @@ class ForecastInterfaceAdapter:
         self,
         fi_model: ForecastModel,
         station_code_resolver: Callable[[StationId], str] | None = None,
+        *,
+        output_horizon_steps: int | None = None,
     ) -> None:
+        if output_horizon_steps is not None and (
+            type(output_horizon_steps) is not int or output_horizon_steps < 1
+        ):
+            raise ConfigurationError("output horizon must be a positive integer")
+        self._output_horizon_steps = output_horizon_steps
         check_fi_version()
         self._model = fi_model
         self._station_code_resolver = station_code_resolver
@@ -818,9 +825,17 @@ class ForecastInterfaceAdapter:
                 f"multi-spatial input not supported in v1: {rep_names}"
             )
         if forecast_horizon_steps is None:
-            raise UnsupportedModelRequirementError(
-                "cannot derive forecast horizon: InputRequirement declares no "
-                "future_known forcing"
+            if self._output_horizon_steps is None or len(req.dynamic) != 1:
+                raise UnsupportedModelRequirementError(
+                    "cannot derive forecast horizon: past-only FI models require "
+                    "an explicit output horizon "
+                    "and exactly one dynamic time-step branch"
+                )
+            forecast_horizon_steps = self._output_horizon_steps
+            future_forced_time_steps = tuple(req.dynamic)
+        elif self._output_horizon_steps is not None:
+            raise ConfigurationError(
+                "explicit output horizon is only supported for past-only models"
             )
 
         # A target's own past_known history is autoregressive conditioning
@@ -1470,6 +1485,11 @@ class ForecastInterfaceAdapter:
             issue_datetime=output.issue_datetime,
             time_grid=inputs.time_grid,
         )
+        if self._output_horizon_steps is not None and any(
+            ensemble.forecast_horizon_steps != self._output_horizon_steps
+            for ensemble in ensembles.values()
+        ):
+            raise ModelOutputError("output differs from configured execution horizon")
         if not ensembles:
             raise ModelOutputError("model produced no usable output")
 

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     )
     from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdSkillContext
+    from sapphire_flow.types.skill_evaluation import SkillEvaluation
     from sapphire_flow.types.threshold_skill import ThresholdSkillContext
 
 
@@ -53,6 +54,7 @@ class SkillEvaluationContext:
     reference_displacement: timedelta
     input_availability_policy: HistoricalAvailabilityPolicy
     source_periods: tuple[HistoricalSourcePeriod, ...]
+    evaluation: SkillEvaluation | None = None
 
     def __post_init__(self) -> None:
         if not self.source_periods or len(

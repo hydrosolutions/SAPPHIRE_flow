@@ -43,6 +43,7 @@ SEASONAL_PRECIP_RUNOFF_REGRESSION_MODEL_ID = ModelId(
 )
 CLIMATOLOGY_FALLBACK_MODEL_ID = ModelId("climatology_fallback")
 PERSISTENCE_FALLBACK_MODEL_ID = ModelId("persistence_fallback")
+PERSISTENCE_DAILY_GRID_MODEL_ID = ModelId("persistence_daily_grid")
 MODEL_TIERS: dict[ModelId, ModelTier] = {
     LINEAR_REGRESSION_DAILY_MODEL_ID: ModelTier.SKILL,
     NWP_REGRESSION_MODEL_ID: ModelTier.SKILL,
@@ -50,6 +51,7 @@ MODEL_TIERS: dict[ModelId, ModelTier] = {
     SEASONAL_PRECIP_RUNOFF_REGRESSION_MODEL_ID: ModelTier.SKILL,
     CLIMATOLOGY_FALLBACK_MODEL_ID: ModelTier.FALLBACK,
     PERSISTENCE_FALLBACK_MODEL_ID: ModelTier.FALLBACK,
+    PERSISTENCE_DAILY_GRID_MODEL_ID: ModelTier.FALLBACK,
 }
 ALERT_ELIGIBILITIES: dict[ModelId, AlertEligibility] = {
     LINEAR_REGRESSION_DAILY_MODEL_ID: AlertEligibility.SKILL_FORECAST,
@@ -58,11 +60,14 @@ ALERT_ELIGIBILITIES: dict[ModelId, AlertEligibility] = {
     SEASONAL_PRECIP_RUNOFF_REGRESSION_MODEL_ID: AlertEligibility.SKILL_FORECAST,
     CLIMATOLOGY_FALLBACK_MODEL_ID: AlertEligibility.NO_EVENT_INFORMATION,
     PERSISTENCE_FALLBACK_MODEL_ID: AlertEligibility.CURRENT_OBS_PROXY,
+    PERSISTENCE_DAILY_GRID_MODEL_ID: AlertEligibility.NO_EVENT_INFORMATION,
 }
 AQUACAST_CMAL_POOL_PT_MODEL_ID = ModelId("cmal_pool_pt")
 
 FALLBACK_MODEL_IDS: frozenset[ModelId] = frozenset(
-    model_id for model_id, tier in MODEL_TIERS.items() if tier is ModelTier.FALLBACK
+    model_id
+    for model_id, tier in MODEL_TIERS.items()
+    if tier is ModelTier.FALLBACK and model_id != PERSISTENCE_DAILY_GRID_MODEL_ID
 )
 FALLBACK_ASSIGNMENT_PRIORITIES: dict[ModelId, int] = {
     CLIMATOLOGY_FALLBACK_MODEL_ID: 100,
