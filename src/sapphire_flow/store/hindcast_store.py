@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 import polars as pl
 import sqlalchemy as sa
 import structlog
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from sapphire_flow.db.metadata import hindcast_forecasts, hindcast_values
@@ -18,12 +19,21 @@ from sapphire_flow.store.hindcast_period_codec import (
     parse_source_periods,
     source_periods_content,
 )
+from sapphire_flow.store.provisional_hindcast_codec import parse_provisional_hindcast
 from sapphire_flow.types.domain import QcFlag
 from sapphire_flow.types.ensemble import ForecastEnsemble
 from sapphire_flow.types.enums import EnsembleRepresentation, ForcingType, QcStatus
 from sapphire_flow.types.forecast import HindcastForecast
 from sapphire_flow.types.hindcast_inputs import HistoricalAvailabilityPolicy
 from sapphire_flow.types.ids import ArtifactId, HindcastForecastId, ModelId, StationId
+from sapphire_flow.types.provisional_hindcast import (
+    ProvisionalHindcastEvidence,
+    ProvisionalHindcastSummary,
+)
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationKnowledge,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,6 +59,8 @@ class PgHindcastStore:
         )
 
     def store_hindcast(self, hindcast: HindcastForecast) -> HindcastForecastId:
+        if isinstance(hindcast.provisional_evidence, ProvisionalHindcastSummary):
+            raise StoreError("cannot store projected hindcast evidence")
         ens = hindcast.ensemble
         df = ens.values
         if df.is_empty():
@@ -117,6 +129,10 @@ class PgHindcastStore:
                     period_definition=period,
                     source_periods=sources,
                     input_availability_policy=policy,
+                    input_purpose=hindcast.input_purpose.value,
+                    provisional_evidence=hindcast.provisional_evidence.content
+                    if hindcast.provisional_evidence is not None
+                    else None,
                 )
                 .on_conflict_do_update(
                     index_elements=[
@@ -138,6 +154,13 @@ class PgHindcastStore:
                         "time_step_seconds": int(ens.time_step.total_seconds()),
                     },
                     where=sa.and_(
+                        hindcast_forecasts.c.input_purpose
+                        == hindcast.input_purpose.value,
+                        hindcast_forecasts.c.provisional_evidence.is_not_distinct_from(
+                            hindcast.provisional_evidence.content
+                            if hindcast.provisional_evidence is not None
+                            else None
+                        ),
                         hindcast_forecasts.c.period_definition.is_not_distinct_from(
                             sa.bindparam(
                                 "expected_period",
@@ -203,11 +226,14 @@ class PgHindcastStore:
         forcing_type: ForcingType | None = None,
         hindcast_run_id: UUID | None = None,
         parameter: str | None = None,
+        input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY,
+        evidence_read: Literal["full", "summary"] = "full",
     ) -> list[HindcastForecast]:
         q = sa.select(hindcast_forecasts).where(
             sa.and_(
                 hindcast_forecasts.c.station_id == station_id,
                 hindcast_forecasts.c.model_id == model_id,
+                hindcast_forecasts.c.input_purpose == input_purpose.value,
                 hindcast_forecasts.c.hindcast_step >= start,
                 hindcast_forecasts.c.hindcast_step < end,
             )
@@ -219,6 +245,23 @@ class PgHindcastStore:
         if parameter is not None:
             q = q.where(hindcast_forecasts.c.parameter == parameter)
 
+        if evidence_read == "summary":
+            evidence = hindcast_forecasts.c.provisional_evidence
+            payload = sa.cast(evidence, JSONB)
+            q = q.with_only_columns(
+                *(
+                    column
+                    for column in hindcast_forecasts.c
+                    if column.name != "provisional_evidence"
+                ),
+                sa.func.encode(
+                    sa.func.sha256(sa.func.convert_to(evidence, "UTF8")), "hex"
+                ).label("provisional_digest"),
+                payload["knowledge"].astext.label("provisional_knowledge"),
+                payload["source_availability"].astext.label(
+                    "provisional_source_availability"
+                ),
+            )
         header_rows = self._conn.execute(q).mappings().all()
         if not header_rows:
             return []
@@ -277,6 +320,8 @@ class PgHindcastStore:
                     representation=EnsembleRepresentation(header["representation"]),
                     hindcast_run_id=UUID(str(header["hindcast_run_id"])),
                     ensemble=ensemble,
+                    input_purpose=EvaluationInputPurpose(header["input_purpose"]),
+                    provisional_evidence=_provisional_evidence_from_row(header),
                     source_periods=parse_source_periods(header.get("source_periods")),
                     input_availability_policy=HistoricalAvailabilityPolicy(
                         header["input_availability_policy"]
@@ -330,6 +375,8 @@ class PgHindcastStore:
             sa.and_(
                 hindcast_forecasts.c.station_id == station_id,
                 hindcast_forecasts.c.parameter == parameter,
+                hindcast_forecasts.c.input_purpose
+                == EvaluationInputPurpose.ORDINARY.value,
                 hindcast_forecasts.c.hindcast_step >= period_start,
                 hindcast_forecasts.c.hindcast_step < period_end,
             )
@@ -398,6 +445,10 @@ class PgHindcastStore:
                 representation=EnsembleRepresentation(header["representation"]),
                 hindcast_run_id=UUID(str(header["hindcast_run_id"])),
                 ensemble=ensemble,
+                input_purpose=EvaluationInputPurpose(header["input_purpose"]),
+                provisional_evidence=parse_provisional_hindcast(
+                    header["provisional_evidence"]
+                ),
                 source_periods=parse_source_periods(header.get("source_periods")),
                 input_availability_policy=HistoricalAvailabilityPolicy(
                     header["input_availability_policy"]
@@ -419,6 +470,24 @@ class PgHindcastStore:
             model_id = ModelId(header["model_id"])
             result.setdefault(model_id, []).append(hindcast)
         return result
+
+
+def _provisional_evidence_from_row(
+    header: sa.engine.row.RowMapping,
+) -> ProvisionalHindcastEvidence | ProvisionalHindcastSummary | None:
+    if "provisional_digest" not in header:
+        return parse_provisional_hindcast(header["provisional_evidence"])
+    if header["provisional_digest"] is None:
+        return None
+    return ProvisionalHindcastSummary(
+        station_id=StationId(header["station_id"]),
+        issue_time=utc_from_row(header["hindcast_step"]),
+        knowledge=EvaluationKnowledge(header["provisional_knowledge"]),
+        source_availability=HistoricalAvailabilityPolicy(
+            header["provisional_source_availability"]
+        ),
+        fingerprint=header["provisional_digest"],
+    )
 
 
 def _reconstruct_ensemble(

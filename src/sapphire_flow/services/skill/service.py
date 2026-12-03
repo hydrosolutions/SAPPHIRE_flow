@@ -8,8 +8,15 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID, uuid5
 
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationReference,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from sapphire_flow.types.provisional_hindcast import ProvisionalReference
 
 import numpy as np
 import polars as pl
@@ -810,6 +817,7 @@ def compute_skill_for_station(
     rated_thresholds: RatedThresholdManifest | None = None,
     rated_diagnostics: list[RatedThresholdDiagnostic] | None = None,
     evaluation: SkillEvaluation | None = None,
+    provisional_reference: ProvisionalReference | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     if not hindcasts:
         # Plan 228 fixer round (major): distinguish "nothing to score
@@ -824,7 +832,7 @@ def compute_skill_for_station(
         )
         return [], []
 
-    if not observations:
+    if not observations and provisional_reference is None:
         # Plan 228 fixer round (major): distinguish "the observation fetch
         # returned zero rows" (this branch) from "observations exist but no
         # resampled bucket has elapsed yet" (`no_elapsed_observation_buckets`
@@ -839,21 +847,46 @@ def compute_skill_for_station(
         )
         return [], []
 
+    if evaluation is None and (
+        provisional_reference is not None
+        or any(
+            hc.input_purpose is EvaluationInputPurpose.PROVISIONAL for hc in hindcasts
+        )
+    ):
+        raise ConfigurationError("provisional scoring requires an explicit evaluation")
     context = evaluation_context(hindcasts, reference_displacement, source_periods)
     if evaluation is not None:
         if context is None or generation_id is None:
             raise ConfigurationError(
                 "bounded evaluations require declared periods and generations"
             )
-        if evaluation.provisional:
+        if any(hc.input_purpose is not evaluation.input_purpose for hc in hindcasts):
+            raise ConfigurationError("evaluation input purpose differs from hindcasts")
+        if evaluation.input_purpose is EvaluationInputPurpose.PROVISIONAL and any(
+            hc.provisional_evidence is None
+            or hc.provisional_evidence.knowledge is not evaluation.knowledge
+            or hc.provisional_evidence.source_availability
+            is not evaluation.source_availability
+            or hc.input_availability_policy is not evaluation.source_availability
+            for hc in hindcasts
+        ):
             raise ConfigurationError(
-                "provisional evaluation requires retained input/reference lineage"
+                "evaluation knowledge differs from provisional evidence"
+            )
+        if (evaluation.reference is EvaluationReference.PROVISIONAL) != (
+            provisional_reference is not None
+        ):
+            raise ConfigurationError(
+                "provisional reference requires native retained evidence"
             )
         if rated_thresholds is not None:
             raise ConfigurationError(
                 "bounded rated-threshold evaluations are not supported"
             )
-        if evaluation.knowledge.value != context.input_availability_policy.value:
+        if (
+            evaluation.input_purpose is EvaluationInputPurpose.ORDINARY
+            and evaluation.knowledge.value != context.input_availability_policy.value
+        ):
             expected = (
                 "recorded_only"
                 if evaluation.knowledge.value == "strict_as_of"
@@ -903,18 +936,28 @@ def compute_skill_for_station(
     # (migration 0052) — see `SkillScore.time_step_seconds`.
     phase_offset_seconds = None if phase_us is None else phase_us // 1_000_000
 
+    if provisional_reference is not None and (
+        context is None
+        or provisional_reference.station_id != station_id
+        or provisional_reference.period != context.reference_period
+    ):
+        raise ConfigurationError("provisional reference station or period differs")
     obs_lookup: dict[object, float] = (
-        dict[object, float](
-            declared_observation_lookup(
-                observations,
-                sources=verification_sources(hindcasts, source_periods),
-                context=context,
-                now=clock(),
-            ).items()
-        )
-        if context is not None
-        else _resample_observations_to_forecast_step(
-            observations, parameter, time_step, clock()
+        dict(provisional_reference.values)
+        if provisional_reference is not None
+        else (
+            dict[object, float](
+                declared_observation_lookup(
+                    observations,
+                    sources=verification_sources(hindcasts, source_periods),
+                    context=context,
+                    now=clock(),
+                ).items()
+            )
+            if context is not None
+            else _resample_observations_to_forecast_step(
+                observations, parameter, time_step, clock()
+            )
         )
     )
 

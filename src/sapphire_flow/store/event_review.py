@@ -242,6 +242,7 @@ def _catalog_statement(
                 h.station_id == query.station_id,
                 stations.c.tenant_id == query.tenant_id,
                 h.parameter == "discharge",
+                h.input_purpose == "ordinary",
                 *(
                     [
                         h.model_id == series.model_id,

@@ -9199,6 +9199,38 @@
           "reference": {
             "$ref": "#/components/schemas/EvaluationReference"
           },
+          "reference_knowledge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationKnowledge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Time"
+          },
+          "source_availability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoricalAvailabilityPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "start": {
             "format": "date-time",
             "title": "Start",
@@ -11261,7 +11293,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.18"
+    "version": "3.19"
   },
   "openapi": "3.1.0",
   "paths": {

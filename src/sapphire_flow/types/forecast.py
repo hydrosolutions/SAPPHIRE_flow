@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from sapphire_flow.types.enums import ForecastDataUse, InputQualityLevel, QcStatus
 from sapphire_flow.types.forecast_lineage import ForecastInputLineage
+from sapphire_flow.types.skill_evaluation import EvaluationInputPurpose
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -34,6 +35,10 @@ if TYPE_CHECKING:
         ModelId,
         RatingCurveId,
         StationId,
+    )
+    from sapphire_flow.types.provisional_hindcast import (
+        ProvisionalHindcastEvidence,
+        ProvisionalHindcastSummary,
     )
 
 
@@ -139,6 +144,24 @@ class HindcastForecast:
     qc_flags: tuple[QcFlag, ...] = ()
     source_periods: tuple[HistoricalSourcePeriod, ...] = ()
     input_availability_policy: HistoricalAvailabilityPolicy | None = None
+    input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY
+    provisional_evidence: (
+        ProvisionalHindcastEvidence | ProvisionalHindcastSummary | None
+    ) = None
+
+    def __post_init__(self) -> None:
+        if (self.input_purpose is EvaluationInputPurpose.PROVISIONAL) != (
+            self.provisional_evidence is not None
+        ):
+            raise ValueError("provisional hindcast purpose requires retained evidence")
+        if self.provisional_evidence is not None and (
+            self.provisional_evidence.source_availability
+            is not self.input_availability_policy
+            or self.provisional_evidence.station_id != self.station_id
+            or self.provisional_evidence.issue_time != self.hindcast_step
+            or self.ensemble.period_definition is None
+        ):
+            raise ValueError("provisional evidence must match declared hindcast issue")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

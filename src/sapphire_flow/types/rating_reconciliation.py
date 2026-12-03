@@ -55,12 +55,17 @@ class RatingWindowRead:
     records: tuple[RatingDerivedDischarge, ...]
     held: tuple[RatingHeldSource, ...]
     source_count: int
+    source_availability: tuple[tuple[str, UtcDatetime], ...] = ()
 
     def __post_init__(self) -> None:
         if self.start >= self.end or self.source_count < 0:
             raise ValueError("invalid rating window bounds or source count")
         if self.source_count != len(self.records) + len(self.held):
             raise ValueError("rating window must account for every source")
+        fingerprints = {record.fingerprint for record in self.records}
+        keys = [key for key, _ in self.source_availability]
+        if len(set(keys)) != len(keys) or not set(keys) <= fingerprints:
+            raise ValueError("source availability must identify unique window records")
 
 
 class AuditRecordState(Enum):

@@ -46,6 +46,15 @@ class SkillEvaluationPayload(BaseModel):
     input_purpose: EvaluationInputPurpose
     knowledge: EvaluationKnowledge
     support: ReferenceSupport
+    source_availability: HistoricalAvailabilityPolicy | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    reference_knowledge: EvaluationKnowledge | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    reference_time: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     def to_domain(self) -> SkillEvaluation:
         return SkillEvaluation(
@@ -55,6 +64,11 @@ class SkillEvaluationPayload(BaseModel):
             input_purpose=self.input_purpose,
             knowledge=self.knowledge,
             support=self.support,
+            source_availability=self.source_availability,
+            reference_knowledge=self.reference_knowledge,
+            reference_time=ensure_utc(self.reference_time)
+            if self.reference_time is not None
+            else None,
         )
 
 
@@ -67,8 +81,12 @@ class SkillPeriodPayload(BaseModel):
     input_availability_policy: Literal["recorded_only", "retrospective_closure"]
     source_periods: tuple[HistoricalSourcePayload, ...] = Field(min_length=1)
     source_periods_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    evaluation_descriptor: SkillEvaluationPayload | None = None
-    evaluation_key: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    evaluation_descriptor: SkillEvaluationPayload | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    evaluation_key: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
 
     @classmethod
     def from_domain(

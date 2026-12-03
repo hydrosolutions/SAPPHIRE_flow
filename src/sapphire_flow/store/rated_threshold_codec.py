@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from sapphire_flow.services.rating_conversion import RatingConverter
 from sapphire_flow.store.skill_period_codec import (
     SkillPeriodPayload,
+    evaluation_context_content,
     parse_evaluation_context,
 )
 from sapphire_flow.types.datetime import ensure_utc
@@ -243,8 +244,10 @@ class RatedEvaluationPayload(_Payload):
         periods: list[RatedPeriodSnapshot] = []
         for digest, value in sorted(self.evaluation_contexts.items()):
             content = value.model_dump(mode="json")
-            parse_evaluation_context(content)
-            snapshot = RatedPeriodSnapshot(content=canonical_content(content))
+            context = parse_evaluation_context(content)
+            snapshot = RatedPeriodSnapshot(
+                content=canonical_content(evaluation_context_content(context))
+            )
             if snapshot.digest != digest:
                 raise ValueError("rated period catalogue digest mismatch")
             periods.append(snapshot)
@@ -289,6 +292,7 @@ def rated_evaluation_content(
     payload = RatedEvaluationPayload.model_validate(raw)
     payload.to_domain()
     content = payload.model_dump(mode="json")
+    content["evaluation_contexts"] = raw["evaluation_contexts"]
     if len(canonical_content(content).encode()) > 2 * 1024 * 1024:
         raise ValueError("rated threshold evaluation exceeds 2 MiB")
     return content

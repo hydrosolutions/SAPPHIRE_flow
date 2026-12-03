@@ -393,6 +393,7 @@ def assert_clean_task_roundtrip(
             "computation_version": 4,
             "evaluation_contexts": None,
             "threshold_evaluation_manifest": None,
+            "provisional_evaluation_manifest": None,
             "published_at": C,
             "created_at": database_transaction_time,
             "score_count": len(scores),
@@ -787,6 +788,8 @@ def replay_sql_fields(row: SkillScore | SkillDiagram) -> dict[str, object]:
         input_availability_policy=None,
         source_periods=None,
         source_periods_sha256=None,
+        evaluation_descriptor=None,
+        evaluation_key=None,
     )
     if row.threshold_context is not None:
         context = row.threshold_context
@@ -996,6 +999,7 @@ class TestSkillReplayPublication:
                         "computation_version": 4,
                         "evaluation_contexts": None,
                         "threshold_evaluation_manifest": None,
+                        "provisional_evaluation_manifest": None,
                         "published_at": C + timedelta(seconds=step),
                         "score_count": count,
                         "diagram_count": 8 if strategy == "BMA" else 24,
@@ -1471,6 +1475,7 @@ def assert_first_bucket_roundtrip(
                 "computation_version": 4,
                 "evaluation_contexts": None,
                 "threshold_evaluation_manifest": None,
+                "provisional_evaluation_manifest": None,
                 "published_at": FIRST_BUCKET_END,
                 "created_at": case.connection.scalar(
                     sa.select(sa.func.transaction_timestamp())
@@ -2084,6 +2089,7 @@ def assert_trailing_task_roundtrip(
             "computation_version": 4,
             "evaluation_contexts": None,
             "threshold_evaluation_manifest": None,
+            "provisional_evaluation_manifest": None,
             "published_at": TRAILING_CLOCK,
             "created_at": transaction_time,
             "score_count": 108,
@@ -2308,6 +2314,7 @@ def assert_surviving_persistence(
             "computation_version": 4,
             "evaluation_contexts": None,
             "threshold_evaluation_manifest": None,
+            "provisional_evaluation_manifest": None,
             "published_at": C + timedelta(seconds=1),
             "created_at": conn.scalar(sa.select(sa.func.transaction_timestamp())),
             "score_count": 112,

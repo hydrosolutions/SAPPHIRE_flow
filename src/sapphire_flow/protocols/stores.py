@@ -9,6 +9,7 @@ from sapphire_flow.types.skill import SkillBreakdown
 # Convention: all range queries use half-open intervals [start, end).
 # SQL: WHERE timestamp >= start AND timestamp < end
 # Fakes must match: start <= x < end (not start <= x <= end).
+from sapphire_flow.types.skill_evaluation import EvaluationInputPurpose
 
 if TYPE_CHECKING:
     import threading
@@ -116,6 +117,7 @@ if TYPE_CHECKING:
     )
     from sapphire_flow.types.pipeline import PipelineHealthRecord
     from sapphire_flow.types.provisional_discharge import ProvisionalDischarge
+    from sapphire_flow.types.provisional_hindcast import ProvisionalSkillEvidence
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdEvaluation
     from sapphire_flow.types.rating_curve import RatingCurve
     from sapphire_flow.types.rating_reference import (
@@ -523,6 +525,8 @@ class HindcastStore(Protocol):
         forcing_type: ForcingType | None = None,
         hindcast_run_id: UUID | None = None,
         parameter: str | None = None,
+        input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY,
+        evidence_read: Literal["full", "summary"] = "full",
     ) -> list[HindcastForecast]:
         raise NotImplementedError
 
@@ -733,6 +737,7 @@ class SkillStore(Protocol):
         diagram_count: int,
         evaluation_contexts: tuple[SkillEvaluationContext, ...] = (),
         threshold_evaluation: RatedThresholdEvaluation | None = None,
+        provisional_evaluation: ProvisionalSkillEvidence | None = None,
     ) -> None:
         """Plan 235 D3/D2c — the atomic, INSERT-only publication that makes
         a generation's scores/diagrams current. See

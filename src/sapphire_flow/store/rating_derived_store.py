@@ -377,6 +377,26 @@ class PgRatingDerivedStore:
                 .tuples()
                 .all()
             )
+            captures = dict(
+                conn.execute(
+                    sa.select(
+                        native_measurement_captures.c.id,
+                        native_measurement_captures.c.registered_at,
+                    ).where(
+                        native_measurement_captures.c.id.in_(
+                            [
+                                record.capture_id
+                                for record in current
+                                if record.capture_id
+                            ]
+                        ),
+                        native_measurement_captures.c.tenant_id == binding.tenant_id,
+                        native_measurement_captures.c.station_id == binding.station_id,
+                    )
+                )
+                .tuples()
+                .all()
+            )
             for record in current:
                 if record.fingerprint in stored:
                     continue
@@ -405,6 +425,11 @@ class PgRatingDerivedStore:
                 ),
                 held=tuple(held),
                 source_count=source_count,
+                source_availability=tuple(
+                    (record.fingerprint, captures[record.capture_id])
+                    for record in current
+                    if record.fingerprint in stored and record.capture_id in captures
+                ),
             )
 
     @staticmethod

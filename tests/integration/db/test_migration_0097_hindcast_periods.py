@@ -31,7 +31,7 @@ def test_downgrade_preserves_legacy_and_refuses_retained_period_evidence(
     engine, url = migration_engine
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", url)
-    command.upgrade(cfg, "0097")
+    command.upgrade(cfg, "head")
     with engine.begin() as conn:
         station = _seed_station(conn)
         model = _seed_model(conn)
@@ -41,7 +41,7 @@ def test_downgrade_preserves_legacy_and_refuses_retained_period_evidence(
             conn, transaction_factory=savepoint_factory(conn)
         ).store_hindcast(legacy)
     command.downgrade(cfg, "0096")
-    command.upgrade(cfg, "0097")
+    command.upgrade(cfg, "head")
     with engine.begin() as conn:
         store = PgHindcastStore(conn, transaction_factory=savepoint_factory(conn))
         assert (

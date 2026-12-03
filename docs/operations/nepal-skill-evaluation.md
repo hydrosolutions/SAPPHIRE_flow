@@ -1,10 +1,9 @@
 # Bounded Nepal skill evaluation
 
-This slice adds ordinary-discharge evaluation windows and an opt-in persistence
-baseline. It does not launch backfills, convert water levels, activate assignments
-or claim that stored evaluation windows are independent of model training.
-Provisional evaluation requests currently fail closed pending retained hindcast
-purpose and rating lineage. Never put provisional values into ordinary observations.
+This supports bounded ordinary and provisional-discharge evaluations with an
+opt-in persistence baseline. Implementing these paths does not launch backfills,
+activate assignments or establish independence from model training. Provisional
+values stay separate from ordinary observations and default operational skill.
 
 ## Persistence on the SE-CMAL grid
 
@@ -101,17 +100,146 @@ operational assignment; station authorization and artifact scope still apply.
 Omitting these selectors preserves existing reads and excludes bounded cohorts
 from ordinary skill gates, weights and default operational consumers.
 
-Migration0100 adds nullable identities without relabelling old rows. Distinct
+Migration0100 adds nullable identities without relabelling old rows. Ordinary SQL
+rows carry null evaluation columns; canonical generation content omits those
+absent fields to preserve pre-migration replay identities. Distinct
 windows remain distinct current generations. Downgrade refuses after bounded
 scores/diagrams exist; do not discard evidence to force rollback.
 
-## Next slice: provisional native evidence
+## Provisional native evaluation
 
-Reuse `NativeRatingInputs.read_window`, `PgRatingDerivedStore` reconciliation and
-`merge_rating_days` for exact18:00 aggregation. Existing strict-as-of behavior
-remains unchanged. Retrospective revised-rating evaluation must retain original
-observation availability separately from later conversion/curve knowledge, store
-input purpose and immutable lineage on hindcasts, and bind reference fingerprints
-to the generation manifest. Never rewrite `recorded_at` to make old inputs usable.
-The approved604.5 binding supports a bounded modern canary; it does not authorize
-extending historical custody to2020 or imply a full365-day SE-CMAL lookback.
+Migration 0101 stores hindcast input purpose and immutable per-issue evidence,
+plus the provisional evidence manifest on each published skill generation.
+Ordinary hindcast reads and combined-skill consumers exclude provisional inputs.
+Downgrade refuses while either provisional hindcasts or manifests remain.
+
+Use the existing DHM ingestion/reconciliation flow to retain native captures and
+rating-derived records first. Evaluation reads those records; it does not create
+ordinary discharge observations or mark water levels QC-passed. The configured
+`provisional_ratings` station/model binding must already authorize the model,
+reference assumption, units and custody. Unknown or missing bindings, unreconciled
+sources and unqualified source-version availability fail closed. Evaluation does
+not extend legacy custody or approve another model automatically.
+
+For the persistence comparison, explicitly include `persistence_daily_grid` in
+that station binding's `model_ids`; operational assignment is unchanged. Reconcile
+an already captured bounded interval with the existing flow parameters below,
+using the selected station's UUID (not its DHM station code):
+
+```python
+from datetime import datetime
+from sapphire_flow.flows.ingest_observations import ingest_observations_flow
+
+ingest_observations_flow(
+    rating_backfill_station_ids=["<authorized-station-uuid>"],
+    rating_backfill_start=datetime.fromisoformat("2026-11-10T18:00:00+00:00"),
+    rating_backfill_end=datetime.fromisoformat("2026-11-17T18:00:00+00:00"),
+)
+```
+
+Run this only in the intended worker/operator environment with its configured
+scoped bindings. It uses the existing QC/reconciliation rules and preserves
+rejections; a successful conversion count alone does not prove historical input
+availability. Historical ingestion parameters (`historical_tenant_code`,
+`historical_station_ids`, `historical_start`, `historical_end`) belong to the same
+existing flow and retain actual newly captured availability, not backdated dates.
+
+Pass these additional serializable parameters to the existing
+`run_hindcast_flow`, alongside its model/artifact/station (or group), bounded issue
+range and source catalogue:
+
+```json
+{
+  "input_purpose": "provisional_rating",
+  "rating_knowledge": "retrospective_revised_rating",
+  "rating_reconstruction_time": "2026-12-02T00:00:00+00:00",
+  "availability_policy": "retrospective_closure"
+}
+```
+
+The discharge source declaration uses `source="native_rating"`, the model's
+exact daily 18:00 START period, zero displacement, and an evidence description
+of the approved native binding. Weather declarations remain independently
+qualified; provisional conversion does not relax weather availability. The
+normal native reader and `merge_rating_days` provide sample-first aggregation.
+Run bounds must fit the configured reconciliation window, and SE-CMAL still needs
+its complete declared lookback. The persistence model uses the same 15-output
+grid, including the separately scored -6-hour straddling period and 14 complete
+future periods at 18 through 330 hours.
+
+Source availability and rating knowledge are independent choices. The default
+`recorded_only` uses the exact native capture's original `registered_at`; unknown
+or later-acquired versions are unavailable to an earlier model issue. Explicit
+`retrospective_closure` assumes the qualified historical sample period was
+available at its physical close. This permits archive reconstruction even when
+acquisition happened later. Evidence retains the original registration time
+(or explicit unknown for already-approved bounded legacy custody), the separate
+assumed availability, the policy, and the untouched conversion recording time.
+It is a retrospective assumption, never a claim of operational as-of knowledge.
+Both policies require the whole input period to close before issue and retain all
+binding/reference/custody checks; closure does not qualify unknown provenance.
+
+The independent `strict_as_of` rating-knowledge choice requires conversion by the
+historical issue. `retrospective_revised_rating` permits a conversion up to the
+explicit reconstruction time, which must cover the bounded run. Original sample,
+capture and conversion timestamps are never rewritten. The immutable derived
+record retains the curve snapshot/delivery knowledge. Existing operational
+strict-as-of aggregation is unchanged. Hindcast evidence is retained in full;
+scoring reads only its server-computed digest and policy/knowledge projection.
+
+Call `compute_skills_flow` for the resulting run with an explicit reference cutoff
+and the separate provisional descriptor:
+
+```json
+{
+  "rating_reference_time": "2026-12-02T00:00:00+00:00",
+  "evaluation_descriptor": {
+    "start": "2026-11-10T18:00:00+00:00",
+    "end": "2026-11-17T18:00:00+00:00",
+    "reference": "provisional_rating_discharge",
+    "input_purpose": "provisional_rating",
+    "knowledge": "retrospective_revised_rating",
+    "support": "native_period_aggregate",
+    "source_availability": "retrospective_closure",
+    "reference_knowledge": "strict_as_of",
+    "reference_time": "2026-12-02T00:00:00+00:00"
+  }
+}
+```
+
+The reference is independently frozen as known at `reference_time`; this can
+coexist with revised input-rating knowledge. Its cutoff must cover the entire
+evaluation window. Both reference fields and source availability participate in
+the evaluation key, and any separate flow cutoff argument must match. Changing
+reference knowledge/cutoff cannot silently supersede another evaluation identity.
+
+These are parameter examples, not a claim that this slice has complete hindcast
+coverage. The reference reader aggregates native evidence directly; no ordinary
+observation is fabricated. Reference and hindcast evidence fingerprints bind the
+published generation identity, so a revised conversion cannot reuse an unchanged
+score-generation identity merely because its numerical scores match. Whole-period
+era selection and the existing API evaluation-key selectors apply identically.
+Sparse native readings retain `partial_daily_support`; scores are provisional,
+not calibrated or QC-approved truth. Missing reference periods reduce sample
+counts and must be reviewed before scientific comparisons.
+
+The existing 604.5 evidence supports investigating a bounded modern persistence
+canary. It does not establish source availability for all issues, full 15-period
+reference coverage, a 365-day SE-CMAL history, or custody back to 2020. Extend each
+slice only after qualifying the actual retained captures, conversion records,
+weather and approved binding. No deployment, conversion/backfill job or live
+hindcast is triggered by these code changes.
+
+## Coordinated staging rollout
+
+Stop evaluation writers and old application readers, apply migration0101, then
+start the new application/workers before enabling provisional jobs. Do not use a
+rolling mixed-version deployment: old readers do not recognize hindcast purpose.
+Ordinary defaults now exclude provisional headers/values in stores, event review,
+legacy dashboard/station/forecast views and raw-table pages. Explicit bounded
+skill access remains station/artifact authorized. This document does not execute
+a deployment; owner/orchestrator deployment authority remains unchanged.
+
+The existing CI dependency-security gate required the lock-only semver update
+3.0.4→3.1.3. No dependency was added; FI and other package versions are unchanged.
+Final validation must sync the lockfile before the full suite.

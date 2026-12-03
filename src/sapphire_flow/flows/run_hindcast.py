@@ -15,6 +15,7 @@ from sapphire_flow.services.hindcast import (
     run_group_hindcast,
     run_station_hindcast,
 )
+from sapphire_flow.services.provisional_hindcast import ProvisionalHindcastInputs
 from sapphire_flow.store.hindcast_period_codec import parse_source_periods
 from sapphire_flow.types.datetime import UtcDatetime  # noqa: TC001
 from sapphire_flow.types.hindcast_inputs import (
@@ -26,6 +27,10 @@ from sapphire_flow.types.ids import (  # noqa: TC001
     ModelId,
     StationGroupId,
     StationId,
+)
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationKnowledge,
 )
 from sapphire_flow.types.training import HindcastStepResult  # noqa: TC001
 
@@ -60,6 +65,7 @@ def _run_station_hindcast_task(
     rng: random.Random,
     hindcast_run_id: UUID,
     source_periods: tuple[HistoricalSourcePeriod, ...] = (),
+    provisional_inputs: ProvisionalHindcastInputs | None = None,
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
@@ -83,6 +89,7 @@ def _run_station_hindcast_task(
         hindcast_run_id=hindcast_run_id,
         source_periods=source_periods,
         availability_policy=availability_policy,
+        provisional_inputs=provisional_inputs,
     )
 
 
@@ -110,6 +117,7 @@ def _run_group_hindcast_task(
     hindcast_run_id: UUID,
     issue_batch_size: int = DEFAULT_HINDCAST_ISSUE_BATCH_SIZE,
     source_periods: tuple[HistoricalSourcePeriod, ...] = (),
+    provisional_inputs: ProvisionalHindcastInputs | None = None,
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
@@ -134,6 +142,7 @@ def _run_group_hindcast_task(
         issue_batch_size=issue_batch_size,
         source_periods=source_periods,
         availability_policy=availability_policy,
+        provisional_inputs=provisional_inputs,
     )
 
 
@@ -177,6 +186,10 @@ def run_hindcast_flow(
     config: object = None,
     issue_batch_size: int = DEFAULT_HINDCAST_ISSUE_BATCH_SIZE,
     source_periods: list[dict[str, object]] | None = None,
+    input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY,
+    rating_knowledge: EvaluationKnowledge | None = None,
+    rating_reconstruction_time: UtcDatetime | None = None,
+    rating_inputs: object = None,
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
@@ -215,6 +228,11 @@ def run_hindcast_flow(
         obs_store = stores["obs_store"]
         hindcast_store = stores["hindcast_store"]
         basin_store = stores["basin_store"]
+        if (
+            input_purpose is EvaluationInputPurpose.PROVISIONAL
+            and rating_inputs is None
+        ):
+            rating_inputs = stores["rating_derived_store"]
         artifact_store = stores["artifact_store"]
         forcing_store = stores["forcing_store"]
     else:
@@ -306,6 +324,28 @@ def run_hindcast_flow(
             "trigger full self-resolution from DATABASE_URL."
         )
 
+    provisional_inputs = None
+    if input_purpose is EvaluationInputPurpose.PROVISIONAL:
+        from sapphire_flow.flows._native_rating import native_rating_inputs
+
+        if rating_knowledge is None or rating_reconstruction_time is None:
+            raise ValueError(
+                "provisional hindcast requires explicit knowledge "
+                "and reconstruction time"
+            )
+        if config is None:
+            from sapphire_flow.config.deployment import load_config
+
+            config = load_config(os.environ["SAPPHIRE_CONFIG"])
+        provisional_inputs = ProvisionalHindcastInputs(
+            native=native_rating_inputs(config, rating_inputs),
+            knowledge=rating_knowledge,
+            source_availability=availability_policy,
+            reconstruction_time=rating_reconstruction_time,
+        )
+    elif rating_knowledge is not None or rating_reconstruction_time is not None:
+        raise ValueError("rating knowledge options require provisional input purpose")
+
     if station_id is not None:
         return _run_station_hindcast_task(
             model=model,
@@ -326,6 +366,7 @@ def run_hindcast_flow(
             hindcast_run_id=hindcast_run_id,
             source_periods=parsed_source_periods,
             availability_policy=availability_policy,
+            provisional_inputs=provisional_inputs,
         )
     elif group_id is not None:
         group = group_store.fetch_group(group_id) if group_store else None
@@ -351,4 +392,5 @@ def run_hindcast_flow(
             issue_batch_size=issue_batch_size,
             source_periods=parsed_source_periods,
             availability_policy=availability_policy,
+            provisional_inputs=provisional_inputs,
         )

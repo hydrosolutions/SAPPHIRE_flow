@@ -1892,6 +1892,13 @@ hindcast_forecasts = sa.Table(
     sa.Column("period_definition", JSONB(none_as_null=True), nullable=True),
     sa.Column("source_periods", JSONB(none_as_null=True), nullable=True),
     sa.Column("input_availability_policy", sa.Text, nullable=True),
+    sa.Column("input_purpose", sa.Text, nullable=False, server_default="ordinary"),
+    sa.Column("provisional_evidence", sa.Text, nullable=True),
+    sa.CheckConstraint(
+        "(input_purpose = 'ordinary' AND provisional_evidence IS NULL) OR "
+        "(input_purpose = 'provisional_rating' AND provisional_evidence IS NOT NULL)",
+        name="ck_hindcast_provisional_evidence",
+    ),
     sa.Column("id", UUID(as_uuid=True), primary_key=True),
     sa.Column(
         "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False
@@ -2088,6 +2095,7 @@ skill_generations = sa.Table(
     metadata,
     sa.Column("evaluation_contexts", JSONB(none_as_null=True), nullable=True),
     sa.Column("threshold_evaluation_manifest", JSONB(none_as_null=True), nullable=True),
+    sa.Column("provisional_evaluation_manifest", sa.Text, nullable=True),
     sa.Column("id", UUID(as_uuid=True), primary_key=True),
     sa.Column(
         "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False

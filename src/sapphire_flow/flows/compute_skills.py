@@ -12,6 +12,8 @@ from prefect.cache_policies import NO_CACHE
 from pydantic import StrictInt  # noqa: TC002 — Prefect resolves boundary annotations
 
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.provisional_hindcast import ProvisionalHindcastInputs
+from sapphire_flow.services.rating_inputs import NativeRatingInputs  # noqa: TC001
 from sapphire_flow.services.skill.rated_inventory import rated_input_digest
 from sapphire_flow.store.rated_threshold_codec import (
     parse_rated_compatibility,
@@ -22,6 +24,12 @@ from sapphire_flow.store.skill_period_codec import (
     SkillEvaluationPayload,
     evaluation_context_content,
 )
+from sapphire_flow.types.datetime import UtcDatetime  # noqa: TC001
+from sapphire_flow.types.provisional_hindcast import (
+    ProvisionalHindcastEvidence,
+    ProvisionalReference,
+    ProvisionalSkillEvidence,
+)
 from sapphire_flow.types.rated_threshold_skill import (
     RatedPeriodSnapshot,
     RatedThresholdCompatibility,
@@ -30,6 +38,11 @@ from sapphire_flow.types.rated_threshold_skill import (
     RatedThresholdManifest,
 )
 from sapphire_flow.types.rating_reference import canonical_content, content_digest
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationKnowledge,
+    EvaluationReference,
+)
 
 if TYPE_CHECKING:
     # `clock` stays `object` at runtime (see the Plan 235 note below on why
@@ -40,7 +53,6 @@ if TYPE_CHECKING:
     # `clock()` directly.
     from collections.abc import Callable
 
-    from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.skill_evaluation import SkillEvaluation
 
 # Plan 235: a REAL (not TYPE_CHECKING-only) import — these `@flow`/`@task`
@@ -98,7 +110,13 @@ def _fetch_hindcasts(
     period_end: object,
     hindcast_run_id: UUID | None,
     parameter: str,
+    input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY,
 ) -> list:
+    kwargs = (
+        {"input_purpose": input_purpose, "evidence_read": "summary"}
+        if input_purpose is not EvaluationInputPurpose.ORDINARY
+        else {}
+    )
     return hindcast_store.fetch_hindcasts(
         station_id=station_id,
         model_id=model_id,
@@ -106,6 +124,7 @@ def _fetch_hindcasts(
         end=period_end,
         hindcast_run_id=hindcast_run_id,
         parameter=parameter,
+        **kwargs,
     )
 
 
@@ -162,6 +181,8 @@ def compute_skills_task(
     rated_compatibility: RatedThresholdCompatibility | None = None,
     rated_dry_run: bool = False,
     evaluation: SkillEvaluation | None = None,
+    rating_inputs: NativeRatingInputs | None = None,
+    rating_reference_time: UtcDatetime | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     from datetime import UTC, datetime
 
@@ -172,13 +193,42 @@ def compute_skills_task(
         parameter=parameter,
     )
 
-    if evaluation is not None and evaluation.provisional:
-        raise ConfigurationError(
-            "provisional evaluation requires retained input/reference lineage"
-        )
+    if (
+        evaluation is not None
+        and evaluation.reference is EvaluationReference.PROVISIONAL
+    ):
+        if rating_reference_time is None:
+            rating_reference_time = evaluation.reference_time
+        if rating_inputs is None or rating_reference_time is None:
+            raise ConfigurationError(
+                "provisional evaluation requires native reader and reference time"
+            )
+        if (
+            rating_reference_time != evaluation.reference_time
+            or evaluation.reference_knowledge is not EvaluationKnowledge.STRICT_AS_OF
+        ):
+            raise ConfigurationError(
+                "reference knowledge/cutoff differs from evaluation identity"
+            )
+        if rating_reference_time < evaluation.end:
+            raise ConfigurationError(
+                "reference cutoff must cover entire evaluation window"
+            )
+        if parameter != "discharge" or reference_displacement:
+            raise ConfigurationError(
+                "provisional reference requires discharge with exact support"
+            )
+    elif rating_reference_time is not None:
+        raise ConfigurationError("rating reference time requires provisional reference")
 
     if clock is None:
         clock = lambda: ensure_utc(datetime.now(UTC))  # noqa: E731
+
+    if (
+        rating_reference_time is not None
+        and rating_reference_time > cast("Callable[[], UtcDatetime]", clock)()
+    ):
+        raise ConfigurationError("rating reference time is in the future")
 
     # Plan 235 D1: one generation identity per task invocation, shared by
     # every cohort this call scores. Fixer round (major): `generation_id`
@@ -267,6 +317,9 @@ def compute_skills_task(
         broad_end,
         hindcast_run_id,
         parameter=parameter,
+        input_purpose=evaluation.input_purpose
+        if evaluation is not None
+        else EvaluationInputPurpose.ORDINARY,
     )
 
     if not hindcasts:
@@ -330,15 +383,49 @@ def compute_skills_task(
     # dropped even one does not, so it can never supersede-and-hide a
     # previously COMPLETE generation for this scope with a partial one.
     cohorts_missing = 0
+    reference_evidence = []
     for partition in cohorts.values():
-        period_start, period_end = observation_fetch_bounds(
-            partition,
-            reference_displacement=reference_displacement,
-            source_periods=source_periods,
-        )
-        observations = _fetch_observations(
-            obs_store, station_id, period_start, period_end, parameter=parameter
-        )
+        provisional_reference = None
+        if (
+            evaluation is not None
+            and evaluation.reference is EvaluationReference.PROVISIONAL
+        ):
+            assert rating_inputs is not None and rating_reference_time is not None
+            period = partition[0].ensemble.period_definition
+            if period is None:
+                raise ConfigurationError(
+                    "provisional reference requires declared period"
+                )
+            frame, evidence = ProvisionalHindcastInputs(
+                native=rating_inputs,
+                knowledge=EvaluationKnowledge.STRICT_AS_OF,
+                reconstruction_time=rating_reference_time,
+            ).for_issue(
+                station_id,
+                model_id,
+                start=evaluation.start,
+                end=evaluation.end,
+                issue=rating_reference_time,
+                period=period,
+            )
+            provisional_reference = ProvisionalReference(
+                station_id=station_id,
+                period=period,
+                values=tuple(frame.select("timestamp", "discharge").iter_rows()),
+                evidence=evidence,
+            )
+            reference_evidence.append(evidence)
+            observations = []
+            period_start, period_end = evaluation.start, evaluation.end
+        else:
+            period_start, period_end = observation_fetch_bounds(
+                partition,
+                reference_displacement=reference_displacement,
+                source_periods=source_periods,
+            )
+            observations = _fetch_observations(
+                obs_store, station_id, period_start, period_end, parameter=parameter
+            )
         observations_fetched += len(observations)
         if rated_thresholds is not None:
             rated_observations.extend(observations)
@@ -364,6 +451,7 @@ def compute_skills_task(
             rated_thresholds=rated_thresholds,
             rated_diagnostics=rated_diagnostics,
             evaluation=evaluation,
+            provisional_reference=provisional_reference,
         )
         if not scores and not diagrams:
             cohorts_missing += 1
@@ -377,6 +465,24 @@ def compute_skills_task(
 
     cohorts_complete = cohorts_missing == 0 and rejected_hindcasts == 0
 
+    provisional_evaluation = (
+        ProvisionalSkillEvidence(
+            evaluation_key=evaluation.key,
+            hindcasts=tuple(
+                (
+                    str(hc.id),
+                    hc.provisional_evidence.summary
+                    if isinstance(hc.provisional_evidence, ProvisionalHindcastEvidence)
+                    else hc.provisional_evidence,
+                )
+                for hc in hindcasts
+                if hc.provisional_evidence is not None
+            ),
+            references=tuple(reference_evidence),
+        )
+        if evaluation is not None and evaluation.provisional
+        else None
+    )
     rated_evaluation = None
     if rated_thresholds is not None:
         original_digest = rated_input_digest(hindcasts, rated_observations)
@@ -484,6 +590,12 @@ def compute_skills_task(
                     canonical_content(rated_evaluation, dataclass_values=True)
                 ),
             )
+        if provisional_evaluation is not None:
+            from uuid import uuid5
+
+            invocation_id = uuid5(
+                invocation_id, content_digest(provisional_evaluation.content)
+            )
         generation_id = resolve_generation_id(invocation_id, all_scores, all_diagrams)
         all_scores, all_diagrams = rebind_generation_id(
             all_scores, all_diagrams, generation_id
@@ -529,6 +641,11 @@ def compute_skills_task(
             score_count=len(all_scores),
             diagram_count=len(all_diagrams),
             threshold_evaluation=rated_evaluation,
+            **(
+                {"provisional_evaluation": provisional_evaluation}
+                if provisional_evaluation is not None
+                else {}
+            ),
             evaluation_contexts=tuple(
                 {
                     item.evaluation_context
@@ -966,6 +1083,8 @@ def compute_skills_flow(
     rated_compatibility_receipt: str | None = None,
     rated_dry_run: bool = False,
     evaluation_descriptor: dict[str, str] | None = None,
+    rating_reference_time: UtcDatetime | None = None,
+    rating_inputs: object = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     parsed_evaluation = (
         SkillEvaluationPayload.model_validate(evaluation_descriptor).to_domain()
@@ -995,6 +1114,12 @@ def compute_skills_flow(
         obs_store = stores["obs_store"]
         skill_store = cast("SkillStore", stores["skill_store"])
         flow_regime_store = stores["flow_regime_store"]
+        if (
+            parsed_evaluation is not None
+            and parsed_evaluation.reference is EvaluationReference.PROVISIONAL
+            and rating_inputs is None
+        ):
+            rating_inputs = stores["rating_derived_store"]
 
     if deployment_config is None:
         config_path = os.environ.get("SAPPHIRE_CONFIG")
@@ -1022,6 +1147,15 @@ def compute_skills_flow(
     if generation_id is None:
         generation_id = uuid4()
 
+    native_inputs = None
+    if (
+        parsed_evaluation is not None
+        and parsed_evaluation.reference is EvaluationReference.PROVISIONAL
+    ):
+        from sapphire_flow.flows._native_rating import native_rating_inputs
+
+        native_inputs = native_rating_inputs(deployment_config, rating_inputs)
+
     return compute_skills_task(
         station_id=station_id,
         model_id=model_id,
@@ -1042,4 +1176,6 @@ def compute_skills_flow(
         rated_compatibility=rated_receipt,
         rated_dry_run=rated_dry_run,
         evaluation=parsed_evaluation,
+        rating_inputs=native_inputs,
+        rating_reference_time=rating_reference_time,
     )
