@@ -30,6 +30,10 @@ from sapphire_flow.services.hindcast_inputs import (
     prepare_hindcast_inputs,
     source_fetch_bounds,
 )
+from sapphire_flow.services.provisional_hindcast import (
+    ProvisionalHindcastInputs,
+    apply_provisional_inputs,
+)
 from sapphire_flow.services.static_frames import (
     align_null_static_types as _align_null_static_types,
 )
@@ -67,6 +71,10 @@ from sapphire_flow.types.model import (
     StationInputData,
     StationModelInputs,
 )
+from sapphire_flow.types.skill_evaluation import (
+    EvaluationInputPurpose,
+    EvaluationKnowledge,
+)
 from sapphire_flow.types.training import HindcastStepResult
 
 if TYPE_CHECKING:
@@ -89,6 +97,7 @@ if TYPE_CHECKING:
     from sapphire_flow.types.historical_forcing import RawHistoricalForcing
     from sapphire_flow.types.model import ModelArtifact, ModelDataRequirements
     from sapphire_flow.types.observation import Observation
+    from sapphire_flow.types.provisional_hindcast import ProvisionalHindcastEvidence
     from sapphire_flow.types.station import (
         StationConfig,
         StationGroup,
@@ -531,10 +540,34 @@ def run_station_hindcast(
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
     observed_availability: Mapping[ObservationId, UtcDatetime] | None = None,
+    provisional_inputs: ProvisionalHindcastInputs | None = None,
 ) -> list[HindcastStepResult]:
     if lookback_steps is None:
         lookback_steps = model.data_requirements.lookback_steps
     declared = model.data_requirements.time_grid
+    if (
+        provisional_inputs is not None
+        and provisional_inputs.reconstruction_time > clock()
+    ):
+        raise ConfigurationError("rating reconstruction time is in the future")
+    if provisional_inputs is not None:
+        if declared is None or model.data_requirements.target_parameters != frozenset(
+            {"discharge"}
+        ):
+            raise ConfigurationError(
+                "provisional hindcast requires declared discharge grid"
+            )
+        if provisional_inputs.source_availability is not availability_policy:
+            raise ConfigurationError(
+                "provisional source availability differs from run policy"
+            )
+        if (
+            provisional_inputs.knowledge is EvaluationKnowledge.REVISED_RATING
+            and provisional_inputs.reconstruction_time < period_end
+        ):
+            raise ConfigurationError(
+                "rating reconstruction must cover the whole hindcast run"
+            )
     if declared is None and (
         source_periods
         or observed_availability
@@ -639,7 +672,7 @@ def run_station_hindcast(
             requirements=model.data_requirements,
             source_periods=station_periods,
             availability_policy=availability_policy,
-            observations=all_observations,
+            observations=all_observations if provisional_inputs is None else [],
             forcing=all_forcing,
             start=full_start,
             end=full_end,
@@ -683,6 +716,11 @@ def run_station_hindcast(
                 )
                 continue
 
+            evidence = None
+            if provisional_inputs is not None:
+                inputs, evidence = apply_provisional_inputs(
+                    inputs, model_id, model.data_requirements, provisional_inputs
+                )
             ensembles, _ = model.predict(
                 artifact=artifact,
                 inputs=inputs,
@@ -717,6 +755,10 @@ def run_station_hindcast(
                     hindcast_run_id=hindcast_run_id,
                     ensemble=ensemble,
                     created_at=clock(),
+                    input_purpose=EvaluationInputPurpose.PROVISIONAL
+                    if evidence is not None
+                    else EvaluationInputPurpose.ORDINARY,
+                    provisional_evidence=evidence,
                 )
                 hindcast_store.store_hindcast(hindcast)
             results.append(HindcastStepResult(issue_time=issue_time, success=True))
@@ -796,10 +838,34 @@ def run_group_hindcast(
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
     observed_availability: Mapping[ObservationId, UtcDatetime] | None = None,
+    provisional_inputs: ProvisionalHindcastInputs | None = None,
 ) -> dict[StationId, list[HindcastStepResult]]:
     if lookback_steps is None:
         lookback_steps = model.data_requirements.lookback_steps
     declared = model.data_requirements.time_grid
+    if (
+        provisional_inputs is not None
+        and provisional_inputs.reconstruction_time > clock()
+    ):
+        raise ConfigurationError("rating reconstruction time is in the future")
+    if provisional_inputs is not None:
+        if declared is None or model.data_requirements.target_parameters != frozenset(
+            {"discharge"}
+        ):
+            raise ConfigurationError(
+                "provisional hindcast requires declared discharge grid"
+            )
+        if provisional_inputs.source_availability is not availability_policy:
+            raise ConfigurationError(
+                "provisional source availability differs from run policy"
+            )
+        if (
+            provisional_inputs.knowledge is EvaluationKnowledge.REVISED_RATING
+            and provisional_inputs.reconstruction_time < period_end
+        ):
+            raise ConfigurationError(
+                "rating reconstruction must cover the whole hindcast run"
+            )
     if declared is None and (
         source_periods
         or observed_availability
@@ -926,7 +992,7 @@ def run_group_hindcast(
                         item for item in source_periods if item.station_id == sid
                     ),
                     availability_policy=availability_policy,
-                    observations=all_obs_map[sid],
+                    observations=all_obs_map[sid] if provisional_inputs is None else [],
                     forcing=all_forcing_map[sid],
                     start=full_start,
                     end=full_end,
@@ -943,6 +1009,10 @@ def run_group_hindcast(
     per_station: dict[StationId, list[HindcastStepResult]] = {
         sid: [] for sid in group.station_ids
     }
+
+    provisional_evidence: dict[
+        tuple[StationId, UtcDatetime], ProvisionalHindcastEvidence
+    ] = {}
 
     def prepared_groups() -> Iterator[GroupModelInputs]:
         for issue_time in _issue_times(period_start, period_end, time_step):
@@ -982,6 +1052,14 @@ def run_group_hindcast(
                     if inputs is None:
                         skipped[sid] = "insufficient data"
                     else:
+                        if provisional_inputs is not None:
+                            inputs, evidence = apply_provisional_inputs(
+                                inputs,
+                                model_id,
+                                model.data_requirements,
+                                provisional_inputs,
+                            )
+                            provisional_evidence[sid, issue_time] = evidence
                         inputs_batch[sid] = inputs
                 except Exception as exc:
                     if is_connection_fatal(exc):
@@ -1072,6 +1150,7 @@ def run_group_hindcast(
             )
             for item in chunk:
                 for sid in item.station_ids:
+                    provisional_evidence.pop((sid, item.issue_time), None)
                     per_station[sid].append(
                         HindcastStepResult(
                             issue_time=item.issue_time, success=False, error=error
@@ -1080,6 +1159,10 @@ def run_group_hindcast(
             continue
         for item in chunk:
             issue_time = item.issue_time
+            issue_evidence = {
+                sid: provisional_evidence.pop((sid, issue_time), None)
+                for sid in item.station_ids
+            }
             batch_results = by_issue.get(issue_time, {})
             if set(batch_results) - set(item.station_ids):
                 raise ValueError("hindcast returned unrequested stations")
@@ -1136,6 +1219,10 @@ def run_group_hindcast(
                             hindcast_run_id=hindcast_run_id,
                             ensemble=ensemble,
                             created_at=clock(),
+                            input_purpose=EvaluationInputPurpose.PROVISIONAL
+                            if provisional_inputs is not None
+                            else EvaluationInputPurpose.ORDINARY,
+                            provisional_evidence=issue_evidence.get(sid),
                         )
                         hindcast_store.store_hindcast(hindcast)
                     per_station[sid].append(

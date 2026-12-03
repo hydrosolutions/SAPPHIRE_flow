@@ -348,7 +348,10 @@ def station_detail(
                     sa.func.count().label("count"),
                     sa.func.min(hf_table.c.hindcast_step).label("min_step"),
                     sa.func.max(hf_table.c.hindcast_step).label("max_step"),
-                ).where(hf_table.c.station_id == station_id)
+                ).where(
+                    hf_table.c.station_id == station_id,
+                    hf_table.c.input_purpose == "ordinary",
+                )
             )
             .mappings()
             .one()
@@ -613,6 +616,7 @@ def station_hindcasts_json(
             .where(
                 sa.and_(
                     hf.c.station_id == station_id,
+                    hf.c.input_purpose == "ordinary",
                     hf.c.parameter == parameter,
                     hf.c.hindcast_step >= start_dt,
                     hf.c.hindcast_step < end_dt,

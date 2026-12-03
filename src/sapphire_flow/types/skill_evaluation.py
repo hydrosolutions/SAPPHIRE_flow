@@ -5,8 +5,12 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
+
+if TYPE_CHECKING:
+    from sapphire_flow.types.hindcast_inputs import HistoricalAvailabilityPolicy
 
 
 class EvaluationReference(StrEnum):
@@ -38,10 +42,37 @@ class SkillEvaluation:
     input_purpose: EvaluationInputPurpose
     knowledge: EvaluationKnowledge
     support: ReferenceSupport
+    source_availability: HistoricalAvailabilityPolicy | None = None
+    reference_knowledge: EvaluationKnowledge | None = None
+    reference_time: UtcDatetime | None = None
 
     def __post_init__(self) -> None:
         ensure_utc(self.start)
         ensure_utc(self.end)
+        if (
+            self.input_purpose is EvaluationInputPurpose.PROVISIONAL
+            and self.source_availability is None
+        ):
+            raise ValueError(
+                "provisional inputs require explicit source availability policy"
+            )
+        if self.reference is EvaluationReference.PROVISIONAL:
+            if (
+                self.reference_knowledge is not EvaluationKnowledge.STRICT_AS_OF
+                or self.reference_time is None
+            ):
+                raise ValueError(
+                    "provisional reference requires strict knowledge at explicit cutoff"
+                )
+            ensure_utc(self.reference_time)
+            if self.reference_time < self.end:
+                raise ValueError(
+                    "reference cutoff must cover the entire evaluation window"
+                )
+        elif self.reference_knowledge is not None or self.reference_time is not None:
+            raise ValueError(
+                "reference knowledge options require provisional reference"
+            )
         boundary = datetime(2020, 1, 1, tzinfo=UTC)
         if self.start >= self.end or self.start < boundary < self.end:
             raise ValueError("evaluation must fit wholly in one era")
@@ -72,6 +103,21 @@ class SkillEvaluation:
             "input_purpose": self.input_purpose.value,
             "knowledge": self.knowledge.value,
             "support": self.support.value,
+            **(
+                {"source_availability": self.source_availability.value}
+                if self.source_availability is not None
+                else {}
+            ),
+            **(
+                {"reference_knowledge": self.reference_knowledge.value}
+                if self.reference_knowledge is not None
+                else {}
+            ),
+            **(
+                {"reference_time": self.reference_time.isoformat()}
+                if self.reference_time is not None
+                else {}
+            ),
         }
 
     @property

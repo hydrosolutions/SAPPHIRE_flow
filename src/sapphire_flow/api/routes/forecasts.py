@@ -68,7 +68,9 @@ def forecast_list(
     hindcast_count = 0
     if hindcasts is not None:
         hindcast_count = conn.execute(
-            sa.select(sa.func.count()).select_from(hindcasts)
+            sa.select(sa.func.count())
+            .select_from(hindcasts)
+            .where(hindcasts.c.input_purpose == "ordinary")
         ).scalar_one()
 
     return templates.TemplateResponse(

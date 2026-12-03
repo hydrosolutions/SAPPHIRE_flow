@@ -360,3 +360,20 @@ def test_unavailable_threshold_diagnostic_identifies_its_period_cohort(
         1,
     ]
     assert parse_rated_evaluation(rated_evaluation_content(evaluation)) == evaluation
+    from sapphire_flow.api.rated_threshold_skills import evaluation_response
+    from sapphire_flow.store.rated_threshold_codec import RatedEvaluationPayload
+    from sapphire_flow.types.rating_reference import canonical_content, content_digest
+
+    raw = rated_evaluation_content(evaluation)
+    assert raw is not None
+    catalogue = raw["evaluation_contexts"]
+    boundary = RatedEvaluationPayload.model_validate(raw).model_dump(mode="json")
+    wire = evaluation_response(scores[0].generation_id, evaluation).model_dump(
+        mode="json"
+    )
+    assert boundary["evaluation_contexts"] == catalogue
+    assert wire["evaluation_contexts"] == catalogue
+    for digest, context in catalogue.items():
+        assert "evaluation_descriptor" not in context
+        assert "evaluation_key" not in context
+        assert content_digest(canonical_content(context)) == digest

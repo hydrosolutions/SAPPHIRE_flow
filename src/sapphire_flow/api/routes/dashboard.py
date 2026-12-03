@@ -147,10 +147,16 @@ def dashboard(
         forecast_statuses = [{"status": r["status"], "count": r["cnt"]} for r in rows]
 
     # Hindcast count + latest step + station count
-    hindcast_count = _count("hindcast_forecasts")
+    hindcast_count = 0
     hindcast_latest: str | None = None
     hindcast_station_count = 0
     hindcast_table = reflected.tables.get("hindcast_forecasts")
+    if hindcast_table is not None:
+        hindcast_count = conn.execute(
+            sa.select(sa.func.count())
+            .select_from(hindcast_table)
+            .where(hindcast_table.c.input_purpose == "ordinary")
+        ).scalar_one()
     if hindcast_table is not None and hindcast_count > 0:
         dr = (
             conn.execute(
@@ -159,7 +165,7 @@ def dashboard(
                     sa.func.count(sa.distinct(hindcast_table.c.station_id)).label(
                         "stn_cnt"
                     ),
-                )
+                ).where(hindcast_table.c.input_purpose == "ordinary")
             )
             .mappings()
             .one()

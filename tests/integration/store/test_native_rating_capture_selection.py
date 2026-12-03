@@ -51,6 +51,7 @@ from tests.integration.store.test_rejected_forecast_store import savepoint_facto
 
 if TYPE_CHECKING:
     from sapphire_flow.types.auth import AuditEntry
+    from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.observation import Observation
 
 
@@ -128,13 +129,15 @@ def capture(
     binding: NativeRatingBinding,
     *,
     level_reference: CapturedLevelReference = CapturedLevelReference.GAUGE_ZERO,
+    value: float = 0.2,
+    registered_at: UtcDatetime | None = None,
 ) -> None:
     rows = (
         RawObservation(
             station_id=binding.station_id,
             timestamp=_NOW,
             parameter="water_level",
-            value=0.2,
+            value=value,
             source=ObservationSource.MEASURED,
         ),
     )
@@ -148,8 +151,8 @@ def capture(
                 upper_exclusive=_NOW + timedelta(seconds=1),
             ),
         ),
-        request_started_at=_NOW,
-        retrieved_at=_NOW,
+        request_started_at=registered_at or _NOW,
+        retrieved_at=registered_at or _NOW,
         outcome=NativeFetchOutcome.COMPLETE,
         request_count=1,
         accepted_bytes=10,
@@ -162,7 +165,7 @@ def capture(
         level_reference=level_reference,
     )
     PgNativeCaptureStore(
-        savepoint_factory(conn), clock=lambda: _NOW, id_gen=uuid4
+        savepoint_factory(conn), clock=lambda: registered_at or _NOW, id_gen=uuid4
     ).commit_batch(batch, rows)
 
 
@@ -282,6 +285,8 @@ class TestNativeRatingCaptureSelection:
         (current,) = store.read_current(binding, dhm, **window)
         assert current.fingerprint == record.fingerprint
         assert current.recorded_at is not None and current.recorded_at > _NOW
+        retained = store.read_current_window(binding, dhm, **window)
+        assert retained.source_availability == ((current.fingerprint, _NOW),)
         PgObservationStore(db_connection).update_qc(
             observation.id, QcStatus.QC_PASSED, [], qc_rule_version="new-generation"
         )
@@ -588,3 +593,54 @@ class TestLegacyNativeHistoryBarrier:
             )
         )
         assert stored == original.content
+
+        # A later captured correction stays distinct from its historical predecessor.
+        from sapphire_flow.exceptions import InsufficientDataError
+        from sapphire_flow.services.provisional_hindcast import (
+            ProvisionalHindcastInputs,
+        )
+        from sapphire_flow.types.datetime import ensure_utc
+        from sapphire_flow.types.enums import AggregationMethod
+        from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
+        from sapphire_flow.types.hindcast_inputs import HistoricalAvailabilityPolicy
+        from sapphire_flow.types.skill_evaluation import EvaluationKnowledge
+        from sapphire_flow.types.time_grid import PeriodLabel, TimeGrid
+
+        later = ensure_utc(_NOW + timedelta(days=2))
+        capture(db_connection, binding, value=0.3, registered_at=later)
+        current_binding = native_binding(binding)
+        store.reconcile_chunk(
+            current_binding, dhm, start=_NOW, end=_NOW + timedelta(hours=1), at=later
+        )
+        reconstruction = ensure_utc(
+            db_connection.scalar(sa.select(sa.func.clock_timestamp()))
+        )
+        native_inputs = NativeRatingInputs(
+            reader=store, bindings=(current_binding,), dhm=dhm
+        )
+        historical_issue = ensure_utc(_NOW + timedelta(days=1))
+        period = ForecastPeriodDefinition(
+            grid=TimeGrid(step=timedelta(days=1), phase=timedelta(hours=18)),
+            label=PeriodLabel.START,
+            aggregation=AggregationMethod.MEAN,
+        )
+        replay = ProvisionalHindcastInputs(
+            native=native_inputs,
+            knowledge=EvaluationKnowledge.REVISED_RATING,
+            reconstruction_time=reconstruction,
+        )
+        args = dict(
+            start=ensure_utc(_NOW - timedelta(hours=6)),
+            issue=historical_issue,
+            period=period,
+        )
+        with pytest.raises(InsufficientDataError, match="no provisional discharge"):
+            replay.for_issue(binding.station_id, ModelId("fixture"), **args)
+        _, corrected = replace(
+            replay,
+            source_availability=HistoricalAvailabilityPolicy.RETROSPECTIVE_CLOSURE,
+        ).for_issue(binding.station_id, ModelId("fixture"), **args)
+        assert {sample.source_registered_at for sample in corrected.samples} == {later}
+        assert original.fingerprint not in {
+            sample.fingerprint for sample in corrected.samples
+        }

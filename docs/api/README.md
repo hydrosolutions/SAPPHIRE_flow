@@ -505,3 +505,9 @@ identity, peaks, threshold probability summaries and comparator availability rem
 in all views. Do not treat omitted chart arrays as missing measurements. See
 [the view contract](../spec/network-overview.md#summary-and-compact-views-contract-316)
 for gap/overflow states, probability bounds and selected-station comparator reads.
+
+Contract3.19 adds explicit provisional evaluation source availability, reference
+knowledge and reference cutoff to the descriptor. Absent optional fields remain
+omitted from ordinary canonical identities. Reference knowledge/cutoff are
+independent of hindcast rating knowledge; see the
+[bounded operator path](../operations/nepal-skill-evaluation.md#provisional-native-evaluation).

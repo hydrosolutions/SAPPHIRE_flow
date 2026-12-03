@@ -141,6 +141,7 @@ from sapphire_flow.types.skill import (  # noqa: TC001
     SkillEvaluationContext,
     SkillScore,
 )
+from sapphire_flow.types.skill_evaluation import EvaluationInputPurpose
 from sapphire_flow.types.station import (  # noqa: TC001
     GroupModelAssignment,
     ModelAssignment,
@@ -172,6 +173,7 @@ _ObservationNaturalKey: TypeAlias = tuple[
 
 
 if TYPE_CHECKING:
+    from sapphire_flow.types.provisional_hindcast import ProvisionalSkillEvidence
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdEvaluation
     from sapphire_flow.types.weather_summary import PersistedWeatherSummary
 
@@ -1180,10 +1182,14 @@ class FakeHindcastStore:
                 existing.ensemble.period_definition,
                 existing.source_periods,
                 existing.input_availability_policy,
+                existing.input_purpose,
+                existing.provisional_evidence,
             ) != (
                 hindcast.ensemble.period_definition,
                 hindcast.source_periods,
                 hindcast.input_availability_policy,
+                hindcast.input_purpose,
+                hindcast.provisional_evidence,
             ):
                 raise StoreError(
                     "hindcast run identity cannot change period "
@@ -1208,12 +1214,15 @@ class FakeHindcastStore:
         forcing_type: ForcingType | None = None,
         hindcast_run_id: UUID | None = None,
         parameter: str | None = None,
+        input_purpose: EvaluationInputPurpose = EvaluationInputPurpose.ORDINARY,
+        evidence_read: Literal["full", "summary"] = "full",  # noqa: ARG002
     ) -> list[HindcastForecast]:
         return [
             h
             for h in self._hindcasts.values()
             if h.station_id == station_id
             and h.model_id == model_id
+            and h.input_purpose is input_purpose
             and start <= h.hindcast_step < end
             and (forcing_type is None or h.forcing_type == forcing_type)
             and (hindcast_run_id is None or h.hindcast_run_id == hindcast_run_id)
@@ -1238,6 +1247,7 @@ class FakeHindcastStore:
             if (
                 h.station_id == station_id
                 and h.ensemble.parameter == parameter
+                and h.input_purpose is EvaluationInputPurpose.ORDINARY
                 and period_start <= h.hindcast_step < period_end
                 and (
                     hindcast_run_ids is None
@@ -1424,6 +1434,7 @@ class _FakeGeneration:
         "published_at",
         "evaluation_contexts",
         "threshold_evaluation",
+        "provisional_evaluation",
     )
 
     def __init__(
@@ -1440,6 +1451,7 @@ class _FakeGeneration:
         published_at: UtcDatetime,
         evaluation_contexts: tuple[SkillEvaluationContext, ...] = (),
         threshold_evaluation: RatedThresholdEvaluation | None = None,
+        provisional_evaluation: ProvisionalSkillEvidence | None = None,
     ) -> None:
         self.id = id
         self.station_id = station_id
@@ -1452,6 +1464,7 @@ class _FakeGeneration:
         self.published_at = published_at
         self.evaluation_contexts = evaluation_contexts
         self.threshold_evaluation = threshold_evaluation
+        self.provisional_evaluation = provisional_evaluation
 
     def scope_key(self, *, include_forcing_type: bool = True) -> tuple[object, ...]:
         """Fixer round (major): takes `include_forcing_type` so a DIAGRAM
@@ -1594,6 +1607,7 @@ class FakeSkillStore:
         diagram_count: int,  # noqa: ARG002
         evaluation_contexts: tuple[SkillEvaluationContext, ...] = (),
         threshold_evaluation: RatedThresholdEvaluation | None = None,
+        provisional_evaluation: ProvisionalSkillEvidence | None = None,
     ) -> None:
         self._generations.append(
             _FakeGeneration(
@@ -1608,6 +1622,7 @@ class FakeSkillStore:
                 published_at=published_at,
                 evaluation_contexts=evaluation_contexts,
                 threshold_evaluation=threshold_evaluation,
+                provisional_evaluation=provisional_evaluation,
             )
         )
 

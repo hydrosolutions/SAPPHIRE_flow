@@ -3284,3 +3284,13 @@ lower active priority sorts first in clients. Scope the station before membershi
 reject mismatched tenant/membership/assignment identity without exposing metadata.
 Tests: `tests/unit/api/test_api_stations.py::TestGetStation`. This read-only inventory
 does not change station/group forecast execution or live priority configuration.
+
+### Provisional hindcast and skill evidence
+
+Native evaluation reuses `services/provisional_hindcast.py` with the existing
+rating reader/aggregation; `types/provisional_hindcast.py` retains source and
+conversion clocks separately. Touch `flows/run_hindcast.py`, hindcast purpose
+selectors, skill reference lookup and generation manifests together. Preserve
+ordinary defaults, strict-as-of conversion gating, exact native capture identity,
+and API station/artifact authorization. See
+[operator parameters](operations/nepal-skill-evaluation.md#provisional-native-evaluation).

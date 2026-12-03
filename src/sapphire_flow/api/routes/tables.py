@@ -57,6 +57,18 @@ def ordinary_forecast_rows(table: sa.Table) -> sa.ColumnElement[bool]:
         return trusted_unit_predicate(table)
     if table.name in {"forecasts", "rejected_forecasts"}:
         return table.c.data_use == ForecastDataUse.STANDARD.value
+    if table.name == "hindcast_forecasts":
+        return table.c.input_purpose == "ordinary"
+    if table.name == "hindcast_values":
+        hindcasts = _app_metadata.tables["hindcast_forecasts"].alias(
+            "ordinary_hindcast"
+        )
+        return sa.exists(
+            sa.select(hindcasts.c.id).where(
+                hindcasts.c.id == table.c.hindcast_forecast_id,
+                hindcasts.c.input_purpose == "ordinary",
+            )
+        )
     headers = _app_metadata.tables["forecasts"].alias("ordinary_forecast")
     if table.name in {
         "forecast_values",

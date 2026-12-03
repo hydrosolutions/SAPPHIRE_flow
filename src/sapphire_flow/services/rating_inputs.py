@@ -131,6 +131,7 @@ class NativeRatingInputs:
         result: list[RatingDerivedDischarge] = []
         held: list[RatingHeldSource] = []
         source_count = 0
+        source_availability: list[tuple[str, UtcDatetime]] = []
         cursor = start
         while cursor < end:
             stop = ensure_utc(min(end, cursor + timedelta(hours=6)))
@@ -153,6 +154,7 @@ class NativeRatingInputs:
                     result.extend(window.records)
                     held.extend(window.held)
                     source_count += window.source_count
+                    source_availability.extend(window.source_availability)
                 else:
                     records = self.reader.read_current(
                         binding,
@@ -182,6 +184,7 @@ class NativeRatingInputs:
             records=tuple(result),
             held=tuple(held),
             source_count=source_count,
+            source_availability=tuple(source_availability),
         )
 
 
