@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="SAPPHIRE Flow architecture, configuration, Swiss demo deployment, and API guide.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Technical reference &amp; API · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="index.html">Documentation home</a></p>
+        <h1>Technical reference &amp; API</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#architecture">Architecture</a></li>
+            <li><a href="#configuration">Configuration</a></li>
+            <li><a href="#demo-deployment">Swiss demo deployment</a></li>
+            <li><a href="#api-guide">API guide</a></li>
+            <li><a href="#api-example">Offline API example</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Technical reference &amp; API">
+          <section id="architecture" aria-labelledby="architecture-heading">
+            <h2 id="architecture-heading">System architecture</h2>
+            <p>Data adapters bring in weather forecasts and station observations. Scheduled Prefect
+              flows prepare those inputs, run hydrological models, and check alert thresholds.
+              A PostgreSQL database stores the results, which the REST API exposes to clients.</p>
+          </section>
+
+          <section id="configuration" aria-labelledby="configuration-heading">
+            <h2 id="configuration-heading">Configuration overview</h2>
+            <p>TOML settings select the weather and observation adapters, define station and model
+              settings, and set alert thresholds and data retention. The Swiss demo uses settings
+              for its own weather and river data sources.</p>
+            <p><span class="status">Coming soon</span> Field-by-field configuration guide.</p>
+          </section>
+
+          <section id="demo-deployment" aria-labelledby="deployment-heading">
+            <h2 id="deployment-heading">Swiss demo deployment</h2>
+            <p>The Swiss demo uses Docker Compose and CAMELS-CH stations to exercise data import,
+              forecast runs, and the API on a local machine.</p>
+            <p><span class="status">Coming soon</span> Step-by-step setup and verification.</p>
+          </section>
+
+          <section id="api-guide" aria-labelledby="api-heading">
+            <h2 id="api-heading">API guide</h2>
+            <p>To retrieve a standard forecast, find the station, list its forecasts, and retrieve a
+              forecast using the identifier from that list.</p>
+            <ol>
+              <li><code>GET /api/v1/stations</code></li>
+              <li><code>GET /api/v1/stations/{station_id}/forecasts</code></li>
+              <li><code>GET /api/v1/forecasts/{forecast_id}</code></li>
+            </ol>
+            <p>The paths start at the server origin. If your base URL already includes
+              <code>/api/v1</code>, append the part of the path that follows it.</p>
+            <p>For live requests, ask your deployment operator for a read-only token and send it as a
+              bearer token in the <code>Authorization</code> header.</p>
+            <h3 id="api-example">Offline API example</h3>
+            <p>This excerpt from a synthetic response shows a forecast issued on 16 November with
+              a forecast step valid on 17 November. Read <code>ensemble.units</code> before using a
+              streamflow value.</p>
+            <pre><code>{
+  "issued_at": "2026-11-16T00:00:00Z",
+  "ensemble": {
+    "units": "m³/s",
+    "valid_times": [
+      "2026-11-17T00:00:00Z"
+    ]
+  }
+}</code></pre>
+            <p><span class="status">Coming soon</span> Operator walkthroughs and an extended API tutorial.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>

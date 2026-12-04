@@ -15,6 +15,8 @@
 
 Operational hydrological forecasting system. Ingests weather and station data, runs ensemble forecast models, checks alert thresholds, and serves results via a REST API.
 
+**[Documentation](docs/site/README.md)** · Local website preview for forecasters, hydrologists, and technical operators.
+
 ## Choose your path
 
 | I want to… | Start here | What it is for |

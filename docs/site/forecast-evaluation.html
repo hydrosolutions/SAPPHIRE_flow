@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Supported forecast evaluation methods and a worked CRPS example in SAPPHIRE Flow.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Forecast evaluation · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="index.html">Documentation home</a></p>
+        <h1>Forecast evaluation</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#forecast-evaluation">Evaluation methods</a></li>
+            <li><a href="#crps-example">Worked CRPS example</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Forecast evaluation">
+          <section id="forecast-evaluation" aria-labelledby="evaluation-heading">
+            <h2 id="evaluation-heading">How forecasts are evaluated</h2>
+            <p>Evaluation compares ensembles with observations for matching forecast times.
+              The available evidence depends on the observations and forecasts for each lead time.</p>
+            <dl>
+              <dt>Continuous ranked probability score (CRPS)</dt>
+              <dd>Measures how closely the ensemble distribution matches the observation.</dd>
+              <dt>Rank histogram</dt>
+              <dd>Summarizes where observations fall among ordered ensemble members across forecasts.</dd>
+              <dt>Reliability diagram</dt>
+              <dd>Compares forecast probabilities of crossing a configured threshold with how often it was crossed.</dd>
+            </dl>
+            <h3 id="crps-example">Worked CRPS example</h3>
+            <p>Let <var>M</var> be the number of equally weighted ensemble members,
+              <var>x<sub>i</sub></var> the forecast from member <var>i</var>, and
+              <var>y</var> the observed streamflow.</p>
+            <math display="block" aria-label="CRPS equals the mean absolute error of the ensemble members minus half the mean absolute distance over all ordered pairs of members.">
+              <mtable>
+                <mtr>
+                  <mtd>
+                    <mi mathvariant="normal">CRPS</mi>
+                    <mo>=</mo>
+                    <mfrac><mn>1</mn><mi>M</mi></mfrac>
+                    <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                    <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><mi>y</mi><mo>|</mo>
+                  </mtd>
+                </mtr>
+                <mtr>
+                  <mtd>
+                    <mo>−</mo>
+                    <mfrac><mn>1</mn><mrow><mn>2</mn><msup><mi>M</mi><mn>2</mn></msup></mrow></mfrac>
+                    <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                    <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                    <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><msub><mi>x</mi><mi>j</mi></msub><mo>|</mo>
+                  </mtd>
+                </mtr>
+              </mtable>
+            </math>
+            <p>The first term averages the absolute errors of the members. The second subtracts
+              half the average absolute distance over all ordered pairs of members.
+              <a href="https://tellusjournal.org/articles/10.1080/16000870.2019.1697165">Ben Bouallégue et al. (2020), equation 1 (open access)</a>.</p>
+            <table>
+              <caption>Synthetic forecasts for an observed streamflow of 20 m³/s</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Forecast</th>
+                  <th scope="col">Ensemble members (m³/s)</th>
+                  <th scope="col">CRPS (m³/s)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">A</th>
+                  <td>18, 20, 22</td>
+                  <td>0.44</td>
+                </tr>
+                <tr>
+                  <th scope="row">B</th>
+                  <td>10, 20, 30</td>
+                  <td>2.22</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>For forecast A, the terms are 4/3 and 8/9 m³/s. Subtracting gives 4/9 m³/s,
+              rounded to 0.44 m³/s.</p>
+            <p>Both medians match the observation. Forecast A scores better in this case with a lower
+              CRPS. Compare models using mean CRPS over the same forecast–observation pairs at each lead time.</p>
+            <p><span class="status">Coming soon</span> Sample plots and diagram interpretation.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>
