@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="SAPPHIRE Flow modelling design for Nepal and its forecast model interface.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Science &amp; models · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="index.html">Documentation home</a></p>
+        <h1>Science &amp; models</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#nepal-modelling">Nepal modelling</a></li>
+            <li><a href="#model-interface">Model interface</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Science &amp; models">
+          <section id="nepal-modelling" aria-labelledby="nepal-heading">
+            <h2 id="nepal-heading">Nepal modelling design notes</h2>
+            <p>The design notes consider three choices for Nepal forecasts.</p>
+            <dl>
+              <dt>Weather inputs</dt>
+              <dd>Use a basin average, distinguish elevation bands, or keep the gridded data.</dd>
+              <dt>Time resolution</dt>
+              <dd>Match the model time step to the available weather forecasts and station records.</dd>
+              <dt>Uncertainty</dt>
+              <dd>Compare driving the streamflow model with each weather ensemble member with
+                methods that estimate the streamflow distribution from the model itself.</dd>
+            </dl>
+          </section>
+
+          <section id="model-interface" aria-labelledby="model-heading">
+            <h2 id="model-heading">Forecast model interface</h2>
+            <p>Models integrated through ForecastInterface declare their required target series,
+              time-varying inputs, and any static basin attributes. A model returns a forecast or a
+              structured failure when it cannot run with the supplied inputs.</p>
+            <p><span class="status">Coming soon</span> Forecasting methods and model guides.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>
