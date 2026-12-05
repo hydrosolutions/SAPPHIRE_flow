@@ -30,22 +30,29 @@ with the named standard.
 
 ## Publish with GitHub Pages
 
-GitHub Pages can publish this site from the same repository using GitHub Actions
-as the publishing source. Upload an artifact containing the HTML files in this
-directory, `styles.css`, and `hydrosolutions-logo.jpg` at its root, plus any
-reviewed public assets added later. This keeps the publishing scope to the files
-intended for the site. See the
-[GitHub Pages publishing guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#publishing-with-a-custom-github-actions-workflow).
+The [public documentation](https://hydrosolutions.github.io/SAPPHIRE_flow/)
+is published by the [Documentation Pages workflow](../../.github/workflows/docs-pages.yml).
+Pull requests check the public files and their local links. Updates to this
+site or its workflow on `main` deploy to GitHub Pages. When adding a public
+page or asset, include it in the file list in
+[`tools/prepare_docs_pages.py`](../../tools/prepare_docs_pages.py).
+
+For the first release, record the content review and owner approval on the
+implementation PR. A repository administrator selects **GitHub Actions** under
+**Settings → Pages** and limits the `github-pages` environment to deployments
+from `main`. The owner's merge triggers the first deployment. A failed run can
+be retried with **Run workflow** from the current `main`. Confirm the URL
+reported by the deployment and check it while signed out.
+[GitHub Pages publishing guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site#publishing-with-a-custom-github-actions-workflow)
 
 ## Public API documentation
 
 Use the [maintained API guide](https://github.com/hydrosolutions/SAPPHIRE_flow/blob/main/docs/api/README.md)
 and its synthetic examples as the source for the tutorial. Keep exercises
-offline using static responses. Use reserved example hostnames for any
-illustrative request snippets. Review the artifact and linked workshop for real
-server addresses, credentials, internal routes, and restricted data before
-publication. Confirm that the workshop's Drive sharing is intended for the
-public audience.
+offline using static responses. Use reserved example hostnames for any full
+illustrative URLs. Review public files for real server addresses, credentials,
+internal routes, and restricted data. A link to the CHWRR workshop needs a
+content and Drive sharing review before it can be included in the public site.
 
 Pages serves the documentation independently of the forecast API. Readers who
 need live API access can obtain the address and credentials through their

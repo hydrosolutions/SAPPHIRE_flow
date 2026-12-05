@@ -15,7 +15,7 @@
 
 Operational hydrological forecasting system. Ingests weather and station data, runs ensemble forecast models, checks alert thresholds, and serves results via a REST API.
 
-**[Documentation](docs/site/README.md)** · Local website preview for forecasters, hydrologists, and technical operators.
+**[Documentation](https://hydrosolutions.github.io/SAPPHIRE_flow/)** · Guides for forecasters, hydrologists, and technical operators. [Local preview](docs/site/README.md)
 
 ## Choose your path
 
