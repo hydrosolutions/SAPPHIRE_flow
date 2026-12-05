@@ -1,0 +1,103 @@
+"""Validate and stage the public documentation artifact."""
+
+import argparse
+from html.parser import HTMLParser
+from pathlib import Path
+from shutil import copyfile
+from urllib.parse import unquote, urljoin, urlsplit
+
+PUBLIC_FILES = (
+    "forecast-evaluation.html",
+    "forecaster-manual.html",
+    "hydrosolutions-logo.jpg",
+    "index.html",
+    "overview.html",
+    "reference.html",
+    "science-models.html",
+    "styles.css",
+    "technical-reference.html",
+    "training.html",
+)
+PAGES_PREFIX = "/SAPPHIRE_flow/"
+PAGES_URL = f"https://pages.example{PAGES_PREFIX}"
+
+
+class SitePage(HTMLParser):
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.filename = path.name
+        self.ids: set[str] = set()
+        self.references: list[tuple[str, str, str]] = []
+        self.feed(path.read_text(encoding="utf-8"))
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if not value:
+                continue
+            if name == "id":
+                self.ids.add(value)
+            key = (tag, name)
+            if key == ("meta", "http-equiv") and value.strip().lower() == "refresh":
+                raise ValueError(f"{self.filename}: automatic refresh is unsupported")
+            if name in {"href", "src", "poster"} or key == ("object", "data"):
+                self.references.append((tag, name, value))
+            if name in {"srcset", "imagesrcset"}:
+                for candidate in value.split(","):
+                    tokens = candidate.split()
+                    if tokens:
+                        self.references.append((tag, name, tokens[0]))
+
+
+def check_references(paths: list[Path]) -> None:
+    pages = {path.name: SitePage(path) for path in paths if path.suffix == ".html"}
+    for filename, page in pages.items():
+        for tag, attribute, reference in page.references:
+            context = f"{filename}: {reference!r}"
+            url = urlsplit(reference)
+            if url.scheme or url.netloc:
+                is_external_link = (tag, attribute) == ("a", "href")
+                if is_external_link and url.scheme == "https" and url.hostname:
+                    continue
+                raise ValueError(f"{context} is not a local resource or HTTPS link")
+
+            target = urlsplit(urljoin(f"{PAGES_URL}{filename}", reference))
+            path = unquote(target.path)
+            if not path.startswith(PAGES_PREFIX):
+                raise ValueError(f"{context} falls outside the Pages site")
+            destination = path.removeprefix(PAGES_PREFIX) or "index.html"
+            if destination not in PUBLIC_FILES:
+                raise ValueError(f"{context} is not in the public file list")
+            linked_page = pages.get(destination)
+            fragment = unquote(target.fragment)
+            if fragment and (linked_page is None or fragment not in linked_page.ids):
+                raise ValueError(f"{context} has no matching anchor")
+
+
+def prepare_site(source: Path, output: Path) -> None:
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError(f"Site source must be a directory, not a symlink: {source}")
+    paths = [source / name for name in PUBLIC_FILES]
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Public site requires a regular file: {path}")
+
+    check_references(paths)
+    output.mkdir()
+    for path in paths:
+        copyfile(path, output / path.name)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path, help="New directory for the public files")
+    args = parser.parse_args()
+    try:
+        prepare_site(args.source, args.output)
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"{exc}\n")
+
+
+if __name__ == "__main__":
+    main()
