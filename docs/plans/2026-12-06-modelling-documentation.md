@@ -116,6 +116,10 @@ bundles, and operating instructions in the team's controlled materials.
   persistence, computed as one minus the ratio of their mean CRPS values
   whenever the baseline mean is positive. Compare quantile forecasts using
   the finite-grid quantile score on a shared probability grid.
+  For event detection, report hits, misses, false alarms, POD, FAR, and CSI
+  at each lead time. Record the station threshold, its averaging basis, the
+  probability cutoff, and exclusions. Match eligible pairs when comparing
+  the model with persistence.
   Record training and evaluation separation, forcing type, sample counts,
   coverage gaps, metric definitions, and model versions. Before scoring,
   define the minimum number of independent periods needed to report

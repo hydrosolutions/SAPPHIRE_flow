@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Supported forecast evaluation methods and a worked CRPS example in SAPPHIRE Flow.">
+    <meta name="description" content="How SAPPHIRE Flow evaluates forecast skill against persistence and checks threshold event detection.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Forecast evaluation · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -31,7 +31,8 @@
           <ul>
             <li><a href="#forecast-evaluation">Evaluation methods</a></li>
             <li><a href="#crps-example">Worked CRPS example</a></li>
-            <li><a href="#benchmarking">Benchmarking</a></li>
+            <li><a href="#benchmarking">Compare with persistence</a></li>
+            <li><a href="#event-detection">Event detection</a></li>
           </ul>
         </nav>
 
@@ -113,13 +114,15 @@
           </section>
 
           <section id="benchmarking" aria-labelledby="benchmark-heading">
-            <h2 id="benchmark-heading">How to compare models</h2>
-            <p>Compare each model against a baseline on the same stations, issue times, lead
-              times, and observed values. A persistence baseline uses the latest available
-              observation as its reference. Use forecast inputs that were available at issue time
-              and pair the results with observations at their valid times. Exclude cases with a
-              missing forecast or scoring observation from both sides. Report the number of
-              matched cases and the exclusions.</p>
+            <h2 id="benchmark-heading">Compare with persistence</h2>
+            <p>A persistence forecast carries the most recent eligible observation forward
+              as its central estimate. For daily discharge, the benchmark uses the last
+              complete daily mean, which must be available at issue time. Comparing with
+              persistence shows how much skill the model adds at each lead time.</p>
+            <p>Match the stations, issue times, lead times, and scoring observations. Use
+              forecast inputs that were available at issue time. Exclude cases with a missing
+              forecast or scoring observation from both sides, and report the number of matched
+              cases and exclusions.</p>
             <p>For ensemble-member forecasts, compare mean CRPS at each lead time. When the
               baseline mean CRPS is positive, CRPS skill is one minus the model’s mean CRPS
               divided by the baseline’s mean CRPS. Positive skill favours the model on the
@@ -132,6 +135,34 @@
               counts for high-flow results and interpret a benchmark in the region and
               conditions it tested.
               <a href="https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts">WMO guidelines on hydrological forecast verification</a>.</p>
+          </section>
+
+          <section id="event-detection" aria-labelledby="event-heading">
+            <h2 id="event-heading">Detecting threshold events</h2>
+            <p>An event is observed when the measurement exceeds the station threshold for
+              the same quantity, units, and averaging period. For these verification scores,
+              SAPPHIRE Flow counts a forecast event when its estimated exceedance probability
+              is at least 50%.</p>
+            <p>A hit is an observed exceedance that was forecast. A miss is an observed
+              exceedance with a forecast probability below the cutoff. A false alarm is a
+              forecast event whose observation stays at or below the threshold.</p>
+            <dl>
+              <dt>Probability of detection (POD)</dt>
+              <dd>The share of observed events that were forecast, calculated as
+                hits ÷ (hits + misses).</dd>
+              <dt>False alarm ratio (FAR)</dt>
+              <dd>The share of forecast events that were false alarms, calculated as
+                false alarms ÷ (hits + false alarms).</dd>
+              <dt>Critical success index (CSI)</dt>
+              <dd>Hits ÷ (hits + misses + false alarms). It summarises both types of
+                detection failure in one score.</dd>
+            </dl>
+            <p>With six hits, two misses, and two false alarms in a synthetic example,
+              POD is 0.75, FAR is 0.25, and CSI is 0.60. Score pairs with an available
+              exceedance probability, and report counts and exclusions at each lead time.
+              When comparing with persistence, use the same threshold, probability cutoff,
+              and eligible forecast–observation pairs. A score with a zero denominator is
+              unavailable.</p>
           </section>
         </article>
       </div>
