@@ -27,11 +27,27 @@
       </header>
 
       <article class="reference-reader" aria-label="Overview">
-        <section>
-          <p>SAPPHIRE Flow uses weather forecasts and station observations to produce ensembles
-            of streamflow forecasts. It checks forecasts against configured alert thresholds and
-            makes results available through an API and, where available, a forecaster review dashboard.</p>
-          <p><a class="action" href="training.html">Browse training</a></p>
+        <section aria-labelledby="workflow-heading">
+          <h2 id="workflow-heading">From river observations to forecast review</h2>
+          <p>SAPPHIRE Flow forecasts streamflow, the volume of water passing a location per unit
+            time. River discharge is usually reported in cubic metres per second (m³/s).
+            These guides support readers at Nepal’s Centre of Hydrology and Water Resources
+            Research (CHWRR), including forecasters and technical staff.
+            <a href="https://chwrr.gov.np/pages/introduction-1/">About CHWRR</a>.</p>
+          <ol>
+            <li>Prepare weather forecasts, recent station observations, and the basin attributes
+              required by the assigned model.</li>
+            <li>Generate forecasts for each station and lead time. Probabilistic models show a
+              range of possible flows.</li>
+            <li>Make the forecasts available through an API or, where available, a review
+              dashboard. Forecasters can check observation freshness and compare forecasts
+              with local thresholds.</li>
+          </ol>
+          <p>Configured threshold checks can flag possible exceedances for review.
+            The responsible agency follows its own procedures for issuing warnings.</p>
+          <p><a class="action" href="forecaster-manual.html">Practise reviewing a forecast</a></p>
+          <p><a href="forecast-evaluation.html">How forecasts are evaluated</a> ·
+            <a href="training.html">Training resources</a></p>
         </section>
       </article>
     </main>

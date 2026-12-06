@@ -38,15 +38,21 @@
         <article class="reference-reader" aria-label="Forecast evaluation">
           <section id="forecast-evaluation" aria-labelledby="evaluation-heading">
             <h2 id="evaluation-heading">How forecasts are evaluated</h2>
-            <p>Evaluation compares ensembles with observations for matching forecast times.
-              The available evidence depends on the observations and forecasts for each lead time.</p>
+            <p>Evaluation compares forecasts against observations for the same valid times
+              at each lead. The worked example below uses synthetic values to explain the
+              calculation. A deployment benchmark also identifies the region, evaluation
+              period, lead times, and number of matched cases.</p>
             <dl>
               <dt>Continuous ranked probability score (CRPS)</dt>
-              <dd>Measures how closely the ensemble distribution matches the observation.</dd>
+              <dd>Measures how closely an ensemble of forecast members matches the observation.</dd>
+              <dt>Finite-grid quantile score</dt>
+              <dd>Evaluates forecasts supplied as quantiles over P05–P95. It weights quantile
+                losses according to the spacing of the probability levels. Lower scores are better.</dd>
               <dt>Rank histogram</dt>
               <dd>Summarizes where observations fall among ordered ensemble members across forecasts.</dd>
               <dt>Reliability diagram</dt>
-              <dd>Compares forecast probabilities of crossing a configured threshold with how often it was crossed.</dd>
+              <dd>Compares available forecast probabilities of exceeding a configured threshold
+                with how often it was exceeded.</dd>
             </dl>
             <h3 id="crps-example">Worked CRPS example</h3>
             <p>Let <var>M</var> be the number of equally weighted ensemble members,
@@ -110,17 +116,21 @@
             <h2 id="benchmark-heading">How to compare models</h2>
             <p>Compare each model against a baseline on the same stations, issue times, lead
               times, and observed values. A persistence baseline uses the latest available
-              observation as its reference. Use data available at issue time and exclude cases
-              with a missing observation or forecast from both sides. Report the number of
+              observation as its reference. Use forecast inputs that were available at issue time
+              and pair the results with observations at their valid times. Exclude cases with a
+              missing forecast or scoring observation from both sides. Report the number of
               matched cases and the exclusions.</p>
-            <p>For a probabilistic comparison, report mean CRPS at each lead time. Lower values
-              indicate better scores on the matched cases. When the baseline mean CRPS is positive,
-              skill relative to the baseline is one minus the model’s mean CRPS divided by the
-              baseline’s mean CRPS. A positive skill score favours the model on that sample.</p>
+            <p>For ensemble-member forecasts, compare mean CRPS at each lead time. When the
+              baseline mean CRPS is positive, CRPS skill is one minus the model’s mean CRPS
+              divided by the baseline’s mean CRPS. Positive skill favours the model on the
+              matched cases. For quantile forecasts, compare finite-grid quantile scores using
+              the same probability levels and observation pairs.</p>
             <p>Document the evaluation period, the separation from training and fine-tuning,
-              the model versions, and which observations were used. Distinguish live forecasts,
-              hindcasts driven by archived weather forecasts, and experiments driven by reanalysis.
-              Interpret a benchmark in the region and conditions it actually tested.
+              the model versions, and which observations were used. Hindcasts with archived
+              weather forecasts test a historical forecasting workflow. Experiments driven by
+              reanalysis test the model with reconstructed historical weather. Report event
+              counts for high-flow results and interpret a benchmark in the region and
+              conditions it tested.
               <a href="https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts">WMO guidelines on hydrological forecast verification</a>.</p>
           </section>
         </article>
