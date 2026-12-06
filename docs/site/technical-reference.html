@@ -43,6 +43,8 @@
             <p>Data adapters bring in weather forecasts and station observations. Scheduled Prefect
               flows prepare those inputs, run hydrological models, and check alert thresholds.
               A PostgreSQL database stores the results, which the REST API exposes to clients.</p>
+            <p>ForecastInterface defines the inputs each model requests and the forecast outputs
+              it returns. <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface developer documentation</a>.</p>
           </section>
 
           <section id="configuration" aria-labelledby="configuration-heading">
