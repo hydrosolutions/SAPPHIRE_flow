@@ -37,10 +37,12 @@ from sapphire_flow.types.ids import (
     HindcastForecastId,
     ObservationId,
     StationGroupId,
-    TenantId,
 )
 from sapphire_flow.types.station import GroupModelAssignment, StationGroup
 from tests.conftest import make_observation
+from tests.integration.cli.test_import_dhm_delivery import (
+    _ensure_chwrr,  # pyright: ignore[reportPrivateUsage]
+)
 from tests.unit.adapters.test_dhm import station
 from tests.unit.flows.test_compare_nepal_persistence import daily_grid_hindcast
 
@@ -76,16 +78,12 @@ def test_paired_generations_and_receipt_commit_together(
     cmal_run, fallback_run = uuid4(), uuid4()
 
     with engine.begin() as conn:
-        tenant = PgTenantStore(conn).ensure_tenant(
-            tenant_id=TenantId(uuid4()),
-            code="chwrr",
-            name="CHWRR",
-        )
+        tenant_id = _ensure_chwrr(PgTenantStore(conn))
         PgStationStore(conn).store_station(
             replace(
                 station(),
                 id=sid,
-                tenant_id=tenant.id,
+                tenant_id=tenant_id,
                 code=f"PAIRED-{sid.hex[:8]}",
             )
         )
@@ -97,7 +95,7 @@ def test_paired_generations_and_receipt_commit_together(
                 id=group_id,
                 name=f"SE CMAL {group_id}",
                 station_ids=frozenset({sid}),
-                tenant_id=tenant.id,
+                tenant_id=tenant_id,
                 created_at=issue,
             )
         )
