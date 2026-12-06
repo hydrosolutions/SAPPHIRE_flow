@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="The SAPPHIRE Flow forecast review walkthrough for CHWRR forecasters.">
+    <meta name="description" content="A synthetic forecast walkthrough for reading issue and valid times, discharge ranges, and thresholds.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Forecaster manual · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -27,10 +27,34 @@
       </header>
 
       <article class="reference-reader" aria-label="Forecaster manual">
-        <section>
-          <p><span class="status">Coming soon</span></p>
-          <p>The walkthrough will cover how to find a station forecast, review its issue time and
-            recent observations, and check ensemble spread and threshold exceedance probabilities.</p>
+        <section aria-labelledby="review-heading">
+          <h2 id="review-heading">Read a one-day forecast</h2>
+          <p>This synthetic example uses a daily mean discharge forecast. Read its timing before
+            interpreting the flow values.</p>
+          <dl>
+            <dt>Issue time</dt>
+            <dd>00:00 UTC on 16 November, when the forecast was issued.</dd>
+            <dt>Valid time</dt>
+            <dd>00:00 UTC on 17 November. In this example, it marks the end of the period
+              averaged for the forecast, from 00:00 UTC on 16 November to 00:00 UTC on 17 November.</dd>
+            <dt>Lead time</dt>
+            <dd>24 hours from issue time to valid time.</dd>
+          </dl>
+          <p>The median forecast (P50) is 25 m³/s, and the range from P10 to P90 is
+            15–42 m³/s. That range is the central 80% prediction interval.
+            <a href="science-models.html#aquacast-cmal">How forecast quantiles work</a>.</p>
+          <h3>What to check</h3>
+          <ol>
+            <li><strong>Timing.</strong> Check the issue time and the period the forecast covers.</li>
+            <li><strong>Observations.</strong> Check when the gauge last reported and look for
+              gaps or quality flags. Note whether recent flow is rising or falling.</li>
+            <li><strong>Thresholds.</strong> Compare the same quantity, units, and averaging period.
+              A daily mean should be compared with a threshold for daily mean discharge.
+              In this example, a hypothetical threshold of 40 m³/s falls within the forecast
+              interval. Where available, review the reported probability of exceeding the
+              threshold and use the agency’s decision procedures.</li>
+          </ol>
+          <p><a href="forecast-evaluation.html">See how forecast reliability is assessed</a>.</p>
         </section>
       </article>
     </main>

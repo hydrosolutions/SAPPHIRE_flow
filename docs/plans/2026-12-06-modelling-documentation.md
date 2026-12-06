@@ -112,9 +112,10 @@ bundles, and operating instructions in the team's controlled materials.
   inputs that would have been available to it at issue time.
   Exclude cases with missing scoring observations or a missing forecast from
   both sides of the comparison. Report the resulting counts and exclusions.
-  For probabilistic forecasts, report mean CRPS and skill relative to
+  For ensemble-member forecasts, report mean CRPS and skill relative to
   persistence, computed as one minus the ratio of their mean CRPS values
-  whenever the baseline mean is positive.
+  whenever the baseline mean is positive. Compare quantile forecasts using
+  the finite-grid quantile score on a shared probability grid.
   Record training and evaluation separation, forcing type, sample counts,
   coverage gaps, metric definitions, and model versions. Before scoring,
   define the minimum number of independent periods needed to report

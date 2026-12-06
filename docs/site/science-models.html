@@ -43,8 +43,11 @@
             <p>At forecast issue time, a streamflow model can use recent river observations,
               weather forecasts for the days ahead, and basin attributes such as area, slope,
               and long-term climate. The model uses these inputs to estimate discharge for each
-              forecast lead time. Weather ensembles describe variation in possible future
-              weather. Streamflow quantiles describe uncertainty in the river forecast.</p>
+              forecast lead time.</p>
+            <p>A weather ensemble provides several possible weather sequences for the days
+              ahead. If each member drives a separate model run, the resulting river forecasts
+              show how streamflow changes with those weather inputs. A model such as CMAL can
+              also estimate a range of streamflow for one set of supplied inputs.</p>
             <p>A regional model learns from records across many basins. Basin attributes help it
               distinguish how catchments respond to similar weather.
               <a href="https://doi.org/10.5194/hess-23-5089-2019">Kratzert et al. (2019) on regional learning and basin attributes</a>.</p>
@@ -69,9 +72,10 @@
               <a href="https://doi.org/10.5194/hess-26-1673-2022">Klotz et al. (2022) on rainfall–runoff uncertainty</a>.</p>
             <p>In a synthetic one-day forecast, the median (P50) is 25 m³/s and P10 and P90
               are 15 and 42 m³/s. Together those bounds define the central 80% prediction
-              interval. For comparable cases, the target coverage is 80% of observations inside
-              their forecast intervals. Sparse records and rare high flows
+              interval. The target is for 80% of observations to fall inside the interval
+              across comparable forecasts at that lead time. Sparse records and rare high flows
               limit how precisely coverage can be estimated.
+              <a href="forecaster-manual.html">Walk through this example</a> ·
               <a href="forecast-evaluation.html#benchmarking">How forecasts are compared</a>.</p>
           </section>
 
