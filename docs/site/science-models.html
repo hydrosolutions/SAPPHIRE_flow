@@ -55,10 +55,13 @@
 
           <section id="aquacast-cmal" aria-labelledby="cmal-heading">
             <h2 id="cmal-heading">AquaCast CMAL</h2>
-            <p>The <code>cmal_small</code> configuration in SAPPHIRE Flow is an example of a
-              daily discharge model. It uses 30 days of recent discharge, forecast precipitation
-              and mean temperature, and static basin attributes. Its forecast horizon is ten days.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">View the configuration used for this profile</a>.</p>
+            <p>A deployment can assign different model variants to stations or station groups.
+              The required inputs, forecast time step, and configured horizon depend on the
+              assigned model.</p>
+            <p><strong>Example daily configuration.</strong> The <code>cmal_small</code> variant
+              uses 30 days of recent discharge, forecast precipitation and mean temperature, and
+              static basin attributes. Its configured forecast horizon is ten days.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">Source for this example</a>.</p>
             <p>The long short-term memory network (LSTM) learns from sequences of inputs. The
               Countable Mixture of Asymmetric Laplacians (CMAL) layer estimates a predictive
               distribution of streamflow by combining asymmetric Laplace distributions with
