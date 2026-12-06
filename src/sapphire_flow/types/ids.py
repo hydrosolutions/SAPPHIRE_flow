@@ -44,6 +44,7 @@ SEASONAL_PRECIP_RUNOFF_REGRESSION_MODEL_ID = ModelId(
 CLIMATOLOGY_FALLBACK_MODEL_ID = ModelId("climatology_fallback")
 PERSISTENCE_FALLBACK_MODEL_ID = ModelId("persistence_fallback")
 PERSISTENCE_DAILY_GRID_MODEL_ID = ModelId("persistence_daily_grid")
+NEPAL_SE_CMAL_MODEL_ID = ModelId("cmal_nepal_static_encoder_20261123")
 MODEL_TIERS: dict[ModelId, ModelTier] = {
     LINEAR_REGRESSION_DAILY_MODEL_ID: ModelTier.SKILL,
     NWP_REGRESSION_MODEL_ID: ModelTier.SKILL,
@@ -65,13 +66,12 @@ ALERT_ELIGIBILITIES: dict[ModelId, AlertEligibility] = {
 AQUACAST_CMAL_POOL_PT_MODEL_ID = ModelId("cmal_pool_pt")
 
 FALLBACK_MODEL_IDS: frozenset[ModelId] = frozenset(
-    model_id
-    for model_id, tier in MODEL_TIERS.items()
-    if tier is ModelTier.FALLBACK and model_id != PERSISTENCE_DAILY_GRID_MODEL_ID
+    model_id for model_id, tier in MODEL_TIERS.items() if tier is ModelTier.FALLBACK
 )
 FALLBACK_ASSIGNMENT_PRIORITIES: dict[ModelId, int] = {
     CLIMATOLOGY_FALLBACK_MODEL_ID: 100,
     PERSISTENCE_FALLBACK_MODEL_ID: 90,
+    PERSISTENCE_DAILY_GRID_MODEL_ID: 90,
 }
 StationGroupId = NewType("StationGroupId", UUID)
 ForeignForecastId = NewType("ForeignForecastId", UUID)

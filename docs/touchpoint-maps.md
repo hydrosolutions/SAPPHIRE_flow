@@ -3271,10 +3271,14 @@ refusal. API contract3.18 and operations/nepal-skill-evaluation.md describe usag
 
 `persistence_daily_grid` is FI-compliant, fifteen daily18:00 START periods. Adapter
 output-horizon configuration supports past-only models without future placeholders.
-Default discovery excludes it; artifact import/hindcast resolution opt in. The
-existing `persistence_fallback` remains unchanged apart from its shared quantile
-constant name. Test the -6-hour straddling period separately from14 future bins,
-source availability, artifact portability and default discovery isolation.
+Default discovery excludes it. Artifact import, hindcast resolution and the
+explicit Nepal persistence invocation opt in. The latter uses scoped native
+rating inputs and declared-period lineage with a null weather cycle. Keep it
+out of group weather preparation, alerts, combination and automatic onboarding.
+The historical comparison pairs completed issues and freezes one qualified
+reference snapshot before publishing both bounded generations. Test the -6-hour
+straddling period separately from the 14 future bins, source availability,
+artifact portability and default discovery isolation.
 
 ### Station model priority projection
 

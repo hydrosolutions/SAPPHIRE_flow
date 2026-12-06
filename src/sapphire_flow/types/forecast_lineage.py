@@ -433,11 +433,14 @@ def _parse_rating_input(
     )
     from sapphire_flow.store.forecast_period_codec import parse_forecast_period
 
+    weather_cycle = rating["weather_cycle_time"]
+    if weather_cycle is None and not period:
+        raise ValueError("legacy rating lineage requires a weather cycle")
     common: dict[str, Any] = dict(
         issue_time=ensure_utc(datetime.fromisoformat(rating["issue_time"])),
-        weather_cycle_time=ensure_utc(
-            datetime.fromisoformat(rating["weather_cycle_time"])
-        ),
+        weather_cycle_time=ensure_utc(datetime.fromisoformat(weather_cycle))
+        if weather_cycle is not None
+        else None,
         unreconciled_sources=tuple(
             RatingUnreconciledSource(
                 observation_id=ObservationId(UUID(source["observation_id"])),

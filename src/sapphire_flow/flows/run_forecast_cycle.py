@@ -60,6 +60,7 @@ from sapphire_flow.exceptions import (
     ForecastCycleAbortedError,
     ForecastRetryConflictError,
     GroupForecastError,
+    InsufficientDataError,
     NoCycleAvailableError,
     StoreError,
 )
@@ -73,6 +74,7 @@ from sapphire_flow.protocols.adapters import (
 )
 from sapphire_flow.services.provisional_station_admission import (
     admitted_onboarding_bindings,
+    nepal_se_cmal_roster,
 )
 from sapphire_flow.types.daily_forecast_claim import DailyFailureReason
 from sapphire_flow.types.datetime import ensure_utc
@@ -106,6 +108,7 @@ from sapphire_flow.types.ids import (
     COMBINED_MODEL_IDS,
     FALLBACK_MODEL_IDS,
     FALLBACK_PRIORITY_THRESHOLD,
+    PERSISTENCE_DAILY_GRID_MODEL_ID,
     ModelId,
     StationId,
 )
@@ -2586,8 +2589,13 @@ def _parse_model_selection(
 ) -> frozenset[ModelId] | None:
     selected_model_ids: frozenset[ModelId] | None = None
     if model_ids is not None:
-        if data_use is not ForecastDataUse.STANDARD:
-            raise ConfigurationError("model_ids is supported only for standard cycles")
+        if data_use is not ForecastDataUse.STANDARD and model_ids != [
+            PERSISTENCE_DAILY_GRID_MODEL_ID
+        ]:
+            raise ConfigurationError(
+                "model_ids is supported only for standard cycles or the "
+                "provisional persistence cycle"
+            )
         if (
             not isinstance(model_ids, list)
             or not model_ids
@@ -2607,6 +2615,216 @@ def _parse_model_selection(
             raise ConfigurationError("model_ids must not contain duplicates")
 
     return selected_model_ids
+
+
+def _run_provisional_persistence_cycle(
+    *,
+    config: DeploymentConfig,
+    cycle_time: str | None,
+    stations: StationStore,
+    tenants: TenantStore,
+    groups: StationGroupStore,
+    observations: ObservationStore,
+    artifacts: ModelArtifactStore,
+    rating_inputs: NativeRatingInputs,
+    forecasts: ForecastStore,
+    rejected_store: RejectedForecastStore | None,
+    weather_store: WeatherForecastStore,
+    basins: BasinStore,
+    baselines: ClimBaselineStore,
+    states: ModelStateStore,
+    models: dict[ModelId, ForecastModel] | None,
+    qc_rules: ForecastQcRuleSet,
+    clock: Callable[[], UtcDatetime],
+    id_gen: Callable[[], UUID],
+    rng: random.Random,
+    attempt_id: UUID,
+    flow_t0: float,
+) -> ForecastCycleResult:
+    from sapphire_flow.config.operational_weather import OperationalWeatherConfig
+    from sapphire_flow.services.forecast_qc import ForecastOutputQualityChecker
+    from sapphire_flow.services.model_registry import discover_models
+    from sapphire_flow.services.operational_inputs import (
+        assemble_station_operational_inputs,
+    )
+    from sapphire_flow.services.run_station_forecast import run_station_forecast
+
+    model_id = PERSISTENCE_DAILY_GRID_MODEL_ID
+    installed = (
+        discover_models(include_evaluation_models=True) if models is None else models
+    )
+    model = installed.get(model_id)
+    if model is None:
+        raise ConfigurationError("the provisional persistence model is unavailable")
+
+    now = clock()
+    if cycle_time is None:
+        issue = ensure_utc(now.replace(hour=0, minute=0, second=0, microsecond=0))
+    else:
+        parsed = datetime.fromisoformat(cycle_time)
+        if parsed.utcoffset() != timedelta(0):
+            raise ConfigurationError("persistence cycle time must be explicitly UTC")
+        issue = ensure_utc(parsed)
+    if issue > now or issue.time() != datetime.min.time():
+        raise ConfigurationError("persistence requires a non-future 00:00 UTC issue")
+    period = timedelta(days=1)
+    requirement = model.data_requirements
+    station_config = config.model_copy(
+        update={"operational_weather": OperationalWeatherConfig()}
+    )
+    checker = ForecastOutputQualityChecker()
+    tenant_id, roster = nepal_se_cmal_roster(tenants, groups)
+    all_stations = stations.fetch_all_stations(kind=StationKind.RIVER)
+    candidates, onboarding_ids, onboarding_pairs = _cycle_station_admission(
+        all_stations,
+        config,
+        rating_inputs,
+        ForecastDataUse.PROVISIONAL_RATING,
+    )
+    configured = tuple(binding.to_domain() for binding in config.provisional_ratings)
+    rejected: list[RejectedForecastEntry] = []
+    errors: list[str] = []
+    succeeded = forecasts_stored = 0
+    by_id = {station.id: station for station in all_stations}
+    eligible = {station.id for station in candidates}
+    for sid in sorted(roster, key=str):
+        station = by_id.get(sid)
+        if (
+            station is None
+            or station.tenant_id != tenant_id
+            or station.network != "dhm"
+        ):
+            raise ConfigurationError("SE CMAL roster contains a non-CHWRR DHM station")
+        if sid not in eligible:
+            errors.append(f"Station {station.code}: persistence station not admitted")
+            continue
+        assignments = [
+            assignment
+            for assignment in stations.fetch_model_assignments(sid)
+            if assignment.model_id == model_id
+            and assignment.status is ModelAssignmentStatus.ACTIVE
+        ]
+        if len(assignments) != 1 or assignments[0].time_step != period:
+            errors.append(
+                f"Station {station.code}: expected one active daily assignment"
+            )
+            continue
+        bindings = [
+            binding
+            for binding in configured
+            if binding.station_id == sid and model_id in binding.model_ids
+        ]
+        if (
+            len(bindings) != 1
+            or bindings[0].tenant_id != station.tenant_id
+            or bindings[0].station_code != station.code
+            or [
+                binding
+                for binding in rating_inputs.bindings
+                if binding.station_id == sid and model_id in binding.model_ids
+            ]
+            != bindings
+            or (sid in onboarding_ids and (sid, model_id) not in onboarding_pairs)
+        ):
+            errors.append(
+                f"Station {station.code}: persistence rating scope unavailable"
+            )
+            continue
+        try:
+            assembled = assemble_station_operational_inputs(
+                station_id=sid,
+                model=model,
+                model_id=model_id,
+                issue_time=issue,
+                cycle_time=issue,
+                nwp_source="",
+                forcing_source=None,
+                weather_forecast_store=weather_store,
+                obs_store=observations,
+                station_store=stations,
+                basin_store=basins,
+                model_state_store=states,
+                clock=clock,
+                forecast_horizon_steps=requirement.forecast_horizon_steps,
+                time_step=period,
+                rating_inputs=rating_inputs,
+            )
+        except (InsufficientDataError, ValueError) as exc:
+            errors.append(f"Station {station.code}: {exc}")
+            continue
+        if assembled is None:
+            errors.append(
+                f"Station {station.code}: no eligible prior discharge at issue"
+            )
+            continue
+        inputs, metadata = assembled
+        if metadata.input_lineage is None:
+            raise ConfigurationError("provisional persistence requires rating lineage")
+        outcome = run_station_forecast(
+            station_id=sid,
+            inputs=inputs,
+            input_metadata=metadata,
+            assignments=assignments,
+            models={model_id: model},
+            artifact_store=artifacts,
+            qc_checker=checker,
+            qc_rules=qc_rules,
+            qc_overrides=[],
+            baselines=baselines.fetch_baselines(sid, "discharge"),
+            nwp_cycle_reference_time=None,
+            nwp_cycle_source=NwpCycleSource.RUNOFF_ONLY,
+            config=station_config,
+            clock=clock,
+            id_gen=id_gen,
+            rng=rng,
+            model_state_store=states,
+        )
+        _collect_rejected_forecasts(rejected, attempt_id, outcome.failed_models)
+        if outcome.result is None:
+            failure = outcome.failed_models.get(model_id)
+            detail = failure.detail if failure else "no forecast"
+            errors.append(f"Station {station.code}: {detail}")
+            continue
+        if any(
+            forecast.data_use is not ForecastDataUse.PROVISIONAL_RATING
+            for forecast in outcome.result.forecasts
+        ):
+            raise ConfigurationError("persistence forecast lost its rating purpose")
+        _, stored = _store_station_forecasts(
+            forecasts,
+            outcome.result.forecasts,
+            station_id=sid,
+            active_curves=None,
+            thresholds=None,
+            errors=errors,
+            refused=set(),
+        )
+        forecasts_stored += stored
+        succeeded += int(stored > 0)
+
+    _capture_rejected_forecasts(rejected_store, rejected)
+    log.info(
+        "forecast_cycle.provisional_persistence",
+        attempted=len(roster),
+        stored=succeeded,
+    )
+    return ForecastCycleResult(
+        cycle_time=issue,
+        health=(
+            ForecastCycleHealth.FAILED
+            if not succeeded
+            else ForecastCycleHealth.DEGRADED
+            if errors
+            else ForecastCycleHealth.HEALTHY
+        ),
+        stations_attempted=len(roster),
+        stations_succeeded=succeeded,
+        stations_failed=len(roster) - succeeded,
+        forecasts_stored=forecasts_stored,
+        alerts_checked=False,
+        duration_ms=(time.perf_counter() - flow_t0) * 1000,
+        errors=tuple(errors),
+    )
 
 
 def _select_cycle_models(
@@ -2826,6 +3044,56 @@ def _load_selected_provider_config(
     return load_forecast_provider_config(Path(base_path), worker_paths, selection)
 
 
+def _prepare_provisional_rating_inputs(
+    config: DeploymentConfig,
+    selected_provider: DhmConfig | None,
+    rating_inputs: object | None,
+    forecast_store: ForecastStore | None,
+    rejected_forecast_store: RejectedForecastStore | None,
+) -> NativeRatingInputs:
+    from sapphire_flow.config.dhm import DhmConfig
+    from sapphire_flow.flows.ingest_observations import load_adapter_config
+    from sapphire_flow.services.rating_inputs import (
+        NativeRatingInputs,
+        RatingCurrentReader,
+    )
+
+    if not config.provisional_ratings:
+        raise ConfigurationError(
+            "provisional rating cycle requires explicit scoped opt-ins"
+        )
+    if not isinstance(rating_inputs, NativeRatingInputs):
+        dhm = (
+            selected_provider
+            if selected_provider is not None
+            else load_adapter_config()
+        )
+        if not isinstance(dhm, DhmConfig) or rating_inputs is None:
+            raise ConfigurationError(
+                "provisional rating cycle requires native DHM reader"
+            )
+        rating_inputs = NativeRatingInputs(
+            reader=cast("RatingCurrentReader", rating_inputs),
+            dhm=dhm,
+            bindings=tuple(
+                binding.to_domain() for binding in config.provisional_ratings
+            ),
+        )
+    purpose = ForecastDataUse.PROVISIONAL_RATING
+    if getattr(forecast_store, "data_use", None) is not purpose:
+        raise ConfigurationError(
+            "provisional rating cycle requires purpose-scoped forecast store"
+        )
+    if (
+        rejected_forecast_store is not None
+        and getattr(rejected_forecast_store, "data_use", None) is not purpose
+    ):
+        raise ConfigurationError(
+            "provisional rating cycle requires purpose-scoped rejection store"
+        )
+    return rating_inputs
+
+
 def _parse_operator_retry(
     raw: dict[str, str] | None,
     cycle_time: str | None,
@@ -2975,6 +3243,7 @@ def run_forecast_cycle_flow(
     operational_weather_adapter: object | None = None,
     operational_weather_principal: object | None = None,
     model_ids: list[str] | None = None,
+    tenant_store: object | None = None,
 ) -> ForecastCycleResult:
     operator_request = _parse_operator_retry(operator_daily_retry, cycle_time, data_use)
     flow_t0 = time.perf_counter()
@@ -3094,6 +3363,49 @@ def run_forecast_cycle_flow(
 
                 config = DeploymentConfig(max_retention_days=600)
 
+        if (
+            data_use is ForecastDataUse.PROVISIONAL_RATING
+            and selected_model_ids == frozenset({PERSISTENCE_DAILY_GRID_MODEL_ID})
+        ):
+            if tenant_store is None:
+                tenant_store = stores.get("tenant_store")
+            if tenant_store is None or group_store is None:
+                raise ConfigurationError(
+                    "persistence requires tenant and station group stores"
+                )
+            native_rating_inputs = _prepare_provisional_rating_inputs(
+                config,
+                selected_provider,
+                rating_inputs,
+                forecast_store,
+                rejected_forecast_store,
+            )
+            return _run_provisional_persistence_cycle(
+                config=config,
+                cycle_time=cycle_time,
+                stations=station_store,
+                tenants=cast("TenantStore", tenant_store),
+                groups=cast("StationGroupStore", group_store),
+                observations=cast("ObservationStore", obs_store),
+                artifacts=cast("ModelArtifactStore", artifact_store),
+                rating_inputs=native_rating_inputs,
+                forecasts=cast("ForecastStore", forecast_store),
+                rejected_store=rejected_forecast_store,
+                weather_store=cast("WeatherForecastStore", weather_forecast_store),
+                basins=cast("BasinStore", basin_store),
+                baselines=cast("ClimBaselineStore", baseline_store),
+                states=cast("ModelStateStore", model_state_store),
+                models=models,
+                qc_rules=qc_rules
+                if qc_rules is not None
+                else _load_forecast_qc_rules(),
+                clock=clock,
+                id_gen=id_gen,
+                rng=rng,
+                attempt_id=attempt_id,
+                flow_t0=flow_t0,
+            )
+
         from sapphire_flow.config.operational_weather import OperationalPastWeatherRoute
 
         selected_weather_route = (
@@ -3165,45 +3477,13 @@ def run_forecast_cycle_flow(
                 )
 
         if data_use is ForecastDataUse.PROVISIONAL_RATING:
-            from sapphire_flow.config.dhm import DhmConfig
-            from sapphire_flow.flows.ingest_observations import load_adapter_config
-            from sapphire_flow.services.rating_inputs import (
-                NativeRatingInputs,
-                RatingCurrentReader,
+            rating_inputs = _prepare_provisional_rating_inputs(
+                config,
+                selected_provider,
+                rating_inputs,
+                forecast_store,
+                rejected_forecast_store,
             )
-
-            if not config.provisional_ratings:
-                raise ConfigurationError(
-                    "provisional rating cycle requires explicit scoped opt-ins"
-                )
-            if not isinstance(rating_inputs, NativeRatingInputs):
-                dhm = (
-                    selected_provider
-                    if selected_provider is not None
-                    else load_adapter_config()
-                )
-                if not isinstance(dhm, DhmConfig) or rating_inputs is None:
-                    raise ConfigurationError(
-                        "provisional rating cycle requires native DHM reader"
-                    )
-                rating_inputs = NativeRatingInputs(
-                    reader=cast("RatingCurrentReader", rating_inputs),
-                    dhm=dhm,
-                    bindings=tuple(
-                        item.to_domain() for item in config.provisional_ratings
-                    ),
-                )
-            if getattr(forecast_store, "data_use", None) is not data_use:
-                raise ConfigurationError(
-                    "provisional rating cycle requires purpose-scoped forecast store"
-                )
-            if (
-                rejected_forecast_store is not None
-                and getattr(rejected_forecast_store, "data_use", None) is not data_use
-            ):
-                raise ConfigurationError(
-                    "provisional rating cycle requires purpose-scoped rejection store"
-                )
 
         config_path_for_adapter = os.environ.get("SAPPHIRE_CONFIG")
         # The grid_extractor selector is honored whether or not an adapter is
@@ -3342,8 +3622,9 @@ def run_forecast_cycle_flow(
                 ModelId(model_id)
                 for binding in config.provisional_ratings
                 for model_id in binding.model_ids
+                if model_id != PERSISTENCE_DAILY_GRID_MODEL_ID
             }
-            if any(
+            if not enabled_models or any(
                 not isinstance(models.get(model_id), GroupForecastModel)
                 for model_id in enabled_models
             ):
@@ -3356,6 +3637,7 @@ def run_forecast_cycle_flow(
                 (StationId(binding.station_id), ModelId(model_id))
                 for binding in config.provisional_ratings
                 for model_id in binding.model_ids
+                if model_id in enabled_models
             )
             if selected_weather_route and data_use is ForecastDataUse.PROVISIONAL_RATING
             else None

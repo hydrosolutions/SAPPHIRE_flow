@@ -193,7 +193,7 @@ def merge_rating_days(
     samples: tuple[RatingDerivedDischarge, ...],
     *,
     issue_time: UtcDatetime,
-    weather_cycle_time: UtcDatetime,
+    weather_cycle_time: UtcDatetime | None,
     unreconciled_sources: tuple[RatingUnreconciledSource, ...] = (),
     period: ForecastPeriodDefinition | None = None,
 ) -> tuple[pl.DataFrame, ForecastInputLineage | None, UtcDatetime | None]:
@@ -384,22 +384,24 @@ def merge_rating_days(
         )
         not in measured_days
     )
-    rating_lineage = (
-        RatingInputLineage(
+    rating_lineage: RatingInputLineage | RatingPeriodInputLineage
+    if period is None:
+        if weather_cycle_time is None:
+            raise ValueError("legacy rating lineage requires a weather cycle")
+        rating_lineage = RatingInputLineage(
             issue_time=issue_time,
             weather_cycle_time=weather_cycle_time,
             days=tuple(legacy_support),
             unreconciled_sources=omissions,
         )
-        if period is None
-        else RatingPeriodInputLineage(
+    else:
+        rating_lineage = RatingPeriodInputLineage(
             issue_time=issue_time,
             weather_cycle_time=weather_cycle_time,
             days=tuple(period_support),
             unreconciled_sources=omissions,
             period_definition=period,
         )
-    )
     lineage = ForecastInputLineage(
         transformation_versions=tuple(sorted(policies)),
         rating_input=rating_lineage,

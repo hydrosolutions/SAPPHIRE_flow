@@ -207,12 +207,17 @@ def test_largest_spread_retains_nonnegative_discharge() -> None:
     assert outputs["discharge"].values["value"].min() >= 0
 
 
-def test_evaluation_model_is_not_in_fallback_ladder() -> None:
+def test_grid_persistence_is_a_fallback_with_explicit_discovery() -> None:
+    from sapphire_flow.services.model_registry import discover_models
     from sapphire_flow.types.ids import (
         FALLBACK_ASSIGNMENT_PRIORITIES,
         FALLBACK_MODEL_IDS,
         PERSISTENCE_DAILY_GRID_MODEL_ID,
     )
 
-    assert PERSISTENCE_DAILY_GRID_MODEL_ID not in FALLBACK_MODEL_IDS
-    assert PERSISTENCE_DAILY_GRID_MODEL_ID not in FALLBACK_ASSIGNMENT_PRIORITIES
+    assert PERSISTENCE_DAILY_GRID_MODEL_ID in FALLBACK_MODEL_IDS
+    assert FALLBACK_ASSIGNMENT_PRIORITIES[PERSISTENCE_DAILY_GRID_MODEL_ID] == 90
+    assert PERSISTENCE_DAILY_GRID_MODEL_ID not in discover_models()
+    assert PERSISTENCE_DAILY_GRID_MODEL_ID in discover_models(
+        include_evaluation_models=True
+    )

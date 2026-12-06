@@ -9,9 +9,9 @@ values stay separate from ordinary observations and default operational skill.
 
 `persistence_daily_grid` implements the existing FI protocol with past discharge
 only. The SAP adapter receives an explicit output horizon; it does not manufacture
-future weather or change FI. Default discovery excludes this evaluation-only
-model, so station onboarding and the operational fallback remain unchanged.
-Artifact import and hindcast resolution explicitly include evaluation models.
+future weather or change FI. Default discovery excludes this model from general
+station onboarding. Artifact import, hindcast resolution and the explicit Nepal
+persistence cycle include it.
 
 The last complete daily mean must have a known availability time no later than
 issue. The output is fifteen daily START-labelled periods at 18:00 UTC. At a
@@ -24,6 +24,57 @@ persistence heuristic: `last + abs(last) * spread * (step+1) * (2*q-1)`, default
 spread0.05, constrained to0..1/13.5 to prevent negative discharge across the
 fifteen-day horizon (floating-point undershoot is clamped to zero). This is **uncalibrated uncertainty**, not fitted predictive spread.
 The immutable artifact records spread, grid, schema and configuration hash.
+
+## Nepal staging persistence fallback
+
+Use the [21-gauge rollout plan](../plans/2026-12-06-nepal-persistence-fallback.md)
+to reconcile stations and the existing SE CMAL runs. Import the same
+`DailyPersistenceArtifact` configuration per station for hindcasts and live use.
+Reuse an exact active artifact when present. Use the normal audited
+`create_station_assignment` for each staging gauge with an active artifact,
+daily cadence and priority 90. Keep the legacy persistence assignments until
+the replacement has been verified.
+
+Add `persistence_daily_grid` to the approved model IDs of each relevant existing
+`provisional_ratings` binding. Verify tenant, station, feed and curve identity.
+At a 00:00 UTC issue, the prior 18:00 UTC period starts 30 hours earlier, so the
+reconciliation window must cover at least two days. Preserve the existing
+station admission states and CMAL bindings. Record missing input scope or past
+discharge per gauge. The MVP uses the available rating estimate for a closed
+period and retains its partial-support warning and provisional access controls.
+
+Run `forecast-cycle/forecast-cycle` with these parameters. Verify a bounded
+staging run before enabling a separate daily schedule for this invocation.
+Scheduled runs leave `cycle_time` unset and use the current midnight UTC issue.
+Supply an explicitly UTC midnight timestamp for a manual replay.
+
+```json
+{"data_use":"provisional_rating","model_ids":["persistence_daily_grid"]}
+```
+
+This invocation starts without weather preparation and stores runoff-only
+provenance. Forecasts require qualifying rating evidence recorded by issue.
+Check the reviewer dashboard with both authorized forecast purposes and verify
+selection of eligible same-issue persistence when SE CMAL is unavailable.
+Report any gauge without qualifying inputs. If the pilot fails, disable the
+persistence schedule and restore its opt-ins and assignments from the staging
+receipt.
+
+### Compare historical skill on common samples
+
+Run `run_hindcast` for the persistence artifact over the station's existing SE
+CMAL issue window with the qualified historical discharge catalogue and explicit
+availability policy. Use 2013–2019 where qualified and the 2012 window at
+Barhbise. Record each new hindcast run ID.
+
+Invoke `compare_nepal_persistence_flow` in the deployed worker environment for
+one gauge at a time. Pass both artifact/run IDs, the bounded ordinary evaluation
+descriptor, the historical source catalogue, reference displacement and the
+staging configuration path. The comparison keeps completed daily outputs on
+common issue times, uses one QC-passed reference snapshot and publishes both
+bounded generations with an audit receipt in one transaction. Retain the sample
+digest, counts by signed lead and both generation IDs. Read scores back through
+`skill-options` and `skill` before expanding beyond the pilot.
 
 ## Bounded operator path
 

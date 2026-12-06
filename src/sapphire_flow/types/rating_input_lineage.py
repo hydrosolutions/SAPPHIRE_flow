@@ -126,7 +126,7 @@ class RatingPeriodInputLineage:
     availability_basis: Literal["database_recording_upper_bound"] = (
         "database_recording_upper_bound"
     )
-    weather_cycle_time: UtcDatetime
+    weather_cycle_time: UtcDatetime | None
     days: tuple[RatingPeriodSupport, ...]
     artifact_id: ArtifactId | None = None
     weather_record_ids: tuple[str, ...] = ()
@@ -149,6 +149,10 @@ class RatingPeriodInputLineage:
             raise ValueError("rating periods require daily mean or max")
         if self.availability_basis != "database_recording_upper_bound":
             raise ValueError("unknown rating availability basis")
+        if self.weather_cycle_time is None and (
+            self.weather_record_ids or self.forcing_versions
+        ):
+            raise ValueError("weather lineage requires a weather cycle")
         if any(
             self.period_definition.grid.floor(day.day) != day.day
             or day.available_at > self.issue_time

@@ -87,7 +87,7 @@ class TestAuditEventType:
     def test_exists_as_runtime_enum(self) -> None:
         _require_audit_event_type()
 
-    def test_has_exactly_thirty_one_values(self) -> None:
+    def test_has_exactly_thirty_four_values(self) -> None:
         """The count is a deliberate lock: a new member must be a conscious edit
         HERE, in the expected set below, and in the authoritative spec
         (`docs/spec/types-and-protocols.md`) — three places, like the Dockerfile's
@@ -101,9 +101,10 @@ class TestAuditEventType:
         Issue 501 adds station_ingest_pause_changed.
         Onboarding-targets plan T1 adds station_targets_declared and T5
         station_weather_source_bound.
+        The Nepal persistence comparison adds skill_comparison_published.
         """
         audit_event_type = _require_audit_event_type()
-        assert len(audit_event_type) == 33
+        assert len(audit_event_type) == 34
 
     def test_values_match_spec_plus_additive_members(self) -> None:
         audit_event_type = _require_audit_event_type()
@@ -141,6 +142,7 @@ class TestAuditEventType:
             "fine_tuning_decision",
             "station_targets_declared",
             "station_weather_source_bound",
+            "skill_comparison_published",
         }
         assert {e.value for e in audit_event_type} == expected
 

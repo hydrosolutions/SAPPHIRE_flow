@@ -6,6 +6,7 @@ from sapphire_flow.adapters.dhm import validate_dhm_station_binding
 from sapphire_flow.config.provisional_rating import RatingStationAdmission
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.types.enums import StationKind, StationStatus
+from sapphire_flow.types.ids import NEPAL_SE_CMAL_MODEL_ID
 from sapphire_flow.types.native_capture import CanonicalProviderIdentity
 
 if TYPE_CHECKING:
@@ -13,7 +14,27 @@ if TYPE_CHECKING:
 
     from sapphire_flow.config.dhm import DhmConfig
     from sapphire_flow.config.provisional_rating import NativeRatingBinding
+    from sapphire_flow.protocols.stores import StationGroupStore, TenantStore
+    from sapphire_flow.types.ids import StationId, TenantId
     from sapphire_flow.types.station import StationConfig
+
+
+def nepal_se_cmal_roster(
+    tenants: TenantStore,
+    groups: StationGroupStore,
+) -> tuple[TenantId, frozenset[StationId]]:
+    tenant = tenants.fetch_tenant_by_code("chwrr")
+    if tenant is None:
+        raise ConfigurationError("Nepal persistence requires the CHWRR tenant")
+    roster = frozenset(
+        station_id
+        for group in groups.fetch_groups_for_model(NEPAL_SE_CMAL_MODEL_ID)
+        if group.tenant_id == tenant.id
+        for station_id in group.station_ids
+    )
+    if not roster:
+        raise ConfigurationError("Nepal persistence requires the active SE CMAL roster")
+    return tenant.id, roster
 
 
 def admitted_onboarding_bindings(
