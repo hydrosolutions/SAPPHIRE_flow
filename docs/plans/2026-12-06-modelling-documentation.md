@@ -1,0 +1,186 @@
+---
+status: PARTIAL
+created: 2026-12-06
+title: Publish SAPPHIRE Flow modelling methods and benchmark evidence
+---
+
+# Publish SAPPHIRE Flow modelling methods and benchmark evidence
+
+The owner authorized the first methods release and the two-week AquaCast
+documentation milestone. The first SAPPHIRE Flow pages are prepared for
+review and publishing from `main`.
+
+Put machine learning first on **Science & models**. A forecaster should be able
+to see what the model takes in, how it learns, and what its forecast range
+represents. A hydrologist should be able to trace those explanations to the
+method literature and to a specific SAPPHIRE Flow model configuration.
+
+## Publication decisions
+
+| Source | Public documentation | Recommendation |
+| --- | --- | --- |
+| AquaCast | Publish the first ML explanation on SAPPHIRE Flow using public implementation sources and academic literature. Link to AquaCast's own reviewed method notes once they have public URLs. | Keep the source repository private. Plan a separate Pages site for approved documents within the next two weeks. Treat any eventual code, weights, or data release as a separate decision. |
+| Static extraction | Explain how outlet locations, delineated basins, source layers, and climate summaries produce basin attributes. Use a synthetic basin package to show the handoff to SAPPHIRE Flow. | Treat the current appliance as a Nepal implementation. Its prepared hydrography, HydroATLAS, and ERA5-Land inputs cover the Nepal release. Broader usability would need region-specific inputs and an independently verified example outside Nepal. |
+| ForecastInterface | Link model developers to the public contract from **Technical reference & API**. Describe required inputs and forecast outputs briefly on **Science & models**. | Link to the upstream documentation. [ForecastInterface](https://github.com/hydrosolutions/ForecastInterface) |
+| Training resources | Link to the hands-on tutorial at the end of the ML guide. Keep **Training** as the home for exercises. | Use the existing public tutorial. [Deep Learning for Runoff Forecasting](https://hydrosolutions.github.io/dl_runoff_tutorial/) |
+| Flow Map and other operational tools | Give each tool a short role where it helps explain a model input or a forecaster's task. Link from the relevant guide when a public, maintained description exists. | Keep restricted operator material with its intended audience. Put forecast interpretation in the **Forecaster manual** and skill results in **Forecast evaluation**. |
+
+Public methods can cite released literature, reviewed summaries, and the public
+SAPPHIRE Flow implementation. Keep private source revisions, weights, data
+bundles, and operating instructions in the team's controlled materials.
+
+## Phase 1 — Verify the methods and source permissions
+
+### T1 — Establish what the public guide can claim
+
+- **Outcome.** Each method claim has an implementation source and each
+  external finding has a primary citation.
+- **Scope.** Reuse the AquaCast methods notes, the SAPPHIRE Flow model wrappers
+  and input requirements, the Nepal modelling design notes, and the project
+  literature review. Have the model maintainer confirm the relevant backbone,
+  uncertainty head, training approach, input list, horizon, and current
+  deployment or research status for each model card. Have the static package
+  maintainer confirm the data sources, geographic coverage, and package
+  handoff. Use already-public sources and synthetic examples for the first
+  release. Seek approval for any private material and for claims about actual
+  deployment status before including them.
+- **Verification.** Record the source revision, evidence for each claim,
+  publication disposition, and approving maintainer. Keep the source record
+  with the team and use public references in the reader-facing guide. Resolve
+  every DOI and describe each study's results in its own evaluation context.
+- **Baseline.** The existing science page covers Nepal design choices and
+  ForecastInterface. The detailed ML methods and model guides are pending.
+
+## Phase 2 — Publish methods and the Nepal example
+
+### T2 — Write the ML guide and initial model card
+
+- **Outcome.** A reader can follow a streamflow forecast from inputs at issue
+  time to its median and predictive quantiles.
+- **Scope.** Start with dynamic inputs and static basin attributes. Explain
+  how a model can learn across basins, the verified use of pretraining or
+  local fine-tuning, how training and evaluation periods are separated, and
+  what is available at forecast issuance. Use the first verified AquaCast
+  configuration as a model card. Describe the network backbone and the
+  CMAL distribution head separately. Explain conditional streamflow
+  uncertainty, how it differs from variation across weather ensemble
+  members, and what a forecaster can infer from quantiles. Include one short
+  synthetic forecast example and annotate the limitations that matter for
+  sparse observations, unfamiliar basins, and high flows.
+- **Verification.** A hydrologist checks the model card against the configured
+  model and checks each scientific claim against its cited paper. Date the
+  model card and revisit it when the configuration, inputs, or deployment
+  status changes. Place published research results beside their original
+  study context and reserve SAPPHIRE Flow performance figures for T5.
+
+### T3 — Document static inputs and route readers to related tools
+
+- **Outcome.** Readers can tell which basin attributes are reusable concepts
+  and what the Nepal appliance actually covers.
+- **Scope.** Add a **Basin attributes and the Nepal workflow** section using a
+  synthetic example. Explain delineation, source versions, feature units,
+  period or coverage where relevant, and how the package reaches the model.
+  Apply the tool links in the publication table. Put longer operator
+  procedures in their maintained documentation.
+- **Verification.** Check the example against the
+  [SAPPHIRE Flow basin-package contract](../requirements/04-basin-static-artifact-contract.md).
+  Verify the scope with the package maintainer and open each public link in
+  a signed-out browser.
+
+### T4 — Publish the methods
+
+- **Outcome.** The **Science & models** page leads with machine learning and
+  provides routes to training, the technical contract, and evaluation.
+- **Scope.** Update the existing page and its navigation. Preserve the
+  previously shared anchors. Add a short description of the benchmark
+  protocol to **Forecast evaluation** alongside the existing synthetic CRPS
+  example. Use the existing GitHub Pages checks and publication workflow.
+- **Verification.** Review citations, link targets, headings, and phone-width
+  readability. Verify the deployed pages without signing in.
+
+## Phase 3 — Add results when a benchmark clears review
+
+### T5 — Release the first approved benchmark
+
+- **Outcome.** A reader can compare model skill against a named baseline at
+  each reported lead time, with enough context to interpret the result.
+- **Scope.** Start with one approved public-data or disclosure-cleared result.
+  A Swiss public-data comparison is a candidate if its inputs and results
+  clear that review. Prefer a shared forecast grid and a credible persistence
+  baseline. Compare the same issue times, lead times, and observations with
+  common observation quality criteria and target units. Each model uses the
+  inputs that would have been available to it at issue time.
+  Exclude cases with missing scoring observations or a missing forecast from
+  both sides of the comparison. Report the resulting counts and exclusions.
+  For probabilistic forecasts, report mean CRPS and skill relative to
+  persistence, computed as one minus the ratio of their mean CRPS values
+  whenever the baseline mean is positive.
+  Record training and evaluation separation, forcing type, sample counts,
+  coverage gaps, metric definitions, and model versions. Before scoring,
+  define the minimum number of independent periods needed to report
+  uncertainty. For thinner evidence, report the comparison as descriptive.
+  Limit each conclusion to the tested region and conditions. Label operational forecasts,
+  forecast-driven hindcasts, and reanalysis-driven experiments according to
+  the evidence. Keep provisional rating-derived discharge in a separately
+  qualified evaluation. Use aggregates or approved named stations according
+  to the data owner's release decision.
+- **Verification.** A hydrologist checks comparability and interpretation and
+  the data owner clears the exact table or figure for publication. Record
+  its sources, run provenance, limitations, and review date. Publish it
+  under **Forecast evaluation** as soon as those checks pass, with a link
+  from the relevant model card.
+- **Baseline.** The public site has a synthetic CRPS example. The repository
+  provides matched-grid persistence and evaluation tooling that can support
+  a candidate comparison.
+
+## Two-week milestone — Publish AquaCast's public method notes
+
+### T6 — Publish selected documentation from the private AquaCast repository
+
+- **Outcome.** By 20 December 2026, aim to give the first reviewed AquaCast
+  method notes their own public URLs. The SAPPHIRE Flow methods release can
+  ship as soon as T4 is verified. Benchmark publication follows its own evidence.
+- **Scope.** The organization's plan supports Pages from private repositories.
+  Check its publication policy and confirm the AquaCast
+  maintainer and owner approval route at the start of the two-week window.
+  Put the approved ML and CMAL documentation and its public assets in a
+  dedicated `public-docs/` folder. Use a GitHub Actions build that uploads
+  only an explicit list of approved files. Assign an AquaCast maintainer to
+  review changes to that list and to the published material. Keep the AquaCast
+  repository private. The expected site address is
+  `https://hydrosolutions.github.io/aquacast/`. Use the verified URLs from the
+  relevant SAPPHIRE Flow sections once both sites are ready.
+  [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) ·
+  [Custom GitHub Pages workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+- **Fallback.** If publication permission or content approval is pending at
+  the target date, keep using the reviewed SAPPHIRE Flow guide and revisit the
+  separate AquaCast release when the approval is available.
+- **Verification.** Have the owner approve the exact files for public release.
+  Compare the Pages artifact with that file list and check the final pages and
+  links without signing in. Confirm the repository's visibility is private and
+  record the deployed revision. Verify the cross-links after the SAPPHIRE Flow
+  update.
+
+## Starter literature
+
+| Reader question | Primary source |
+| --- | --- |
+| How can a single model learn across many basins and use their attributes? | [Kratzert et al. (2019), regional learning and the entity-aware LSTM](https://doi.org/10.5194/hess-23-5089-2019). |
+| How does a distributional model estimate streamflow uncertainty? | [Klotz et al. (2022), rainfall–runoff uncertainty and CMAL](https://doi.org/10.5194/hess-26-1673-2022). |
+| What has been demonstrated in a separate large-scale flood forecasting study? | [Nearing et al. (2024), extreme floods in ungauged watersheds](https://doi.org/10.1038/s41586-024-07145-1). |
+| What are the origins of large-sample hydrology benchmarks? | [Kratzert et al. (2023), Caravan](https://doi.org/10.1038/s41597-023-01975-w). |
+| Where do the Nepal example's basin and climate inputs come from? | [Yamazaki et al. (2019), MERIT Hydro](https://doi.org/10.1029/2019WR024873), [Linke et al. (2019), HydroATLAS](https://doi.org/10.1038/s41597-019-0300-6), and [Muñoz-Sabater et al. (2021), ERA5-Land](https://doi.org/10.5194/essd-13-4349-2021). |
+| How should distribution forecasts be verified? | [WMO guidance on hydrological forecast verification](https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts) and [Ben Bouallègue et al. (2020), ensemble CRPS, equation 1](https://doi.org/10.1080/16000870.2019.1697165). |
+
+## Dependencies
+
+```json
+{
+  "T1": [],
+  "T2": ["T1"],
+  "T3": ["T1"],
+  "T4": ["T2", "T3"],
+  "T5": ["T4"],
+  "T6": ["T4"]
+}
+```

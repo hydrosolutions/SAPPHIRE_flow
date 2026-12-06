@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow modelling design for Nepal and its forecast model interface.">
+    <meta name="description" content="How SAPPHIRE Flow uses machine learning, predicts streamflow uncertainty, and prepares basin attributes for Nepal.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Science &amp; models · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -29,12 +29,49 @@
       <div class="reference-layout">
         <nav class="contents reference-contents" aria-label="On this page">
           <ul>
+            <li><a href="#machine-learning">Machine-learning forecasts</a></li>
+            <li><a href="#aquacast-cmal">AquaCast CMAL</a></li>
             <li><a href="#nepal-modelling">Nepal modelling</a></li>
+            <li><a href="#basin-attributes">Basin attributes</a></li>
             <li><a href="#model-interface">Model interface</a></li>
           </ul>
         </nav>
 
         <article class="reference-reader" aria-label="Science &amp; models">
+          <section id="machine-learning" aria-labelledby="ml-heading">
+            <h2 id="ml-heading">How a machine-learning forecast works</h2>
+            <p>At forecast issue time, a streamflow model can use recent river observations,
+              weather forecasts for the days ahead, and basin attributes such as area, slope,
+              and long-term climate. The model uses these inputs to estimate discharge for each
+              forecast lead time. Weather ensembles describe variation in possible future
+              weather. Streamflow quantiles describe uncertainty in the river forecast.</p>
+            <p>A regional model learns from records across many basins. Basin attributes help it
+              distinguish how catchments respond to similar weather.
+              <a href="https://doi.org/10.5194/hess-23-5089-2019">Kratzert et al. (2019) on regional learning and basin attributes</a>.</p>
+            <p>Local fine-tuning adapts a pretrained model with local observations. Evaluate the
+              adapted model on a period held out from both training and fine-tuning.
+              <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Try the Deep Learning for Runoff Forecasting tutorial</a>.</p>
+          </section>
+
+          <section id="aquacast-cmal" aria-labelledby="cmal-heading">
+            <h2 id="cmal-heading">AquaCast CMAL</h2>
+            <p>The <code>cmal_small</code> configuration in SAPPHIRE Flow is an example of a
+              daily discharge model. It uses 30 days of recent discharge, forecast precipitation
+              and mean temperature, and static basin attributes. Its forecast horizon is ten days.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">View the configuration used for this profile</a>.</p>
+            <p>The long short-term memory network (LSTM) learns from sequences of inputs. The
+              Countable Mixture of Asymmetric Laplacians (CMAL) layer estimates a predictive
+              distribution of streamflow by combining asymmetric Laplace distributions with
+              learned weights. Its streamflow quantiles are conditional on the supplied inputs.
+              <a href="https://doi.org/10.5194/hess-26-1673-2022">Klotz et al. (2022) on rainfall–runoff uncertainty</a>.</p>
+            <p>In a synthetic one-day forecast, the median (P50) is 25 m³/s and P10 and P90
+              are 15 and 42 m³/s. Together those bounds define the central 80% prediction
+              interval. For comparable cases, the target coverage is 80% of observations inside
+              their forecast intervals. Sparse records and rare high flows
+              limit how precisely coverage can be estimated.
+              <a href="forecast-evaluation.html#benchmarking">How forecasts are compared</a>.</p>
+          </section>
+
           <section id="nepal-modelling" aria-labelledby="nepal-heading">
             <h2 id="nepal-heading">Nepal modelling design notes</h2>
             <p>The design notes consider three choices for Nepal forecasts.</p>
@@ -49,12 +86,29 @@
             </dl>
           </section>
 
+          <section id="basin-attributes" aria-labelledby="basin-heading">
+            <h2 id="basin-heading">Basin attributes and the Nepal workflow</h2>
+            <p>Static attributes describe the catchment upstream of a station. The Nepal workflow
+              delineates that catchment with prepared MERIT Hydro data, summarizes attributes from
+              HydroATLAS, and derives long-term climate indices from ERA5-Land. The prepared inputs
+              cover the Nepal implementation. An application elsewhere needs source layers with
+              coverage for its region.
+              <a href="https://doi.org/10.1029/2019WR024873">MERIT Hydro</a> ·
+              <a href="https://doi.org/10.1038/s41597-019-0300-6">HydroATLAS</a> ·
+              <a href="https://doi.org/10.5194/essd-13-4349-2021">ERA5-Land</a>.</p>
+            <p>A synthetic basin might have an area of 120 km² and mean annual precipitation of
+              1,100 mm. The basin package carries the geometry, attribute values, and a
+              feature catalogue with their units and provenance. SAPPHIRE Flow imports the package
+              and supplies the attributes required by each model.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/docs/requirements/04-basin-static-artifact-contract.md">Basin package contract</a>.</p>
+          </section>
+
           <section id="model-interface" aria-labelledby="model-heading">
             <h2 id="model-heading">Forecast model interface</h2>
             <p>Models integrated through ForecastInterface declare their required target series,
               time-varying inputs, and any static basin attributes. A model returns a forecast or a
               structured failure when it cannot run with the supplied inputs.</p>
-            <p><span class="status">Coming soon</span> Forecasting methods and model guides.</p>
+            <p><a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface developer documentation</a>.</p>
           </section>
         </article>
       </div>

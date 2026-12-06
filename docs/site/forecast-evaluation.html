@@ -31,6 +31,7 @@
           <ul>
             <li><a href="#forecast-evaluation">Evaluation methods</a></li>
             <li><a href="#crps-example">Worked CRPS example</a></li>
+            <li><a href="#benchmarking">Benchmarking</a></li>
           </ul>
         </nav>
 
@@ -103,6 +104,24 @@
             <p>Both medians match the observation. Forecast A scores better in this case with a lower
               CRPS. Compare models using mean CRPS over the same forecast–observation pairs at each lead time.</p>
             <p><span class="status">Coming soon</span> Sample plots and diagram interpretation.</p>
+          </section>
+
+          <section id="benchmarking" aria-labelledby="benchmark-heading">
+            <h2 id="benchmark-heading">How to compare models</h2>
+            <p>Compare each model against a baseline on the same stations, issue times, lead
+              times, and observed values. A persistence baseline uses the latest available
+              observation as its reference. Use data available at issue time and exclude cases
+              with a missing observation or forecast from both sides. Report the number of
+              matched cases and the exclusions.</p>
+            <p>For a probabilistic comparison, report mean CRPS at each lead time. Lower values
+              indicate better scores on the matched cases. When the baseline mean CRPS is positive,
+              skill relative to the baseline is one minus the model’s mean CRPS divided by the
+              baseline’s mean CRPS. A positive skill score favours the model on that sample.</p>
+            <p>Document the evaluation period, the separation from training and fine-tuning,
+              the model versions, and which observations were used. Distinguish live forecasts,
+              hindcasts driven by archived weather forecasts, and experiments driven by reanalysis.
+              Interpret a benchmark in the region and conditions it actually tested.
+              <a href="https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts">WMO guidelines on hydrological forecast verification</a>.</p>
           </section>
         </article>
       </div>

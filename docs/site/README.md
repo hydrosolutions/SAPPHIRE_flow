@@ -22,7 +22,9 @@ with the named standard.
 ## Repository sources
 
 - Science and models. [Nepal modelling notes](../design/v1-nepal-modelling.md) ·
-  [Forecast model interface analysis](../requirements/03-forecast-interface-adherence.md)
+  [Forecast model interface analysis](../requirements/03-forecast-interface-adherence.md) ·
+  [AquaCast CMAL configuration](../../src/sapphire_flow/models/aquacast/configs/cmal_small.yaml) ·
+  [Basin package contract](../requirements/04-basin-static-artifact-contract.md)
 - Forecast evaluation. [CRPS implementation](../../src/sapphire_flow/services/skill/metrics.py)
 - Technical reference. [System architecture](../architecture-context.md) ·
   [Configuration reference](../spec/config-reference.toml) ·
