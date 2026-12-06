@@ -465,6 +465,7 @@ class AuditEventType(Enum):     # Plan 147 Slice B: promoted from design-intent 
     OBSERVATIONS_LOADED = "observations_loaded" # additive (Plan 540 M3a)
     RATING_CURVE_STORED = "rating_curve_stored" # additive (Plan 540 M3c)
     THRESHOLDS_IMPORTED = "thresholds_imported"  # authoritative threshold import (#630)
+    SKILL_COMPARISON_PUBLISHED = "skill_comparison_published"  # paired Nepal generations
     OPERATIONAL_WEATHER_REFRESH = "operational_weather_refresh"  # cache tenant rejection
     STATION_INGEST_PAUSE_CHANGED = "station_ingest_pause_changed"  # #501 ingest switch
     STATION_TARGETS_DECLARED = "station_targets_declared"  # onboarding-targets plan T1

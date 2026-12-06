@@ -37,6 +37,7 @@ from sapphire_flow.types.enums import (
     WarmUpSource,
 )
 from sapphire_flow.types.forecast_evidence import StationSourceEvidence
+from sapphire_flow.types.ids import PERSISTENCE_DAILY_GRID_MODEL_ID
 from sapphire_flow.types.model import (
     ModelDataRequirements,
     StationInputData,
@@ -1195,7 +1196,7 @@ def assemble_station_operational_inputs(
     issue_time: UtcDatetime,
     cycle_time: UtcDatetime,
     nwp_source: str,
-    forcing_source: WeatherReanalysisSource,
+    forcing_source: WeatherReanalysisSource | None,
     weather_forecast_store: WeatherForecastStore,
     obs_store: ObservationStore,
     station_store: StationStore,
@@ -1256,23 +1257,39 @@ def assemble_station_operational_inputs(
         else model.data_requirements
     )
     declared_grid = reqs.time_grid
+    rating_only_persistence = (
+        model_id == PERSISTENCE_DAILY_GRID_MODEL_ID
+        and getattr(model, "artifact_scope", None) is ArtifactScope.STATION
+        and not reqs.past_dynamic_features
+        and not reqs.future_dynamic_features
+        and not reqs.static_features
+        and rating_inputs is not None
+        and selected_weather is None
+    )
     if declared_grid is not None:
         if (
             declared_grid != model.data_requirements.time_grid
             or declared_grid.label is not PeriodLabel.START
             or declared_grid.grid.step != time_step
             or time_step != timedelta(days=1)
-            or selected_weather is None
-            or not isinstance(selected_weather.use, WeatherUseV2)
-            or selected_weather.use.grid != declared_grid.grid
             or reqs.required_past_targets != frozenset({"discharge"})
             or reqs.target_parameters != frozenset({"discharge"})
-            or getattr(model, "artifact_scope", None) is not ArtifactScope.GROUP
+            or (
+                not rating_only_persistence
+                and (
+                    selected_weather is None
+                    or not isinstance(selected_weather.use, WeatherUseV2)
+                    or selected_weather.use.grid != declared_grid.grid
+                    or getattr(model, "artifact_scope", None) is not ArtifactScope.GROUP
+                )
+            )
         ):
             raise ConfigurationError(
                 "declared-grid inputs require matching selected daily START "
                 "group weather"
             )
+    elif rating_only_persistence:
+        raise ConfigurationError("rating-only persistence requires a declared grid")
     elif selected_weather is not None and isinstance(
         selected_weather.use, WeatherUseV2
     ):
@@ -1415,7 +1432,7 @@ def assemble_station_operational_inputs(
             past_targets,
             rating_window.records,
             issue_time=issue_time,
-            weather_cycle_time=cycle_time,
+            weather_cycle_time=None if rating_only_persistence else cycle_time,
             unreconciled_sources=omissions,
             period=rating_period,
         )
@@ -1424,7 +1441,7 @@ def assemble_station_operational_inputs(
                 "operational_inputs.no_provisional_rating_days",
                 station_id=str(station_id),
             )
-            if not (
+            if rating_only_persistence or not (
                 reqs.required_past_targets == frozenset({"discharge"})
                 and reqs.target_parameters == frozenset({"discharge"})
                 and isinstance(model, GroupInputGate)
@@ -1626,6 +1643,8 @@ def assemble_station_operational_inputs(
     if selected_weather is not None:
         past_dynamic = selected_weather.past_dynamic
     elif past_dynamic_features:
+        if forcing_source is None:
+            raise ConfigurationError("past weather inputs require a reanalysis source")
         reanalysis_bindings = station_store.fetch_reanalysis_bindings(station_id)
         raw_forcing = forcing_source.fetch_reanalysis(
             station_configs=reanalysis_bindings,
@@ -1679,10 +1698,12 @@ def assemble_station_operational_inputs(
         past_dynamic = pl.DataFrame()
 
     # --- future_dynamic (NWP) ---
-    nwp_records = (
-        list(selected_weather.future_records)
-        if selected_weather is not None
-        else weather_forecast_store.fetch_weather_forecasts(
+    if rating_only_persistence:
+        nwp_records = []
+    elif selected_weather is not None:
+        nwp_records = list(selected_weather.future_records)
+    else:
+        nwp_records = weather_forecast_store.fetch_weather_forecasts(
             station_id=station_id,
             nwp_source=nwp_source,
             cycle_time=cycle_time,
@@ -1690,7 +1711,6 @@ def assemble_station_operational_inputs(
             if reqs.future_dynamic_features
             else None,
         )
-    )
     if not nwp_records and reqs.future_dynamic_features:
         # Plan 145 D3.2d: log-and-continue rather than abort-the-whole-assembly.
         # `_pivot_nwp_records([], ...)` below yields an empty `future_dynamic`
@@ -1729,7 +1749,10 @@ def assemble_station_operational_inputs(
             ensemble_mode=reqs.ensemble_mode,
             weather_policy=weather_policy,
         )
-    nwp_age_hours = (now - cycle_time).total_seconds() / 3600.0
+    # The quality checker ignores age for RUNOFF_ONLY forecasts.
+    nwp_age_hours = (
+        0.0 if rating_only_persistence else (now - cycle_time).total_seconds() / 3600.0
+    )
     if nwp_age_hours < 0:
         log.warning(
             "operational_inputs.nwp_cycle_in_future", nwp_age_hours=nwp_age_hours

@@ -452,6 +452,7 @@ class AuditEventType(Enum):
     THRESHOLDS_IMPORTED = "thresholds_imported"
     OPERATIONAL_WEATHER_REFRESH = "operational_weather_refresh"
     STATION_INGEST_PAUSE_CHANGED = "station_ingest_pause_changed"
+    SKILL_COMPARISON_PUBLISHED = "skill_comparison_published"
 
 
 class ProvisionalIfsTailMode(Enum):

@@ -11,6 +11,7 @@ The retired `check_readiness.py` helper and its former command examples are hist
 not implementation prerequisites; they are available at the same revision.
 
 - **SAPPHIRE Flow modelling documentation** — [PARTIAL](2026-12-06-modelling-documentation.md); first public methods pages prepared, benchmarks pending review, and separate AquaCast public methods site targeted for 20 December.
+- **Nepal persistence fallback** — [READY](2026-12-06-nepal-persistence-fallback.md); weather-independent issuance for the SE CMAL roster and paired historical scoring prepared for staging.
 - **SAPPHIRE Flow documentation publishing** — [PARTIAL](2026-12-05-publish-documentation-site.md); workflow and public file checks prepared. First GitHub Pages deployment, signed-out verification, and the Nepal article link are pending.
 - **Swiss mixed-resolution observation history** — [reviewed contract](2026-11-05-swiss-mixed-resolution-history.md); backend build in progress, default disabled. Cost qualification, independent patch reviews, frontend/browser acceptance and owner admission remain open.
 - **One-command, deployment-generic update** — [DRAFT](2026-11-11-one-command-deploy.md); one command with test and hotfix tracks for the mac-mini and Nepal/Infomaniak. Owner decisions recorded 2026-11-11 (owner/admin triggers, command also activates, hotfix owner-only); revision 3 after two independent reviews (PASS WITH CHANGES folded in; MVP scope, hardening deferred); ready for the orchestrator to consider READY.
