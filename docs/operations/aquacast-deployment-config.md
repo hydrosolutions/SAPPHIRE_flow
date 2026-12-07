@@ -47,6 +47,20 @@ defaults. Keep both the YAML digest and effective settings in the deployment
 record. The model declaration supplies the scientific contract, including
 time step, grid, lookback, target and features.
 
+## Nepal Engression evaluation
+
+Select `aquacast_models.engression_nepal` in the private overlay and use the
+approved static-encoder inference YAML. This model requires an Engression head
+and native trajectories. Discovery checks the retained count against the
+deployment's `min_operational_ensemble_size` and ForecastInterface's floor
+of eight. The adapter preserves the trajectories as forecast members.
+
+The November 2026 static-encoder export retains 10 members. For the isolated
+pilot, set the top-level `min_operational_ensemble_size = 10` in the disposable
+evaluation profile. Follow the [checkpoint import guide](model-artifact-import-runbook.md)
+and verify the emitted member count before import. Use a separate database and
+artifact directory for bounded recent-period evaluation.
+
 ## Staging parity and rollback
 
 Start with the exact currently used `cmal_small` YAML. Run the packaged

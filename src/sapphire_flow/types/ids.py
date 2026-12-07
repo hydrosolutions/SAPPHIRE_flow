@@ -45,6 +45,7 @@ CLIMATOLOGY_FALLBACK_MODEL_ID = ModelId("climatology_fallback")
 PERSISTENCE_FALLBACK_MODEL_ID = ModelId("persistence_fallback")
 PERSISTENCE_DAILY_GRID_MODEL_ID = ModelId("persistence_daily_grid")
 NEPAL_SE_CMAL_MODEL_ID = ModelId("cmal_nepal_static_encoder_20261123")
+NEPAL_ENGRESSION_MODEL_ID = ModelId("engression_nepal")
 MODEL_TIERS: dict[ModelId, ModelTier] = {
     LINEAR_REGRESSION_DAILY_MODEL_ID: ModelTier.SKILL,
     NWP_REGRESSION_MODEL_ID: ModelTier.SKILL,

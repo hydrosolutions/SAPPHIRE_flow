@@ -215,16 +215,21 @@ def discover_models(
     # onboard-model, the forecast cycle — gets a SAP3-compatible model with
     # `data_requirements`, not a raw FI object exposing only `input_requirement`.
     from sapphire_flow.adapters.forecast_interface import adapt_if_fi
-    from sapphire_flow.config.aquacast import load_aquacast_models
-    from sapphire_flow.types.ids import PERSISTENCE_DAILY_GRID_MODEL_ID
+    from sapphire_flow.config.aquacast import load_aquacast_discovery_config
+    from sapphire_flow.types.ids import (
+        NEPAL_ENGRESSION_MODEL_ID,
+        PERSISTENCE_DAILY_GRID_MODEL_ID,
+    )
     from sapphire_flow.types.ids import ModelId as _ModelId
 
     if config is not None:
         configured = config.aquacast_models
+        minimum_ensemble_size = config.min_operational_ensemble_size
     elif path := config_path or os.environ.get("SAPPHIRE_CONFIG"):
-        configured = load_aquacast_models(path)
+        configured, minimum_ensemble_size = load_aquacast_discovery_config(path)
     else:
         configured = None
+        minimum_ensemble_size = None
     eps = importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP)
     if configured is not None:
         supported = {_ModelId(ep.name) for ep in eps if ep.module == _AQUACAST_MODULE}
@@ -240,6 +245,8 @@ def discover_models(
             external = configured.get(model_id)
             if external is None:
                 continue
+        if model_id == NEPAL_ENGRESSION_MODEL_ID and external is None:
+            continue
         if (
             model_id == PERSISTENCE_DAILY_GRID_MODEL_ID
             and not include_evaluation_models
@@ -247,7 +254,12 @@ def discover_models(
             continue
         try:
             cls = ep.load()
-            raw_instance = cls() if external is None else cls(deployment=external)
+            if model_id == NEPAL_ENGRESSION_MODEL_ID:
+                raw_instance = cls(
+                    deployment=external, minimum_ensemble_size=minimum_ensemble_size
+                )
+            else:
+                raw_instance = cls() if external is None else cls(deployment=external)
             instance = adapt_if_fi(raw_instance)
             _assert_model_classification_declared(
                 model_id,
