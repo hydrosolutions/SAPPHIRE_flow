@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="How SAPPHIRE Flow uses machine learning, predicts streamflow uncertainty, and prepares basin attributes for Nepal.">
+    <meta name="description" content="How SAPPHIRE Flow turns weather forecasts and gauge observations into streamflow forecasts, and how to evaluate them.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Science &amp; models · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -20,152 +20,84 @@
       </div>
     </header>
 
-    <main class="container" id="main-content" tabindex="-1">
+    <main class="container topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <p class="back-link"><a href="index.html">Documentation home</a></p>
         <h1>Science &amp; models</h1>
       </header>
 
-      <div class="reference-layout">
-        <nav class="contents reference-contents" aria-label="On this page">
-          <ul>
-            <li><a href="#aquacast-cmal">AquaCast CMAL example</a></li>
-            <li><a href="#machine-learning">Model inputs and uncertainty</a></li>
-            <li><a href="#training-transfer">Training and transfer</a></li>
-            <li><a href="#nepal-modelling">Nepal modelling</a></li>
-            <li><a href="#basin-attributes">Basin attributes</a></li>
-            <li><a href="#model-interface">Model interface</a></li>
-          </ul>
-        </nav>
-
-        <article class="reference-reader" aria-label="Science &amp; models">
-          <section id="aquacast-cmal" aria-labelledby="cmal-heading">
-            <h2 id="cmal-heading">Model card · AquaCast <code>cmal_small</code></h2>
-            <p>This is one supported daily discharge configuration. A deployment can assign
-              different model variants to stations or station groups. The values below are
-              specific to this example.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">Pinned model configuration</a>.</p>
-            <dl>
-              <dt>Forecast target and timing</dt>
-              <dd>Daily river discharge. The configuration specifies a 00:00 UTC issue hour
-                and a ten-day horizon.</dd>
-              <dt>Recent observations</dt>
-              <dd>A 30-day lookback window for observed discharge.</dd>
-              <dt>Future weather inputs</dt>
-              <dd>Daily precipitation and mean temperature for the forecast horizon.</dd>
-              <dt>Static basin inputs</dt>
-              <dd>Catchment descriptors such as area, slope, land cover, and climate indices.</dd>
-              <dt>Architecture</dt>
-              <dd>A long short-term memory network (LSTM) with a three-component Countable
-                Mixture of Asymmetric Laplacians (CMAL) output layer.</dd>
-              <dt>Reported quantiles at each lead</dt>
-              <dd>P05, P10, P25, P50, P75, P90, and P95.</dd>
-            </dl>
-          </section>
-
-          <section id="machine-learning" aria-labelledby="ml-heading">
-            <h2 id="ml-heading">Model inputs and uncertainty</h2>
-            <h3>Inputs at forecast issue time</h3>
-            <p>Recent discharge provides information about the basin’s current response. Future
-              precipitation and temperature provide the meteorological forcing. The static
-              inputs describe the catchment across forecast cycles.</p>
-            <p>Align incoming weather and discharge with the model’s reporting windows. A
-              daily timestamp can label the start or end of an averaging period. When comparing
-              with observations, align the underlying period, physical quantity, and units.
-              <a href="forecast-evaluation.html#benchmarking">Forecast benchmarking</a>.</p>
-            <h3>From inputs to a distribution</h3>
-            <p>The LSTM represents the sequence of inputs leading to each forecast step. The
-              CMAL layer combines asymmetric Laplace distributions with weights estimated by
-              the model. The resulting predictive distribution can take different shapes as
-              the inputs change. Its quantiles describe discharge at each lead given the
-              inputs supplied to that run.
-              <a href="https://doi.org/10.5194/hess-26-1673-2022">Klotz et al. (2022) on rainfall–runoff uncertainty</a>.</p>
-            <p>A weather ensemble provides multiple possible weather sequences. Where a
-              deployment runs the streamflow model for each weather member, the resulting
-              forecasts show sensitivity to those different inputs. CMAL estimates the
-              uncertainty in streamflow conditional on the inputs for an individual run.</p>
-            <p>Evaluate the P10–P90 interval across comparable cases at each lead time. Its
-              target coverage is 80%. A probability for an event across several days requires
-              information about how flows at those lead times vary together.
-              <a href="forecaster-manual.html">Read the synthetic quantile example</a>.</p>
-          </section>
-
-          <section id="training-transfer" aria-labelledby="training-heading">
-            <h2 id="training-heading">Training and transfer between basins</h2>
-            <p>Regional training pools records from multiple catchments to learn shared
-              rainfall–runoff behaviour. Catchment attributes describe differences such as
-              relief, land cover, and climate. They allow a shared model to represent
-              different responses to the same meteorological forcing.
-              <a href="https://doi.org/10.5194/hess-23-5089-2019">Kratzert et al. (2019) on regional learning and basin attributes</a>.</p>
-            <p>The example model is configured to minimise negative log-likelihood. It learns
-              the distribution by assigning probability density to observed flows during
-              training. Local fine-tuning adapts a pretrained model with observations from
-              the target basin. Use dates held out from training and fine-tuning when
-              assessing performance over time. For spatial transfer, hold out entire basins
-              and report the inputs supplied at issue time.</p>
-            <p>A basin held out of training can still supply gauge observations during
-              evaluation. The <code>cmal_small</code> example takes a 30-day observed-discharge
-              input window. For ungauged use, evaluate a variant that uses inputs available
-              at an ungauged site.</p>
-            <p>For a benchmark of operational forecasting, use weather forecasts available
-              at the historical issue times. Assess interval coverage at each lead and
-              compare skill against persistence on matched cases. Report high-flow event
-              counts alongside threshold detection scores.
-              <a href="forecast-evaluation.html">Forecast evaluation methods</a> ·
-              <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Deep Learning for Runoff Forecasting tutorial</a>.</p>
-          </section>
-
-          <section id="nepal-modelling" aria-labelledby="nepal-heading">
-            <h2 id="nepal-heading">Modelling choices for Nepal</h2>
-            <p>The modelling design considers how to represent weather across steep catchments
-              and how to align it with gauge records. These choices affect which inputs a
-              trained model can use and what its forecasts can resolve.</p>
-            <dl>
-              <dt>Spatial representation</dt>
-              <dd>A basin average gives one weather value per variable and time step.
-                Elevation bands retain contrasts between valley floors and high terrain,
-                which can affect precipitation phase and snowmelt. Gridded inputs retain
-                spatial patterns and require a model that can use them.</dd>
-              <dt>Time resolution</dt>
-              <dd>Choose a time step supported by both forecast forcing and gauge records.
-                Align precipitation accumulations and discharge averaging periods before
-                testing daily and subdaily designs.
-                <a href="https://doi.org/10.5194/hess-25-2045-2021">Gauch et al. (2021) on multi-timescale LSTM models</a>.</dd>
-              <dt>Weather scenarios</dt>
-              <dd>Compare forecasts driven by different weather members with the conditional
-                streamflow distribution. Evaluate coverage and event detection at the lead
-                times relevant to the forecast application.</dd>
-            </dl>
-          </section>
-
-          <section id="basin-attributes" aria-labelledby="basin-heading">
-            <h2 id="basin-heading">Basin attributes and the Nepal workflow</h2>
-            <p>Static attributes describe the catchment upstream of a station. The Nepal workflow
-              delineates that catchment with prepared MERIT Hydro data, summarizes attributes from
-              HydroATLAS, and derives long-term climate indices from ERA5-Land. The prepared inputs
-              cover the Nepal implementation. An application elsewhere needs source layers with
-              coverage for its region.
-              <a href="https://doi.org/10.1029/2019WR024873">MERIT Hydro</a> ·
-              <a href="https://doi.org/10.1038/s41597-019-0300-6">HydroATLAS</a> ·
-              <a href="https://doi.org/10.5194/essd-13-4349-2021">ERA5-Land</a>.</p>
-            <p>A synthetic basin might have an area of 120 km² and mean annual precipitation of
-              1,100 mm. The basin package carries the geometry, attribute values, and a
-              feature catalogue with their units and provenance. The delineated outlet
-              determines which area contributes to those attributes. Climate summaries
-              describe conditions over a reference period. SAPPHIRE Flow imports the package
-              and supplies the attributes required by each model.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/docs/requirements/04-basin-static-artifact-contract.md">Basin package contract</a>.</p>
-          </section>
-
-          <section id="model-interface" aria-labelledby="model-heading">
-            <h2 id="model-heading">Forecast model interface</h2>
-            <p>Models integrated through ForecastInterface declare their required target series,
-              time-varying inputs, and any static basin attributes. A model returns a forecast or a
-              structured failure when it cannot run with the supplied inputs.</p>
-            <p><a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface developer documentation</a>.</p>
-          </section>
-        </article>
-      </div>
+      <article class="reference-reader" aria-label="Science and models">
+        <section aria-labelledby="forecast-chain-heading">
+          <h2 id="forecast-chain-heading">From weather to streamflow</h2>
+          <p>How much water will flow past a river gauge over the coming days, and how
+            uncertain is that estimate at each lead? Weather forecasts describe conditions
+            over an area. SAPPHIRE Flow combines that forcing with information about the
+            upstream catchment and its recent state to forecast discharge at a station.</p>
+          <figure class="forecast-chain">
+            <ol>
+              <li><a href="forecast-inputs.html#at-issue">Gather inputs available at issue time</a>
+                <p>Retrieve weather forecasts, recent gauge observations and the required
+                  catchment attributes.</p></li>
+              <li><a href="forecast-inputs.html#time-alignment">Align the inputs</a>
+                <p>Match spatial representation, physical units and reporting windows to
+                  the station’s assigned model.</p></li>
+              <li><a href="forecast-models.html#machine-learning">Generate the forecast</a>
+                <p>Run the model for its configured horizon. AquaCast CMAL estimates a
+                  discharge distribution for each lead.</p></li>
+              <li><a href="forecast-evaluation.html#benchmarking">Verify after observations arrive</a>
+                <p>Score the forecast and a persistence baseline on the same cases. Check
+                  performance by lead and for threshold exceedances.</p></li>
+            </ol>
+            <figcaption>Forecast production and retrospective verification for a station.
+              Inputs and forecast outputs depend on the assigned model.</figcaption>
+          </figure>
+        </section>
+        <section aria-labelledby="methods-heading">
+          <h2 id="methods-heading">Methods and sources</h2>
+          <dl class="science-topics">
+            <div id="machine-learning">
+              <dt id="ml-heading"><a href="forecast-models.html#machine-learning">Machine learning and forecast uncertainty</a></dt>
+              <dd>How a rainfall–runoff LSTM turns recent discharge, future weather and
+                catchment attributes into quantiles.</dd>
+            </div>
+            <div id="aquacast-cmal">
+              <dt id="cmal-heading"><a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card</a></dt>
+              <dd>Input windows, issue time, forecast horizon and reported quantiles for one
+                public example configuration.</dd>
+            </div>
+            <div id="training-transfer">
+              <dt id="training-heading"><a href="forecast-models.html#training-transfer">Training and transfer</a></dt>
+              <dd>Regional learning, local fine-tuning, and evaluation on held-out years or catchments.</dd>
+            </div>
+            <div id="nepal-modelling">
+              <dt id="nepal-heading"><a href="forecast-inputs.html#nepal-modelling">Forecast inputs and modelling choices for Nepal</a></dt>
+              <dd>Weather and gauge alignment, spatial representation in steep terrain, and
+                what daily resolution can capture.</dd>
+            </div>
+            <div id="basin-attributes">
+              <dt id="basin-heading"><a href="forecast-inputs.html#basin-attributes">Catchment attributes</a></dt>
+              <dd>How the Nepal workflow delineates contributing areas and derives terrain, land
+                cover and climate descriptors.</dd>
+            </div>
+            <div id="model-interface">
+              <dt id="model-heading"><a href="forecast-models.html#model-interface">Forecast model interface</a></dt>
+              <dd>How a model declares its required inputs and returns a forecast.</dd>
+            </div>
+            <div>
+              <dt><a href="science-references.html">Scientific references and implementation sources</a></dt>
+              <dd>Published methods, geospatial datasets, verification guidance and public code.</dd>
+            </div>
+          </dl>
+        </section>
+        <section aria-labelledby="evidence-heading">
+          <h2 id="evidence-heading">Performance evidence</h2>
+          <p>The public guide describes the verification methods and uses synthetic examples
+            to illustrate the scores. Field performance depends on the station, lead time,
+            available inputs and threshold. Deployment-level results require a documented
+            evaluation dataset and approval for public release.
+            <a href="forecast-evaluation.html#evidence-and-limits">Evidence and limitations</a>.</p>
+        </section>
+      </article>
     </main>
 
     <footer class="site-footer">

@@ -89,12 +89,15 @@ bundles, and operating instructions in the team's controlled materials.
 
 ### T4 — Publish the methods
 
-- **Outcome.** The **Science & models** page leads with machine learning and
-  provides routes to training, the technical contract, and evaluation.
-- **Scope.** Update the existing page and its navigation. Preserve the
-  previously shared anchors. Add a short description of the benchmark
-  protocol to **Forecast evaluation** alongside the existing synthetic CRPS
-  example. Use the existing GitHub Pages checks and publication workflow.
+- **Outcome.** The **Science & models** page traces a forecast from its
+  inputs to verification and links to focused methods pages. Use the
+  [SnowMapper science documentation](https://snowmapper.ch/docs/science/) as
+  the benchmark for scientific depth, source traceability and navigation.
+- **Scope.** Cover forecast inputs and catchments, machine learning and models,
+  and scientific references. Preserve previously shared anchors. Document
+  persistence, event detection and evidence requirements under **Forecast
+  evaluation**, with examples labelled synthetic. Use the existing GitHub Pages
+  check and publication workflow.
 - **Verification.** Review citations, link targets, headings, and phone-width
   readability. Verify the deployed pages without signing in.
 
@@ -124,9 +127,11 @@ bundles, and operating instructions in the team's controlled materials.
   coverage gaps, metric definitions, and model versions. Before scoring,
   define the minimum number of independent periods needed to report
   uncertainty. For thinner evidence, report the comparison as descriptive.
-  Limit each conclusion to the tested region and conditions. Label operational forecasts,
-  forecast-driven hindcasts, and reanalysis-driven experiments according to
-  the evidence. Keep provisional rating-derived discharge in a separately
+  Limit each conclusion to the tested region and conditions. Document at
+  least one measured limitation or failure mode with its sample size, lead
+  time and uncertainty when the evidence supports it. Label operational
+  forecasts, forecast-driven hindcasts, and reanalysis-driven experiments
+  according to the evidence. Keep provisional rating-derived discharge in a separately
   qualified evaluation. Use aggregates or approved named stations according
   to the data owner's release decision.
 - **Verification.** A hydrologist checks comparability and interpretation and

@@ -33,6 +33,7 @@
             <li><a href="#crps-example">Worked CRPS example</a></li>
             <li><a href="#benchmarking">Compare with persistence</a></li>
             <li><a href="#event-detection">Event detection</a></li>
+            <li><a href="#evidence-and-limits">Evidence and limitations</a></li>
           </ul>
         </nav>
 
@@ -83,7 +84,7 @@
             </math>
             <p>The first term averages the absolute errors of the members. The second subtracts
               half the average absolute distance over all ordered pairs of members.
-              <a href="https://tellusjournal.org/articles/10.1080/16000870.2019.1697165">Ben Bouallégue et al. (2020), equation 1 (open access)</a>.</p>
+              <a href="https://tellusjournal.org/articles/10.1080/16000870.2019.1697165">Ben Bouallègue et al. (2020), equation 1 (open access)</a>.</p>
             <table>
               <caption>Synthetic forecasts for an observed streamflow of 20 m³/s</caption>
               <thead>
@@ -110,17 +111,21 @@
               rounded to 0.44 m³/s.</p>
             <p>Both medians match the observation. Forecast A scores better in this case with a lower
               CRPS. Compare models using mean CRPS over the same forecast–observation pairs at each lead time.</p>
-            <p><span class="status">Coming soon</span> Sample plots and diagram interpretation.</p>
           </section>
 
           <section id="benchmarking" aria-labelledby="benchmark-heading">
             <h2 id="benchmark-heading">Compare with persistence</h2>
             <p>A persistence forecast carries the most recent eligible observation forward
               as its central estimate. For daily discharge, the benchmark uses the last
-              complete daily mean, which must be available at issue time. Comparing with
-              persistence shows how much skill the model adds at each lead time.</p>
-            <p>Match the stations, issue times, lead times, and scoring observations. Use
-              forecast inputs that were available at issue time. Exclude cases with a missing
+              complete daily mean available at issue time. The comparison shows whether
+              the model improves on persistence and how much the scores differ by lead.</p>
+            <p>The Nepal daily-grid baseline uses that daily mean as P50 and widens its
+              quantiles with lead using a fixed heuristic. Its spread is uncalibrated.
+              Report the baseline’s output representation and spread settings when
+              comparing probabilistic scores.</p>
+            <p>Match stations, issue times, lead times and verifying observations. Check
+              that the forecast and observation refer to the same physical quantity,
+              units and averaging window. Use input releases available at each issue time. Exclude cases with a missing
               forecast or scoring observation from both sides, and report the number of matched
               cases and exclusions.</p>
             <p>For ensemble-member forecasts, compare mean CRPS at each lead time. When the
@@ -128,21 +133,21 @@
               divided by the baseline’s mean CRPS. Positive skill favours the model on the
               matched cases. For quantile forecasts, compare finite-grid quantile scores using
               the same probability levels and observation pairs.</p>
-            <p>Document the evaluation period, the separation from training and fine-tuning,
-              the model versions, and which observations were used. Hindcasts with archived
-              weather forecasts test a historical forecasting workflow. Experiments driven by
-              reanalysis test the model with reconstructed historical weather. Report event
-              counts for high-flow results and interpret a benchmark in the region and
-              conditions it tested.
-              <a href="https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts">WMO guidelines on hydrological forecast verification</a>.</p>
+            <p>Interpret skill for the region, season and flow conditions sampled in
+              the benchmark. A daily forecast can perform well over a season while
+              missing a short flood peak within a day.
+              <a href="#evidence-and-limits">Evidence and reporting</a> ·
+              <a href="science-references.html#verification">Verification references</a>.</p>
           </section>
 
           <section id="event-detection" aria-labelledby="event-heading">
             <h2 id="event-heading">Detecting threshold events</h2>
             <p>An event is observed when the measurement exceeds the station threshold for
               the same quantity, units, and averaging period. For these verification scores,
-              SAPPHIRE Flow counts a forecast event when its estimated exceedance probability
-              is at least 50%.</p>
+              SAPPHIRE Flow counts a forecast event for a paired case at a given lead
+              when the estimated exceedance probability is at least 50%. Use the
+              deployment’s warning procedures for operational decisions.
+              <a href="forecaster-manual.html">Forecaster manual</a>.</p>
             <p>A hit is an observed exceedance that was forecast. A miss is an observed
               exceedance with a forecast probability below the cutoff. A false alarm is a
               forecast event whose observation stays at or below the threshold.</p>
@@ -158,11 +163,44 @@
                 detection failure in one score.</dd>
             </dl>
             <p>With six hits, two misses, and two false alarms in a synthetic example,
-              POD is 0.75, FAR is 0.25, and CSI is 0.60. Score pairs with an available
-              exceedance probability, and report counts and exclusions at each lead time.
-              When comparing with persistence, use the same threshold, probability cutoff,
-              and eligible forecast–observation pairs. A score with a zero denominator is
-              unavailable.</p>
+              POD is 0.75, FAR is 0.25, and CSI is 0.60. Each count represents paired
+              forecasts and observations at a given lead. A score with a zero denominator
+              is unavailable.</p>
+            <p>Some thresholds fall beyond the range where stored quantiles resolve an
+              exceedance probability. Exclude those pairs and report the number scored
+              and excluded at each lead. When comparing with persistence, use the
+              same threshold, probability cutoff and eligible pairs.</p>
+          </section>
+
+          <section id="evidence-and-limits" aria-labelledby="evidence-heading">
+            <h2 id="evidence-heading">Evidence and limitations</h2>
+            <p>The public examples explain how the scores work using synthetic forecasts.
+              Deployment results depend on the river, available gauge data, weather
+              inputs, lead time and threshold. To make a field benchmark interpretable,
+              publish the following details alongside the scores when the results are
+              cleared for release.</p>
+            <ul>
+              <li><strong>Scope.</strong> State the region, gauge coverage, evaluation
+                dates, time step, lead times, model variant and persistence definition.
+                Describe how evaluation dates and catchments were held out of training
+                or fine-tuning.</li>
+              <li><strong>Data available at issue.</strong> Identify the weather forecast
+                archive and release times used in a hindcast. Label reanalysis-driven
+                experiments separately. They use reconstructed historical weather and
+                address model behaviour under those inputs.</li>
+              <li><strong>Case counts.</strong> Show the number of matched cases and
+                exclusions at each lead. For threshold scores, give the threshold,
+                source, effective period where known, probability cutoff, hits, misses
+                and false alarms. Label a threshold applied retrospectively if its
+                historical effective period is unknown. A result based on a few observed
+                events can change substantially with a single missed event.</li>
+              <li><strong>Uncertainty and failures.</strong> Show interval coverage
+                with its width and stratify results by lead. Examine missed or false
+                threshold forecasts and any systematic peak timing or magnitude errors
+                at the resolution of the observations.</li>
+            </ul>
+            <p><a href="science-references.html#verification">Verification guidance and research</a> ·
+              <a href="forecast-inputs.html#time-alignment">Examples of time-window alignment</a>.</p>
           </section>
         </article>
       </div>

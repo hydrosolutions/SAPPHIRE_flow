@@ -19,6 +19,16 @@ widths. Open each tile and use **Documentation home** to return. The
 split. List standards alignment only where there is evidence of full alignment
 with the named standard.
 
+## Science documentation
+
+The [science landing page](science-models.html) follows one forecast from inputs
+to verification. The detail pages cover [inputs and catchments](forecast-inputs.html),
+[models and uncertainty](forecast-models.html), [forecast evaluation](forecast-evaluation.html),
+and [scientific references](science-references.html). Preserve the science
+landing page anchors when moving content. Label synthetic examples and use the
+[reporting requirements](forecast-evaluation.html#evidence-and-limits) for
+approved deployment results.
+
 ## Repository sources
 
 - Science and models. [Nepal modelling notes](../design/v1-nepal-modelling.md) ·
