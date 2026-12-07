@@ -36,6 +36,179 @@ ROC = {
 }
 
 
+def test_published_preview_reads_separately_from_continuous_skill(
+    overview_case: tuple,
+) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from sapphire_flow.services.skill.publish_threshold_events import (
+        publish_threshold_events,
+    )
+    from sapphire_flow.services.skill.threshold_comparison import (
+        ThresholdCase,
+        score_threshold_comparison,
+    )
+    from sapphire_flow.store.skill_diagram_codec import encode_skill_diagram_data
+    from sapphire_flow.store.skill_period_codec import evaluation_context_content
+    from sapphire_flow.store.threshold_event_codec import EventReaderCompatibility
+    from sapphire_flow.types.datetime import ensure_utc
+    from sapphire_flow.types.enums import ForcingType
+    from sapphire_flow.types.probability import ExceedanceProbability, ProbabilityMethod
+    from tests.unit.types.test_skill_evaluation import evaluation
+
+    candidate = _seed_diagrams(overview_case)
+    conn, client, record, _, _, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    ordinary = evaluation()
+    original_context = _period_context()
+    context = replace(
+        original_context,
+        evaluation=ordinary,
+        source_periods=tuple(
+            replace(item, station_id=record.station_id)
+            for item in original_context.source_periods
+        ),
+    )
+    now = ensure_utc(datetime(2025, 7, 1, tzinfo=UTC))
+    sample = ThresholdCase(
+        issue_time=ordinary.start,
+        period_start=ensure_utc(ordinary.start + timedelta(hours=24)),
+        period_end=ensure_utc(ordinary.start + timedelta(hours=48)),
+    )
+    result = score_threshold_comparison(
+        {
+            record.model_id: {
+                sample: ExceedanceProbability(
+                    probability=1.0,
+                    lower=1.0,
+                    upper=1.0,
+                    method=ProbabilityMethod.EMPIRICAL_MEMBERS,
+                )
+            }
+        },
+        {sample: True},
+    )
+    skill = result.skills[0]
+    assert skill.reliability is not None
+    result = replace(
+        result,
+        skills=(
+            replace(
+                skill,
+                reliability=encode_skill_diagram_data("reliability", skill.reliability),
+            ),
+        ),
+    )
+    report = dict(
+        station_id=record.station_id,
+        forcing_type=ForcingType.REANALYSIS,
+        evaluation=evaluation_context_content(context),
+        hindcasts=[
+            dict(
+                model_id=str(record.model_id),
+                artifact_id=candidate,
+                run_id=str(uuid4()),
+            )
+        ],
+        issue_start=ordinary.start,
+        issue_end=ordinary.end,
+        reported_threshold_manifest_sha256=None,
+        runoff_threshold={
+            "fit": {"discharge_m3s": 20, "years": [1997, 1998, 1999, 2000]}
+        },
+        threshold_results=[
+            dict(threshold="runoff_q5", lead_seconds=86400, exclusions={}, score=result)
+        ],
+    )
+    receipt = EventReaderCompatibility.model_validate(
+        {
+            "schema_version": 3,
+            "operator": "reviewer",
+            "verified_at": now,
+            "consumers": dict.fromkeys(
+                ("api", "forecast", "scoring", "review", "rollback"), "staging-reader"
+            ),
+        }
+    )
+    published = publish_threshold_events(conn, report, receipt, now)
+    assert publish_threshold_events(conn, report, receipt, now) == published
+    assert published["evaluation_key"] != ordinary.key
+    generation = published["generations"][record.model_id]["generation_id"]
+    alternate_context = replace(
+        context,
+        source_periods=tuple(
+            replace(item, evidence="alternate archive")
+            for item in context.source_periods
+        ),
+    )
+    alternate = publish_threshold_events(
+        conn,
+        {**report, "evaluation": evaluation_context_content(alternate_context)},
+        receipt,
+        now,
+    )
+    assert alternate["evaluation_key"] != published["evaluation_key"]
+    context_only = publish_threshold_events(
+        conn,
+        {
+            **report,
+            "runoff_threshold": {"fit": {"discharge_m3s": 21}},
+            "threshold_results": [
+                dict(
+                    threshold="runoff_q5",
+                    lead_seconds=86400,
+                    exclusions={},
+                    score=score_threshold_comparison({record.model_id: {}}, {}),
+                )
+            ],
+        },
+        receipt,
+        now,
+    )
+    empty_generation = context_only["generations"][record.model_id]
+    assert empty_generation["availability"] == "context_only"
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+
+    path = f"/api/v1/stations/{record.station_id}"
+    selector = {"artifact_id": candidate, "model_id": record.model_id}
+    ordinary_rows = client.get(f"{path}/skill", params=selector)
+    assert ordinary_rows.status_code == 200
+    assert str(generation) not in ordinary_rows.text
+    selected = {**selector, "evaluation_key": published["evaluation_key"]}
+    event_rows = client.get(f"{path}/skill", params=selected)
+    assert event_rows.status_code == 200
+    assert {row["generation_id"] for row in event_rows.json()["rows"]} == {
+        str(generation)
+    }
+    assert {item["metric"] for item in event_rows.json()["rows"]} == {
+        "brier_runoff_q5",
+        "pod_runoff_q5",
+        "far_runoff_q5",
+        "csi_runoff_q5",
+    }
+    event_diagrams = client.get(
+        f"{path}/skill-diagrams",
+        params={
+            **selected,
+            "lead_hours": 24,
+            "threshold_level": "runoff_q5",
+        },
+    )
+    assert event_diagrams.status_code == 200
+    assert len(event_diagrams.json()["diagrams"]) == 1
+    evidence = client.get(f"{path}/skill-generations/{generation}/threshold-context")
+    assert evidence.status_code == 200
+    assert (
+        evidence.json()["details"]["threshold_results"][0]["decisions"]["event_count"]
+        == 1
+    )
+    empty = client.get(
+        f"{path}/skill-generations/{empty_generation['generation_id']}/threshold-context"
+    )
+    assert empty.status_code == 200
+
+
 def test_readers_preserve_all_evaluation_contexts_in_one_generation(
     overview_case: tuple,
 ) -> None:

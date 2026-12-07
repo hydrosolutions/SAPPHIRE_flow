@@ -27,7 +27,7 @@ from sapphire_flow.api import app
 from sapphire_flow.api.forecast_lab_schemas import ForecastLabSnapshot
 from sapphire_flow.api.schemas import ErrorResponse
 
-MAP_CONTRACT_VERSION = "3.20"
+MAP_CONTRACT_VERSION = "3.21"
 _SNAPSHOT_PATH = "/api/v1/forecast-lab/snapshot"
 _RATED_CONTEXT_PATH = (
     "/api/v1/stations/{station_id}/skill-generations/{generation_id}/threshold-context"
@@ -151,7 +151,7 @@ _DESCRIPTIONS: dict[tuple[str, str], str] = {
         "GET",
         _RATED_CONTEXT_PATH,
     ): (
-        "Frozen reported thresholds, historical rating references, "
+        "Frozen reported or inferred thresholds, historical rating references, "
         "owner assumptions and "
         "coverage diagnostics for a published skill generation. "
         "Reviewer station scope; "

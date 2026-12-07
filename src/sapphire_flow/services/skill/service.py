@@ -821,6 +821,10 @@ def compute_skill_for_station(
     evaluation: SkillEvaluation | None = None,
     provisional_reference: ProvisionalReference | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
+    if evaluation is not None and evaluation.event_scope_sha256 is not None:
+        raise ConfigurationError(
+            "ordinary scoring cannot write a threshold event scope"
+        )
     if not hindcasts:
         # Plan 228 fixer round (major): distinguish "nothing to score
         # because there is no hindcast history yet" from every other

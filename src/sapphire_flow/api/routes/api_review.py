@@ -55,6 +55,7 @@ from sapphire_flow.services.station_qc_overrides import (
     resolve_configured_station_qc,
 )
 from sapphire_flow.store.skill_period_codec import SkillPeriodPayload
+from sapphire_flow.store.threshold_event_codec import ThresholdEventEvaluationResponse
 from sapphire_flow.store.threshold_skill_codec import (
     encode_threshold_context,
     parse_threshold_context_payload,
@@ -79,7 +80,7 @@ router = APIRouter(prefix="/api/v1", tags=["api-review"])
 
 @router.get(
     "/stations/{station_id}/skill-generations/{generation_id}/threshold-context",
-    response_model=RatedThresholdEvaluationResponse,
+    response_model=RatedThresholdEvaluationResponse | ThresholdEventEvaluationResponse,
 )
 def get_rated_threshold_context(
     station_id: str,
@@ -103,7 +104,13 @@ def get_rated_threshold_context(
         raise HTTPException(
             status_code=404, detail="Rated threshold evaluation not found"
         )
-    payload = evaluation_response(generation_id, parse_rated_evaluation(raw))
+    payload = (
+        ThresholdEventEvaluationResponse.model_validate(
+            raw | {"generation_id": generation_id}
+        )
+        if raw.get("schema_version") == 3
+        else evaluation_response(generation_id, parse_rated_evaluation(raw))
+    )
     content = payload.model_dump_json().encode()
     if len(content) > 4 * 1024 * 1024:
         raise HTTPException(

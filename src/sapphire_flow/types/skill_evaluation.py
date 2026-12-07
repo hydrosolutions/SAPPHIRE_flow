@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -45,6 +46,7 @@ class SkillEvaluation:
     source_availability: HistoricalAvailabilityPolicy | None = None
     reference_knowledge: EvaluationKnowledge | None = None
     reference_time: UtcDatetime | None = None
+    event_scope_sha256: str | None = None
 
     def __post_init__(self) -> None:
         ensure_utc(self.start)
@@ -75,6 +77,13 @@ class SkillEvaluation:
             )
         if self.start >= self.end:
             raise ValueError("evaluation start must precede its end")
+        if self.event_scope_sha256 is not None and (
+            self.provisional
+            or re.fullmatch(r"[0-9a-f]{64}", self.event_scope_sha256) is None
+        ):
+            raise ValueError(
+                "threshold events require an ordinary reference and valid scope digest"
+            )
         if (
             self.reference is EvaluationReference.PROVISIONAL
             and self.support is not ReferenceSupport.NATIVE_AGGREGATE
@@ -115,6 +124,11 @@ class SkillEvaluation:
             **(
                 {"reference_time": self.reference_time.isoformat()}
                 if self.reference_time is not None
+                else {}
+            ),
+            **(
+                {"event_scope_sha256": self.event_scope_sha256}
+                if self.event_scope_sha256 is not None
                 else {}
             ),
         }

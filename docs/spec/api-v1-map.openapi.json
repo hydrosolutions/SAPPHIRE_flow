@@ -2248,6 +2248,50 @@
         "title": "EvaluationValue",
         "type": "object"
       },
+      "EventReaderCompatibility": {
+        "additionalProperties": false,
+        "properties": {
+          "consumers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "api",
+                "forecast",
+                "scoring",
+                "review",
+                "rollback"
+              ]
+            },
+            "title": "Consumers",
+            "type": "object"
+          },
+          "operator": {
+            "minLength": 1,
+            "title": "Operator",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": 3,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "operator",
+          "verified_at",
+          "consumers"
+        ],
+        "title": "EventReaderCompatibility",
+        "type": "object"
+      },
       "ExceedanceProbabilityResponse": {
         "properties": {
           "lower": {
@@ -9191,6 +9235,18 @@
             "title": "End",
             "type": "string"
           },
+          "event_scope_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Scope Sha256"
+          },
           "input_purpose": {
             "$ref": "#/components/schemas/EvaluationInputPurpose"
           },
@@ -10829,6 +10885,64 @@
         "title": "SwissOverviewResponse",
         "type": "object"
       },
+      "ThresholdEventEvaluationResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "compatibility": {
+            "$ref": "#/components/schemas/EventReaderCompatibility"
+          },
+          "details": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Details",
+            "type": "object"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/SkillPeriodPayload"
+          },
+          "generation_id": {
+            "format": "uuid",
+            "title": "Generation Id",
+            "type": "string"
+          },
+          "result_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Sha256",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": 3,
+            "default": 3,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": [
+              "full_record",
+              "matched_models"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "station_id": {
+            "format": "uuid",
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "scope",
+          "evaluation",
+          "result_sha256",
+          "compatibility",
+          "details",
+          "generation_id"
+        ],
+        "title": "ThresholdEventEvaluationResponse",
+        "type": "object"
+      },
       "ThresholdMaximumResponse": {
         "properties": {
           "lower": {
@@ -11300,7 +11414,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.20"
+    "version": "3.21"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13761,7 +13875,7 @@
     },
     "/api/v1/stations/{station_id}/skill-generations/{generation_id}/threshold-context": {
       "get": {
-        "description": "Frozen reported thresholds, historical rating references, owner assumptions and coverage diagnostics for a published skill generation. Reviewer station scope; no rating points. At most 4 MiB; larger responses fail with 413. No-store.",
+        "description": "Frozen reported or inferred thresholds, historical rating references, owner assumptions and coverage diagnostics for a published skill generation. Reviewer station scope; no rating points. At most 4 MiB; larger responses fail with 413. No-store.",
         "operationId": "get_rated_threshold_context_api_v1_stations__station_id__skill_generations__generation_id__threshold_context_get",
         "parameters": [
           {
@@ -13790,7 +13904,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RatedThresholdEvaluationResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/RatedThresholdEvaluationResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ThresholdEventEvaluationResponse"
+                    }
+                  ],
+                  "title": "Response Get Rated Threshold Context Api V1 Stations  Station Id  Skill Generations  Generation Id  Threshold Context Get"
                 }
               }
             },

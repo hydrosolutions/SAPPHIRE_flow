@@ -286,6 +286,13 @@ def test_declared_period_and_displaced_reference_survive_scoring(
     generation = rated.generation_id
     with pytest.raises(ConfigurationError, match="dry-run only"):
         compute_skills_task.fn(**inputs, evaluation=descriptor)
+    with pytest.raises(
+        ConfigurationError, match="cannot write a threshold event scope"
+    ):
+        compute_skills_task.fn(
+            **{**inputs, "rated_thresholds": None, "rated_compatibility": None},
+            evaluation=replace(descriptor, event_scope_sha256="a" * 64),
+        )
     bounded, _ = compute_skills_task.fn(
         **{**inputs, "rated_compatibility": None},
         evaluation=descriptor,
