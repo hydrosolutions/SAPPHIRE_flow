@@ -65,24 +65,67 @@
       <article class="reference-reader" aria-label="Forecaster manual">
         <section aria-labelledby="review-heading">
           <h2 id="review-heading">Read a one-day forecast</h2>
-          <p>This synthetic example uses a daily mean discharge forecast. Read its timing before
-            interpreting the flow values.</p>
-          <dl>
-            <dt>Issue time</dt>
-            <dd>00:00 UTC on 16 November, when the forecast was issued.</dd>
-            <dt>Valid time</dt>
-            <dd>00:00 UTC on 17 November. In this example, it marks the end of the period
-              averaged for the forecast, from 00:00 UTC on 16 November to 00:00 UTC on 17 November.</dd>
-            <dt>Lead time</dt>
-            <dd>24 hours from issue time to valid time.</dd>
-          </dl>
-          <p>The median forecast (P50) is 25 m³/s, and the range from P10 to P90 is
-            15–42 m³/s. That range is the central 80% prediction interval.
-            <a href="forecast-models.html#machine-learning">How forecast quantiles work</a>.</p>
-          <figure class="forecast-interval">
-            <img src="synthetic-forecast-interval.png" width="1224" height="360" alt="The central interval spans 15 to 42 cubic metres per second. The median is 25 and the threshold at 40 lies inside the interval.">
-            <figcaption>Synthetic daily mean discharge in m³/s.</figcaption>
+          <p>This worked example uses made-up values. The forecast estimates the
+            <strong>average river flow over the next 24 hours</strong>, measured in
+            cubic metres per second (m³/s).</p>
+          <figure class="worked-figure" id="forecast-window">
+            <figcaption>The 24 hours covered by the forecast</figcaption>
+            <div class="forecast-window">
+              <div><strong>Forecast issued</strong><span>16 Nov, 00:00 UTC</span></div>
+              <div class="window-length">24-hour averaging window</div>
+              <div><strong>Period ends</strong><span>17 Nov, 00:00 UTC</span></div>
+            </div>
+            <p>In this example, the forecast’s valid time labels the end of the
+              averaging window. That gives a lead time of 24 hours.</p>
           </figure>
+
+          <figure class="worked-figure" id="daily-mean-example">
+            <figcaption>How shorter periods combine into a daily mean</figcaption>
+            <p>Suppose observations give these average flows over four equal
+              six-hour periods on 16 November.</p>
+            <ol class="daily-mean-blocks">
+              <li><span>00:00–06:00 UTC</span><strong>12 m³/s</strong></li>
+              <li><span>06:00–12:00 UTC</span><strong>20 m³/s</strong></li>
+              <li><span>12:00–18:00 UTC</span><strong>52 m³/s</strong></li>
+              <li><span>18:00–00:00 UTC</span><strong>32 m³/s</strong></li>
+            </ol>
+            <p class="example-result">Daily mean = (12 + 20 + 52 + 32) ÷ 4 =
+              <strong>29&nbsp;m³/s</strong></p>
+            <p>The short period of higher flow raises the daily mean. To compare
+              the forecast with observations, use the observed mean for the same
+              24 hours.</p>
+          </figure>
+
+          <h3 id="read-forecast-range">Read the forecast range</h3>
+          <p>At issue time the model gives a range for the 24-hour mean. In this
+            example, the middle 80% of the forecast probability lies between 15
+            and 42 m³/s. Half lies below the median of 25 m³/s.
+            <a href="forecast-models.html#machine-learning">How forecast quantiles work</a>.</p>
+          <figure class="worked-figure" id="forecast-range">
+            <figcaption>Forecast of 24-hour mean discharge (m³/s)</figcaption>
+            <p class="interval-band-key">Central 80% forecast interval</p>
+            <p class="plot-key">Example daily-mean threshold <strong>40 m³/s</strong></p>
+            <div class="interval-plot" role="img" aria-label="On a scale of 0 to 50 cubic metres per second, the forecast interval spans 15 to 42, with a median of 25. A dashed line at 40 marks the example daily-mean threshold.">
+              <div class="plot-rail"></div>
+              <span class="interval-band"></span>
+              <span class="interval-threshold"></span>
+              <span class="interval-marker interval-low">15</span>
+              <span class="interval-marker interval-median">25</span>
+              <span class="interval-marker interval-high">42</span>
+              <div class="plot-scale"><span>0</span><span>50</span></div>
+            </div>
+            <dl class="interval-key">
+              <div><dt>Lower end (P10)</dt><dd>15 m³/s</dd></div>
+              <div><dt>Median (P50)</dt><dd>25 m³/s</dd></div>
+              <div><dt>Upper end (P90)</dt><dd>42 m³/s</dd></div>
+            </dl>
+          </figure>
+          <p>The dashed line applies to the <strong>whole day’s mean</strong>. Some
+            forecast probability lies above 40 m³/s, so an exceedance is possible.
+            When available, read the reported exceedance probability to see how
+            likely it is. If the earlier readings were observed, their daily mean of
+            29 m³/s would fall within the forecast interval and below the threshold.</p>
+
           <h3>What to check</h3>
           <ol>
             <li><strong>Timing.</strong> Check the issue time and the period the forecast covers.</li>

@@ -94,6 +94,33 @@
                 with how often it was exceeded.</dd>
             </dl>
             <h3 id="crps-example">Worked CRPS example</h3>
+            <figure class="worked-figure" id="crps-spread">
+              <figcaption>Same median, different spread</figcaption>
+              <p class="plot-key">Observed flow <strong>20 m³/s</strong></p>
+              <div class="ensemble-example" role="img" aria-label="Each dot is one equally weighted member. Forecast A has members at 18, 20 and 22 with a CRPS of 0.44. Forecast B has members at 10, 20 and 30 with a CRPS of 2.22. Both medians match the observation of 20. All values are in cubic metres per second.">
+                <div class="ensemble-row">
+                  <span><strong>Forecast A</strong> · CRPS 0.44</span>
+                  <div class="ensemble-rail">
+                    <span class="member member-near-low"></span>
+                    <span class="member member-centre"></span>
+                    <span class="member member-near-high"></span>
+                  </div>
+                </div>
+                <div class="ensemble-row">
+                  <span><strong>Forecast B</strong> · CRPS 2.22</span>
+                  <div class="ensemble-rail">
+                    <span class="member member-low"></span>
+                    <span class="member member-centre"></span>
+                    <span class="member member-high"></span>
+                  </div>
+                </div>
+                <div class="plot-scale"><span>10</span><span>20</span><span>30</span></div>
+                <p class="axis-caption">Streamflow (m³/s)</p>
+              </div>
+              <p>Each dot is one member. Both forecasts centre on the observation
+                of 20 m³/s. Forecast A’s other members lie closer to it, and A has
+                the lower CRPS in this synthetic example.</p>
+            </figure>
             <p>Let <var>M</var> be the number of equally weighted ensemble members,
               <var>x<sub>i</sub></var> the forecast from member <var>i</var>, and
               <var>y</var> the observed streamflow.</p>
