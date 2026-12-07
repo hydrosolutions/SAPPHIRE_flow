@@ -230,6 +230,72 @@ interpret an approved example or result.
   decision and the particular feeds it covers.
   [WMO hydrological forecast verification guidance](https://public.wmo.int/media/news/wmo-issues-guidelines-verification-of-hydrological-forecasts).
 
+## Phase 5 — Trace a forecast from inputs to review
+
+**Status:** Draft follow-up. T9 is the next public guide update. T10 checks
+the behavior needed for T11. The benchmark and AquaCast method notes can
+progress in parallel.
+
+SnowMapper examples for planning include
+[meteorological downscaling](https://snowmapper.ch/docs/science/downscaling/),
+[forecast interpretation](https://snowmapper.ch/docs/manual/forecasts/),
+[variables and units](https://snowmapper.ch/docs/reference/variables/),
+[live status](https://snowmapper.ch/docs/operational/status/), and
+[forecast schedules](https://snowmapper.ch/docs/operational/forecast-schedule/).
+
+### T9 — Connect the input chain, forecaster example, and API response
+
+- **Outcome.** A reader can follow one illustrative daily forecast from the
+  inputs available at issue time to the quantiles shown in the manual and
+  returned by the API.
+- **Forecast inputs.** Extend **Forecast inputs & catchments** with one
+  worked example for the public CMAL example configuration. Identify the
+  example weather product, cycle and availability time. Show how gridded
+  precipitation becomes a daily catchment input, which gauge readings are
+  available by issue time, and how one static attribute gets its value and
+  unit. Use an approved public or synthetic basin package. Record the exact
+  example inputs, source versions, and spatial and temporal aggregation
+  steps in the page or a versioned public fixture so a reader can reproduce
+  the illustrated daily value. Attribute public data and label illustrative
+  values and choices where shown.
+- **Forecast and API.** Reuse the **Forecaster manual** forecast in the
+  **Technical reference & API** example and link the two to the input
+  walkthrough. Use the manual's fixed teaching values and label them
+  synthetic. Show issue time, valid window, lead time, discharge units and
+  the documented quantile fields.
+  Explain derived values such as a lead time when the response carries the
+  timestamps needed to calculate it. The dated BAFU exercise remains a
+  separate lesson on matching forecasts and observations.
+- **Verification.** Validate the example response against the maintained
+  schema for the documented API endpoint. A hydrologist checks input
+  alignment, units, daily windows, and agreement between the manual and
+  response values. The Pages package must build, the three guides must
+  cross-link correctly, and the examples must be readable at 320 pixels
+  without horizontal scrolling of the page.
+
+### T10 — Verify what a forecaster can see when data or forecasts are late
+
+- **Evidence.** Check the supported forecast API in a local setup or with
+  representative fixtures. Include the local demo review interface where it
+  exposes those signals. Check a late gauge reading, delayed weather inputs,
+  a failed forecast cycle, and an earlier forecast that remains available
+  where supported.
+- **Outcome.** For each case, record which timestamps, quality flags or
+  statuses readers can see and when they need to check with the operator.
+  Review those findings with an operator before using them in T11.
+
+### T11 — Explain what to check when a forecast is late or unavailable
+
+- **Outcome.** Add a short table to the **Forecaster manual**, linked from
+  **When to use extra caution**. For each confirmed case, identify the signal,
+  what the forecaster can conclude, and what to check next before relying on
+  the forecast. Where the interface cannot establish freshness or diagnose
+  a failure, direct the reader to the operator. Thresholds for lateness and
+  escalation contacts belong in deployment guidance. Retain hydrologist
+  review and the responsible agency's warning role.
+- **Verification.** An operator and a hydrologist walk through the documented
+  cases and confirm that the signals and actions match supported behavior.
+
 ## Starter literature
 
 | Reader question | Primary source |
@@ -252,6 +318,9 @@ interpret an approved example or result.
   "T5": ["T4"],
   "T6": ["T4"],
   "T7": ["T4"],
-  "T8": ["T7"]
+  "T8": ["T7"],
+  "T9": ["T4"],
+  "T10": ["T4"],
+  "T11": ["T9", "T10"]
 }
 ```
