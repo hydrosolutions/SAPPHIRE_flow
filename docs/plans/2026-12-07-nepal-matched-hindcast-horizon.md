@@ -32,8 +32,10 @@ replaces values when reusing a run ID and issue.
 Verify a ten-period Engression canary against the active checkpoint. Preserve
 all twenty members. Staging stored all 21 gauges with ten periods and 20
 members at leads −6 to 210 on 4 January 2013. Replay Engression and SE CMAL
-on the same eligible issue
-dates in 2013–2019 for twenty gauges and 2012 for Barhbise. Daily-grid persistence
+on the same eligible issue dates in 2013–2019 for twenty gauges and 2012 for
+Barhbise. Use `issue_batch_size=1` for the shortened Aquacast runs. The first
+multi-issue Engression batch failed the period contract after the single-issue
+canary passed. Daily-grid persistence
 keeps its fixed output; use its first ten periods for matched tests. The existing
 two-model fifteen-period comparison does not run this cohort. Use the matching
 cases for three-model comparison, and keep Engression's individual continuous

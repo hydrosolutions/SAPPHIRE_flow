@@ -117,6 +117,9 @@ any wider replay. The Nepal SE CMAL and Engression 7 December staging issue
 used ten periods starting at leads −6 through 210 hours. For the historical
 comparison at that configuration, use ten periods for both models and
 compare against the same ten leads of daily-grid persistence's fixed output.
+For the shortened Nepal Aquacast replay, set `issue_batch_size=1`. The
+single-issue prediction path passed the ten-period contract on staging, while
+the multi-issue mode failed the stored-output checks.
 Keep the −6-hour straddling period distinct from the complete future periods.
 Use the [threshold run-file preview](rated-threshold-skills.md#run-a-threshold-preview-from-a-run-file)
 for matched event scores. The older paired continuous-skill flow is specific to
