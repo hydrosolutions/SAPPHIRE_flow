@@ -95,8 +95,9 @@ The JSON run file identifies the `station_id` and one or more `hindcasts` by
 the half-open `issue_start` and `issue_end` bounds for reading forecasts.
 The separate `evaluation` descriptor contains the date window for full
 physical reference periods, the knowledge policy and the reference support.
-The preview matches the full physical periods across the
-selected models. It uses the retained observation periods, with optional
+The preview matches full physical periods across the selected models and uses
+QC-passed observations for verification and the runoff fit. It uses the
+retained observation periods, with optional
 `source_periods` declarations and an `observation_sources` filter. Set
 `reference_displacement_seconds` when verified source support calls for it.
 Set `archive_boundary` when the archive requires separate evaluations on each
