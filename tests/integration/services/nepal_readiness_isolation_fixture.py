@@ -17,6 +17,8 @@ from uuid import UUID
 import polars as pl
 import pytest
 import sqlalchemy as sa
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from geoalchemy2 import Geometry
 from shapely import wkt
 from sqlalchemy import event
@@ -5370,7 +5372,12 @@ def run_qualification_case(
                 revision = conn.scalar(
                     sa.text("SELECT version_num FROM alembic_version")
                 )
-                assert revision == "0101"
+                assert (
+                    revision
+                    == ScriptDirectory.from_config(
+                        Config("alembic.ini")
+                    ).get_current_head()
+                )
 
                 database_now = conn.scalar(sa.select(sa.func.clock_timestamp()))
                 assert isinstance(database_now, datetime) and now <= database_now
