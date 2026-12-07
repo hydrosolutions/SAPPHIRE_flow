@@ -393,6 +393,82 @@ def test_bulk_diagrams_match_scalar_generation_and_preserve_undefined(
     assert payload["training_period_end"] == scalar["training_period_end"]
 
 
+def test_rank_histograms_are_opt_in_and_report_missing_leads(
+    overview_case: tuple,
+) -> None:
+    candidate = _seed_diagrams(overview_case)
+    conn, client, record, _, _, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    reference_diagram = (
+        conn.execute(
+            sa.select(diagrams)
+            .where(
+                diagrams.c.model_artifact_id == UUID(candidate),
+                diagrams.c.diagram_type == "reliability",
+                diagrams.c.lead_time_hours == 24,
+            )
+            .order_by(diagrams.c.computation_version.desc())
+            .limit(1)
+        )
+        .mappings()
+        .one()
+    )
+    data = {"ranks": [0, 1, 2], "counts": [1, 3, 2]}
+    conn.execute(
+        sa.insert(diagrams).values(
+            {
+                **dict(reference_diagram),
+                "id": uuid4(),
+                "diagram_type": "rank_histogram",
+                "threshold_level": None,
+                "threshold_context": None,
+                "data": data,
+            }
+        )
+    )
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+    path = f"/api/v1/stations/{record.station_id}/skill-diagrams"
+    params = _params(record, candidate)
+    assert {
+        item["diagram_type"]
+        for item in client.get(path, params=params).json()["diagrams"]
+    } == {"reliability", "roc"}
+
+    params.pop("threshold_level")
+    assert client.get(path, params=params).status_code == 422
+    response = client.get(
+        path,
+        params={**params, "lead_hours": [24, 48], "include_rank_histograms": True},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["availability"] == "partial"
+    [rank] = payload["diagrams"]
+    assert rank["diagram_type"] == "rank_histogram"
+    assert rank["threshold_level"] is None
+    assert rank["threshold_context"] is None
+    assert rank["data"] == data
+    assert payload["missing"] == [
+        {
+            "lead_time_hours": 48,
+            "threshold_level": None,
+            "diagram_type": "rank_histogram",
+            "reason": "no_matching_stored_diagram",
+        }
+    ]
+
+    response = client.get(
+        path,
+        params={**_params(record, candidate), "include_rank_histograms": True},
+    )
+    assert response.status_code == 200, response.text
+    assert {item["diagram_type"] for item in response.json()["diagrams"]} == {
+        "rank_histogram",
+        "reliability",
+        "roc",
+    }
+
+
 def test_missing_requested_combinations_are_explicit(overview_case: tuple) -> None:
     candidate = _seed_diagrams(overview_case)
     _, client, record, _, _, _ = overview_case

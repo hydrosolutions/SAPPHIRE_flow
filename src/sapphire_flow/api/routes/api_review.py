@@ -133,9 +133,9 @@ def get_station_skill_diagrams(
     lead_hours: list[Annotated[int, Field(ge=-24, le=2147483647)]] = Query(
         min_length=1, max_length=16
     ),
-    threshold_level: list[Annotated[str, Field(min_length=1, max_length=64)]] = Query(
-        min_length=1, max_length=8
-    ),
+    threshold_level: list[Annotated[str, Field(min_length=1, max_length=64)]]
+    | None = Query(None, min_length=1, max_length=8),
+    include_rank_histograms: bool = False,
     evaluation_key: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
     parameter: ForecastParameter = "discharge",
     stores: dict[str, Any] = Depends(get_stores),
@@ -147,6 +147,11 @@ def get_station_skill_diagrams(
     ensure_station_in_scope(principal, sid)
     if stores["station_store"].fetch_station(sid) is None:
         raise HTTPException(status_code=404, detail="Station not found")
+    if threshold_level is None and not include_rank_histograms:
+        raise HTTPException(
+            status_code=422,
+            detail="Select a threshold level or include rank histograms.",
+        )
     conn.execute(sa.text("SET LOCAL jit = off"))
     result = read_skill_diagrams(
         conn,
@@ -155,7 +160,8 @@ def get_station_skill_diagrams(
         model_id=ModelId(model_id),
         artifact_id=ArtifactId(artifact_id),
         lead_hours=tuple(sorted(set(lead_hours))),
-        threshold_levels=tuple(sorted(set(threshold_level))),
+        threshold_levels=tuple(sorted(set(threshold_level or ()))),
+        include_rank_histograms=include_rank_histograms,
         now=ensure_utc(now),
         evaluation_key=evaluation_key,
         parameter=parameter,

@@ -182,15 +182,19 @@ fixture, not evidence of deployed model coverage.
 
 ## Stored diagrams (`GET /api/v1/stations/{id}/skill-diagrams`)
 
-Contract 3.9 adds one bulk reviewer/admin read for reliability and ROC. Required
-selectors are exact `model_id`, UUID `artifact_id`, repeated `lead_hours` (1–16
-nonnegative integer values), and repeated `threshold_level` (1–8 names, at most
-64 characters each). For example: `?model_id=cmal_small&artifact_id=<uuid>&lead_hours=24&lead_hours=48&threshold_level=High`.
+Request stored diagrams with an exact `model_id`, UUID `artifact_id`, and one to
+16 `lead_hours` values. For reliability and ROC, include one to eight
+`threshold_level` names of at most 64 characters each. For example,
+`?model_id=cmal_small&artifact_id=<uuid>&lead_hours=24&lead_hours=48&threshold_level=High`.
+Set `include_rank_histograms=true` to include ensemble rank histograms. A
+rank-only request can omit `threshold_level`. Use the continuous evaluation key
+for rank histograms and the threshold-event evaluation key for event diagrams.
 The response covers discharge, all seasons and all flow regimes together; it does
 not recompute or slice skill to a requested event period. Inactive artifacts remain
 readable under the same active model-assignment and station scope as `/skill`.
 
-Both diagram kinds retain their stored arrays under `data`: reliability has `bins`,
+Each diagram keeps its stored arrays under `data`. A rank histogram has `ranks`
+and `counts`, with null `threshold_level` and `threshold_context`. Reliability has `bins`,
 `forecast_freq`, `sample_counts`, `observed_freq`; ROC has `thresholds`, `hit_rate`,
 `false_alarm_rate`, `n_events`, `n_non_events`. Legacy payloads retain their stored
 shape. Undefined entries remain null, never zero. `threshold_context`, when stored,

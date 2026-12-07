@@ -27,7 +27,7 @@ from sapphire_flow.api import app
 from sapphire_flow.api.forecast_lab_schemas import ForecastLabSnapshot
 from sapphire_flow.api.schemas import ErrorResponse
 
-MAP_CONTRACT_VERSION = "3.21"
+MAP_CONTRACT_VERSION = "3.22"
 _SNAPSHOT_PATH = "/api/v1/forecast-lab/snapshot"
 _RATED_CONTEXT_PATH = (
     "/api/v1/stations/{station_id}/skill-generations/{generation_id}/threshold-context"
@@ -138,9 +138,11 @@ _404_PATHS: frozenset[str] = frozenset(
 
 _DESCRIPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/stations/{station_id}/skill-diagrams"): (
-        "Stored reliability and ROC for an exact model, artifact and parameter. "
-        "Repeat lead_hours (1–16 values) and threshold_level (1–8 values); "
-        "all-season/all-flow only. Latest published diagrams must match current "
+        "Stored reliability, ROC and rank histograms for an exact model, artifact "
+        "and parameter. Repeat lead_hours (1–16 values) and threshold_level (1–8 "
+        "values) for threshold diagrams. Set include_rank_histograms=true to request "
+        "ensemble ranks, with or without threshold levels. All-season/all-flow only. "
+        "Latest published diagrams must match current "
         "scalar generation, cadence and evaluation period. Missing combinations "
         "are explicit; undefined bins remain null. No computation on GET. "
         "Response is at most 4 MiB and 1024 diagrams; overflow is 422, never "
@@ -355,7 +357,7 @@ _OPERATION_LABELS: dict[str, tuple[str, str]] = {
         "Quality and evaluation",
     ),
     "/api/v1/stations/{station_id}/skill-diagrams": (
-        "Read stored reliability and ROC diagrams",
+        "Read stored skill diagrams",
         "Quality and evaluation",
     ),
     _RATED_CONTEXT_PATH: (

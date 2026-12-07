@@ -34,14 +34,14 @@ if TYPE_CHECKING:
 
 MAX_DIAGRAM_BYTES = 4 * 1024 * 1024
 MAX_DIAGRAM_ROWS = 1024
-DiagramKind = Literal["reliability", "roc"]
+DiagramKind = Literal["reliability", "roc", "rank_histogram"]
 
 
 class StoredSkillDiagram(SkillEvaluationOption):
     model_config = ConfigDict(allow_inf_nan=False)
     diagram_id: str
     diagram_type: DiagramKind
-    threshold_level: str
+    threshold_level: str | None
     lead_time_hours: int
     threshold_context: ThresholdContextPayload | None
     data: dict[str, JsonValue]
@@ -49,7 +49,7 @@ class StoredSkillDiagram(SkillEvaluationOption):
 
 class MissingSkillDiagram(BaseModel):
     lead_time_hours: int
-    threshold_level: str
+    threshold_level: str | None
     diagram_type: DiagramKind
     reason: Literal["no_matching_stored_diagram"] = "no_matching_stored_diagram"
 
@@ -77,6 +77,7 @@ def read_skill_diagrams(
     threshold_levels: tuple[str, ...],
     now: UtcDatetime,
     evaluation_key: str | None = None,
+    include_rank_histograms: bool = False,
     parameter: ForecastParameter = "discharge",
 ) -> StationSkillDiagramsResponse:
     assigned = any(
@@ -89,6 +90,23 @@ def read_skill_diagrams(
     )
     if artifact is not None and artifact.model_id != model_id:
         artifact = None
+    event_types: tuple[DiagramKind, ...] = ("reliability", "roc")
+    selectors: list[tuple[str | None, DiagramKind]] = [
+        (level, kind) for level in threshold_levels for kind in event_types
+    ]
+    diagram_filter = sa.and_(
+        diagrams.c.threshold_level.in_(threshold_levels),
+        diagrams.c.diagram_type.in_(event_types),
+    )
+    if include_rank_histograms:
+        selectors.append((None, "rank_histogram"))
+        diagram_filter = sa.or_(
+            diagram_filter,
+            sa.and_(
+                diagrams.c.threshold_level.is_(None),
+                diagrams.c.diagram_type == "rank_histogram",
+            ),
+        )
     results: list[StoredSkillDiagram] = []
     if artifact is not None:
         ledger = generations.alias("diagram_generation")
@@ -158,8 +176,7 @@ def read_skill_diagrams(
                     diagrams.c.model_artifact_id == artifact_id,
                     diagrams.c.parameter == parameter,
                     diagrams.c.lead_time_hours.in_(lead_hours),
-                    diagrams.c.threshold_level.in_(threshold_levels),
-                    diagrams.c.diagram_type.in_(("reliability", "roc")),
+                    diagram_filter,
                     diagrams.c.season.is_(None),
                     diagrams.c.flow_regime.is_(None),
                     diagrams.c.eval_period_end <= now,
@@ -227,8 +244,7 @@ def read_skill_diagrams(
             lead_time_hours=lead, threshold_level=level, diagram_type=kind
         )
         for lead in lead_hours
-        for level in threshold_levels
-        for kind in ("reliability", "roc")
+        for level, kind in selectors
         if (lead, level, kind) not in present
     ]
     return StationSkillDiagramsResponse(

@@ -4304,7 +4304,8 @@
           "diagram_type": {
             "enum": [
               "reliability",
-              "roc"
+              "roc",
+              "rank_histogram"
             ],
             "title": "Diagram Type",
             "type": "string"
@@ -4320,8 +4321,15 @@
             "type": "string"
           },
           "threshold_level": {
-            "title": "Threshold Level",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Level"
           }
         },
         "required": [
@@ -10532,7 +10540,8 @@
           "diagram_type": {
             "enum": [
               "reliability",
-              "roc"
+              "roc",
+              "rank_histogram"
             ],
             "title": "Diagram Type",
             "type": "string"
@@ -10632,8 +10641,15 @@
             "title": "Threshold Context"
           },
           "threshold_level": {
-            "title": "Threshold Level",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Level"
           },
           "time_step_seconds": {
             "title": "Time Step Seconds",
@@ -11414,7 +11430,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.21"
+    "version": "3.22"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13696,7 +13712,7 @@
     },
     "/api/v1/stations/{station_id}/skill-diagrams": {
       "get": {
-        "description": "Stored reliability and ROC for an exact model, artifact and parameter. Repeat lead_hours (1\u201316 values) and threshold_level (1\u20138 values); all-season/all-flow only. Latest published diagrams must match current scalar generation, cadence and evaluation period. Missing combinations are explicit; undefined bins remain null. No computation on GET. Response is at most 4 MiB and 1024 diagrams; overflow is 422, never truncation. Inactive artifacts require an active scoped model assignment. Legacy forcing and counts remain unknown where not recorded. No-store.",
+        "description": "Stored reliability, ROC and rank histograms for an exact model, artifact and parameter. Repeat lead_hours (1\u201316 values) and threshold_level (1\u20138 values) for threshold diagrams. Set include_rank_histograms=true to request ensemble ranks, with or without threshold levels. All-season/all-flow only. Latest published diagrams must match current scalar generation, cadence and evaluation period. Missing combinations are explicit; undefined bins remain null. No computation on GET. Response is at most 4 MiB and 1024 diagrams; overflow is 422, never truncation. Inactive artifacts require an active scoped model assignment. Legacy forcing and counts remain unknown where not recorded. No-store.",
         "operationId": "get_station_skill_diagrams_api_v1_stations__station_id__skill_diagrams_get",
         "parameters": [
           {
@@ -13748,17 +13764,34 @@
           {
             "in": "query",
             "name": "threshold_level",
-            "required": true,
+            "required": false,
             "schema": {
-              "items": {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              "maxItems": 8,
-              "minItems": 1,
-              "title": "Threshold Level",
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Threshold Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_rank_histograms",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Rank Histograms",
+              "type": "boolean"
             }
           },
           {
@@ -13867,7 +13900,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Read stored reliability and ROC diagrams",
+        "summary": "Read stored skill diagrams",
         "tags": [
           "Quality and evaluation"
         ]
