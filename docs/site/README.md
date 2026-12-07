@@ -33,7 +33,7 @@ approved deployment results.
 
 - Science and models. [Nepal modelling notes](../design/v1-nepal-modelling.md) ·
   [Forecast model interface analysis](../requirements/03-forecast-interface-adherence.md) ·
-  [Source for the AquaCast CMAL example](../../src/sapphire_flow/models/aquacast/configs/cmal_small.yaml) ·
+  [Illustrative AquaCast CMAL configuration](../../config/examples/aquacast-cmal.example.yaml) ·
   [Basin package contract](../requirements/04-basin-static-artifact-contract.md)
 - Forecast evaluation. [CRPS implementation](../../src/sapphire_flow/services/skill/metrics.py) ·
   [Quantile skill and threshold verification](../operations/quantile-skill-recomputation.md)
