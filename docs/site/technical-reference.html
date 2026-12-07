@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow architecture, configuration, Swiss demo deployment, and API guide.">
+    <meta name="description" content="SAPPHIRE Flow architecture, configuration, local demo, and API guide.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Technical reference &amp; API · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -31,7 +31,7 @@
           <ul>
             <li><a href="#architecture">Architecture</a></li>
             <li><a href="#configuration">Configuration</a></li>
-            <li><a href="#demo-deployment">Swiss demo deployment</a></li>
+            <li><a href="#demo-deployment">Local demo</a></li>
             <li><a href="#api-guide">API guide</a></li>
             <li><a href="#api-example">Offline API example</a></li>
           </ul>
@@ -50,16 +50,15 @@
           <section id="configuration" aria-labelledby="configuration-heading">
             <h2 id="configuration-heading">Configuration overview</h2>
             <p>TOML settings select the weather and observation adapters, define station and model
-              settings, and set alert thresholds and data retention. The Swiss demo uses settings
-              for its own weather and river data sources.</p>
+              settings, and set alert thresholds and data retention.</p>
             <p><span class="status">Coming soon</span> Field-by-field configuration guide.</p>
           </section>
 
           <section id="demo-deployment" aria-labelledby="deployment-heading">
-            <h2 id="deployment-heading">Swiss demo deployment</h2>
-            <p>The Swiss demo uses Docker Compose and CAMELS-CH stations to exercise data import,
-              forecast runs, and the API on a local machine.</p>
-            <p><span class="status">Coming soon</span> Step-by-step setup and verification.</p>
+            <h2 id="deployment-heading">Local demo</h2>
+            <p>Run the system locally with public example data to try data import,
+              forecast runs, and the API.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow#developer-quick-start">Developer quickstart</a>.</p>
           </section>
 
           <section id="api-guide" aria-labelledby="api-heading">

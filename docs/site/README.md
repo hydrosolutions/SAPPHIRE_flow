@@ -25,21 +25,21 @@ The [science landing page](science-models.html) follows one forecast from inputs
 to verification. The detail pages cover [inputs and catchments](forecast-inputs.html),
 [models and uncertainty](forecast-models.html), [forecast evaluation](forecast-evaluation.html),
 and [scientific references](science-references.html). Preserve the science
-landing page anchors when moving content. Label synthetic examples and use the
-[reporting requirements](forecast-evaluation.html#evidence-and-limits) for
-approved deployment results.
+landing page anchors when moving content. Describe methods and examples in
+terms that apply across deployments. Use deployment-specific details where
+they help interpret a measured result that has been cleared for publication.
+Label synthetic examples.
 
 ## Repository sources
 
-- Science and models. [Nepal modelling notes](../design/v1-nepal-modelling.md) ·
-  [Forecast model interface analysis](../requirements/03-forecast-interface-adherence.md) ·
+- Science and models. [Forecast model interface analysis](../requirements/03-forecast-interface-adherence.md) ·
   [Illustrative AquaCast CMAL configuration](../../config/examples/aquacast-cmal.example.yaml) ·
   [Basin package contract](../requirements/04-basin-static-artifact-contract.md)
 - Forecast evaluation. [CRPS implementation](../../src/sapphire_flow/services/skill/metrics.py) ·
   [Quantile skill and threshold verification](../operations/quantile-skill-recomputation.md)
 - Technical reference. [System architecture](../architecture-context.md) ·
   [Configuration reference](../spec/config-reference.toml) ·
-  [Swiss demo quickstart](../deployment-quickstart.md)
+  [Developer quickstart](../../README.md#developer-quick-start)
 
 ## Publish with GitHub Pages
 
@@ -64,8 +64,8 @@ Use the [maintained API guide](https://github.com/hydrosolutions/SAPPHIRE_flow/b
 and its synthetic examples as the source for the tutorial. Keep exercises
 offline using static responses. Use reserved example hostnames for any full
 illustrative URLs. Review public files for real server addresses, credentials,
-internal routes, and restricted data. A link to the CHWRR workshop needs a
-content and Drive sharing review before it can be included in the public site.
+internal routes, and restricted data. A link to a partner's workshop needs
+a content and sharing review before it can be included in the public site.
 
 Pages serves the documentation independently of the forecast API. Readers who
 need live API access can obtain the address and credentials through their

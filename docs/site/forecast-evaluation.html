@@ -33,7 +33,7 @@
             <li><a href="#crps-example">Worked CRPS example</a></li>
             <li><a href="#benchmarking">Compare with persistence</a></li>
             <li><a href="#event-detection">Event detection</a></li>
-            <li><a href="#evidence-and-limits">Evidence and limitations</a></li>
+            <li><a href="#evidence-and-limits">Verification results</a></li>
           </ul>
         </nav>
 
@@ -116,18 +116,14 @@
           <section id="benchmarking" aria-labelledby="benchmark-heading">
             <h2 id="benchmark-heading">Compare with persistence</h2>
             <p>A persistence forecast carries the most recent eligible observation forward
-              as its central estimate. For daily discharge, the benchmark uses the last
-              complete daily mean available at issue time. The comparison shows whether
-              the model improves on persistence and how much the scores differ by lead.</p>
-            <p>The Nepal daily-grid baseline uses that daily mean as P50 and widens its
-              quantiles with lead using a fixed heuristic. Its spread is uncalibrated.
-              Report the baseline’s output representation and spread settings when
-              comparing probabilistic scores.</p>
+              as its central estimate. A daily discharge baseline can use the last complete
+              daily mean available at issue time. The comparison shows whether the model
+              improves on persistence and how much the scores differ by lead.</p>
             <p>Match stations, issue times, lead times and verifying observations. Check
               that the forecast and observation refer to the same physical quantity,
-              units and averaging window. Use input releases available at each issue time. Exclude cases with a missing
-              forecast or scoring observation from both sides, and report the number of matched
-              cases and exclusions.</p>
+              units and averaging window. Use input releases available at each issue time.
+              Exclude cases with a missing forecast or scoring observation from both sides
+              and report the number of matched cases and exclusions.</p>
             <p>For ensemble-member forecasts, compare mean CRPS at each lead time. When the
               baseline mean CRPS is positive, CRPS skill is one minus the model’s mean CRPS
               divided by the baseline’s mean CRPS. Positive skill favours the model on the
@@ -136,7 +132,6 @@
             <p>Interpret skill for the region, season and flow conditions sampled in
               the benchmark. A daily forecast can perform well over a season while
               missing a short flood peak within a day.
-              <a href="#evidence-and-limits">Evidence and reporting</a> ·
               <a href="science-references.html#verification">Verification references</a>.</p>
           </section>
 
@@ -173,34 +168,9 @@
           </section>
 
           <section id="evidence-and-limits" aria-labelledby="evidence-heading">
-            <h2 id="evidence-heading">Evidence and limitations</h2>
-            <p>The public examples explain how the scores work using synthetic forecasts.
-              Deployment results depend on the river, available gauge data, weather
-              inputs, lead time and threshold. To make a field benchmark interpretable,
-              publish the following details alongside the scores when the results are
-              cleared for release.</p>
-            <ul>
-              <li><strong>Scope.</strong> State the region, gauge coverage, evaluation
-                dates, time step, lead times, model variant and persistence definition.
-                Describe how evaluation dates and catchments were held out of training
-                or fine-tuning.</li>
-              <li><strong>Data available at issue.</strong> Identify the weather forecast
-                archive and release times used in a hindcast. Label reanalysis-driven
-                experiments separately. They use reconstructed historical weather and
-                address model behaviour under those inputs.</li>
-              <li><strong>Case counts.</strong> Show the number of matched cases and
-                exclusions at each lead. For threshold scores, give the threshold,
-                source, effective period where known, probability cutoff, hits, misses
-                and false alarms. Label a threshold applied retrospectively if its
-                historical effective period is unknown. A result based on a few observed
-                events can change substantially with a single missed event.</li>
-              <li><strong>Uncertainty and failures.</strong> Show interval coverage
-                with its width and stratify results by lead. Examine missed or false
-                threshold forecasts and any systematic peak timing or magnitude errors
-                at the resolution of the observations.</li>
-            </ul>
-            <p><a href="science-references.html#verification">Verification guidance and research</a> ·
-              <a href="forecast-inputs.html#time-alignment">Examples of time-window alignment</a>.</p>
+            <h2 id="evidence-heading">Verification results</h2>
+            <p>Measured forecast verification results are coming soon. The examples above
+              use synthetic data.</p>
           </section>
         </article>
       </div>

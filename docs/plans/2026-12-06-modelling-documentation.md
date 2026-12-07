@@ -28,6 +28,8 @@ method literature and to a specific SAPPHIRE Flow model configuration.
 Public methods can cite released literature, reviewed summaries, and the public
 SAPPHIRE Flow implementation. Keep private source revisions, weights, data
 bundles, and operating instructions in the team's controlled materials.
+Keep public methods deployment-neutral. Include deployment-specific details
+where they help interpret approved measured evidence.
 
 ## Phase 1 — Verify the methods and source permissions
 
@@ -75,9 +77,9 @@ bundles, and operating instructions in the team's controlled materials.
 
 ### T3 — Document static inputs and route readers to related tools
 
-- **Outcome.** Readers can tell which basin attributes are reusable concepts
-  and what the Nepal appliance actually covers.
-- **Scope.** Add a **Basin attributes and the Nepal workflow** section using a
+- **Outcome.** Readers understand how to prepare catchment attributes and
+  how those inputs reach a forecast model.
+- **Scope.** Add a **Preparing catchment attributes** section using a
   synthetic example. Explain delineation, source versions, feature units,
   period or coverage where relevant, and how the package reaches the model.
   Apply the tool links in the publication table. Put longer operator
@@ -95,9 +97,9 @@ bundles, and operating instructions in the team's controlled materials.
   the benchmark for scientific depth, source traceability and navigation.
 - **Scope.** Cover forecast inputs and catchments, machine learning and models,
   and scientific references. Preserve previously shared anchors. Document
-  persistence, event detection and evidence requirements under **Forecast
-  evaluation**, with examples labelled synthetic. Use the existing GitHub Pages
-  check and publication workflow.
+  persistence and event detection under **Forecast evaluation**, with examples
+  labelled synthetic. Mark measured results as coming soon until T5 is ready.
+  Use the existing GitHub Pages check and publication workflow.
 - **Verification.** Review citations, link targets, headings, and phone-width
   readability. Verify the deployed pages without signing in.
 

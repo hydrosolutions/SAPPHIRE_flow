@@ -38,7 +38,7 @@
 
         <article class="reference-reader" aria-label="Machine learning and forecast models">
           <section id="aquacast-cmal" aria-labelledby="cmal-heading">
-            <h2 id="cmal-heading">Model card · AquaCast <code>cmal_small</code></h2>
+            <h2 id="cmal-heading">Model card · AquaCast CMAL example</h2>
             <p>This example forecasts daily river discharge. A deployment can assign
               variants with different inputs, issue times or horizons to stations or
               station groups. The values below describe this specific configuration.</p>
@@ -50,7 +50,7 @@
               <dt>Future weather</dt>
               <dd>Daily precipitation and mean temperature over the forecast horizon.</dd>
               <dt>Catchment attributes</dt>
-              <dd>Descriptors such as area, slope, land cover and climate indices.</dd>
+              <dd>Catchment area and slope.</dd>
               <dt>Architecture</dt>
               <dd>A long short-term memory network (LSTM) with a three-component Countable
                 Mixture of Asymmetric Laplacians (CMAL) output layer.</dd>
@@ -114,7 +114,7 @@
               to assess operational forecast skill. Compare with persistence on matched
               cases, verify coverage by lead and report observed event counts alongside
               threshold detection scores.
-              <a href="forecast-evaluation.html#evidence-and-limits">Evaluation and reporting</a> ·
+              <a href="forecast-evaluation.html">Evaluation methods</a> ·
               <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Deep Learning for Runoff Forecasting tutorial</a>.</p>
           </section>
 
