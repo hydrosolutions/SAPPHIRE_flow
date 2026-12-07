@@ -31,7 +31,7 @@
           <ul>
             <li><a href="#at-issue">Data available at issue time</a></li>
             <li><a href="#time-alignment">Time alignment</a></li>
-            <li><a href="#nepal-modelling">Choices for Nepal</a></li>
+            <li><a href="#input-design">Spatial and temporal choices</a></li>
             <li><a href="#basin-attributes">Catchment attributes</a></li>
           </ul>
         </nav>
@@ -69,8 +69,8 @@
               observations. <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
           </section>
 
-          <section id="nepal-modelling" aria-labelledby="nepal-heading">
-            <h2 id="nepal-heading">Modelling choices for Nepal</h2>
+          <section id="nepal-modelling" aria-labelledby="input-design">
+            <h2 id="input-design"><span id="nepal-heading"></span>Spatial and temporal choices</h2>
             <p>In steep catchments the elevation of a weather grid cell can differ substantially
               from the terrain where rain or snow falls. The model design couples a spatial
               representation of the forcing with the time resolution supported by the
@@ -95,14 +95,13 @@
           </section>
 
           <section id="basin-attributes" aria-labelledby="basin-heading">
-            <h2 id="basin-heading">Catchment attributes and the Nepal workflow</h2>
-            <p>The Nepal workflow uses prepared MERIT Hydro data to delineate the
-              contributing area upstream of the gauge. It summarises attributes from
-              HydroATLAS and computes long-term climate indices from ERA5-Land. The
-              prepared inputs cover Nepal. Applying the workflow elsewhere requires
-              source layers covering the target region and a check that the resulting
-              attributes meet the model’s requirements.
-              <a href="science-references.html#datasets">Source datasets</a>.</p>
+            <h2 id="basin-heading">Preparing catchment attributes</h2>
+            <p>Start with an outlet and delineate its contributing area using a drainage
+              dataset such as MERIT Hydro. Summarise attributes from sources such as
+              HydroATLAS and compute long-term climate indices from reanalysis data
+              such as ERA5-Land. Check the source coverage and whether the resulting
+              attributes match the definitions and units the model expects.
+              <a href="science-references.html#datasets">Example source datasets</a>.</p>
             <p>The basin package carries geometry, attribute values and a feature catalogue
               with units and provenance. For example, a synthetic basin could have an
               area of 120 km² and mean annual precipitation of 1,100 mm. The chosen
