@@ -128,6 +128,38 @@
             29 m³/s would fall within the forecast interval and below the threshold.
             <a href="technical-reference.html#api-example">Read the same quantiles in the API response</a>.</p>
 
+          <figure class="worked-figure" id="forecast-days">
+            <figcaption>Compare the first three days from one forecast issue</figcaption>
+            <p>Synthetic forecast issued at 00:00 UTC on 16 November 2026. The chart
+              labels each daily mean by the date its window starts. The API valid
+              time labels the window end at 00:00 UTC the following day.</p>
+            <img src="daily-forecast-quantiles.webp" width="1200" height="690" loading="lazy"
+              alt="Daily forecast intervals plotted against a 40 m³/s threshold. The 17 November forecast has the highest median and upper quantile.">
+            <p>Each dot marks the median. The capped line spans P10 to P90.
+              The 17 November window has the highest median, 34 m³/s, and its
+              upper quantile reaches 49 m³/s. Check the reported exceedance
+              probability for that daily window when it is available.</p>
+            <details>
+              <summary>Values shown in the chart</summary>
+              <table>
+                <caption>Synthetic daily mean discharge in m³/s</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Day begins (UTC)</th>
+                    <th scope="col">P10</th>
+                    <th scope="col">P50</th>
+                    <th scope="col">P90</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">16 Nov</th><td>15</td><td>25</td><td>42</td></tr>
+                  <tr><th scope="row">17 Nov</th><td>20</td><td>34</td><td>49</td></tr>
+                  <tr><th scope="row">18 Nov</th><td>17</td><td>29</td><td>40</td></tr>
+                </tbody>
+              </table>
+            </details>
+          </figure>
+
           <h3>What to check</h3>
           <ol>
             <li><strong>Timing.</strong> Check the issue time and the period the forecast covers.</li>
@@ -190,7 +222,8 @@
           </table>
           <p>Record any unresolved freshness or quality concerns in the review and
             follow the local reporting and escalation procedures.
-            <a href="technical-reference.html#api-freshness">API fields for these checks</a>.</p>
+            <a href="technical-reference.html#api-freshness">API fields for these checks</a> ·
+            <a href="training.html#issue-time-timeline">Practise with the issue-time timeline</a>.</p>
         </section>
       </article>
     </main>

@@ -91,11 +91,36 @@
               <a href="overview.html#warning-review">Forecast review and warning handoff</a>.</dd>
           </dl>
           <h3>Rehearse a delayed gauge reading</h3>
-          <p>Use the synthetic forecast issued at 00:00 UTC on 16 November. Assume the
-            23:00 UTC reading from 15 November arrived at 23:05, and the 23:45 reading
-            arrived at 00:20 the following day. Identify the last reading available at
-            issue time, explain how the delay affects interpretation, and record what
-            recent model performance the hydrologist would check.
+          <figure class="worked-figure" id="issue-time-timeline">
+            <figcaption>Weather and gauge availability around forecast issue</figcaption>
+            <p>Synthetic training example. All times are UTC in 2026.</p>
+            <div class="issue-time-columns">
+              <div>
+                <p class="issue-time-date"><strong>15 Nov · Before issue</strong></p>
+                <ol class="issue-time-events" role="list">
+                  <li><time datetime="2026-11-15T12:00:00Z">12:00</time> Weather run initialized</li>
+                  <li><time datetime="2026-11-15T19:00:00Z">19:00</time> Weather run available</li>
+                  <li><time datetime="2026-11-15T23:00:00Z">23:00</time> Gauge reading A taken</li>
+                  <li><time datetime="2026-11-15T23:05:00Z">23:05</time> Reading A received</li>
+                  <li><time datetime="2026-11-15T23:45:00Z">23:45</time> Gauge reading B taken</li>
+                </ol>
+              </div>
+              <div>
+                <p class="issue-time-date"><strong>At and after issue</strong></p>
+                <ol class="issue-time-events" role="list">
+                  <li class="issue-time-cutoff"><time datetime="2026-11-16T00:00:00Z">16 Nov<br>00:00</time>
+                    Forecast issued. First daily window starts.</li>
+                  <li><time datetime="2026-11-16T00:20:00Z">16 Nov<br>00:20</time> Reading B received</li>
+                  <li><time datetime="2026-11-17T00:00:00Z">17 Nov<br>00:00</time>
+                    First daily window ends</li>
+                </ol>
+              </div>
+            </div>
+          </figure>
+          <p>Identify the last raw reading available at issue time. Use the raw readings
+            to check how recently the gauge reported. To assess the model inputs, check
+            which complete daily means were available. Explain what the delay means for
+            your review and what recent model performance the hydrologist would check.
             <a href="forecaster-manual.html">Synthetic forecast walkthrough</a>.</p>
         </section>
 

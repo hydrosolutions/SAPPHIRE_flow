@@ -7,6 +7,8 @@ from shutil import copyfile
 from urllib.parse import unquote, urljoin, urlsplit
 
 PUBLIC_FILES = (
+    "basin-weather-grid.webp",
+    "daily-forecast-quantiles.webp",
     "forecast-evaluation.html",
     "forecast-inputs.html",
     "forecast-models.html",

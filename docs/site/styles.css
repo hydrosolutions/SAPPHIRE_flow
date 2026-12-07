@@ -581,6 +581,55 @@ main > .reference-reader {
   font-weight: 700;
 }
 
+.worked-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 0.75rem;
+}
+
+.worked-figure details {
+  margin-top: 0.75rem;
+}
+
+.issue-time-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.9rem;
+}
+
+.issue-time-columns .issue-time-date {
+  margin: 0 0 0.45rem;
+  color: var(--brand-deep);
+}
+
+.reference-reader .issue-time-events {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue-time-events li {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 0.45rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.35rem;
+  background: var(--wash);
+}
+
+.issue-time-events time {
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-time-events .issue-time-cutoff {
+  background: var(--brand-deep);
+  color: white;
+}
+
 .forecast-window {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
@@ -1038,6 +1087,10 @@ code {
 }
 
 @media (max-width: 30rem) {
+  .issue-time-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .forecast-window {
     grid-template-columns: minmax(0, 1fr);
   }
