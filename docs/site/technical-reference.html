@@ -72,6 +72,7 @@
             <li><a href="#swiss-test-example">Swiss test example</a></li>
             <li><a href="#api-guide">API guide</a></li>
             <li><a href="#api-example">Offline API example</a></li>
+            <li><a href="#api-freshness">API fields for freshness</a></li>
           </ul>
         </nav>
 
@@ -193,18 +194,61 @@
             <p>For live requests, ask your deployment operator for a read-only token and send it as a
               bearer token in the <code>Authorization</code> header.</p>
             <h3 id="api-example">Offline API example</h3>
-            <p>This excerpt from a synthetic response shows a forecast issued on 16 November with
-              a forecast step valid on 17 November. Read <code>ensemble.units</code> before using a
-              streamflow value.</p>
+            <p>This excerpt from <code>GET /api/v1/forecasts/{forecast_id}</code>
+              shows the first day and three quantiles of the synthetic
+              <a href="forecaster-manual.html#forecast-range">forecast in the manual</a>.
+              The <a href="forecast-inputs.html#worked-inputs">input example</a>
+              uses the same issue time and weather cycle.</p>
             <pre><code>{
   "issued_at": "2026-11-16T00:00:00Z",
+  "nwp_cycle_reference_time": "2026-11-15T12:00:00Z",
   "ensemble": {
+    "representation": "quantiles",
+    "parameter": "discharge",
     "units": "m³/s",
-    "valid_times": [
-      "2026-11-17T00:00:00Z"
-    ]
+    "period_definition": {
+      "step_seconds": 86400,
+      "origin_seconds": 0,
+      "label": "end",
+      "aggregation": "mean"
+    },
+    "valid_times": ["2026-11-17T00:00:00Z"],
+    "series": {
+      "0.1": [15.0],
+      "0.5": [25.0],
+      "0.9": [42.0]
+    }
   }
 }</code></pre>
+            <p>Each entry in a quantile series corresponds to the valid time at
+              the same position. Here P10, P50, and P90 are 15, 25, and 42 m³/s.
+              The period definition describes a daily mean labelled at the
+              window end. The valid time is 24 hours after <code>issued_at</code>,
+              so the forecast lead is 24 hours.</p>
+            <h3 id="api-freshness">API fields for freshness</h3>
+            <dl>
+              <dt>Forecast issue and status</dt>
+              <dd>Use <code>issued_at</code> to check for the expected issue.
+                A forecast version replaced for the same issue can remain
+                accessible by ID with <code>status</code> set to <code>superseded</code>.
+                If the expected issue is absent, check with the operator.</dd>
+              <dt>Weather and gauge inputs</dt>
+              <dd>When recorded, <code>nwp_cycle_reference_time</code> identifies the
+                weather run and <code>weather_use.future.freshness</code> reports the
+                recorded freshness of the future weather inputs.
+                <code>observation_staleness_hours</code> reports the observation age
+                assessed for the run. For <code>input_quality_flags</code>, a null value
+                means no assessment is recorded. An empty list means the assessment
+                recorded no flags.</dd>
+              <dt>Station observations</dt>
+              <dd><code>GET /api/v1/stations/{station_id}/observations</code>
+                returns the observation time in <code>timestamp</code>, plus
+                <code>value</code> and <code>qc_status</code>. A null value indicates
+                a missing reading. Use forecast input evidence or check with the
+                operator to establish whether a reading had arrived by issue time.
+                For output quality, check the forecast's <code>qc_status</code>.</dd>
+            </dl>
+            <p><a href="forecaster-manual.html#forecast-freshness">How to act on these signals</a>.</p>
             <p><span class="status">Coming soon</span> Operator walkthroughs and an extended API tutorial.</p>
           </section>
         </article>
