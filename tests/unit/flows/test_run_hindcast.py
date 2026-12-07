@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import uuid4
 
 import pytest
+from prefect.exceptions import ParameterTypeError
 
 from sapphire_flow.flows.run_hindcast import run_hindcast_flow
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
@@ -112,7 +114,10 @@ def _build_station_stores(
 
 
 class TestRunHindcastFlowStationPath:
-    def test_station_hindcast_stores_results(self) -> None:
+    @pytest.mark.parametrize("requested_horizon", [None, 3])
+    def test_station_hindcast_stores_results(
+        self, requested_horizon: int | None
+    ) -> None:
         rng = random.Random(0)
         sid = StationId(uuid4())
         artifact_id = ArtifactId(uuid4())
@@ -122,6 +127,11 @@ class TestRunHindcastFlowStationPath:
             _build_station_stores(sid)
         )
         model = FakeStationForecastModel()
+        model.data_requirements = replace(
+            model.data_requirements,
+            declared_horizon_semantics="at_most",
+            declared_min_future_steps=3,
+        )
 
         results = run_hindcast_flow.fn(
             model_id=_MODEL_ID,
@@ -140,6 +150,7 @@ class TestRunHindcastFlowStationPath:
             clock=_fixed_clock,
             rng=rng,
             hindcast_run_id=run_id,
+            forecast_horizon_steps=requested_horizon,
         )
 
         assert isinstance(results, list)
@@ -150,6 +161,7 @@ class TestRunHindcastFlowStationPath:
             assert h.model_id == _MODEL_ID
             assert h.model_artifact_id == artifact_id
             assert h.hindcast_run_id == run_id
+            assert h.ensemble.forecast_horizon_steps == (requested_horizon or 5)
 
     def test_model_resolved_from_registry(
         self, monkeypatch: pytest.MonkeyPatch
@@ -464,7 +476,10 @@ class TestRunHindcastFlowGroupPath:
             group_id,
         )
 
-    def test_group_hindcast_produces_per_station_results(self) -> None:
+    @pytest.mark.parametrize("requested_horizon", [None, 3])
+    def test_group_hindcast_produces_per_station_results(
+        self, requested_horizon: int | None
+    ) -> None:
         rng = random.Random(1)
         sid1 = StationId(uuid4())
         sid2 = StationId(uuid4())
@@ -481,6 +496,11 @@ class TestRunHindcastFlowGroupPath:
         ) = self._build_group_stores([sid1, sid2])
 
         model = FakeGroupForecastModel()
+        model.data_requirements = replace(
+            model.data_requirements,
+            declared_horizon_semantics="at_most",
+            declared_min_future_steps=3,
+        )
 
         results = run_hindcast_flow.fn(
             model_id=_MODEL_ID,
@@ -500,11 +520,27 @@ class TestRunHindcastFlowGroupPath:
             clock=_fixed_clock,
             rng=rng,
             hindcast_run_id=run_id,
+            forecast_horizon_steps=requested_horizon,
         )
 
         assert isinstance(results, dict)
         assert sid1 in results
         assert sid2 in results
+        stored = [
+            item
+            for sid in results
+            for item in hindcast_store.fetch_hindcasts(
+                sid, _MODEL_ID, _PERIOD_START, _PERIOD_END, hindcast_run_id=run_id
+            )
+        ]
+        assert stored
+        assert len(stored) == sum(
+            step.success for steps in results.values() for step in steps
+        )
+        assert all(
+            item.ensemble.forecast_horizon_steps == (requested_horizon or 5)
+            for item in stored
+        )
 
     def test_group_not_found_raises(self) -> None:
         group_id = StationGroupId(uuid4())
@@ -909,6 +945,52 @@ class TestRunHindcastFlowSelfResolution:
 
 
 class TestRunHindcastFlowValidation:
+    @pytest.mark.parametrize("invalid", [True, 3.0, "3"])
+    def test_registered_flow_horizon_requires_a_strict_integer(
+        self, invalid: object
+    ) -> None:
+        with pytest.raises(ParameterTypeError, match="forecast_horizon_steps"):
+            run_hindcast_flow.validate_parameters(
+                {
+                    "model_id": _MODEL_ID,
+                    "artifact_id": ArtifactId(uuid4()),
+                    "forecast_horizon_steps": invalid,
+                }
+            )
+
+    @pytest.mark.parametrize(
+        ("semantics", "minimum", "requested", "bounds"),
+        [
+            ("at_most", 3, 2, "3 to 5"),
+            ("at_most", 3, 6, "3 to 5"),
+            ("exact", None, 4, "5 to 5"),
+            (None, None, 4, "5 to 5"),
+        ],
+    )
+    def test_explicit_horizon_respects_model_limits(
+        self,
+        semantics: str | None,
+        minimum: int | None,
+        requested: int,
+        bounds: str,
+    ) -> None:
+        model = FakeStationForecastModel()
+        model.data_requirements = replace(
+            model.data_requirements,
+            declared_horizon_semantics=semantics,
+            declared_min_future_steps=minimum,
+        )
+        with pytest.raises(ValueError, match=bounds):
+            run_hindcast_flow.fn(
+                model_id=_MODEL_ID,
+                artifact_id=ArtifactId(uuid4()),
+                station_id=StationId(uuid4()),
+                model=model,
+                artifact=b"fake_artifact",
+                station_store=FakeStationStore(),
+                forecast_horizon_steps=requested,
+            )
+
     def test_neither_station_nor_group_raises(self) -> None:
         artifact_id = ArtifactId(uuid4())
         model = FakeStationForecastModel()
