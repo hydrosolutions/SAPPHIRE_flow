@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Training resources for SAPPHIRE Flow forecasters and hydrologists.">
+    <meta name="description" content="SAPPHIRE Flow training resources and a draft readiness checklist for partner agencies.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Training · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css">
@@ -27,7 +27,42 @@
       </header>
 
       <article class="reference-reader" aria-label="Training">
-        <section>
+        <section id="partner-readiness" aria-labelledby="readiness-heading">
+          <h2 id="readiness-heading">Partner readiness checklist</h2>
+          <p><span class="status">Draft</span> Use this checklist to prepare a trial with
+            forecasting staff, data providers, and the agency responsible for warnings.</p>
+          <dl>
+            <dt>Define the decision and required lead time</dt>
+            <dd>Choose what the forecast should inform, such as increased monitoring.
+              Agree on the quantity, time step, and how early the information must reach
+              the reviewer.</dd>
+            <dt>Confirm data access and ownership</dt>
+            <dd>Identify who supplies and maintains gauge observations, weather forecasts,
+              and catchment attributes. Check coverage, data quality, delivery times,
+              and how delays or gaps are reported.</dd>
+            <dt>Assign review and support responsibilities</dt>
+            <dd>Identify who monitors forecast delivery, who reviews forecasts and recent
+              model performance, and who maintains staffing and technical support.
+              Confirm that hydrologists can see recent performance at relevant lead times.
+              Agree on what reviewers do when that evidence is sparse, gauge data are
+              stale, or a forecast is missing.</dd>
+            <dt>Agree on a future warning handoff</dt>
+            <dd>Identify the warning authority and the system that would receive an
+              approved handoff. During testing, practise the review and record the
+              decision within the exercise.
+              <a href="overview.html#warning-review">Forecast review and warning handoff</a>.</dd>
+          </dl>
+          <h3>Rehearse a delayed gauge reading</h3>
+          <p>Use the synthetic forecast issued at 00:00 UTC on 16 November. Assume the
+            23:00 UTC reading from 15 November arrived at 23:05, and the 23:45 reading
+            arrived at 00:20 the following day. Identify the last reading available at
+            issue time, explain how the delay affects interpretation, and record what
+            recent model performance the hydrologist would check.
+            <a href="forecaster-manual.html">Synthetic forecast walkthrough</a>.</p>
+        </section>
+
+        <section aria-labelledby="resources-heading">
+          <h2 id="resources-heading">Training resources</h2>
           <ul class="references">
             <li>
               <a href="https://mabesa.github.io/python-for-water-modellers">Python for Water Modellers</a>

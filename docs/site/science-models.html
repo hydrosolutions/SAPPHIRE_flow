@@ -89,6 +89,31 @@
             </div>
           </dl>
         </section>
+        <section id="limitations" aria-labelledby="limitations-heading">
+          <h2 id="limitations-heading">When to use extra caution</h2>
+          <dl>
+            <dt>Stale or missing observations</dt>
+            <dd>A model that uses recent gauge readings depends on their freshness and quality.
+              Check whether the latest reading was available at issue time and whether gaps
+              affect the model’s view of current flow.
+              <a href="forecast-inputs.html#at-issue">Inputs available at issue time</a>.</dd>
+            <dt>Rapid rises within a forecast period</dt>
+            <dd>A daily mean can smooth a short flood peak. Check the averaging period before
+              comparing a forecast with a threshold or using it to assess the timing of a rise.
+              <a href="forecast-inputs.html#time-alignment">Time windows and units</a>.</dd>
+            <dt>Uncertain weather and streamflow</dt>
+            <dd>A predictive interval describes uncertainty given the inputs to that run.
+              Weather scenarios can change the predicted flow. Assess coverage and interval
+              width at the lead of interest when verification is available.
+              <a href="forecast-models.html#machine-learning">Interpreting forecast uncertainty</a>.</dd>
+            <dt>Unfamiliar catchments or flow conditions</dt>
+            <dd>Performance from one catchment or season may transfer poorly to another,
+              especially for rare high flows. Examine local evidence from comparable cases
+              and check whether the inputs match those the model requires.
+              <a href="forecast-models.html#training-transfer">Training and transfer</a>.</dd>
+          </dl>
+        </section>
+
         <section aria-labelledby="evidence-heading">
           <h2 id="evidence-heading">Performance evidence</h2>
           <p>Measured forecast verification results are coming soon.
