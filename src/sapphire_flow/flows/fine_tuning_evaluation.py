@@ -12,6 +12,7 @@ from uuid import uuid4
 from sapphire_flow.exceptions import ArtifactIntegrityError
 from sapphire_flow.flows.compute_skills import compute_skills_task
 from sapphire_flow.flows.run_hindcast import run_hindcast_flow
+from sapphire_flow.services.artifact_config import require_matching_artifact_config
 from sapphire_flow.services.fine_tuning_evidence import canonical_json
 from sapphire_flow.services.hindcast import resolve_hindcast_issue_batch_size
 from sapphire_flow.types.training import TrainingResult
@@ -69,6 +70,9 @@ def evaluate_candidate(
             raise ArtifactIntegrityError(
                 f"evaluation artifact {artifact_id} differs from its receipt"
             )
+        require_matching_artifact_config(
+            model, request.model_id, artifacts, artifact_id
+        )
         source.reset()
         steps_by_station = run_hindcast_flow(
             model_id=request.model_id,

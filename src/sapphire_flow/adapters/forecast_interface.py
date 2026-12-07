@@ -645,6 +645,14 @@ class ForecastInterfaceAdapter:
         return getattr(self._model, "config_hash", None)
 
     @property
+    def serving_config_sha256(self) -> str | None:
+        return getattr(self._model, "serving_config_sha256", None)
+
+    @property
+    def deployment_runtime(self) -> dict[str, str | int] | None:
+        return getattr(self._model, "deployment_runtime", None)
+
+    @property
     def config_path(self) -> str | None:
         """Plan 405 T2 — the companion to `config_hash` above, and for the same
         reason: this class has no `__getattr__` passthrough, so without an

@@ -773,6 +773,7 @@ class ModelArtifactStore(Protocol):
         trained_at: UtcDatetime | None,
         *,
         training_provenance: TrainingProvenance = TrainingProvenance.KNOWN,
+        serving_config_sha256: str | None = None,
         station_id: StationId | None = None,
         group_id: StationGroupId | None = None,
         status: ModelArtifactStatus = ModelArtifactStatus.TRAINING,

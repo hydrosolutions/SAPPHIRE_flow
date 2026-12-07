@@ -725,7 +725,7 @@ class TestBootstrapPath:
         )
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: {ModelId(_MODEL_ID): FakeStationForecastModel()},
+            lambda **_: {ModelId(_MODEL_ID): FakeStationForecastModel()},
         )
 
         # Spy on the real select_reanalysis_source (Plan 115a §6 single

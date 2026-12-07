@@ -491,6 +491,7 @@ def import_external_artifact(  # noqa: PLR0913
             training_period_end=training_period_end,
             trained_at=trained_at,
             training_provenance=training_provenance,
+            serving_config_sha256=getattr(model, "serving_config_sha256", None),
             station_id=station_id,
             group_id=group_id,
             status=ModelArtifactStatus.TRAINING,

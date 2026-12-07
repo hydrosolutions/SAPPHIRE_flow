@@ -197,6 +197,7 @@ class ProfileEvaluation:
 
 # Each module has an explicit disposition. No dynamic imports/discovery at runtime.
 CONFIG_READER_COVERAGE: dict[str, str] = {
+    "aquacast": "deployment selection parsed offline; worker file mounts stay pending",
     "deployment": "checked with parse_deployment_config, including nested models",
     "weather_forecast": "shared mapping parser; enabled providers remain pending",
     "cors": "pure exact-origin parser used by the API and wiring checker",
@@ -1103,6 +1104,7 @@ def _check_configuration_coverage(
         )
     selected_extensions = (
         config.swiss_overview is not None
+        or bool(config.aquacast_models)
         or config.swiss_observation_history
         or bool(config.network_overview.freshness_policies)
         or bool(config.provisional_ratings)

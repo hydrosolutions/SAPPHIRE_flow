@@ -1,0 +1,45 @@
+# Illustrative daily discharge model. Use the approved definition shipped with
+# your checkpoint for deployment.
+name: example_daily_cmal
+output_dir: ./example-output
+seed: 42
+resolutions: [daily]
+supervised: [daily]
+window:
+  lookback_days: 30
+  forecast_days: 10
+  issue_hours: [0]
+daily:
+  targets: [discharge]
+  is_target_in_past: true
+  past_dynamic: [discharge]
+  future_dynamic: [precipitation, mean_temperature]
+static_features: [area, slope]
+data:
+  data_root: ./example-data
+  regions: [example]
+  splits:
+    train: ['2000-01-01', '2010-12-31']
+model:
+  type: composed
+  hidden_size: 32
+  tokenizer:
+    type: factored
+    static: {network: identity}
+    dynamic: {network: identity}
+  backbone: {type: lstm, num_layers: 1}
+  head: {type: cmal, num_components: 3}
+training:
+  max_epochs: 10
+  optimizer:
+    optimizer: {type: adamw, lr: 0.001}
+  loss:
+    function: cmal_nll
+    weights: {daily: 1.0}
+inference:
+  strategy: {kind: point}
+  n_aleatoric: 200
+  min_past_discharge_fraction: 1.0
+  quantile_levels: [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95]
+evaluation:
+  forecast_type: probabilistic

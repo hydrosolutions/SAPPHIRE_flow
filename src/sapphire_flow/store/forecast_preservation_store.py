@@ -10,6 +10,11 @@ from sapphire_flow.db.metadata import (
     forecast_evidence,
     forecast_preservation_attestations,
 )
+from sapphire_flow.types.forecast_evidence import (
+    MODEL_CONFIG_ARCHIVE_GAP,
+    PROTECTED_ARCHIVE_GAPS,
+    external_model_config_digests,
+)
 from sapphire_flow.types.forecast_preservation import PreservationAttestation
 from sapphire_flow.types.ids import ForecastId
 
@@ -21,7 +26,12 @@ class PgForecastPreservationStore:
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
 
-    def append(self, attestation: PreservationAttestation) -> UUID:
+    def append(
+        self,
+        attestation: PreservationAttestation,
+        *,
+        archived_model_configs: frozenset[str] = frozenset(),
+    ) -> UUID:
         row = (
             self._conn.execute(
                 sa.select(forecast_evidence).where(
@@ -31,18 +41,24 @@ class PgForecastPreservationStore:
             .mappings()
             .one()
         )
+        manifest = json.loads(row["manifest_json"])
+        configs = external_model_config_digests(
+            manifest.get("external_model_config_sha256", [])
+        )
+        has_config_gap = MODEL_CONFIG_ARCHIVE_GAP in (row["reason"] or "").split(";")
         if (
             hashlib.sha256(row["manifest_json"].encode("utf-8")).hexdigest()
             != attestation.capture_manifest_sha256
             or row["snapshot_sha256"] != attestation.snapshot_sha256
             or row["artifact_sha256"] != attestation.artifact_sha256
-            or json.loads(row["manifest_json"]).get("runtime_image_digest")
-            != attestation.runtime_image_digest
+            or manifest.get("runtime_image_digest") != attestation.runtime_image_digest
+            or bool(configs) != has_config_gap
+            or not configs <= archived_model_configs
             or (
                 row["status"] != "complete"
                 and not (
                     row["status"] == "evidence_incomplete"
-                    and row["reason"] == "runtime_image_bytes_unpinned"
+                    and row["reason"] in PROTECTED_ARCHIVE_GAPS
                 )
             )
         ):

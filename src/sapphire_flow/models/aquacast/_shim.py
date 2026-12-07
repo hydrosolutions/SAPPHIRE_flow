@@ -44,6 +44,7 @@ import hashlib
 import importlib
 from datetime import timedelta
 from importlib import resources
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, ClassVar, Final, TypeVar
 
 import polars as pl
@@ -92,6 +93,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
         PastKnownVariable,
         TrainedArtifact,
     )
+
+    from sapphire_flow.config.aquacast import AquacastModelConfig
 
 log = structlog.get_logger(__name__)
 
@@ -660,7 +663,7 @@ class AquacastShim:
     # bytes are `config_hash`. Remove once aquacast makes its collate picklable.
     DATA_NUM_WORKERS: ClassVar[int | None] = 0
 
-    def __init__(self) -> None:
+    def __init__(self, *, deployment: AquacastModelConfig | None = None) -> None:
         cls = type(self)
         filename = getattr(cls, "CONFIG_FILENAME", None)
         if not filename:
@@ -683,7 +686,28 @@ class AquacastShim:
         config_mod: Any = importlib.import_module("aquacast.operational.config")
         model_mod: Any = importlib.import_module("aquacast.operational.model")
 
-        template: Any = config_mod.ModelTemplate.from_yaml(str(_config_path(filename)))
+        path = _config_path(filename) if deployment is None else deployment.config_path
+        if not path.is_file():
+            raise ConfigurationError(
+                "AquaCast configuration must be a readable regular file"
+            )
+        source = path.read_bytes()
+        self._config_hash = hashlib.sha256(source).hexdigest()
+        self._config_path = (
+            str(path)
+            if deployment is None
+            else f"model-configs/{self._config_hash}.yaml"
+        )
+        if deployment is not None and self._config_hash != deployment.config_sha256:
+            raise ConfigurationError(
+                f"AquaCast model {self._model_name} configuration SHA-256 mismatch"
+            )
+        # AquaCast's parser takes a filename. Use a private snapshot of the
+        # bytes we verified, even if an operator replaces the mount afterward.
+        with NamedTemporaryFile(suffix=".yaml") as snapshot:
+            snapshot.write(source)
+            snapshot.flush()
+            template: Any = config_mod.ModelTemplate.from_yaml(snapshot.name)
         if cls.FINETUNE_STRATEGIES:
             template = dataclasses.replace(
                 template, finetune_strategies=cls.FINETUNE_STRATEGIES
@@ -695,7 +719,52 @@ class AquacastShim:
             template = dataclasses.replace(
                 template, config=dataclasses.replace(template.config, data=data)
             )
-        self._inner: Any = model_mod.AquacastModel(template)
+        self.deployment_runtime: dict[str, str | int] | None = None
+        if deployment is None:
+            self._inner: Any = model_mod.AquacastModel(template)
+        else:
+            runtime = deployment.runtime
+            inference = template.config.inference
+            inference = dataclasses.replace(
+                inference,
+                batch_size=runtime.batch_size
+                if runtime.batch_size is not None
+                else inference.batch_size,
+                num_workers=runtime.num_workers
+                if runtime.num_workers is not None
+                else inference.num_workers,
+            )
+            template = dataclasses.replace(
+                template,
+                config=dataclasses.replace(template.config, inference=inference),
+            )
+            template.validate()
+            torch: Any = importlib.import_module("torch")
+            if runtime.device is None:
+                trainer = importlib.import_module("aquacast.training.trainer")
+                device = trainer.default_device()
+            else:
+                device = torch.device(runtime.device)
+            if device.type == "cuda":
+                if not torch.cuda.is_available() or (
+                    device.index is not None
+                    and device.index >= torch.cuda.device_count()
+                ):
+                    raise ConfigurationError(
+                        "Configured AquaCast CUDA device is unavailable"
+                    )
+                if device.index is None:
+                    device = torch.device("cuda", torch.cuda.current_device())
+            if device.type == "mps" and not torch.backends.mps.is_available():
+                raise ConfigurationError(
+                    "Configured AquaCast MPS device is unavailable"
+                )
+            self.deployment_runtime = {
+                "device": str(device),
+                "batch_size": inference.batch_size,
+                "num_workers": inference.num_workers,
+            }
+            self._inner = model_mod.AquacastModel(template, device=device)
 
     @property
     def artifact_scope(self) -> object:
@@ -703,37 +772,15 @@ class AquacastShim:
 
     @property
     def config_hash(self) -> str:
-        """SHA-256 of the VENDORED config's bytes — the artifact/config drift check
-        `import_external_artifact` refuses to import without
-        (`services/model_import.py`, Plan 262 T1).
+        return self._config_hash
 
-        Digested from the same file `__init__` binds, so the hash and the bound config
-        cannot drift apart: there is no second source to keep in step. Reaches the
-        importer through `ForecastInterfaceAdapter`, which proxies it by `getattr`.
-        """
-        return hashlib.sha256(
-            _config_path(type(self).CONFIG_FILENAME).read_bytes()
-        ).hexdigest()
+    @property
+    def serving_config_sha256(self) -> str:
+        return self._config_hash
 
     @property
     def config_path(self) -> str:
-        """Plan 405 T2 — WHERE the vendored config lives, beside its hash.
-
-        ⭐ Evaluates the SAME `_config_path(type(self).CONFIG_FILENAME)`
-        EXPRESSION that `config_hash` digests — two call sites, one expression —
-        so the path and the hash cannot come to name different files. The
-        identical "there is no second source to keep in step" argument
-        `config_hash` makes above.
-
-        Warm-start provenance records this as an IMPORTED donor's config path
-        only once the hash has been checked against the donor's recorded one
-        (`store/model_artifact_warm_start.py::resolve_donor_config`). ⛔ An
-        unverified path would name a configuration the donor may never have
-        used, which is the trap Plan 399 § 13 exists to avoid. ⚠️ *Scoped to
-        "imported": a verified retrain's path is carried forward from its own
-        row, not taken from here.*
-        """
-        return str(_config_path(type(self).CONFIG_FILENAME))
+        return self._config_path
 
     @property
     def input_requirement(self) -> InputRequirement:

@@ -1225,15 +1225,15 @@ class TestConfigPathAndHashCannotDrift:
     `config_hash` digests: a path pointing at one config while the hash describes
     another would record a verified-looking lie.
 
-    ⚠️ Runs WITHOUT the `aquacast` extra — both properties use only `_config_path`
-    and `hashlib`, so `object.__new__` suffices and CI's base `unit` job covers it.
+    The digest is fixed when AquaCast parses the verified bytes.
     """
 
     class _Stub(AquacastShim):
         CONFIG_FILENAME = "cmal_small.yaml"
 
     def _shim(self) -> AquacastShim:
-        return object.__new__(self._Stub)
+        pytest.importorskip("aquacast")
+        return self._Stub()
 
     def test_the_path_names_the_file_the_hash_digests(self) -> None:
         shim = self._shim()

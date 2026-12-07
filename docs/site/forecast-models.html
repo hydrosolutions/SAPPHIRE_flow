@@ -38,11 +38,10 @@
 
         <article class="reference-reader" aria-label="Machine learning and forecast models">
           <section id="aquacast-cmal" aria-labelledby="cmal-heading">
-            <h2 id="cmal-heading">Model card · AquaCast <code>cmal_small</code></h2>
+            <h2 id="cmal-heading">Model card · AquaCast CMAL example</h2>
             <p>This example forecasts daily river discharge. A deployment can assign
               variants with different inputs, issue times or horizons to stations or
-              station groups. The values below describe this specific configuration.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">Pinned model configuration</a>.</p>
+              station groups. The values below describe this specific configuration.</p>
             <dl>
               <dt>Issue time and horizon</dt>
               <dd>00:00 UTC and a ten-day forecast horizon at a daily time step.</dd>
@@ -51,13 +50,15 @@
               <dt>Future weather</dt>
               <dd>Daily precipitation and mean temperature over the forecast horizon.</dd>
               <dt>Catchment attributes</dt>
-              <dd>Descriptors such as area, slope, land cover and climate indices.</dd>
+              <dd>Catchment area and slope.</dd>
               <dt>Architecture</dt>
               <dd>A long short-term memory network (LSTM) with a three-component Countable
                 Mixture of Asymmetric Laplacians (CMAL) output layer.</dd>
               <dt>Reported discharge quantiles at each lead</dt>
               <dd>P05, P10, P25, P50, P75, P90 and P95.</dd>
             </dl>
+            <p>Operators supply the approved configuration for each deployment’s checkpoint.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/main/config/examples/aquacast-cmal.example.yaml">Illustrative AquaCast YAML</a>.</p>
           </section>
 
           <section id="machine-learning" aria-labelledby="ml-heading">

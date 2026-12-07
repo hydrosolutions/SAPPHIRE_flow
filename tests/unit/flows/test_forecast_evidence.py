@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import random
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -47,6 +49,41 @@ def _qc_rules() -> ForecastQcRuleSet:
 
 
 class TestForecastEvidenceCapture:
+    def test_external_model_records_archive_digest_and_safe_settings(
+        self, monkeypatch: MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SAPPHIRE_IMAGE_DIGEST", "sha256:" + "a" * 64)
+        digest = "b" * 64
+        runtime = {"device": "cpu", "batch_size": 64, "num_workers": 0}
+        inputs = replace(
+            _station_model_inputs(), source_evidence=StationSourceEvidence()
+        )
+        evidence = capture_station_evidence(
+            inputs=inputs,
+            model=SimpleNamespace(
+                config_hash=digest,
+                serving_config_sha256=digest,
+                deployment_runtime=runtime,
+                config_path="/private/models/example.yaml",
+            ),
+            model_id=ModelId("cmal_small"),
+            artifact_bytes=b"artifact",
+            prior_state=None,
+            rng_state=random.Random(42).getstate(),
+            config=_config(),
+            qc_rules=_qc_rules(),
+            qc_overrides=[],
+            baselines=[],
+            water_level_datum_masl=None,
+        )
+        assert json.loads(evidence.manifest_json)["external_model_config_sha256"] == [
+            digest
+        ]
+        assert evidence.snapshot is not None
+        snapshot = restore_snapshot(evidence.snapshot)
+        assert snapshot["model_runtime"] == runtime
+        assert "/private/models/" not in str(snapshot)
+
     def test_invalid_runtime_digest_is_explicitly_incomplete(
         self, monkeypatch: MonkeyPatch
     ) -> None:

@@ -266,7 +266,10 @@ def run_hindcast_flow(
     if model is None:
         from sapphire_flow.services.model_registry import discover_models
 
-        all_models = discover_models(include_evaluation_models=True)
+        all_models = discover_models(
+            include_evaluation_models=True,
+            config=cast("DeploymentConfig | None", config),
+        )
         model = all_models.get(model_id)
         if model is None:
             raise ValueError(
@@ -305,6 +308,11 @@ def run_hindcast_flow(
                     f"stored={record.sha256_hash[:8]}..."
                 )
 
+        from sapphire_flow.services.artifact_config import (
+            require_matching_artifact_config,
+        )
+
+        require_matching_artifact_config(model, model_id, artifact_store, artifact_id)
         artifact = model.deserialize_artifact(artifact_bytes)
 
     _required = {

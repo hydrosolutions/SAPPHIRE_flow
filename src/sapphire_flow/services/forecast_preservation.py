@@ -5,7 +5,12 @@ import json
 import re
 from typing import TYPE_CHECKING, cast
 
-from sapphire_flow.types.forecast_evidence import EvidenceStatus
+from sapphire_flow.types.forecast_evidence import (
+    MODEL_CONFIG_ARCHIVE_GAP,
+    PROTECTED_ARCHIVE_GAPS,
+    EvidenceStatus,
+    external_model_config_digests,
+)
 from sapphire_flow.types.forecast_preservation import (
     BackupProofStatus,
     PreservationAssessment,
@@ -38,7 +43,7 @@ def assess_effective_preservation(
             attestation_id=None,
             remaining_reasons=(),
         )
-    if reasons != ("runtime_image_bytes_unpinned",):
+    if evidence.reason not in PROTECTED_ARCHIVE_GAPS:
         return PreservationAssessment(
             capture_status=capture_status,
             effective_status=PreservationStatus.INCOMPLETE,
@@ -69,8 +74,17 @@ def assess_effective_preservation(
         else {}
     )
     image_digest = manifest.get("runtime_image_digest")
+    try:
+        model_config_digests = external_model_config_digests(
+            manifest.get("external_model_config_sha256", [])
+        )
+    except ValueError:
+        model_config_digests = None
     bindings_match = (
         isinstance(image_digest, str)
+        and model_config_digests is not None
+        and bool(model_config_digests) == (MODEL_CONFIG_ARCHIVE_GAP in reasons)
+        and model_config_digests <= backup_proof.model_config_archives
         and _IMAGE_DIGEST.fullmatch(image_digest) is not None
         and forecast_id == attestation.forecast_id
         and evidence.snapshot_sha256 is not None

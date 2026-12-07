@@ -8,7 +8,11 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
-from sapphire_flow.db.metadata import model_artifacts, station_group_members
+from sapphire_flow.db.metadata import (
+    model_artifact_provenance,
+    model_artifacts,
+    station_group_members,
+)
 from sapphire_flow.exceptions import ArtifactIntegrityError
 from sapphire_flow.store._helpers import utc_from_row, utc_or_none
 from sapphire_flow.types.enums import ModelArtifactStatus, TrainingProvenance
@@ -54,6 +58,7 @@ class PgModelArtifactStore:
         trained_at: UtcDatetime | None,
         *,
         training_provenance: TrainingProvenance = TrainingProvenance.KNOWN,
+        serving_config_sha256: str | None = None,
         station_id: StationId | None = None,
         group_id: StationGroupId | None = None,
         status: ModelArtifactStatus = ModelArtifactStatus.TRAINING,
@@ -84,6 +89,7 @@ class PgModelArtifactStore:
                     status=status.value,
                     artifact_path=str(artifact_path),
                     sha256_hash=sha256,
+                    serving_config_sha256=serving_config_sha256,
                     training_period_start=training_period_start,
                     training_period_end=training_period_end,
                     trained_at=trained_at,
@@ -233,7 +239,17 @@ class PgModelArtifactStore:
     ) -> ModelArtifactRecord | None:
         row = (
             self._conn.execute(
-                sa.select(model_artifacts).where(model_artifacts.c.id == artifact_id)
+                sa.select(
+                    model_artifacts,
+                    model_artifact_provenance.c.config_hash.label(
+                        "imported_config_sha256"
+                    ),
+                )
+                .outerjoin(
+                    model_artifact_provenance,
+                    model_artifact_provenance.c.artifact_id == model_artifacts.c.id,
+                )
+                .where(model_artifacts.c.id == artifact_id)
             )
             .mappings()
             .one_or_none()
@@ -305,4 +321,6 @@ def _row_to_record(row: sa.engine.row.RowMapping) -> ModelArtifactRecord:
         superseded_at=utc_or_none(row["superseded_at"]),
         created_at=utc_from_row(row["created_at"]),
         training_provenance=TrainingProvenance(row["training_provenance"]),
+        serving_config_sha256=row["serving_config_sha256"],
+        imported_config_sha256=row["imported_config_sha256"],
     )

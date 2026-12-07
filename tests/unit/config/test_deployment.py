@@ -25,6 +25,41 @@ from sapphire_flow.types.time_grid import TimeGrid
 from tests.conftest import make_deployment_config
 
 
+def test_later_aquacast_section_replaces_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "base.toml"
+    base.write_text(
+        "max_retention_days = 600\n"
+        "[aquacast_models.cmal_small]\n"
+        "config_path = '/private/cmal-small.yaml'\n"
+        f"config_sha256 = '{'a' * 64}'\n"
+    )
+    overlay = tmp_path / "overlay.toml"
+    overlay.write_text("[aquacast_models]\n")
+    baseline = load_config(base)
+    assert baseline.aquacast_models
+    assert "/private/cmal-small.yaml" not in baseline.model_dump_json()
+
+    monkeypatch.setenv("SAPPHIRE_CONFIG_OVERLAY", str(overlay))
+
+    assert load_config(base).aquacast_models == {}
+
+
+def test_invalid_aquacast_selection_hides_private_path() -> None:
+    private = "relative/private/config.yaml"
+    with pytest.raises(ConfigurationError, match="Invalid AquaCast selection") as error:
+        parse_deployment_config(
+            {
+                "max_retention_days": 600,
+                "aquacast_models": {
+                    "cmal_small": {"config_path": private, "config_sha256": "a" * 64},
+                },
+            }
+        )
+    assert private not in str(error.value)
+
+
 class TestDeclaredTimeGrid:
     def test_declared_origins_round_trip_through_evidence_json(self) -> None:
         station = "00000000-0000-0000-0000-000000000447"

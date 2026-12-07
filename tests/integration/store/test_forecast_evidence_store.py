@@ -512,18 +512,25 @@ class TestForecastPreservation:
             > 0
         )
 
+    @pytest.mark.parametrize("external_definition", [False, True])
     def test_attestation_keeps_capture_status_and_is_append_only(
-        self, db_connection: sa.Connection
+        self, db_connection: sa.Connection, external_definition: bool
     ) -> None:
         sid = _seed_station(db_connection)
         mid = _seed_model(db_connection)
         aid = _seed_artifact(db_connection, sid, mid)
         image = "sha256:" + "a" * 64
+        config_archives = frozenset({"e" * 64}) if external_definition else frozenset()
+        manifest: dict[str, object] = {"runtime_image_digest": image}
+        reason = "runtime_image_bytes_unpinned"
+        if config_archives:
+            manifest["external_model_config_sha256"] = sorted(config_archives)
+            reason += ";external_model_config_bytes_unpinned"
         source = replace(
             _evidence(),
             status=EvidenceStatus.INCOMPLETE,
-            manifest_json=json.dumps({"runtime_image_digest": image}),
-            reason="runtime_image_bytes_unpinned",
+            manifest_json=json.dumps(manifest),
+            reason=reason,
         )
         forecast = replace(_make_forecast(sid, mid, aid), evidence=source)
         store = PgForecastStore(
@@ -559,6 +566,9 @@ class TestForecastPreservation:
             restored_at=datetime(2026, 9, 25, tzinfo=UTC),
         )
         preservation = PgForecastPreservationStore(db_connection)
+        if config_archives:
+            with pytest.raises(ValueError, match="does not match capture"):
+                preservation.append(attestation)
         with pytest.raises(ValueError, match="live forecast chain"):
             preservation.append(
                 replace(
@@ -566,10 +576,13 @@ class TestForecastPreservation:
                     id=uuid4(),
                     backup_id=uuid4(),
                     forecast_values_sha256="0" * 64,
-                )
+                ),
+                archived_model_configs=config_archives,
             )
-        preservation.append(attestation)
-        preservation.append(replace(attestation, id=uuid4()))
+        preservation.append(attestation, archived_model_configs=config_archives)
+        preservation.append(
+            replace(attestation, id=uuid4()), archived_model_configs=config_archives
+        )
         assert (
             db_connection.scalar(
                 sa.select(sa.func.count())
@@ -580,7 +593,8 @@ class TestForecastPreservation:
         )
         with pytest.raises(ValueError, match="conflicts with existing proof"):
             preservation.append(
-                replace(attestation, id=uuid4(), image_archive_sha256="9" * 64)
+                replace(attestation, id=uuid4(), image_archive_sha256="9" * 64),
+                archived_model_configs=config_archives,
             )
 
         assert saved.status is EvidenceStatus.INCOMPLETE
@@ -595,6 +609,7 @@ class TestForecastPreservation:
                     manifest_sha256=attestation.backup_manifest_sha256,
                     database_dump_sha256=attestation.database_dump_sha256,
                     image_archives=((image, attestation.image_archive_sha256),),
+                    model_config_archives=config_archives,
                     sample_forecast_id=forecast.id,
                     capture_manifest_sha256=attestation.capture_manifest_sha256,
                     snapshot_sha256=attestation.snapshot_sha256,

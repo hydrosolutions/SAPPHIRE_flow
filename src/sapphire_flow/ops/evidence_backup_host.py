@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
 import structlog
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sapphire_flow.config.deployment import load_config
 from sapphire_flow.ops.protected_evidence_backup import (
@@ -29,6 +29,7 @@ from sapphire_flow.ops.protected_evidence_backup import (
     latest_backup_health,
     verify_image_archive,
     verify_image_directory,
+    verify_model_config_archives,
     verify_protected_backup,
     verify_separate_target,
 )
@@ -68,6 +69,7 @@ class _Sample(BaseModel):
 class _Description(BaseModel):
     sample: _Sample | None
     image_digests: list[str]
+    model_config_digests: list[str] = Field(default_factory=list)
 
 
 class _AssessmentEvidence(BaseModel):
@@ -359,6 +361,7 @@ def _attest(
         "database_dump_sha256": manifest.database_dump_sha256,
         "image_archive_sha256": sample_image.archive_sha256,
         "restored_at": manifest.restored_at.isoformat(),
+        "model_config_archives": manifest.model_config_archives,
     }
     subprocess.run(  # noqa: S603 — fixed command shape
         _compose_command(compose_file, "prefect-worker", "attest"),
@@ -391,6 +394,7 @@ def _attest_published(
         "database_dump_sha256": manifest.database_dump_sha256,
         "image_archive_sha256": image.archive_sha256,
         "restored_at": manifest.restored_at.isoformat(),
+        "model_config_archives": manifest.model_config_archives,
     }
     subprocess.run(  # noqa: S603 — fixed command shape
         _compose_command(compose_file, "prefect-worker", "attest"),
@@ -596,7 +600,7 @@ def reconcile_restored_backup(
         images=manifest.image_archives,
         rehearsal_script=rehearsal_script,
         published=(
-            manifest.published_forecasts if manifest.schema_version == 2 else None
+            manifest.published_forecasts if manifest.schema_version >= 2 else None
         ),
     )
     _attest(compose_file, manifest, health.manifest_sha256)
@@ -670,6 +674,10 @@ def _create_protected_backup_locked(
             | {item.runtime_image_digest for item in published}
         )
         images = [_archive_image(target, digest) for digest in image_digests]
+        model_configs = sorted(
+            set(before.model_config_digests) | set(after.model_config_digests)
+        )
+        verify_model_config_archives(target, model_configs)
         _verify_restored_chain(
             dump=temp,
             sample=before.sample,
@@ -681,13 +689,14 @@ def _create_protected_backup_locked(
         _fsync_directory(target)
         restored_at = clock()
         manifest = ProtectedBackupManifest(
-            schema_version=2,
+            schema_version=3 if model_configs else 2,
             backup_id=backup_id,
             created_at=now,
             restored_at=restored_at,
             database_dump_sha256=file_sha256(dump),
             database_dump_bytes=dump.stat().st_size,
             image_archives=images,
+            model_config_archives=model_configs,
             sample_forecast_id=before.sample.forecast_id,
             capture_manifest_sha256=before.sample.capture_manifest_sha256,
             snapshot_sha256=before.sample.snapshot_sha256,

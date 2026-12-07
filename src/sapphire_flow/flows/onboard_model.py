@@ -4,7 +4,7 @@ import hashlib
 import os
 import random
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 import structlog
@@ -389,6 +389,7 @@ def _store_onboarding_artifact_task(
     artifact_bytes: bytes,
     artifact_store: object,
     clock: object,
+    serving_config_sha256: str | None = None,
 ) -> ArtifactId:
     artifact_id, sha256_hash = artifact_store.store_artifact(  # type: ignore[union-attr]
         model_id=unit.model_id,
@@ -399,6 +400,7 @@ def _store_onboarding_artifact_task(
         station_id=unit.station_id,
         group_id=unit.group_id,
         status=ModelArtifactStatus.TRAINING,
+        serving_config_sha256=serving_config_sha256,
     )
 
     # SHA-256 integrity verification — a system-level integrity failure,
@@ -475,7 +477,6 @@ def _promote_artifact_task(
     audit_log_store: object = None,
     audited_writer: object = None,
 ) -> None:
-    from typing import cast
 
     typed_principal = cast("WritePrincipal | None", principal)
     typed_audit = cast("AuditLogStore | None", audit_log_store)
@@ -560,7 +561,6 @@ def _create_assignment_task(
     audit_log_store: object = None,
     audited_writer: object = None,
 ) -> None:
-    from typing import cast
 
     typed_principal = cast("WritePrincipal | None", principal)
     typed_audit = cast("AuditLogStore | None", audit_log_store)
@@ -681,7 +681,6 @@ def onboard_model_flow(
     audit_log_store: object = None,
 ) -> ModelOnboardingResult:
     from datetime import UTC, datetime
-    from typing import cast
     from uuid import UUID
 
     import prefect.runtime
@@ -829,7 +828,9 @@ def onboard_model_flow(
         typed_group_ids = frozenset(StationGroupId(UUID(g)) for g in group_ids)
 
     # Discover and register model
-    discovered = discover_models()
+    discovered = discover_models(
+        config=cast("DeploymentConfig | None", deployment_config)
+    )
     if typed_model_id not in discovered:
         raise ValueError(
             f"Model {model_id!r} not found in discovered models. "
@@ -878,8 +879,6 @@ def onboard_model_flow(
             # durable rejection audit + raise fail-loud. The promote/assign
             # tasks keep their own pre-authorize as defense-in-depth.
             if principal is not None and principal.tenant_id is not None:
-                from typing import cast
-
                 from sapphire_flow.services.write_principal import (
                     enforce_tenant_isolation,
                     target_tenant_id_for_unit,
@@ -1046,6 +1045,9 @@ def onboard_model_flow(
                 artifact_bytes=artifact_bytes,
                 artifact_store=artifact_store,
                 clock=clock,
+                serving_config_sha256=getattr(
+                    model_instance, "serving_config_sha256", None
+                ),
             )
 
             # Plan 120 Task 2D: lineage AFTER store ONLY; promotion is

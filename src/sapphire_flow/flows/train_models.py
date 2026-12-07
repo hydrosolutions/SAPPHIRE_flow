@@ -22,6 +22,7 @@ from sapphire_flow.protocols.forecast_model import (
     GroupForecastModel,
     StationForecastModel,
 )
+from sapphire_flow.services.artifact_config import require_matching_artifact_config
 from sapphire_flow.services.fine_tuning import qualify_fine_tuning_scope
 from sapphire_flow.services.fine_tuning_evidence import (
     CandidateReceipt,
@@ -290,6 +291,7 @@ def _load_base_artifact(
     model: object,
     artifact_store: object,
     base_artifact_id: ArtifactId,
+    model_id: ModelId,
 ) -> object:
     """Plan 399 T3 — load the donor, from the FETCHED bytes.
 
@@ -324,6 +326,7 @@ def _load_base_artifact(
                 "refusing to retrain from it"
             )
 
+    require_matching_artifact_config(model, model_id, store, base_artifact_id)
     return model.deserialize_artifact(stored_bytes)  # type: ignore[attr-defined]
 
 
@@ -389,6 +392,7 @@ def _store_artifact_task(
     promote: bool = True,
     receipt_for_artifact: object = None,
     candidate_provenance: object = None,
+    serving_config_sha256: str | None = None,
 ) -> object:
 
     typed_principal = cast("WritePrincipal | None", principal)
@@ -416,6 +420,7 @@ def _store_artifact_task(
                 clock(),
                 station_id=unit.station_id,
                 group_id=unit.group_id,
+                serving_config_sha256=serving_config_sha256,
             )
             if receipt_for_artifact is not None:
                 from sapphire_flow.types.auth import AuditEntry
@@ -453,6 +458,7 @@ def _store_artifact_task(
             target_tenant_id=target_tenant_id,
             audit_log_store=cast("AuditLogStore | None", audit),
             audit_rejection=audit_rejection,
+            serving_config_sha256=serving_config_sha256,
         )
 
     # Plan 147 Slice E: the store-artifact + promote mutations and their
@@ -765,7 +771,9 @@ def train_models_flow(
 
     # Discover and register models if not pre-provided
     if models is None:
-        discovered = discover_models()
+        discovered = discover_models(
+            config=cast("DeploymentConfig | None", deployment_config)
+        )
         register_models(discovered, model_store, clock)
         models = discovered
 
@@ -1136,7 +1144,10 @@ def train_models_flow(
             try:
                 base_artifact = (
                     _load_base_artifact(
-                        model_instance, artifact_store, typed_base_artifact_id
+                        model_instance,
+                        artifact_store,
+                        typed_base_artifact_id,
+                        unit.model_id,
                     )
                     if typed_base_artifact_id is not None
                     else None
@@ -1230,6 +1241,9 @@ def train_models_flow(
                 promote=typed_base_artifact_id is None,
                 receipt_for_artifact=receipt_factory,
                 candidate_provenance=candidate_provenance,
+                serving_config_sha256=getattr(
+                    model_instance, "serving_config_sha256", None
+                ),
             )
 
             # Plan 399 T3/T4 — warm-start provenance, right after the store, on the

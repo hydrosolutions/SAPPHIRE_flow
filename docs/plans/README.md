@@ -10,6 +10,7 @@ Historical workflow citations (including archived plans) can be read in the
 The retired `check_readiness.py` helper and its former command examples are historical,
 not implementation prerequisites; they are available at the same revision.
 
+- **Deployment-owned AquaCast model configuration** — [READY](2026-12-06-deployment-owned-model-config.md). Adds private model files and public examples, with a verified rollout before packaged YAML is removed.
 - **SAPPHIRE Flow modelling documentation** — [PARTIAL](2026-12-06-modelling-documentation.md); first public methods pages prepared, benchmarks pending review, and separate AquaCast public methods site targeted for 20 December.
 - **Nepal persistence fallback** — [READY](2026-12-06-nepal-persistence-fallback.md); weather-independent issuance for the SE CMAL roster and paired historical scoring prepared for staging.
 - **SAPPHIRE Flow documentation publishing** — [PARTIAL](2026-12-05-publish-documentation-site.md); workflow and public file checks prepared. First GitHub Pages deployment, signed-out verification, and the Nepal article link are pending.

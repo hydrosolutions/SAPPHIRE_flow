@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from sapphire_flow.types.domain import StationThreshold
@@ -17,6 +18,24 @@ if TYPE_CHECKING:
 class EvidenceStatus(Enum):
     COMPLETE = "complete"
     INCOMPLETE = "evidence_incomplete"
+
+
+IMAGE_ARCHIVE_GAP = "runtime_image_bytes_unpinned"
+MODEL_CONFIG_ARCHIVE_GAP = "external_model_config_bytes_unpinned"
+PROTECTED_ARCHIVE_GAPS = frozenset(
+    {IMAGE_ARCHIVE_GAP, f"{IMAGE_ARCHIVE_GAP};{MODEL_CONFIG_ARCHIVE_GAP}"}
+)
+
+
+def external_model_config_digests(value: object) -> frozenset[str]:
+    if not isinstance(value, list):
+        raise ValueError("Expected a list of external model configuration digests")
+    digests: set[str] = set()
+    for digest in cast("list[object]", value):
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ValueError("Invalid external model configuration digest")
+        digests.add(digest)
+    return frozenset(digests)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

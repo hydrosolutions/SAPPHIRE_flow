@@ -37,6 +37,11 @@ from sapphire_flow.types.enums import (
     PipelineCheckType,
     PipelineHealthStatus,
 )
+from sapphire_flow.types.forecast_evidence import (
+    MODEL_CONFIG_ARCHIVE_GAP,
+    PROTECTED_ARCHIVE_GAPS,
+    external_model_config_digests,
+)
 from sapphire_flow.types.forecast_publication import (
     PreservationAtPublish,
     PublicationAction,
@@ -258,9 +263,11 @@ class PgForecastPublicationStore:
         if prior_id is not None and selection.linked_warning_publication_id is not None:
             raise PublicationConflictError("linked warning requires a joint decision")
 
-        self._require_backup_health(txn, now)
+        archived_model_configs = self._require_backup_health(txn, now)
         self._require_no_overdue_proofs(txn, now)
-        preservation = self._preservation_at_publish(txn, request.forecast_id, now)
+        preservation = self._preservation_at_publish(
+            txn, request.forecast_id, now, archived_model_configs
+        )
         replaced_decision_id = (
             self._current_decision_id(txn, key, selection.version)
             if prior_id is not None
@@ -594,9 +601,11 @@ class PgForecastPublicationStore:
                 preservation_at_publish=None,
             )
         try:
-            self._require_backup_health(self._conn, now)
+            archived_model_configs = self._require_backup_health(self._conn, now)
             self._require_no_overdue_proofs(self._conn, now)
-            preservation = self._preservation_at_publish(self._conn, forecast_id, now)
+            preservation = self._preservation_at_publish(
+                self._conn, forecast_id, now, archived_model_configs
+            )
         except PublicationUnavailableError as exc:
             return CandidateAssessment(
                 capture_status=evidence,
@@ -803,7 +812,9 @@ class PgForecastPublicationStore:
             raise PublicationConflictError("selected forecast has no decision")
         return PublicationDecisionId(value)
 
-    def _require_backup_health(self, txn: sa.Connection, now: UtcDatetime) -> None:
+    def _require_backup_health(
+        self, txn: sa.Connection, now: UtcDatetime
+    ) -> frozenset[str]:
         row = (
             txn.execute(
                 sa.select(protected_backup_health).where(
@@ -828,6 +839,12 @@ class PgForecastPublicationStore:
             or now - row["restored_at"] > self._backup_max_age
         ):
             raise PublicationUnavailableError("protected backup health is stale")
+        try:
+            return external_model_config_digests(row.get("model_config_archives", []))
+        except ValueError as exc:
+            raise PublicationUnavailableError(
+                "protected model archive proof is invalid"
+            ) from exc
 
     def _require_no_overdue_proofs(self, txn: sa.Connection, now: UtcDatetime) -> None:
         pending = forecast_publication_decisions.alias("pending")
@@ -850,7 +867,11 @@ class PgForecastPublicationStore:
             raise PublicationBackupOverdueError(row[0], row[1])
 
     def _preservation_at_publish(
-        self, txn: sa.Connection, forecast_id: ForecastId, now: UtcDatetime
+        self,
+        txn: sa.Connection,
+        forecast_id: ForecastId,
+        now: UtcDatetime,
+        archived_model_configs: frozenset[str],
     ) -> PreservationAtPublish:
         evidence = (
             txn.execute(
@@ -892,7 +913,7 @@ class PgForecastPublicationStore:
                 )
         if (
             evidence["status"] == "evidence_incomplete"
-            and evidence["reason"] != "runtime_image_bytes_unpinned"
+            and evidence["reason"] not in PROTECTED_ARCHIVE_GAPS
         ):
             raise PublicationUnavailableError(
                 "forecast evidence has an unresolved capture gap"
@@ -910,6 +931,21 @@ class PgForecastPublicationStore:
         ):
             raise PublicationUnavailableError(
                 "forecast evidence manifest does not match forecast"
+            )
+        try:
+            configs = external_model_config_digests(
+                manifest.get("external_model_config_sha256", [])
+            )
+        except ValueError as exc:
+            raise PublicationUnavailableError(
+                "forecast model configuration evidence is invalid"
+            ) from exc
+        has_config_gap = MODEL_CONFIG_ARCHIVE_GAP in (evidence["reason"] or "").split(
+            ";"
+        )
+        if bool(configs) != has_config_gap or not configs <= archived_model_configs:
+            raise PublicationUnavailableError(
+                "forecast model configuration is not in the verified archive"
             )
         if (
             manifest.get("thresholds_sha256")

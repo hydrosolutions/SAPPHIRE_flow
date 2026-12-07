@@ -1969,6 +1969,7 @@ class FakeModelArtifactStore:
         trained_at: UtcDatetime | None,
         *,
         training_provenance: TrainingProvenance = TrainingProvenance.KNOWN,
+        serving_config_sha256: str | None = None,
         station_id: StationId | None = None,
         group_id: StationGroupId | None = None,
         status: ModelArtifactStatus = ModelArtifactStatus.TRAINING,
@@ -1992,6 +1993,7 @@ class FakeModelArtifactStore:
             superseded_at=None,
             created_at=trained_at or ensure_utc(datetime(2000, 1, 1, tzinfo=UTC)),
             training_provenance=training_provenance,
+            serving_config_sha256=serving_config_sha256,
         )
         self._records[aid] = record
         self._bytes[aid] = artifact_bytes
