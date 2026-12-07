@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -11,11 +12,9 @@ from sapphire_flow.services.rating_conversion import (
     RatingConverter,
     RatingRange,
 )
-from sapphire_flow.services.skill.quantiles import QuantileSample
-from sapphire_flow.services.threshold_probability import threshold_probability
+from sapphire_flow.services.skill.thresholds import forecast_exceedance
 from sapphire_flow.store.rated_threshold_codec import curve_from_snapshot
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import EnsembleRepresentation
 from sapphire_flow.types.rated_threshold_skill import (
     RatedThresholdManifest,
     RatedThresholdSkillContext,
@@ -26,6 +25,7 @@ from sapphire_flow.types.rating_reference import canonical_content, content_dige
 if TYPE_CHECKING:
     from datetime import timedelta
 
+    from sapphire_flow.services.skill.quantiles import QuantileSample
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
     from sapphire_flow.types.probability import ProbabilityMethod
@@ -45,6 +45,57 @@ class PreparedRating:
     valid_to: UtcDatetime | None
     converter: RatingConverter
     references: tuple[tuple[str, int], ...] = ()
+
+
+class RatedCrossingExclusion(StrEnum):
+    CONFLICTING_RATINGS = "conflicting_ratings"
+    MISSING_OR_BOUNDARY_RATING = "missing_or_boundary_rating"
+    OUTSIDE_RATING_RANGE = "threshold_outside_rating_range"
+    AMBIGUOUS_PLATEAU = "ambiguous_threshold_plateau"
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class RatedCrossing:
+    discharge_m3s: float
+    rating_sha256: str
+
+
+def resolve_rated_crossing(
+    threshold: ReportedLevelThreshold,
+    ratings: tuple[PreparedRating, ...],
+    *,
+    start: UtcDatetime,
+    end: UtcDatetime,
+    reference_displacement: timedelta,
+) -> RatedCrossing | RatedCrossingExclusion:
+    support_start = min(start, ensure_utc(start + reference_displacement))
+    support_end = max(end, ensure_utc(end + reference_displacement))
+    candidates = [
+        rating
+        for rating in ratings
+        if rating.valid_from < support_end
+        and (rating.valid_to is None or rating.valid_to > support_start)
+    ]
+    if len(candidates) > 1:
+        return RatedCrossingExclusion.CONFLICTING_RATINGS
+    if not candidates:
+        return RatedCrossingExclusion.MISSING_OR_BOUNDARY_RATING
+    rating = candidates[0]
+    if rating.valid_from > support_start or (
+        rating.valid_to is not None and rating.valid_to < support_end
+    ):
+        return RatedCrossingExclusion.MISSING_OR_BOUNDARY_RATING
+    crossing = rating.converter.convert(threshold.value)
+    if crossing.range_flag is not RatingRange.IN_RANGE:
+        return RatedCrossingExclusion.OUTSIDE_RATING_RANGE
+    if (
+        rating.converter.inverse(crossing.discharge).status
+        is not InverseRatingStatus.IN_RANGE
+    ):
+        return RatedCrossingExclusion.AMBIGUOUS_PLATEAU
+    return RatedCrossing(
+        discharge_m3s=crossing.discharge, rating_sha256=rating.content_sha256
+    )
 
 
 def prepare_ratings(manifest: RatedThresholdManifest) -> tuple[PreparedRating, ...]:
@@ -103,59 +154,21 @@ def paired_rated_probabilities(
             if period is not None
             else (sample.valid_time, ensure_utc(sample.valid_time + time_step))
         )
-        support_start = min(start, ensure_utc(start + reference_displacement))
-        support_end = max(end, ensure_utc(end + reference_displacement))
-        candidates = [
-            rating
-            for rating in ratings
-            if rating.valid_from < support_end
-            and (rating.valid_to is None or rating.valid_to > support_start)
-        ]
-        if len(candidates) != 1:
-            exclusions[
-                "conflicting_ratings" if candidates else "missing_or_boundary_rating"
-            ] += 1
+        crossing = resolve_rated_crossing(
+            threshold,
+            ratings,
+            start=start,
+            end=end,
+            reference_displacement=reference_displacement,
+        )
+        if isinstance(crossing, RatedCrossingExclusion):
+            exclusions[crossing.value] += 1
             continue
-        rating = candidates[0]
-        if rating.valid_from > support_start or (
-            rating.valid_to is not None and rating.valid_to < support_end
-        ):
-            exclusions["missing_or_boundary_rating"] += 1
-            continue
-        crossing = rating.converter.convert(threshold.value)
-        if crossing.range_flag is not RatingRange.IN_RANGE:
-            exclusions["threshold_outside_rating_range"] += 1
-            continue
-        if (
-            rating.converter.inverse(crossing.discharge).status
-            is not InverseRatingStatus.IN_RANGE
-        ):
-            exclusions["ambiguous_threshold_plateau"] += 1
-            continue
-        uses[rating.content_sha256] += 1
-        crossings.append(crossing.discharge)
-        event = sample.observed > crossing.discharge
+        uses[crossing.rating_sha256] += 1
+        crossings.append(crossing.discharge_m3s)
+        event = sample.observed > crossing.discharge_m3s
         qualified_events += int(event)
-        prediction = sample.prediction
-        quantiles = isinstance(prediction, QuantileSample)
-        values = (
-            list(
-                zip(
-                    prediction.probabilities,
-                    prediction.values,
-                    strict=True,
-                )
-            )
-            if isinstance(prediction, QuantileSample)
-            else [(float(i), float(value)) for i, value in enumerate(prediction)]
-        )
-        probability = threshold_probability(
-            EnsembleRepresentation.QUANTILES
-            if quantiles
-            else EnsembleRepresentation.MEMBERS,
-            values,
-            crossing.discharge,
-        )
+        probability = forecast_exceedance(sample.prediction, crossing.discharge_m3s)
         methods.add(probability.method)
         if probability.probability is None:
             exclusions["unresolved_probability"] += 1

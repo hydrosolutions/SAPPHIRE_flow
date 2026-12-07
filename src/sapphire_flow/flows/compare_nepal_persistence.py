@@ -28,7 +28,10 @@ from sapphire_flow.store.flow_regime_config_store import PgFlowRegimeConfigStore
 from sapphire_flow.store.hindcast_period_codec import parse_source_periods
 from sapphire_flow.store.hindcast_store import PgHindcastStore
 from sapphire_flow.store.observation_store import PgObservationStore
-from sapphire_flow.store.skill_period_codec import SkillEvaluationPayload
+from sapphire_flow.store.skill_period_codec import (
+    LEGACY_PUBLISHED_ARCHIVE_BOUNDARY,
+    SkillEvaluationPayload,
+)
 from sapphire_flow.store.skill_store import PgSkillStore
 from sapphire_flow.store.station_group_store import PgStationGroupStore
 from sapphire_flow.store.station_store import PgStationStore
@@ -95,11 +98,14 @@ def compare_nepal_persistence_flow(
     source_periods: list[dict[str, object]],
     reference_displacement_seconds: int,
     config_path: str,
+    archive_boundary: UtcDatetime | None = None,
 ) -> dict[str, object]:
     """Score one gauge and publish the paired generations in one transaction."""
     evaluation = SkillEvaluationPayload.model_validate(
         evaluation_descriptor
     ).to_domain()
+    evaluation.validate_archive_boundary(archive_boundary)
+    evaluation.validate_archive_boundary(LEGACY_PUBLISHED_ARCHIVE_BOUNDARY)
     if evaluation.reference is not EvaluationReference.ORDINARY:
         raise ConfigurationError(
             "Nepal historical comparison requires ordinary discharge"

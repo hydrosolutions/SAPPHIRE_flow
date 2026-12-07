@@ -1,7 +1,7 @@
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,6 +36,9 @@ SKILL_PERIOD_FIELDS = (
     "evaluation_descriptor",
     "evaluation_key",
 )
+
+# Older readers reject persisted windows that cross this date.
+LEGACY_PUBLISHED_ARCHIVE_BOUNDARY = ensure_utc(datetime(2020, 1, 1, tzinfo=UTC))
 
 
 class SkillEvaluationPayload(BaseModel):

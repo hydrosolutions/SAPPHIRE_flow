@@ -607,6 +607,11 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     # Plan 540 M3c: derive-discharge reads usable (passed/unchecked) levels, and
     # the failed/suspect/raw ones only to count them; the rating range is unfiltered.
     "src/sapphire_flow/cli/load_station_observations.py": ("<unfiltered>", "qc_status"),
+    # Threshold verification and the runoff return-level fit both use passed rows.
+    "src/sapphire_flow/cli/preview_threshold_events.py": (
+        "QcStatus.QC_PASSED",
+        "QcStatus.QC_PASSED",
+    ),
     # Both models use the same QC-passed discharge reference snapshot.
     "src/sapphire_flow/flows/compare_nepal_persistence.py": ("QcStatus.QC_PASSED",),
     "src/sapphire_flow/flows/compute_skills.py": ("QcStatus.QC_PASSED",),

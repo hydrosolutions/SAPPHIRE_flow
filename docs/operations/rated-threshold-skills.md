@@ -61,6 +61,9 @@ that decision to another station or change operational datum rules.
    No compatibility receipt is needed for this dry run; skill generations must be
    enabled. It returns computed scores/diagrams and logs each stratum's complete
    coverage context without storing or publishing anything.
+   For a bounded ordinary historical discharge evaluation, also pass the usual
+   `evaluation_descriptor`. This combination requires `rated_dry_run=True`
+   while rated runs and matched continuous comparisons share generation identity.
 5. Review excluded periods, unavailable thresholds, event counts and unknown
    probability tails. To publish, pass the same manifest and
    `rated_compatibility_receipt=<receipt JSON string>`, with `rated_dry_run=False`.
@@ -78,6 +81,65 @@ writer does not make existing rows readable by schema-1-only consumers. Migratio
 0098 refuses to discard retained evidence; restoring or retiring that evidence
 requires an owner-approved recovery procedure. Back up before migration using
 the host's normal deployment runbook.
+
+## Run a threshold preview from a run file
+
+Run `uv run python -m sapphire_flow.cli.preview_threshold_events run.json`
+with the deployment's usual `DATABASE_URL`. The command reads one station's
+retained ordinary discharge hindcasts in a read-only database transaction and
+returns a JSON receipt. Keep run files, manifests and output with the private
+evaluation evidence.
+
+The JSON run file identifies the `station_id` and one or more `hindcasts` by
+`model_id`, `artifact_id` and `run_id`. Set the shared `forcing_type` and
+the half-open `issue_start` and `issue_end` bounds for reading forecasts.
+The separate `evaluation` descriptor contains the date window for full
+physical reference periods, the knowledge policy and the reference support.
+The preview matches full physical periods across the selected models and uses
+QC-passed observations for verification and the runoff fit. It uses the
+retained observation periods, with optional
+`source_periods` declarations and an `observation_sources` filter. Set
+`reference_displacement_seconds` when verified source support calls for it.
+Set `archive_boundary` when the archive requires separate evaluations on each
+side of a date. Existing score writers also enforce the 1 January 2020 split
+for compatibility with already deployed and rollback readers.
+
+Set `reported_threshold_manifest` to a canonical manifest path for reported
+levels. Paths are relative to the run file unless absolute. For an absent or
+out-of-range reported level, add `runoff_archive` with its qualified daily-mean
+observation `source`. Its `calendar_timezone` defaults to the station's time
+zone and `minimum_complete_years` defaults to 20. The archive's declared daily
+periods are assigned to calendar years using their local start dates. A complete
+year has one nonconflicting QC-passed value for each such date. The fit includes
+eligible years outside the evaluation window. The receipt includes the fitted
+years, overlap with the evaluation, the archive basis and separate decision
+and probability sample counts.
+
+```json
+{
+  "station_id": "00000000-0000-0000-0000-000000000001",
+  "hindcasts": [{
+    "model_id": "example_model",
+    "artifact_id": "00000000-0000-0000-0000-000000000002",
+    "run_id": "00000000-0000-0000-0000-000000000003"
+  }],
+  "forcing_type": "reanalysis",
+  "issue_start": "2018-12-31T00:00:00Z",
+  "issue_end": "2020-01-01T00:00:00Z",
+  "evaluation": {
+    "start": "2019-01-01T00:00:00Z",
+    "end": "2020-01-01T00:00:00Z",
+    "reference": "ordinary_discharge",
+    "input_purpose": "ordinary",
+    "knowledge": "retrospective_closure",
+    "support": "manual_daily_archive"
+  },
+  "observation_sources": ["manual_import"],
+  "reference_displacement_seconds": 900,
+  "archive_boundary": "2020-01-01T00:00:00Z",
+  "runoff_archive": {"source": "manual_import"}
+}
+```
 
 ## Interpretation and API
 
@@ -105,6 +167,11 @@ schema 1 retains its original shape, schema 2 adds the reported level/reference,
 manifest digest, paired/qualified/scored counts, event counts, exclusions, curve
 use counts and crossing range. Check `schema_version` before interpreting fields.
 The ordinary `evaluation_context` still carries declared periods/displacement.
+The reviewer catalogue, scalar and diagram routes accept `parameter=water_level`
+for existing native stage results. The default is `parameter=discharge`. A
+bounded native-stage evaluation uses reference `ordinary_water_level`.
+Roll out readers that support this reference, including the retained rollback
+image, before storing bounded native-stage results.
 
 For a generation id returned by the skill API, reviewers can fetch:
 

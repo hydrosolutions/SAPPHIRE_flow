@@ -27,7 +27,7 @@ from sapphire_flow.api import app
 from sapphire_flow.api.forecast_lab_schemas import ForecastLabSnapshot
 from sapphire_flow.api.schemas import ErrorResponse
 
-MAP_CONTRACT_VERSION = "3.19"
+MAP_CONTRACT_VERSION = "3.20"
 _SNAPSHOT_PATH = "/api/v1/forecast-lab/snapshot"
 _RATED_CONTEXT_PATH = (
     "/api/v1/stations/{station_id}/skill-generations/{generation_id}/threshold-context"
@@ -138,7 +138,7 @@ _404_PATHS: frozenset[str] = frozenset(
 
 _DESCRIPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/stations/{station_id}/skill-diagrams"): (
-        "Stored reliability and ROC, exact model and artifact, discharge only. "
+        "Stored reliability and ROC for an exact model, artifact and parameter. "
         "Repeat lead_hours (1–16 values) and threshold_level (1–8 values); "
         "all-season/all-flow only. Latest published diagrams must match current "
         "scalar generation, cadence and evaluation period. Missing combinations "
@@ -158,9 +158,10 @@ _DESCRIPTIONS: dict[tuple[str, str], str] = {
         "no rating points. At most 4 MiB; larger responses fail with 413. No-store."
     ),
     ("GET", "/api/v1/stations/{station_id}/skill-options"): (
-        "Stored discharge skill artifacts for actively assigned models, including "
-        "inactive artifacts. Same station scope, latest published generations and "
-        "evaluation-end cutoff as scalar skill. Exact model IDs, no aliases. "
+        "Stored skill artifacts for the selected parameter and scoped models, "
+        "including inactive artifacts. Same station scope, latest published "
+        "generations and evaluation-end cutoff as scalar skill. "
+        "Exact model IDs, no aliases. "
         "Current forecasting status does not identify a previously issued forecast; "
         "use its model_artifact_id. At most 256 evaluation scopes; overflow is 503, "
         "never truncation. Optional model_id narrows discovery. No-store."
@@ -294,8 +295,8 @@ _DESCRIPTIONS: dict[tuple[str, str], str] = {
         "reviewer or admin token, a malformed one 400."
     ),
     ("GET", "/api/v1/stations/{station_id}/skill"): (
-        "The station's current skill rows on the artifact its forecast "
-        "uses. REVIEW-gated: a reviewer or admin token only (403 for a "
+        "The station's stored skill rows for the selected parameter and artifact. "
+        "REVIEW-gated: a reviewer or admin token only (403 for a "
         "consumer token). An out-of-scope station is 404 for a reviewer "
         "token, an unknown one 404 for a reviewer or admin token, a "
         "malformed one 400."

@@ -5,7 +5,7 @@ assignments (station and group, Plan 329) via `fetch_active_model_assignments`
 — used only to list models; for each model, the artifact the station's
 forecast actually uses, through the ID-only
 `ModelArtifactStore.fetch_active_artifact_id_for_station` (T2, no bytes
-loaded); skill rows for that model, parameter `discharge` only, kept only
+loaded); skill rows for that model and requested river parameter, kept only
 when `model_artifact_id` equals that artifact; dropped when `eval_period_end`
 is after the injected request time (D5). An explicit artifact selector replaces
 only artifact resolution; station/model scope and time filtering remain.
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from sapphire_flow.protocols.stores import ModelArtifactStore, SkillStore
     from sapphire_flow.services.forecast_lab.db_sources import ForecastLabStores
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.domain import ForecastParameter
     from sapphire_flow.types.enums import FlowRegime, ForcingType, SkillSource
     from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdSkillContext
@@ -36,8 +37,6 @@ if TYPE_CHECKING:
 EvaluatedOn = Literal[
     "training_period", "outside_training_period", "overlaps_training_period", "unknown"
 ]
-
-_DISCHARGE = "discharge"
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -142,6 +141,7 @@ def fetch_station_skill_rows(
     requested_artifact_id: ArtifactId | None = None,
     breakdown: SkillBreakdown = SkillBreakdown.ALL,
     evaluation_key: str | None = None,
+    parameter: ForecastParameter = "discharge",
 ) -> list[StationSkillRow]:
     assignments = fetch_active_model_assignments(stores, station_id)
     # De-duplicate while keeping first-seen order — `fetch_active_model_assignments`
@@ -169,7 +169,7 @@ def fetch_station_skill_rows(
             scores = skill_store.fetch_latest_scores(
                 station_id,
                 mid,
-                parameter=_DISCHARGE,
+                parameter=parameter,
                 artifact_id=artifact_id,
                 breakdown=breakdown,
             )
@@ -177,7 +177,7 @@ def fetch_station_skill_rows(
             scores = skill_store.fetch_latest_scores(
                 station_id,
                 mid,
-                parameter=_DISCHARGE,
+                parameter=parameter,
                 artifact_id=artifact_id,
                 breakdown=breakdown,
                 evaluation_key=evaluation_key,

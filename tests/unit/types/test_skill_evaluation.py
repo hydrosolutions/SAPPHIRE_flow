@@ -39,9 +39,15 @@ class TestSkillEvaluation:
             != item.key
         )
 
-    def test_rejects_era_crossing(self) -> None:
-        with pytest.raises(ValueError, match="one era"):
-            replace(evaluation(), end=ensure_utc(datetime(2021, 1, 1, tzinfo=UTC)))
+    def test_run_can_choose_its_archive_boundary(self) -> None:
+        item = replace(evaluation(), end=ensure_utc(datetime(2021, 1, 1, tzinfo=UTC)))
+        item.validate_archive_boundary(None)
+        item.validate_archive_boundary(item.end)
+        item.validate_archive_boundary(item.start)
+        with pytest.raises(ValueError, match="one archive era"):
+            item.validate_archive_boundary(ensure_utc(datetime(2018, 1, 1, tzinfo=UTC)))
+        context = replace(_context(), evaluation=item)
+        assert parse_evaluation_context(evaluation_context_content(context)) == context
 
     def test_descriptor_tampering_refused(self) -> None:
         content = evaluation_context_content(

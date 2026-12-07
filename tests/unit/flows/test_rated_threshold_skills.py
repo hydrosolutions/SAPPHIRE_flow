@@ -237,6 +237,7 @@ def test_declared_period_and_displaced_reference_survive_scoring(
     from tests.conftest import make_observation
     from tests.fakes.fake_stores import FakeHindcastStore, FakeObservationStore
     from tests.unit.services.test_hindcast_verification import _hindcast
+    from tests.unit.types.test_skill_evaluation import evaluation
 
     original = _hindcast()
     hindcast = replace(
@@ -276,6 +277,26 @@ def test_declared_period_and_displaced_reference_survive_scoring(
     assert (
         rated.evaluation_context.forecast_period == hindcast.ensemble.period_definition
     )
+
+    descriptor = replace(
+        evaluation(),
+        start=ensure_utc(hindcast.hindcast_step - timedelta(days=1)),
+        end=ensure_utc(hindcast.hindcast_step + timedelta(days=3)),
+    )
+    generation = rated.generation_id
+    with pytest.raises(ConfigurationError, match="dry-run only"):
+        compute_skills_task.fn(**inputs, evaluation=descriptor)
+    bounded, _ = compute_skills_task.fn(
+        **{**inputs, "rated_compatibility": None},
+        evaluation=descriptor,
+        rated_dry_run=True,
+    )
+    bounded_rated = next(score for score in bounded if score.threshold_context)
+    assert bounded_rated.evaluation_context.evaluation.key == descriptor.key
+    current = inputs["skill_store"].fetch_latest_scores(
+        STATION, inputs["model_id"], parameter="discharge"
+    )
+    assert {score.generation_id for score in current} == {generation}
 
 
 def test_unavailable_threshold_diagnostic_identifies_its_period_cohort(

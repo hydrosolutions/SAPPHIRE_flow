@@ -21,6 +21,7 @@ from sapphire_flow.store.rated_threshold_codec import (
     rated_evaluation_content,
 )
 from sapphire_flow.store.skill_period_codec import (
+    LEGACY_PUBLISHED_ARCHIVE_BOUNDARY,
     SkillEvaluationPayload,
     evaluation_context_content,
 )
@@ -280,6 +281,10 @@ def compute_skills_task(
         if not generations_enabled:
             raise ConfigurationError(
                 "rated threshold scoring requires skill generations"
+            )
+        if evaluation is not None and not rated_dry_run:
+            raise ConfigurationError(
+                "bounded rated threshold evaluations are dry-run only"
             )
         if not rated_dry_run and rated_compatibility is None:
             raise ConfigurationError(
@@ -1085,12 +1090,21 @@ def compute_skills_flow(
     evaluation_descriptor: dict[str, str] | None = None,
     rating_reference_time: UtcDatetime | None = None,
     rating_inputs: object = None,
+    archive_boundary: UtcDatetime | None = None,
 ) -> tuple[list[SkillScore], list[SkillDiagram]]:
     parsed_evaluation = (
         SkillEvaluationPayload.model_validate(evaluation_descriptor).to_domain()
         if evaluation_descriptor is not None
         else None
     )
+    if parsed_evaluation is not None:
+        parsed_evaluation.validate_archive_boundary(archive_boundary)
+        if not rated_dry_run:
+            parsed_evaluation.validate_archive_boundary(
+                LEGACY_PUBLISHED_ARCHIVE_BOUNDARY
+            )
+    elif archive_boundary is not None:
+        raise ConfigurationError("an archive boundary requires a bounded evaluation")
     parsed_sources = parse_source_periods(source_periods)
     rated_manifest = (
         parse_rated_threshold_manifest(rated_threshold_manifest)

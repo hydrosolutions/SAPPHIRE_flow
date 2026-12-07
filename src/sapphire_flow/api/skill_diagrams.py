@@ -25,6 +25,7 @@ from sapphire_flow.store.threshold_skill_codec import (
     ThresholdContextPayload,  # noqa: TC001 -- Pydantic
 )
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import ForecastParameter  # noqa: TC001 -- Pydantic
 
 if TYPE_CHECKING:
     from sapphire_flow.services.forecast_lab.db_sources import ForecastLabStores
@@ -57,7 +58,7 @@ class StationSkillDiagramsResponse(BaseModel):
     station_id: str
     model_id: str
     model_artifact_id: str
-    parameter: Literal["discharge"] = "discharge"
+    parameter: ForecastParameter = "discharge"
     availability: Literal["available", "partial", "no_stored_diagrams"]
     training_period_start: datetime | None
     training_period_end: datetime | None
@@ -76,6 +77,7 @@ def read_skill_diagrams(
     threshold_levels: tuple[str, ...],
     now: UtcDatetime,
     evaluation_key: str | None = None,
+    parameter: ForecastParameter = "discharge",
 ) -> StationSkillDiagramsResponse:
     assigned = any(
         assignment.model_id == model_id
@@ -154,7 +156,7 @@ def read_skill_diagrams(
                     diagrams.c.station_id == station_id,
                     diagrams.c.model_id == model_id,
                     diagrams.c.model_artifact_id == artifact_id,
-                    diagrams.c.parameter == "discharge",
+                    diagrams.c.parameter == parameter,
                     diagrams.c.lead_time_hours.in_(lead_hours),
                     diagrams.c.threshold_level.in_(threshold_levels),
                     diagrams.c.diagram_type.in_(("reliability", "roc")),
@@ -233,6 +235,7 @@ def read_skill_diagrams(
         station_id=str(station_id),
         model_id=model_id,
         model_artifact_id=str(artifact_id),
+        parameter=parameter,
         availability="no_stored_diagrams"
         if not results
         else "partial"
