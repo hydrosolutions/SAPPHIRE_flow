@@ -14,16 +14,52 @@
     <header class="site-header">
       <div class="container header-inner">
         <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
         </a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <nav class="site-nav" aria-label="Documentation">
+          <details class="nav-group" name="documentation-nav">
+            <summary>Forecasts</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Science</summary>
+            <ul class="nav-panel">
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Resources</summary>
+            <ul class="nav-panel">
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html" aria-current="page">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+          <details class="mobile-menu">
+            <summary>Menu</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html" aria-current="page">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+        </nav>
       </div>
     </header>
 
-    <main class="container" id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1">
       <header class="page-heading">
-        <p class="back-link"><a href="index.html">Documentation home</a></p>
-        <h1>Technical reference &amp; API</h1>
+        <div class="container heading-inner">
+          <p class="back-link"><a href="index.html">Documentation home</a></p>
+          <h1>Technical reference &amp; API</h1>
+        </div>
       </header>
 
       <div class="reference-layout">
@@ -95,9 +131,10 @@
     </main>
 
     <footer class="site-footer">
-      <div class="container">
-        <a href="index.html">Documentation home</a>
-      </div>
+      <nav class="container page-links" aria-label="Documentation sequence">
+        <a class="page-previous" href="training.html" rel="prev">Previous<span>Training</span></a>
+        <a class="page-home" href="index.html">Documentation home</a>
+      </nav>
     </footer>
   </body>
 </html>

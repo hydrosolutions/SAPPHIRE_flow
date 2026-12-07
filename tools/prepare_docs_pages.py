@@ -10,7 +10,9 @@ PUBLIC_FILES = (
     "forecast-evaluation.html",
     "forecast-inputs.html",
     "forecast-models.html",
+    "forecast-waterline.webp",
     "forecaster-manual.html",
+    "hydrosolutions-logo-transparent.webp",
     "hydrosolutions-logo.jpg",
     "index.html",
     "overview.html",
@@ -21,6 +23,7 @@ PUBLIC_FILES = (
     "synthetic-forecast-interval.png",
     "technical-reference.html",
     "training.html",
+    "water-motion.js",
 )
 PAGES_PREFIX = "/SAPPHIRE_flow/"
 PAGES_URL = f"https://pages.example{PAGES_PREFIX}"
