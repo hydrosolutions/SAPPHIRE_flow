@@ -67,7 +67,8 @@
           <h2 id="review-heading">Read a one-day forecast</h2>
           <p>This worked example uses made-up values. The forecast estimates the
             <strong>average river flow over the next 24 hours</strong>, measured in
-            cubic metres per second (m³/s).</p>
+            cubic metres per second (m³/s).
+            <a href="forecast-inputs.html#worked-inputs">See the inputs available at issue time</a>.</p>
           <figure class="worked-figure" id="forecast-window">
             <figcaption>The 24 hours covered by the forecast</figcaption>
             <div class="forecast-window">
@@ -124,7 +125,8 @@
             forecast probability lies above 40 m³/s, so an exceedance is possible.
             When available, read the reported exceedance probability to see how
             likely it is. If the earlier readings were observed, their daily mean of
-            29 m³/s would fall within the forecast interval and below the threshold.</p>
+            29 m³/s would fall within the forecast interval and below the threshold.
+            <a href="technical-reference.html#api-example">Read the same quantiles in the API response</a>.</p>
 
           <h3>What to check</h3>
           <ol>
@@ -147,6 +149,48 @@
             <a href="overview.html#warning-review">Warning review and handoff</a> ·
             <a href="forecast-evaluation.html">Forecast evaluation methods</a> ·
             <a href="technical-reference.html#swiss-test-example">Practise with public Swiss observations</a>.</p>
+        </section>
+
+        <section id="forecast-freshness" aria-labelledby="freshness-heading">
+          <h2 id="freshness-heading">When data or forecasts are late</h2>
+          <p>Check the station, forecast model, and issue time against the expected
+            reporting and forecast schedule for your deployment. A forecast can
+            still cover the period you need even if its issue is older than expected.</p>
+          <table>
+            <caption>Signals to check before relying on a forecast.</caption>
+            <thead>
+              <tr><th scope="col">What you see</th><th scope="col">What to check</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Gauge reading overdue</th>
+                <td>Check the last observation time and the observation QC status.
+                  Check which readings were available at the forecast issue time and
+                  review any recorded observation-age or input-quality flags.</td>
+              </tr>
+              <tr>
+                <th scope="row">Weather run older than expected</th>
+                <td>Compare the weather-run time used for the river forecast with the
+                  expected weather cycle. Check any recorded forcing quality flags.
+                  Ask the operator to confirm the weather inputs if the run is unknown.</td>
+              </tr>
+              <tr>
+                <th scope="row">Expected forecast absent</th>
+                <td>Check the station, variable, model, and time filters. If the
+                  expected issue is absent, ask the operator whether the run is
+                  late, failed, or unavailable to your account.</td>
+              </tr>
+              <tr>
+                <th scope="row">Earlier forecast still available</th>
+                <td>Check its issue time, status, and valid period. Record its age
+                  and ask whether a newer forecast is expected before using it for
+                  the current review.</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>Record any unresolved freshness or quality concerns in the review and
+            follow the local reporting and escalation procedures.
+            <a href="technical-reference.html#api-freshness">API fields for these checks</a>.</p>
         </section>
       </article>
     </main>

@@ -67,6 +67,7 @@
           <p class="contents-title" aria-hidden="true">On this page</p>
           <ul>
             <li><a href="#at-issue">Data available at issue time</a></li>
+            <li><a href="#worked-inputs">Worked forecast inputs</a></li>
             <li><a href="#time-alignment">Time alignment</a></li>
             <li><a href="#input-design">Spatial and temporal choices</a></li>
             <li><a href="#basin-attributes">Catchment attributes</a></li>
@@ -91,6 +92,56 @@
                 distinguish basin responses. The model declares the attributes it
                 requires, and SAPPHIRE Flow supplies them from the prepared catalogue.</dd>
             </dl>
+          </section>
+
+          <section id="worked-inputs" aria-labelledby="worked-inputs-heading">
+            <h2 id="worked-inputs-heading">Build the inputs for one forecast day</h2>
+            <p>Follow the training forecast issued at 00:00 UTC on 16 November 2026.
+              The example uses the <a href="forecast-models.html#aquacast-cmal">CMAL model card</a>
+              to show what the model would need. The basin, input values, availability times,
+              and forecast quantiles are synthetic.</p>
+            <dl>
+              <dt>Weather</dt>
+              <dd>Use the 12:00 UTC cycle on 15 November of the 0.25° ECMWF IFS
+                control forecast, assumed available at 19:00 UTC that day in the
+                exercise. The first streamflow day covers weather forecast hours
+                +12 to +36. The input row also needs the mean temperature over those
+                24 hours. <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF product description</a>.</dd>
+              <dt>Recent discharge</dt>
+              <dd>Assume all 30 daily discharge values required by this configuration
+                are available and meet the model's input requirements by issue time.
+                For example, the mean for 14 November is 23 m³/s and arrives at
+                00:20 UTC on 15 November. A reading received after issue time is
+                unavailable to that run.</dd>
+              <dt>Catchment area</dt>
+              <dd>The teaching basin overlaps two grid cells. Its contributing
+                area is 30 km² in cell A and 90 km² in cell B, giving an area
+                attribute of 120 km². The model card also requires catchment slope.</dd>
+            </dl>
+            <table id="example-precipitation">
+              <caption>Synthetic total precipitation (<code>tp</code>) for one weather
+                run, converted from metres to millimetres of water equivalent.
+                Start and end refer to 16 and 17 November at 00:00 UTC.</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Grid cell</th>
+                  <th scope="col">Basin area in cell</th>
+                  <th scope="col">Accumulation at start → end</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">A</th><td>30 km²</td><td>2 → 6 mm</td></tr>
+                <tr><th scope="row">B</th><td>90 km²</td><td>3 → 15 mm</td></tr>
+              </tbody>
+            </table>
+            <p>Subtract the start accumulation from the end accumulation in each
+              cell to get the 24-hour total. Cell A gets 4 mm and cell B gets
+              12 mm. Weight each total by the fraction of the catchment in
+              that cell. The basin input is <strong>10 mm</strong>
+              (0.25 × 4 mm + 0.75 × 12 mm), expressed as water equivalent.</p>
+            <p>The <a href="forecaster-manual.html#forecast-range">forecast chart</a>
+              and <a href="technical-reference.html#api-example">API example</a>
+              use fixed teaching quantiles for that same day.</p>
           </section>
 
           <section id="time-alignment" aria-labelledby="time-heading">
