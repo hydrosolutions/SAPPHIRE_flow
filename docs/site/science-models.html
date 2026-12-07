@@ -94,12 +94,10 @@
           <dl>
             <dt id="stale-observations">Stale or missing observations</dt>
             <dd>A model that uses recent gauge readings depends on their freshness and quality.
-              Check whether the latest reading was available at issue time and whether gaps
-              affect the model’s view of current flow. The administrator dashboard prototype
-              includes a station management view with station status, data collection status,
-              and the last reading. These help an operator check whether a station was
-              expected to report or collection was paused. Use the reading time and expected
-              reporting interval to assess freshness.
+              Check which reading was available at issue time and compare its age with
+              the station’s expected reporting interval. If a reading is overdue, check
+              whether the station was expected to report and whether collection was paused.
+              Consider how any gaps affect the model’s view of current flow.
               <a href="forecast-inputs.html#at-issue">Inputs available at issue time</a>.</dd>
             <dt>Rapid rises within a forecast period</dt>
             <dd>A daily mean can smooth a short flood peak. Check the averaging period before
