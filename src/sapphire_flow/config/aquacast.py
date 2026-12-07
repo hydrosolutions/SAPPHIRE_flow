@@ -13,7 +13,7 @@ from pydantic import (
 )
 
 from sapphire_flow.exceptions import ConfigurationError
-from sapphire_flow.types.ids import ModelId
+from sapphire_flow.types.ids import NEPAL_ENGRESSION_MODEL_ID, ModelId
 
 
 class AquacastRuntimeConfig(BaseModel):
@@ -54,12 +54,19 @@ def parse_aquacast_models(value: object) -> dict[ModelId, AquacastModelConfig] |
         ) from None
 
 
-def load_aquacast_models(path: str | Path) -> dict[ModelId, AquacastModelConfig] | None:
+def load_aquacast_discovery_config(
+    path: str | Path,
+) -> tuple[dict[ModelId, AquacastModelConfig] | None, int | None]:
     from sapphire_flow.config._overlay import (
         _resolve_overlay_paths,  # pyright: ignore[reportPrivateUsage]
         load_merged_toml,
     )
 
-    return parse_aquacast_models(
-        load_merged_toml(Path(path), _resolve_overlay_paths()).get("aquacast_models")
-    )
+    raw = load_merged_toml(Path(path), _resolve_overlay_paths())
+    models = parse_aquacast_models(raw.get("aquacast_models"))
+    if models is None or NEPAL_ENGRESSION_MODEL_ID not in models:
+        return models, None
+
+    from sapphire_flow.config.deployment import parse_deployment_config
+
+    return models, parse_deployment_config(raw).min_operational_ensemble_size

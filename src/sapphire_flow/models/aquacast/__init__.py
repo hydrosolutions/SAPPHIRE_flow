@@ -8,6 +8,7 @@ from sapphire_flow.models.aquacast._shim import (
     CmalNepalStaticEncoder20261123,
     CmalPoolPT,
     CmalSmall,
+    EngressionNepal,
 )
 from sapphire_flow.models.aquacast._units import (
     m3_per_s_to_mm_per_day,
@@ -22,6 +23,7 @@ __all__ = [
     "CmalNepalStaticEncoder20261123",
     "CmalPoolPT",
     "CmalSmall",
+    "EngressionNepal",
     "m3_per_s_to_mm_per_day",
     "mm_per_day_to_m3_per_s",
 ]

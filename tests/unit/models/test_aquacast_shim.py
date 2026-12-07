@@ -24,8 +24,10 @@ from __future__ import annotations
 import hashlib
 from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 
 import pytest
+import yaml
 from forecast_interface import AggregationMethod, HorizonSemantics, Unit
 
 from sapphire_flow.types.enums import AlertEligibility, ModelTier, StaticNaming
@@ -143,6 +145,131 @@ class TestRealDiscovery:
 
         with pytest.raises(ConfigurationError, match="SHA-256 mismatch"):
             discover_models(config=config)
+
+
+def _engression_test_yaml(
+    tmp_path: Path, retained: int, *, head: str = "engression", strategy: str = "auto"
+) -> Path:
+    from sapphire_flow.models.aquacast import CmalSmall
+
+    template = yaml.safe_load(Path(CmalSmall().config_path).read_text())
+    template["model"]["head"] = {"type": head}
+    template["inference"]["strategy"] = {"kind": strategy}
+    template["inference"]["n_trajectories"] = retained
+    template["inference"]["n_aleatoric"] = 100
+    template["training"]["loss"] = {"function": "energy_score", "weights": {"daily": 1}}
+    config_path = tmp_path / "engression.yaml"
+    config_path.write_text(yaml.safe_dump(template))
+    return config_path
+
+
+class TestEngressionDiscovery:
+    def test_default_discovery_excludes_engression(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from sapphire_flow.services.model_registry import (
+            discover_models,
+            installed_aquacast_model_ids,
+        )
+        from sapphire_flow.types.ids import NEPAL_ENGRESSION_MODEL_ID
+
+        monkeypatch.delenv("SAPPHIRE_CONFIG", raising=False)
+
+        assert NEPAL_ENGRESSION_MODEL_ID in installed_aquacast_model_ids()
+        models = discover_models()
+        assert NEPAL_ENGRESSION_MODEL_ID not in models
+        assert "cmal_small" in models
+
+    @pytest.mark.parametrize("route", ["object", "overlay"])
+    @pytest.mark.parametrize(
+        ("retained", "minimum", "required"),
+        [(10, 10, None), (10, None, 20), (20, 24, 24), (7, 5, 8), (0, 10, 10)],
+    )
+    def test_preserves_native_trajectory_floor(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        route: Literal["object", "overlay"],
+        retained: int,
+        minimum: int | None,
+        required: int | None,
+    ) -> None:
+        from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
+        from sapphire_flow.config.deployment import parse_deployment_config
+        from sapphire_flow.exceptions import ConfigurationError
+        from sapphire_flow.services.model_registry import discover_models
+        from sapphire_flow.types.ids import NEPAL_ENGRESSION_MODEL_ID
+
+        path = _engression_test_yaml(tmp_path, retained)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if route == "object":
+            raw: dict[str, object] = {
+                "max_retention_days": 600,
+                "aquacast_models": {
+                    "engression_nepal": {
+                        "config_path": str(path),
+                        "config_sha256": digest,
+                        "runtime": {"device": "cpu"},
+                    },
+                },
+            }
+            if minimum is not None:
+                raw["min_operational_ensemble_size"] = minimum
+            config = parse_deployment_config(raw)
+        else:
+            base = tmp_path / "base.toml"
+            base.write_text("max_retention_days = 600\n")
+            overlay = tmp_path / "overlay.toml"
+            floor = (
+                f"min_operational_ensemble_size = {minimum}\n"
+                if minimum is not None
+                else ""
+            )
+            overlay.write_text(
+                f"{floor}[aquacast_models.engression_nepal]\n"
+                f'config_path = "{path}"\nconfig_sha256 = "{digest}"\n'
+                'runtime.device = "cpu"\n'
+            )
+            monkeypatch.setenv("SAPPHIRE_CONFIG", str(base))
+            monkeypatch.setenv("SAPPHIRE_CONFIG_OVERLAY", str(overlay))
+            config = None
+
+        if required is not None:
+            with pytest.raises(ConfigurationError, match=f"at least {required}"):
+                discover_models(config=config)
+            return
+
+        models = discover_models(config=config)
+        model = models[NEPAL_ENGRESSION_MODEL_ID]
+        assert isinstance(model, ForecastInterfaceAdapter)
+        assert model.serving_config_sha256 == digest
+        assert model.alert_eligibility is AlertEligibility.NO_EVENT_INFORMATION
+        assert model.data_requirements.target_parameters == frozenset({"discharge"})
+        assert model.supports_batch_hindcast
+        assert "cmal_small" not in models
+
+    @pytest.mark.parametrize(
+        ("head", "strategy"),
+        [("cmal", "auto"), ("engression", "point"), ("engression", "mc_dropout")],
+    )
+    def test_refuses_definitions_that_do_not_emit_engression_trajectories(
+        self, tmp_path: Path, head: str, strategy: str
+    ) -> None:
+        from sapphire_flow.config.aquacast import AquacastModelConfig
+        from sapphire_flow.exceptions import ConfigurationError
+        from sapphire_flow.models.aquacast import EngressionNepal
+
+        path = _engression_test_yaml(tmp_path, 20, head=head, strategy=strategy)
+        with pytest.raises(
+            ConfigurationError, match="head with its probabilistic inference strategy"
+        ):
+            EngressionNepal(
+                deployment=AquacastModelConfig(
+                    config_path=path,
+                    config_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                ),
+                minimum_ensemble_size=20,
+            )
 
 
 class TestRealConfigPrecipitationGuard:

@@ -639,6 +639,7 @@ class AquacastShim:
     """
 
     CONFIG_FILENAME: ClassVar[str]
+    REQUIRED_TRAJECTORY_HEAD: ClassVar[str | None] = None
 
     # `discover_models` requires both, via MODEL_TIERS/ALERT_ELIGIBILITIES or these
     # attributes. Declared per subclass so a new artifact must state its own.
@@ -663,13 +664,25 @@ class AquacastShim:
     # bytes are `config_hash`. Remove once aquacast makes its collate picklable.
     DATA_NUM_WORKERS: ClassVar[int | None] = 0
 
-    def __init__(self, *, deployment: AquacastModelConfig | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        deployment: AquacastModelConfig | None = None,
+        minimum_ensemble_size: int | None = None,
+    ) -> None:
         cls = type(self)
         filename = getattr(cls, "CONFIG_FILENAME", None)
         if not filename:
             raise TypeError(
                 f"{cls.__name__} must set CONFIG_FILENAME — AquacastShim binds a "
                 "trained config at import time and cannot be constructed without one"
+            )
+        trajectory_head = cls.REQUIRED_TRAJECTORY_HEAD
+        if trajectory_head is not None and (
+            deployment is None or minimum_ensemble_size is None
+        ):
+            raise ConfigurationError(
+                f"{cls.__name__} requires a deployment YAML and ensemble minimum"
             )
         # A stable name for `ModelFailure.model_name`, captured up front: an
         # anticipated `predict`/`hindcast` input failure (Plan 181 fixer, FI
@@ -738,6 +751,25 @@ class AquacastShim:
                 template,
                 config=dataclasses.replace(template.config, inference=inference),
             )
+            if trajectory_head is not None and minimum_ensemble_size is not None:
+                if (
+                    template.config.model.head.type != trajectory_head
+                    or inference.strategy.kind not in ("auto", trajectory_head)
+                    or inference.n_aleatoric < 1
+                ):
+                    raise ConfigurationError(
+                        f"AquaCast model {self._model_name} requires a "
+                        f"{trajectory_head} head with its "
+                        "probabilistic inference strategy"
+                    )
+                # ForecastInterface requires at least eight native trajectories.
+                required = max(8, minimum_ensemble_size)
+                if inference.n_trajectories < required:
+                    raise ConfigurationError(
+                        f"AquaCast model {self._model_name} retains "
+                        f"{inference.n_trajectories} trajectories; "
+                        f"at least {required} are required"
+                    )
             template.validate()
             torch: Any = importlib.import_module("torch")
             if runtime.device is None:
@@ -946,5 +978,15 @@ class CmalNepalStaticEncoder20261123(AquacastShim):
 
     CONFIG_FILENAME = "cmal_nepal_static_encoder_20261123.yaml"
     display_name_short = "CMAL SE"
+    model_tier = ModelTier.SKILL
+    alert_eligibility = AlertEligibility.NO_EVENT_INFORMATION
+
+
+class EngressionNepal(AquacastShim):
+    """Nepal static encoder with deployment-owned serving configuration."""
+
+    CONFIG_FILENAME = "engression_nepal.yaml"
+    REQUIRED_TRAJECTORY_HEAD = "engression"
+    display_name_short = "Engression SE"
     model_tier = ModelTier.SKILL
     alert_eligibility = AlertEligibility.NO_EVENT_INFORMATION
