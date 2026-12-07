@@ -20,6 +20,7 @@ from sapphire_flow.store.skill_period_codec import (
 )
 from sapphire_flow.store.skill_store import latest_generation_predicate
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import ForecastParameter  # noqa: TC001 -- Pydantic
 from sapphire_flow.types.enums import (  # noqa: TC001 -- Pydantic
     ForcingType,
     SkillSource,
@@ -60,7 +61,7 @@ class SkillArtifactOption(BaseModel):
 
 class StationSkillOptionsResponse(BaseModel):
     station_id: str
-    parameter: Literal["discharge"] = "discharge"
+    parameter: ForecastParameter = "discharge"
     availability: Literal["available", "no_stored_skill"]
     artifacts: list[SkillArtifactOption]
 
@@ -73,6 +74,7 @@ def read_skill_options(
     now: UtcDatetime,
     model_id: ModelId | None,
     include_evaluations: bool = False,
+    parameter: ForecastParameter = "discharge",
 ) -> StationSkillOptionsResponse:
     model_ids = {
         assignment.model_id
@@ -82,7 +84,9 @@ def read_skill_options(
     assigned_model_ids = set(model_ids)
     if include_evaluations:
         bounded_models = sa.select(scores.c.model_id).where(
-            scores.c.station_id == station_id, scores.c.evaluation_key.is_not(None)
+            scores.c.station_id == station_id,
+            scores.c.parameter == parameter,
+            scores.c.evaluation_key.is_not(None),
         )
         if model_id is not None:
             bounded_models = bounded_models.where(scores.c.model_id == model_id)
@@ -122,7 +126,7 @@ def read_skill_options(
             .where(
                 scores.c.station_id == station_id,
                 scores.c.model_id.in_(model_ids),
-                scores.c.parameter == "discharge",
+                scores.c.parameter == parameter,
                 sa.or_(
                     scores.c.model_id.in_(assigned_model_ids),
                     scores.c.evaluation_key.is_not(None),
@@ -195,6 +199,7 @@ def read_skill_options(
         )
     return StationSkillOptionsResponse(
         station_id=str(station_id),
+        parameter=parameter,
         availability="available" if options else "no_stored_skill",
         artifacts=list(options.values()),
     )

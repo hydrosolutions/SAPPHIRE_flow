@@ -11,7 +11,23 @@ from sapphire_flow.types.threshold_skill import ThresholdSkillContext
 
 if TYPE_CHECKING:
     from sapphire_flow.types.domain import StationThreshold
-    from sapphire_flow.types.probability import ProbabilityMethod
+    from sapphire_flow.types.probability import ExceedanceProbability, ProbabilityMethod
+
+
+def forecast_exceedance(
+    sample: np.ndarray | QuantileSample, threshold: float
+) -> ExceedanceProbability:
+    if isinstance(sample, QuantileSample):
+        return threshold_probability(
+            EnsembleRepresentation.QUANTILES,
+            list(zip(sample.probabilities, sample.values, strict=True)),
+            threshold,
+        )
+    return threshold_probability(
+        EnsembleRepresentation.MEMBERS,
+        [(float(i), float(value)) for i, value in enumerate(sample)],
+        threshold,
+    )
 
 
 def paired_threshold_probabilities(
@@ -24,19 +40,7 @@ def paired_threshold_probabilities(
     events: list[bool] = []
     methods: set[ProbabilityMethod] = set()
     for sample, observed in zip(samples, observations, strict=True):
-        quantiles = isinstance(sample, QuantileSample)
-        values = (
-            list(zip(sample.probabilities, sample.values, strict=True))
-            if quantiles
-            else [(float(i), float(value)) for i, value in enumerate(sample)]
-        )
-        result = threshold_probability(
-            EnsembleRepresentation.QUANTILES
-            if quantiles
-            else EnsembleRepresentation.MEMBERS,
-            values,
-            threshold.value,
-        )
+        result = forecast_exceedance(sample, threshold.value)
         methods.add(result.method)
         if result.probability is not None:
             probabilities.append(result.probability)

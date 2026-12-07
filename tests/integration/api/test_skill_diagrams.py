@@ -486,8 +486,10 @@ def test_legacy_forcing_and_counts_stay_unknown(overview_case: tuple) -> None:
     )
 
 
+@pytest.mark.parametrize("parameter", ["discharge", "water_level"])
 def test_bounded_selection_is_explicit_across_all_three_readers(
     overview_case: tuple,
+    parameter: str,
 ) -> None:
     from dataclasses import replace
 
@@ -495,12 +497,16 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
     from sapphire_flow.store.skill_store import PgSkillStore
     from sapphire_flow.types.datetime import ensure_utc
     from sapphire_flow.types.enums import ForcingType, SkillSource
+    from sapphire_flow.types.skill_evaluation import EvaluationReference
     from tests.unit.types.test_skill_evaluation import evaluation
 
     candidate = _seed_diagrams(overview_case)
     conn, client, record, _, _, _ = overview_case
     conn.execute(sa.text("RESET ROLE"))
-    context = replace(_period_context(), evaluation=evaluation())
+    descriptor = evaluation()
+    if parameter == "water_level":
+        descriptor = replace(descriptor, reference=EvaluationReference.WATER_LEVEL)
+    context = replace(_period_context(), evaluation=descriptor)
     generation = uuid4()
     for table in (scores, diagrams):
         original = (
@@ -520,6 +526,7 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
                     "id": uuid4(),
                     "generation_id": generation,
                     "computation_version": 5,
+                    "parameter": parameter,
                     **evaluation_context_content(context),
                 }
             )
@@ -529,7 +536,7 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
         station_id=record.station_id,
         model_id=record.model_id,
         model_artifact_id=UUID(candidate),
-        parameter="discharge",
+        parameter=parameter,
         skill_source=SkillSource.HINDCAST_REANALYSIS,
         forcing_type=ForcingType.REANALYSIS,
         computation_version=5,
@@ -549,7 +556,8 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
     path = f"/api/v1/stations/{record.station_id}"
     default_options = client.get(path + "/skill-options")
     options = client.get(
-        path + "/skill-options", params={"include_evaluations": "true"}
+        path + "/skill-options",
+        params={"include_evaluations": "true", "parameter": parameter},
     )
     assert default_options.status_code == options.status_code == 200
     assert str(generation) not in default_options.text
@@ -561,7 +569,12 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
     ]
     assert len(selected) == 1
     key = selected[0]["evaluation_context"]["evaluation_key"]
-    assert key == evaluation().key
+    assert key == descriptor.key
+    if parameter == "water_level":
+        discharge_options = client.get(
+            path + "/skill-options", params={"include_evaluations": "true"}
+        )
+        assert str(generation) not in discharge_options.text
     for suffix, params, collection in (
         (
             "/skill",
@@ -571,7 +584,10 @@ def test_bounded_selection_is_explicit_across_all_three_readers(
         ("/skill-diagrams", _params(record, candidate), "diagrams"),
     ):
         default = client.get(path + suffix, params=params)
-        explicit = client.get(path + suffix, params={**params, "evaluation_key": key})
+        explicit = client.get(
+            path + suffix,
+            params={**params, "evaluation_key": key, "parameter": parameter},
+        )
         assert default.status_code == explicit.status_code == 200
         assert str(generation) not in default.text
         assert len(explicit.json()[collection]) == 1

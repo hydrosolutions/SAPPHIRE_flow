@@ -60,6 +60,7 @@ from sapphire_flow.store.threshold_skill_codec import (
     parse_threshold_context_payload,
 )
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import ForecastParameter  # noqa: TC001 -- FastAPI
 from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
 from sapphire_flow.types.skill import SkillBreakdown
 
@@ -129,6 +130,7 @@ def get_station_skill_diagrams(
         min_length=1, max_length=8
     ),
     evaluation_key: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+    parameter: ForecastParameter = "discharge",
     stores: dict[str, Any] = Depends(get_stores),
     principal: Principal = Depends(require_reviewer),
     conn: sa.Connection = Depends(get_connection),
@@ -138,6 +140,7 @@ def get_station_skill_diagrams(
     ensure_station_in_scope(principal, sid)
     if stores["station_store"].fetch_station(sid) is None:
         raise HTTPException(status_code=404, detail="Station not found")
+    conn.execute(sa.text("SET LOCAL jit = off"))
     result = read_skill_diagrams(
         conn,
         forecast_lab_stores_from_dict(stores),
@@ -148,6 +151,7 @@ def get_station_skill_diagrams(
         threshold_levels=tuple(sorted(set(threshold_level))),
         now=ensure_utc(now),
         evaluation_key=evaluation_key,
+        parameter=parameter,
     )
     return Response(
         content=encode_diagram_response(result), media_type="application/json"
@@ -161,6 +165,7 @@ def get_station_skill_options(
     station_id: str,
     model_id: str | None = Query(None),
     include_evaluations: bool = False,
+    parameter: ForecastParameter = "discharge",
     stores: dict[str, Any] = Depends(get_stores),
     principal: Principal = Depends(require_reviewer),
     conn: sa.Connection = Depends(get_connection),
@@ -170,6 +175,7 @@ def get_station_skill_options(
     ensure_station_in_scope(principal, sid)
     if stores["station_store"].fetch_station(sid) is None:
         raise HTTPException(status_code=404, detail="Station not found")
+    conn.execute(sa.text("SET LOCAL jit = off"))
     return read_skill_options(
         conn,
         forecast_lab_stores_from_dict(stores),
@@ -177,6 +183,7 @@ def get_station_skill_options(
         now=ensure_utc(now),
         model_id=ModelId(model_id) if model_id is not None else None,
         include_evaluations=include_evaluations,
+        parameter=parameter,
     )
 
 
@@ -370,6 +377,7 @@ def get_station_skill(
         ),
     ),
     evaluation_key: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+    parameter: ForecastParameter = "discharge",
     stores: dict[str, Any] = Depends(get_stores),
     conn: sa.Connection = Depends(get_connection),
     principal: Principal = Depends(require_reviewer),
@@ -400,6 +408,7 @@ def get_station_skill(
         else None,
         breakdown=breakdown,
         evaluation_key=evaluation_key,
+        parameter=parameter,
     )
     return StationSkillResponse(
         station_id=str(sid),

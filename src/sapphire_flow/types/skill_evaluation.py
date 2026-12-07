@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -15,6 +14,7 @@ if TYPE_CHECKING:
 
 class EvaluationReference(StrEnum):
     ORDINARY = "ordinary_discharge"
+    WATER_LEVEL = "ordinary_water_level"
     PROVISIONAL = "provisional_rating_discharge"
 
 
@@ -73,9 +73,8 @@ class SkillEvaluation:
             raise ValueError(
                 "reference knowledge options require provisional reference"
             )
-        boundary = datetime(2020, 1, 1, tzinfo=UTC)
-        if self.start >= self.end or self.start < boundary < self.end:
-            raise ValueError("evaluation must fit wholly in one era")
+        if self.start >= self.end:
+            raise ValueError("evaluation start must precede its end")
         if (
             self.reference is EvaluationReference.PROVISIONAL
             and self.support is not ReferenceSupport.NATIVE_AGGREGATE
@@ -128,3 +127,7 @@ class SkillEvaluation:
 
     def contains(self, start: UtcDatetime, end: UtcDatetime) -> bool:
         return self.start <= start < end <= self.end
+
+    def validate_archive_boundary(self, boundary: UtcDatetime | None) -> None:
+        if boundary is not None and self.start < ensure_utc(boundary) < self.end:
+            raise ValueError("evaluation must fit wholly in one archive era")

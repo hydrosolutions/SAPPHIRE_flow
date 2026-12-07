@@ -105,6 +105,9 @@ needs explicit support at those boundaries as well as station dispatch.
 
 ## Completion evidence and sequence
 
+Historical forecast evaluation sign-off also requires the
+[Nepal threshold-event evaluation prerequisite](2026-12-07-nepal-threshold-event-prerequisite.md).
+
 Deliver one 21-gauge receipt with assignment priority, latest scheduled issue
 and input purpose or reason for absence, the two historical run IDs, common
 window and paired counts by lead, and the skill generation IDs and API readback.

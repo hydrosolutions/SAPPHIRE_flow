@@ -111,7 +111,9 @@ HindcastCohortKey = tuple[
 ]
 
 
-def _ensemble_matrix(hindcast: HindcastForecast, valid_time: object) -> ForecastSample:
+def forecast_sample_at(
+    hindcast: HindcastForecast, valid_time: object
+) -> ForecastSample:
     df = hindcast.ensemble.values
     if hindcast.ensemble.representation == EnsembleRepresentation.MEMBERS:
         filtered = df.filter(df["valid_time"] == valid_time)
@@ -423,7 +425,7 @@ def _build_strata(
             if vt not in obs_lookup:
                 continue
             obs_val = obs_lookup[vt]
-            members = _ensemble_matrix(hc, vt)
+            members = forecast_sample_at(hc, vt)
             if isinstance(members, QuantileSample):
                 grids.add(members.probabilities)
             else:
@@ -879,9 +881,18 @@ def compute_skill_for_station(
             raise ConfigurationError(
                 "provisional reference requires native retained evidence"
             )
-        if rated_thresholds is not None:
+        if rated_thresholds is not None and evaluation.provisional:
             raise ConfigurationError(
-                "bounded rated-threshold evaluations are not supported"
+                "rated thresholds require an ordinary historical evaluation"
+            )
+        reference_parameter = (
+            "water_level"
+            if evaluation.reference is EvaluationReference.WATER_LEVEL
+            else "discharge"
+        )
+        if parameter != reference_parameter:
+            raise ConfigurationError(
+                "evaluation reference parameter differs from forecasts"
             )
         if (
             evaluation.input_purpose is EvaluationInputPurpose.ORDINARY
