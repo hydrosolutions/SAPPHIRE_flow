@@ -110,6 +110,21 @@ SE-CMAL uses the same flow with its existing model/artifact, group scope where
 applicable,365-day lookback and15 outputs. Start with a short eligible batch;
 inspect failures and measured disk growth before extending dates.
 
+For a comparison matched to a shorter issued forecast, set
+`forecast_horizon_steps` on the hindcast flow for models whose declared
+contract permits the requested number of periods. Use a distinct run ID from
+any wider replay. The Nepal SE CMAL and Engression 7 December staging issue
+used ten periods starting at leads −6 through 210 hours. For the historical
+comparison at that configuration, use ten periods for both models and
+compare against the same ten leads of daily-grid persistence's fixed output.
+For the shortened Nepal Aquacast replay, set `issue_batch_size=1`. The
+single-issue prediction path passed the ten-period contract on staging, while
+the multi-issue mode failed the stored-output checks.
+Keep the −6-hour straddling period distinct from the complete future periods.
+Use the [threshold run-file preview](rated-threshold-skills.md#run-a-threshold-preview-from-a-run-file)
+for matched event scores. The older paired continuous-skill flow is specific to
+the two-model, fifteen-period comparison.
+
 For longer SE-CMAL runs, qualify all four retained weather variables plus the
 entire lookback. Older radiation must be backfilled where absent. Do not advertise
 pre2012 eligibility from precipitation/temperature coverage alone. Gauge-specific

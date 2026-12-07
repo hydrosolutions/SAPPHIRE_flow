@@ -9,12 +9,14 @@ from uuid import UUID, uuid4
 
 from prefect import flow, task
 from prefect.cache_policies import NO_CACHE
+from pydantic import StrictInt  # noqa: TC002
 
 from sapphire_flow.services.hindcast import (
     DEFAULT_HINDCAST_ISSUE_BATCH_SIZE,
     run_group_hindcast,
     run_station_hindcast,
 )
+from sapphire_flow.services.horizon_semantics import resolve_required_steps
 from sapphire_flow.services.provisional_hindcast import ProvisionalHindcastInputs
 from sapphire_flow.store.hindcast_period_codec import parse_source_periods
 from sapphire_flow.types.datetime import UtcDatetime  # noqa: TC001
@@ -69,6 +71,7 @@ def _run_station_hindcast_task(
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
+    forecast_horizon_steps: int | None = None,
 ) -> list[HindcastStepResult]:
     return run_station_hindcast(
         model=model,
@@ -87,6 +90,7 @@ def _run_station_hindcast_task(
         clock=clock,
         rng=rng,
         hindcast_run_id=hindcast_run_id,
+        forecast_horizon_steps=forecast_horizon_steps,
         source_periods=source_periods,
         availability_policy=availability_policy,
         provisional_inputs=provisional_inputs,
@@ -121,6 +125,7 @@ def _run_group_hindcast_task(
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
+    forecast_horizon_steps: int | None = None,
 ) -> dict[StationId, list[HindcastStepResult]]:
     return run_group_hindcast(
         model=model,
@@ -139,6 +144,7 @@ def _run_group_hindcast_task(
         clock=clock,
         rng=rng,
         hindcast_run_id=hindcast_run_id,
+        forecast_horizon_steps=forecast_horizon_steps,
         issue_batch_size=issue_batch_size,
         source_periods=source_periods,
         availability_policy=availability_policy,
@@ -193,6 +199,7 @@ def run_hindcast_flow(
     availability_policy: HistoricalAvailabilityPolicy = (
         HistoricalAvailabilityPolicy.RECORDED_ONLY
     ),
+    forecast_horizon_steps: StrictInt | None = None,
 ) -> list[HindcastStepResult] | dict[StationId, list[HindcastStepResult]]:
     from datetime import UTC, datetime
 
@@ -284,6 +291,18 @@ def run_hindcast_flow(
         cast("StationStore", station_store),
     )[model_id]
 
+    if forecast_horizon_steps is not None:
+        ceiling = model.data_requirements.forecast_horizon_steps
+        floor = resolve_required_steps(model, model_id, ceiling).steps
+        if (
+            type(forecast_horizon_steps) is not int
+            or not floor <= forecast_horizon_steps <= ceiling
+        ):
+            raise ValueError(
+                f"forecast_horizon_steps for {model_id} must be an integer "
+                f"from {floor} to {ceiling}"
+            )
+
     if artifact is None:
         if artifact_store is None:
             raise ValueError(
@@ -372,6 +391,7 @@ def run_hindcast_flow(
             clock=clock,
             rng=rng,
             hindcast_run_id=hindcast_run_id,
+            forecast_horizon_steps=forecast_horizon_steps,
             source_periods=parsed_source_periods,
             availability_policy=availability_policy,
             provisional_inputs=provisional_inputs,
@@ -397,6 +417,7 @@ def run_hindcast_flow(
             clock=clock,
             rng=rng,
             hindcast_run_id=hindcast_run_id,
+            forecast_horizon_steps=forecast_horizon_steps,
             issue_batch_size=issue_batch_size,
             source_periods=parsed_source_periods,
             availability_policy=availability_policy,
