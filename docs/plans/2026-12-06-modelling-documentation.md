@@ -28,8 +28,10 @@ method literature and to a specific SAPPHIRE Flow model configuration.
 Public methods can cite released literature, reviewed summaries, and the public
 SAPPHIRE Flow implementation. Keep private source revisions, weights, data
 bundles, and operating instructions in the team's controlled materials.
-Keep public methods deployment-neutral. Include deployment-specific details
-where they help interpret approved measured evidence.
+Keep public methods deployment-neutral. Use the Kyrgyz Hydromet collaboration
+to credit the origins of the work and a dated Swiss test case to demonstrate
+the workflow. Include deployment-specific evidence when it helps readers
+interpret an approved example or result.
 
 ## Phase 1 — Verify the methods and source permissions
 
@@ -173,6 +175,61 @@ where they help interpret approved measured evidence.
   record the deployed revision. Verify the cross-links after the SAPPHIRE Flow
   update.
 
+## Phase 4 — Document the project origins and the Swiss test workflow
+
+### T7 — Acknowledge co-development and publish a dated BAFU example
+
+- **Outcome.** Readers can trace SAPPHIRE Flow to the operational experience of
+  the SAPPHIRE Forecast Tools and follow one reproducible forecast-review
+  exercise with public Swiss observations. This work can proceed while
+  benchmark verification and the AquaCast publication are underway.
+- **Scope.** Add a short **Project origins** note to **Overview**. Credit
+  Kyrgyz Hydromet’s co-design of the SAPPHIRE Forecast Tools through the
+  SDC-funded SAPPHIRE Central Asia project and link the reported operational
+  use. Check the wording against the public accounts and continue to describe
+  SAPPHIRE Flow itself as a system in testing.
+  [Forecast Tools project origins](https://github.com/hydrosolutions/SAPPHIRE_Forecast_Tools#project-origins) ·
+  [October 2026 operational update](https://www.hydrosolutions.ch/news/sapphire-central-asia-four-years-of-working-and-learning-together-with-the-national-hydromets).
+- **Worked example.** Use one dated set of public BAFU observations and a fixed
+  synthetic forecast. Label the forecast synthetic in the text, figures and
+  any downloadable files. Identify the station, source, units, issue time
+  and averaging window. Show the observation quality status where available
+  and describe how to spot a missing reading. A single case demonstrates the
+  review workflow. Keep measured skill results under T5 and consider any
+  release of actual test forecasts under T8.
+  [BAFU open data](https://data.bafu.admin.ch/en/) ·
+  [Swiss demo quickstart](https://github.com/hydrosolutions/SAPPHIRE_flow#developer-quick-start).
+- **Verification.** A hydrologist other than the author checks matched
+  windows, units, synthetic labels, and how missing readings or quality
+  flags are shown. Verify reuse and attribution terms for the chosen BAFU
+  observations. Open the dated example and its links in a signed-out browser.
+  Serve it as static content without requests to the keyed dashboard or API.
+
+### T8 — Reassess public access to the BAFU forecast dashboard
+
+- **Current recommendation.** Keep the live BAFU forecast dashboard behind a
+  key while the displayed models await evaluation and quality-control checks. A dated
+  case in the public docs gives readers a way to inspect the workflow at
+  this stage.
+- **Evidence for a decision.** Agree on the intended audience, use, stations,
+  model versions and lead times. Evaluate the exact feeds proposed for
+  public display on matched observations and against suitable persistence
+  baselines, using the relevant T5 methods. Record the BAFU findings for
+  this decision. Any public benchmark follows T5. Document missing cycles,
+  coverage, and known failure modes, including misses and false alarms
+  where thresholds are displayed. Verify what the dashboard shows when
+  gauge or weather inputs are stale, quality flags are present, or a
+  forecast is missing or superseded. Agree which values to label or
+  withhold under those conditions and test that behavior.
+- **Publication decision.** A hydrologist reviews the scoped evidence and the
+  intended use. The owner decides whether to continue with keyed access or
+  open a limited public view. Before any opening, check that readers can
+  identify the observation source, issue and valid times, and quality status.
+  State who issues official warnings and link to the authoritative source.
+  Agree who can withdraw the view if its data or checks fail. Record the
+  decision and the particular feeds it covers.
+  [WMO hydrological forecast verification guidance](https://public.wmo.int/media/news/wmo-issues-guidelines-verification-of-hydrological-forecasts).
+
 ## Starter literature
 
 | Reader question | Primary source |
@@ -193,6 +250,8 @@ where they help interpret approved measured evidence.
   "T3": ["T1"],
   "T4": ["T2", "T3"],
   "T5": ["T4"],
-  "T6": ["T4"]
+  "T6": ["T4"],
+  "T7": ["T4"],
+  "T8": ["T7"]
 }
 ```
