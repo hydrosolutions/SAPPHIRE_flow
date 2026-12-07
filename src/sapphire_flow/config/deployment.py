@@ -17,6 +17,10 @@ from pydantic import (
     model_validator,
 )
 
+from sapphire_flow.config.aquacast import (
+    AquacastModelConfig,  # noqa: TC001
+    parse_aquacast_models,
+)
 from sapphire_flow.config.daily_evaluation import DailyEvaluationConfig  # noqa: TC001
 from sapphire_flow.config.evaluation_forecasts import (
     EvaluationForecastsConfig,  # noqa: TC001
@@ -132,6 +136,17 @@ DailyGridOrigin = Annotated[
 
 
 class DeploymentConfig(BaseModel):
+    aquacast_models: dict[ModelId, AquacastModelConfig] | None = Field(
+        default=None, exclude=True, repr=False
+    )
+
+    @field_validator("aquacast_models", mode="before")
+    @classmethod
+    def _validate_aquacast_models(
+        cls, value: object
+    ) -> dict[ModelId, AquacastModelConfig] | None:
+        return parse_aquacast_models(value)
+
     # None preserves legacy config loading without declaring an implicit UTC grid.
     daily_grid_origin: DailyGridOrigin | None = None
     daily_grid_origin_overrides: dict[StationId, DailyGridOrigin] = Field(

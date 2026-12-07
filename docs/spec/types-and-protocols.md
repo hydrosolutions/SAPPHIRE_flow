@@ -2313,6 +2313,10 @@ baselines and datum. A supplied runtime digest without retained image bytes is
 marked incomplete; Plan 340 T2 can add separate append-only preservation proof,
 without rewriting the capture-time status.
 FI snapshots name the wrapped model class and config hash when supplied.
+For deployment-owned AquaCast YAML, the manifest lists the exact configuration
+digests and the snapshot records resolved inference resource settings. Raw
+YAML lives in the private operator archive. Combined manifests carry the
+external configuration digests of their contributors.
 
 **Interim preservation (Plan 340 T2).** `PreservationAttestation` binds a
 forecast ID, the exact capture-manifest/snapshot/artifact hashes, runtime image
@@ -2320,9 +2324,10 @@ ID, the digest of restored forecast output values, protected backup ID and
 manifest/dump/image hashes, and restore time. The
 database rejects UPDATE/DELETE/TRUNCATE. `assess_effective_preservation` returns
 the immutable `capture_status` and a separate `effective_status` with remaining
-reasons and attestation ID. It covers only the
-`runtime_image_bytes_unpinned` gap when the exact referenced backup is still
-verifiable; another capture gap or a mismatched backup remains incomplete.
+reasons and attestation ID. It covers the `runtime_image_bytes_unpinned` gap
+when the referenced backup is verifiable. For external AquaCast configuration
+it also requires proof that every referenced YAML digest is present in the
+protected archive. Other capture gaps and mismatched backups remain incomplete.
 `BackupProofStatus` is `verified`, `missing`, `stale` or `invalid`. A fresh
 latest backup and the configured six-year retention floor are separate
 publication-activation requirements. The host `assess --forecast-id` read path
@@ -3821,11 +3826,14 @@ class ModelArtifactStore(Protocol):
         trained_at: UtcDatetime | None,
         *,
         training_provenance: TrainingProvenance = TrainingProvenance.KNOWN,
+        serving_config_sha256: str | None = None,
         station_id: StationId | None = None,   # for station-scoped models
         group_id: StationGroupId | None = None, # for group-scoped models
         status: ModelArtifactStatus = ModelArtifactStatus.TRAINING,  # explicit default; callers may pass TRAINING
     ) -> StoredArtifact: ...
         # Exactly one of station_id or group_id must be provided.
+        # An AquaCast serving config digest binds the weights to the approved
+        # YAML when the artifact is written and is immutable once established.
         # Returns a StoredArtifact (types/model.py) -- iterates as the historical
         # (id, sha256_hash) 2-tuple for every pre-existing 2-value-unpacking call
         # site; also exposes .artifact_path, known atomically with the write

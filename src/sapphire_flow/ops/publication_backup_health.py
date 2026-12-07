@@ -84,6 +84,9 @@ def write_health_projection(
                 "target_separate": health.status is BackupProofStatus.VERIFIED,
                 "retention_ready": retention_ready,
                 "manifest_sha256": health.manifest_sha256 if verified else None,
+                "model_config_archives": manifest.model_config_archives
+                if verified and manifest is not None
+                else [],
                 "pending_count": backlog.pending_count,
                 "overdue_count": backlog.overdue_count,
                 "oldest_pending_at": backlog.oldest_pending_at,
@@ -122,6 +125,7 @@ def write_health_projection(
                     target_separate=False,
                     retention_ready=False,
                     manifest_sha256=None,
+                    model_config_archives=[],
                     pending_count=backlog.pending_count,
                     overdue_count=backlog.overdue_count,
                     oldest_pending_at=backlog.oldest_pending_at,
@@ -139,6 +143,7 @@ def write_health_projection(
                         "target_separate": False,
                         "retention_ready": False,
                         "manifest_sha256": None,
+                        "model_config_archives": [],
                         "pending_count": backlog.pending_count,
                         "overdue_count": backlog.overdue_count,
                         "oldest_pending_at": backlog.oldest_pending_at,

@@ -3602,7 +3602,7 @@ def run_forecast_cycle_flow(
         if models is None:
             from sapphire_flow.services.model_registry import discover_models
 
-            models = discover_models()
+            models = discover_models(config=config)
 
         models = _select_cycle_models(models, selected_model_ids, config)
 
@@ -3831,6 +3831,33 @@ def run_forecast_cycle_flow(
         # re-resolving and re-counting them.
         stations_failed = 0
         errors: list[str] = list(daily_preflight_errors)
+        if config.aquacast_models is not None and selected_model_ids is None:
+            from sapphire_flow.services.model_registry import (
+                installed_aquacast_model_ids,
+            )
+
+            omitted = installed_aquacast_model_ids() - models.keys()
+            operational_ids = {s.id for s in operational}
+            for model_id in sorted(omitted):
+                errors.extend(
+                    f"AquaCast model {model_id} is not configured for station {sid}"
+                    for sid, assignments in active_model_assignments.items()
+                    if any(a.model_id == model_id for a in assignments)
+                )
+                if group_store is not None:
+                    errors.extend(
+                        f"AquaCast model {model_id} is not configured "
+                        f"for group {group.id}"
+                        for group in cast(
+                            "StationGroupStore", group_store
+                        ).fetch_groups_for_model(model_id)
+                        if operational_ids.intersection(group.station_ids)
+                    )
+            if omitted:
+                active_model_assignments = {
+                    sid: [a for a in assignments if a.model_id not in omitted]
+                    for sid, assignments in active_model_assignments.items()
+                }
         failed_station_ids: set[StationId] = set()
         forecast_bindings: dict[StationId, StationWeatherSource] = {}
         for s in operational:

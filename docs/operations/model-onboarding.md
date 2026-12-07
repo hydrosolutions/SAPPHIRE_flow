@@ -26,6 +26,10 @@ is an evaluation-only preview.
 
 ## Check the right kind of readiness
 
+For a worker using a private AquaCast YAML, verify model discovery and the
+checkpoint binding in that worker before onboarding or running hindcasts.
+See the [AquaCast deployment procedure](aquacast-deployment-config.md).
+
 `cmal_nepal_static_encoder` registers the supplied daily CMAL configuration via
 the existing Aquacast extra. It has group scope, 78 Caravan static attributes,
 365 past daily steps and a declared forecast maximum of 15 days (minimum one).

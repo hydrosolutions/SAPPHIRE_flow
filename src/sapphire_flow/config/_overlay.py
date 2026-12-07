@@ -98,7 +98,11 @@ def _deep_merge(
     result: dict[str, object] = dict(base)
     for key, overlay_value in overlay.items():
         base_value = result.get(key)
-        if isinstance(base_value, dict) and isinstance(overlay_value, dict):
+        if (
+            (prefix or key != "aquacast_models")
+            and isinstance(base_value, dict)
+            and isinstance(overlay_value, dict)
+        ):
             if provenance is not None and overlay_value:
                 provenance.origins.pop((*prefix, key), None)
             result[key] = _deep_merge(

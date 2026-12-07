@@ -437,6 +437,8 @@ class ModelArtifactRecord:
     superseded_at: UtcDatetime | None
     created_at: UtcDatetime
     training_provenance: TrainingProvenance = TrainingProvenance.KNOWN
+    serving_config_sha256: str | None = None
+    imported_config_sha256: str | None = None
 
     def __post_init__(self) -> None:
         validate_training_provenance(

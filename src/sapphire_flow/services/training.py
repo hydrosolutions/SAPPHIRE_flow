@@ -240,6 +240,7 @@ def store_and_promote_artifact(
     target_tenant_id: TenantId | None = None,
     audit_log_store: AuditLogStore | None = None,
     audit_rejection: bool = True,
+    serving_config_sha256: str | None = None,
 ) -> ArtifactId:
     """``audit_rejection=False`` → the internal tenant checks are RAISE-ONLY
     (no rejection ``audit_log`` row); atomic (txn) call sites pass ``False`` so
@@ -281,6 +282,7 @@ def store_and_promote_artifact(
         training_period_start=period_start,
         training_period_end=period_end,
         trained_at=trained_at,
+        serving_config_sha256=serving_config_sha256,
         station_id=station_id,
         group_id=group_id,
     )

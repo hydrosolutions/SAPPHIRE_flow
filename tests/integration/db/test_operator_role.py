@@ -1741,6 +1741,9 @@ class TestCurrentHeadDowngradeRefusal:
     def test_refusal_keeps_head_schema_and_protections_unchanged(
         self, db: OperatorDb
     ) -> None:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
         def snapshot() -> tuple[object, ...]:
             with db.owner.connect() as conn:
                 return (
@@ -1770,7 +1773,10 @@ class TestCurrentHeadDowngradeRefusal:
                 )
 
         before = snapshot()
-        assert before[0] == "0101"
+        assert (
+            before[0]
+            == ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+        )
         with pytest.raises(RuntimeError, match="0095 retains.*downgrade refused"):
             _alembic("downgrade", "0066")
         assert snapshot() == before

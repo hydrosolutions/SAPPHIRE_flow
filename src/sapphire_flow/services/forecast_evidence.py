@@ -31,6 +31,8 @@ from sapphire_flow.exceptions import ConfigurationError, WeatherEvidenceCaptureE
 from sapphire_flow.services.ensemble_fanout import prediction_member_inputs
 from sapphire_flow.store.weather_period_wire import period_use_wire
 from sapphire_flow.types.forecast_evidence import (
+    IMAGE_ARCHIVE_GAP,
+    MODEL_CONFIG_ARCHIVE_GAP,
     EvidenceStatus,
     ForecastEvidence,
     StationSourceEvidence,
@@ -139,7 +141,18 @@ def _evidence(
     missing_reason: str | None = None,
     weather_evidence_version: Literal[1, 2] | None = None,
     max_snapshot_bytes: int | None = None,
+    model: object = None,
+    config_digests: tuple[str, ...] = (),
 ) -> ForecastEvidence:
+    runtime = getattr(model, "deployment_runtime", None)
+    if isinstance(runtime, dict):
+        digest = getattr(model, "serving_config_sha256", None)
+        if not isinstance(digest, str):
+            raise ConfigurationError(
+                "External model configuration digest is unavailable"
+            )
+        payload["model_runtime"] = runtime
+        config_digests = (digest,)
     if max_snapshot_bytes is None:
         raw = json.dumps(
             _plain(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -189,6 +202,8 @@ def _evidence(
             if payload["kind"] in ("station", "combined")
             else sorted(cast("list[str]", payload["station_ids"]))
         )
+    if config_digests:
+        manifest["external_model_config_sha256"] = config_digests
     missing = [missing_reason] if missing_reason else []
     image_digest = manifest["runtime_image_digest"]
     if not image_digest:
@@ -197,7 +212,9 @@ def _evidence(
         missing.append("runtime_image_digest_invalid")
     else:
         # A digest identifies an image; T2 must prove its bytes survive a restore.
-        missing.append("runtime_image_bytes_unpinned")
+        missing.append(IMAGE_ARCHIVE_GAP)
+    if config_digests:
+        missing.append(MODEL_CONFIG_ARCHIVE_GAP)
     combined_reason = ";".join(missing) if missing else None
     return ForecastEvidence(
         status=(
@@ -351,6 +368,7 @@ def capture_station_evidence(
         return _evidence(
             payload,
             artifact_bytes=artifact_bytes,
+            model=model,
             weather_evidence_version=_weather_marker([inputs.source_evidence])
             if selected
             else None,
@@ -452,6 +470,7 @@ def capture_group_evidence(
         return _evidence(
             payload,
             artifact_bytes=artifact_bytes,
+            model=model,
             weather_evidence_version=_weather_marker(
                 [source for _, source in inputs.source_evidence]
             )
@@ -602,9 +621,22 @@ def capture_combined_evidence(
             fc.evidence is None or fc.evidence.status is EvidenceStatus.INCOMPLETE
             for fc in contributors
         )
+        from sapphire_flow.types.forecast_evidence import external_model_config_digests
+
+        config_digests = {
+            digest
+            for fc in contributors
+            if fc.evidence is not None
+            for digest in external_model_config_digests(
+                json.loads(fc.evidence.manifest_json).get(
+                    "external_model_config_sha256", []
+                )
+            )
+        }
         return _evidence(
             payload,
             artifact_bytes=None,
+            config_digests=tuple(sorted(config_digests)),
             missing_reason="contributor_evidence_incomplete" if missing else None,
             weather_evidence_version=(2 if versions == {2} else 1)
             if selected

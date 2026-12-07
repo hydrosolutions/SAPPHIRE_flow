@@ -1312,6 +1312,12 @@ A deployment can run from `main` with small config variants (staging subsets, pe
 
 ### Merge semantics
 
+The last TOML document declaring `[aquacast_models]` supplies that entire
+section. An empty table clears an earlier selection. Operators mount approved
+YAML read-only in the model consumers and retain private copies by digest for
+forecast restoration. See [AquaCast deployment configuration](../operations/aquacast-deployment-config.md)
+for the cutover and protected backup procedure.
+
 - **Dicts** deep-merge recursively — keys absent from the overlay inherit the base value.
 - **Lists replace wholesale** — no append. An overlay that sets `basin_ids = ["2004", "2009"]` fully replaces the base's list; there is no way to extend the base list through an overlay. This applies to TOML array-of-tables (`[[danger_levels]]`, `[[seasons]]`) as well.
 - Validation runs on the merged result via existing Pydantic models; overlays are not separately schema-checked.

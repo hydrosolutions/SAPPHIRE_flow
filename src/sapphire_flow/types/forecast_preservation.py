@@ -30,6 +30,7 @@ class BackupProof:
     manifest_sha256: str | None = None
     database_dump_sha256: str | None = None
     image_archives: tuple[tuple[str, str], ...] = ()
+    model_config_archives: frozenset[str] = frozenset()
     sample_forecast_id: ForecastId | None = None
     capture_manifest_sha256: str | None = None
     snapshot_sha256: str | None = None

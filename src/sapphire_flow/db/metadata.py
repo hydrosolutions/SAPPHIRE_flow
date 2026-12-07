@@ -1056,6 +1056,11 @@ model_artifacts = sa.Table(
     ),
     sa.Column("artifact_path", sa.Text, nullable=False),
     sa.Column("sha256_hash", sa.Text, nullable=False, server_default=""),
+    sa.Column("serving_config_sha256", sa.Text, nullable=True),
+    sa.CheckConstraint(
+        "serving_config_sha256 ~ '^[0-9a-f]{64}$'",
+        name="ck_model_artifacts_serving_config_sha256",
+    ),
     sa.Column("training_period_start", sa.DateTime(timezone=True), nullable=True),
     sa.Column("training_period_end", sa.DateTime(timezone=True), nullable=True),
     sa.Column("trained_at", sa.DateTime(timezone=True), nullable=True),
@@ -1617,6 +1622,9 @@ protected_backup_health = sa.Table(
     sa.Column("target_separate", sa.Boolean, nullable=False),
     sa.Column("retention_ready", sa.Boolean, nullable=False),
     sa.Column("manifest_sha256", sa.Text, nullable=True),
+    sa.Column(
+        "model_config_archives", JSONB, nullable=False, server_default="'[]'::jsonb"
+    ),
     sa.Column("pending_count", sa.Integer, nullable=False, server_default="0"),
     sa.Column("overdue_count", sa.Integer, nullable=False, server_default="0"),
     sa.Column("oldest_pending_at", sa.DateTime(timezone=True), nullable=True),

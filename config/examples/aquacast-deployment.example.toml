@@ -1,0 +1,10 @@
+# Copy into the private deployment configuration. Supply the independently
+# approved SHA-256 for the exact YAML that accompanies the checkpoint.
+[aquacast_models.cmal_small]
+config_path = "/app/private-models/cmal-small.yaml"
+config_sha256 = "REPLACE-WITH-APPROVED-SHA256"
+
+[aquacast_models.cmal_small.runtime]
+device = "cpu"
+batch_size = 256
+num_workers = 0

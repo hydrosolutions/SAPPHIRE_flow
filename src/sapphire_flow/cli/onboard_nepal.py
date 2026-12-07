@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
             end = ensure_utc(datetime.fromisoformat(args.end))
             window = HistoryWindow(start=start, end=end)
         if args.command == "qualify" and window is not None:
-            model = discover_models().get(ModelId(args.model))
+            model = discover_models(config_path=args.config).get(ModelId(args.model))
             if model is None:
                 raise ConfigurationError("requested model is not installed")
             window = TrainingWindow(
