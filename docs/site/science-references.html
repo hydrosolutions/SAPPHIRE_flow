@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Papers, datasets, verification guidance, and implementation sources for SAPPHIRE Flow.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Scientific references · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="science-models.html">Science &amp; models</a></p>
+        <h1>Scientific references</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#rainfall-runoff">Rainfall–runoff modelling</a></li>
+            <li><a href="#datasets">Catchment datasets</a></li>
+            <li><a href="#verification">Verification</a></li>
+            <li><a href="#implementation">Public implementation</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Scientific references">
+          <section id="rainfall-runoff" aria-labelledby="methods-heading">
+            <h2 id="methods-heading">Rainfall–runoff modelling</h2>
+            <ul class="references">
+              <li id="regional-learning">
+                <a href="https://doi.org/10.5194/hess-23-5089-2019">Kratzert et al. (2019), Towards learning universal, regional, and local hydrological behaviors via machine learning applied to large-sample datasets</a>
+                <p>Describes regional LSTM training and the role of catchment descriptors
+                  in learning differences in rainfall–runoff behaviour.</p>
+              </li>
+              <li id="cmal">
+                <a href="https://doi.org/10.5194/hess-26-1673-2022">Klotz et al. (2022), Uncertainty estimation with deep learning for rainfall–runoff modeling</a>
+                <p>Evaluates probabilistic neural rainfall–runoff methods, including CMAL,
+                  and discusses reliability and sharpness.</p>
+              </li>
+              <li id="multiscale">
+                <a href="https://doi.org/10.5194/hess-25-2045-2021">Gauch et al. (2021), Rainfall–runoff prediction at multiple timescales with a single Long Short-Term Memory network</a>
+                <p>Studies distinct daily and subdaily prediction timescales in an LSTM
+                  rainfall–runoff framework.</p>
+              </li>
+            </ul>
+          </section>
+
+          <section id="datasets" aria-labelledby="datasets-heading">
+            <h2 id="datasets-heading">Catchment datasets</h2>
+            <ul class="references">
+              <li>
+                <a href="https://doi.org/10.1029/2019WR024873">Yamazaki et al. (2019), MERIT Hydro</a>
+                <p>Flow direction and drainage data used to delineate contributing areas.</p>
+              </li>
+              <li>
+                <a href="https://doi.org/10.1038/s41597-019-0300-6">Linke et al. (2019), HydroATLAS</a>
+                <p>Hydro-environmental characteristics used in extracting basin attributes.</p>
+              </li>
+              <li>
+                <a href="https://doi.org/10.5194/essd-13-4349-2021">Muñoz-Sabater et al. (2021), ERA5-Land</a>
+                <p>Land surface reanalysis used in the Nepal workflow to derive long-term
+                  climate indices.</p>
+              </li>
+            </ul>
+          </section>
+
+          <section id="verification" aria-labelledby="verification-heading">
+            <h2 id="verification-heading">Forecast verification</h2>
+            <ul class="references">
+              <li>
+                <a href="https://library.wmo.int/records/item/69478-guidelines-on-the-verification-of-hydrological-forecasts">WMO, Guidelines on the Verification of Hydrological Forecasts</a>
+                <p>Guidance on setting up and interpreting hydrological forecast verification.</p>
+              </li>
+              <li>
+                <a href="https://tellusjournal.org/articles/10.1080/16000870.2019.1697165">Ben Bouallègue et al. (2020), Predictive verification for the design of partially exchangeable multi-model ensembles</a>
+                <p>Explains the ensemble form of CRPS and how the size of an ensemble can
+                  affect its score.</p>
+              </li>
+            </ul>
+            <p>Field performance is assessed on deployment-specific data.
+              <a href="forecast-evaluation.html#evidence-and-limits">Evidence and limitations</a>.</p>
+          </section>
+
+          <section id="implementation" aria-labelledby="implementation-heading">
+            <h2 id="implementation-heading">Public implementation</h2>
+            <ul class="references">
+              <li>
+                <a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card and example configuration</a>
+                <p>The public configuration used in the example, with its inputs, forecast
+                  horizon and reported quantiles.</p>
+              </li>
+              <li>
+                <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface</a>
+                <p>The public contract between the system and integrated forecast models.</p>
+              </li>
+              <li>
+                <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/main/docs/operations/quantile-skill-recomputation.md">SAPPHIRE Flow verification procedure</a>
+                <p>How SAPPHIRE Flow compares stored quantiles with persistence and
+                  calculates threshold detection scores.</p>
+              </li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>

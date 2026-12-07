@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Weather and gauge inputs, time alignment, and geospatial preparation for SAPPHIRE Flow forecasts.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Forecast inputs &amp; catchments · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="science-models.html">Science &amp; models</a></p>
+        <h1>Forecast inputs &amp; catchments</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#at-issue">Data available at issue time</a></li>
+            <li><a href="#time-alignment">Time alignment</a></li>
+            <li><a href="#nepal-modelling">Choices for Nepal</a></li>
+            <li><a href="#basin-attributes">Catchment attributes</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Forecast inputs and catchments">
+          <section id="at-issue" aria-labelledby="inputs-heading">
+            <h2 id="inputs-heading">Data available at issue time</h2>
+            <dl>
+              <dt>Gauge observations</dt>
+              <dd>Recent flow conveys the basin’s current response to earlier rainfall, snowmelt
+                and storage. Where the model requires recent discharge, availability depends on
+                both the observation time and when the reading reaches the system.</dd>
+              <dt>Meteorological forecasts</dt>
+              <dd>Future precipitation and temperature describe weather over the forecast
+                horizon. An archive used for historical verification should identify the
+                weather forecast issue time and which release was available to the river
+                forecast at that time.</dd>
+              <dt>Catchment attributes</dt>
+              <dd>Area, relief, land cover and long-term climate help a regional model
+                distinguish basin responses. The model declares the attributes it
+                requires, and SAPPHIRE Flow supplies them from the prepared catalogue.</dd>
+            </dl>
+          </section>
+
+          <section id="time-alignment" aria-labelledby="time-heading">
+            <h2 id="time-heading">Align time windows and units</h2>
+            <p>Keep the weather model’s issue time, the streamflow forecast issue time and
+              the valid period of each predicted value distinct. Precipitation is generally
+              accumulated over a period, while daily mean temperature and discharge are
+              averaged. Use each model’s expected time grid and units when preparing inputs.</p>
+            <p>Consider two daily values labelled 2 July at 00:00 UTC. With an end-of-period
+              label, the value covers 1 July 00:00 to 2 July 00:00. With a start-of-period
+              label, it covers 2 July 00:00 to 3 July 00:00. The identical labels refer to
+              consecutive days. Convert the time conventions before pairing forecasts and
+              observations. <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
+          </section>
+
+          <section id="nepal-modelling" aria-labelledby="nepal-heading">
+            <h2 id="nepal-heading">Modelling choices for Nepal</h2>
+            <p>In steep catchments the elevation of a weather grid cell can differ substantially
+              from the terrain where rain or snow falls. The model design couples a spatial
+              representation of the forcing with the time resolution supported by the
+              weather and gauge data.</p>
+            <dl>
+              <dt>Spatial representation</dt>
+              <dd>A basin average gives one weather value per variable and time step.
+                Elevation bands retain some contrasts important for precipitation phase
+                and snowmelt. Gridded inputs retain spatial patterns and require a model
+                designed to use them. These are design options.</dd>
+              <dt>Time resolution</dt>
+              <dd>Daily mean flow describes a full day and can smooth short peaks. A
+                subdaily forecast requires appropriately timed forcing and observations
+                for training and verification. Test it at the lead times relevant to its
+                intended use. <a href="science-references.html#multiscale">Research on multi-timescale LSTMs</a>.</dd>
+              <dt>Weather scenarios</dt>
+              <dd>Where several weather members drive the model, compare forecasts across
+                those members and assess whether the resulting spread is consistent with
+                observed errors. Evaluate interval coverage and threshold detection at
+                the relevant leads. <a href="forecast-models.html#machine-learning">Sources of uncertainty</a>.</dd>
+            </dl>
+          </section>
+
+          <section id="basin-attributes" aria-labelledby="basin-heading">
+            <h2 id="basin-heading">Catchment attributes and the Nepal workflow</h2>
+            <p>The Nepal workflow uses prepared MERIT Hydro data to delineate the
+              contributing area upstream of the gauge. It summarises attributes from
+              HydroATLAS and computes long-term climate indices from ERA5-Land. The
+              prepared inputs cover Nepal. Applying the workflow elsewhere requires
+              source layers covering the target region and a check that the resulting
+              attributes meet the model’s requirements.
+              <a href="science-references.html#datasets">Source datasets</a>.</p>
+            <p>The basin package carries geometry, attribute values and a feature catalogue
+              with units and provenance. For example, a synthetic basin could have an
+              area of 120 km² and mean annual precipitation of 1,100 mm. The chosen
+              outlet determines the area used to compute the summaries, and the reference
+              period determines the climate statistic. SAPPHIRE Flow imports the package
+              and supplies the features required by the model.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/docs/requirements/04-basin-static-artifact-contract.md">Basin package contract</a>.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>

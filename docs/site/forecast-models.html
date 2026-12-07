@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="The AquaCast CMAL model card, rainfall–runoff learning, uncertainty, and model transfer in SAPPHIRE Flow.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Machine learning &amp; forecast models · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/">
+          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+        </a>
+      </div>
+    </header>
+
+    <main class="container" id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <p class="back-link"><a href="science-models.html">Science &amp; models</a></p>
+        <h1>Machine learning &amp; forecast models</h1>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <ul>
+            <li><a href="#aquacast-cmal">AquaCast CMAL model card</a></li>
+            <li><a href="#machine-learning">How the model works</a></li>
+            <li><a href="#training-transfer">Training and transfer</a></li>
+            <li><a href="#model-interface">Model interface</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Machine learning and forecast models">
+          <section id="aquacast-cmal" aria-labelledby="cmal-heading">
+            <h2 id="cmal-heading">Model card · AquaCast <code>cmal_small</code></h2>
+            <p>This example forecasts daily river discharge. A deployment can assign
+              variants with different inputs, issue times or horizons to stations or
+              station groups. The values below describe this specific configuration.
+              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/src/sapphire_flow/models/aquacast/configs/cmal_small.yaml">Pinned model configuration</a>.</p>
+            <dl>
+              <dt>Issue time and horizon</dt>
+              <dd>00:00 UTC and a ten-day forecast horizon at a daily time step.</dd>
+              <dt>Recent observations</dt>
+              <dd>A 30-day lookback window for observed discharge.</dd>
+              <dt>Future weather</dt>
+              <dd>Daily precipitation and mean temperature over the forecast horizon.</dd>
+              <dt>Catchment attributes</dt>
+              <dd>Descriptors such as area, slope, land cover and climate indices.</dd>
+              <dt>Architecture</dt>
+              <dd>A long short-term memory network (LSTM) with a three-component Countable
+                Mixture of Asymmetric Laplacians (CMAL) output layer.</dd>
+              <dt>Reported discharge quantiles at each lead</dt>
+              <dd>P05, P10, P25, P50, P75, P90 and P95.</dd>
+            </dl>
+          </section>
+
+          <section id="machine-learning" aria-labelledby="ml-heading">
+            <h2 id="ml-heading">From rainfall and temperature to a discharge distribution</h2>
+            <p>The LSTM learns a representation of the catchment response from the input
+              sequence. Recent discharge helps represent antecedent conditions, future
+              precipitation and temperature supply the forcing, and catchment attributes
+              allow the model to learn different responses across basins.
+              <a href="forecast-inputs.html">Forecast inputs and averaging periods</a>.</p>
+            <p>At a given lead, each component of the example’s CMAL layer describes an
+              asymmetric Laplace density. The model estimates their shapes and relative
+              weights from the inputs. With discharge <var>q</var> and the inputs to that
+              run denoted by <var>x</var>, the resulting density is</p>
+            <math display="block" aria-label="The conditional density is the weighted sum of the three component densities">
+              <mi>p</mi><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo><mo>=</mo>
+              <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mn>3</mn></munderover>
+              <msub><mi>w</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+              <msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo>
+            </math>
+            <p>Here <var>f</var><sub><var>k</var></sub> is a component density and
+              the non-negative weights <var>w</var><sub><var>k</var></sub> sum to one.
+              The quantiles describe the conditional distribution at that lead.
+              <a href="science-references.html#cmal">Klotz et al. on probabilistic rainfall–runoff modelling</a>.</p>
+            <h3>Interpret the spread</h3>
+            <p>Each CMAL forecast describes streamflow uncertainty conditional on the inputs
+              to that run. A weather ensemble supplies different possible weather
+              sequences. A deployment that runs the streamflow model for multiple
+              members can examine sensitivity to those inputs.</p>
+            <p>A well-calibrated P10–P90 interval covers roughly 80% of comparable observations
+              at a given lead. Check coverage with interval width, since very wide intervals
+              can contain many observations while offering little precision. A probability
+              of exceeding a threshold at any time over several days also requires
+              information about dependence between the leads.
+              <a href="forecaster-manual.html">Synthetic quantile example</a> ·
+              <a href="forecast-evaluation.html">Verification methods</a>.</p>
+          </section>
+
+          <section id="training-transfer" aria-labelledby="training-heading">
+            <h2 id="training-heading">Training and transfer between basins</h2>
+            <p>Regional training pools records from multiple catchments to learn shared
+              rainfall–runoff behaviour. Static descriptors let a shared model represent
+              catchment differences. The example configuration minimises negative
+              log-likelihood, which rewards assigning greater probability density to
+              observed flows. Local fine-tuning can adapt a pretrained model using
+              observations from the target basin.
+              <a href="science-references.html#regional-learning">Research on regional learning</a>.</p>
+            <p>Use dates held out of both training and fine-tuning to assess performance
+              over time. To test spatial transfer, hold out entire catchments and record
+              the inputs available at each issue time. A held-out catchment can still
+              supply recent discharge at inference. To test ungauged use, evaluate a
+              variant that uses only the available input types at an ungauged site.</p>
+            <p>Use archived weather forecasts available at the historical issue times
+              to assess operational forecast skill. Compare with persistence on matched
+              cases, verify coverage by lead and report observed event counts alongside
+              threshold detection scores.
+              <a href="forecast-evaluation.html#evidence-and-limits">Evaluation and reporting</a> ·
+              <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Deep Learning for Runoff Forecasting tutorial</a>.</p>
+          </section>
+
+          <section id="model-interface" aria-labelledby="model-heading">
+            <h2 id="model-heading">Forecast model interface</h2>
+            <p>Models integrated through ForecastInterface declare their required target series,
+              time-varying inputs and static basin attributes. A model returns a forecast or a
+              structured failure when it cannot run with the supplied inputs.
+              <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface developer documentation</a>.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <a href="index.html">Documentation home</a>
+      </div>
+    </footer>
+  </body>
+</html>
