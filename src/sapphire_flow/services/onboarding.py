@@ -91,6 +91,7 @@ def _make_hindcast_fn():  # type: ignore[no-untyped-def]
     """Build the hindcast callback for onboard_model()."""
     from uuid import UUID, uuid4
 
+    from sapphire_flow.services.artifact_config import require_matching_artifact_config
     from sapphire_flow.services.hindcast import run_station_hindcast
 
     def _run_hindcast(
@@ -120,6 +121,9 @@ def _make_hindcast_fn():  # type: ignore[no-untyped-def]
         if result is None:
             return []
         _, artifact_bytes = result
+        require_matching_artifact_config(
+            model, unit.model_id, artifact_store, artifact_id
+        )
         artifact = model.deserialize_artifact(artifact_bytes)
         return run_station_hindcast(
             model=model,
@@ -947,7 +951,7 @@ def _run_onboarding(
             register_models,
         )
 
-        discovered = discover_models()
+        discovered = discover_models(config=deployment_config)
         if discovered:
             register_models(discovered, model_store, clock)
         for station_id in resolved_station_ids:
@@ -1058,7 +1062,7 @@ def _run_onboarding(
         if not discovered:
             from sapphire_flow.services.model_registry import discover_models
 
-            discovered = discover_models()
+            discovered = discover_models(config=deployment_config)
 
         # Plan 115b2 §2C: a held-out station is not trainable — exclude it from
         # the training scope alongside weather stations.

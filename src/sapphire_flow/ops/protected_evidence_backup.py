@@ -13,6 +13,7 @@ from uuid import UUID  # noqa: TC003 — Pydantic resolves this at runtime
 from pydantic import BaseModel, Field, model_validator
 
 from sapphire_flow.ops.image_archive import verify_image_archive as verify_image_archive
+from sapphire_flow.types.forecast_evidence import external_model_config_digests
 from sapphire_flow.types.forecast_preservation import BackupProof, BackupProofStatus
 from sapphire_flow.types.ids import ForecastId
 
@@ -77,6 +78,7 @@ class ProtectedBackupManifest(BaseModel):
     database_dump_sha256: str
     database_dump_bytes: int = Field(ge=1)
     image_archives: list[ImageArchive]
+    model_config_archives: list[str] = Field(default_factory=list)
     sample_forecast_id: UUID
     capture_manifest_sha256: str
     snapshot_sha256: str
@@ -126,6 +128,13 @@ class ProtectedBackupManifest(BaseModel):
             raise ValueError("duplicate published forecast in protected manifest")
         if self.schema_version == 1 and self.published_forecasts:
             raise ValueError("version 1 protected manifest cannot list publications")
+        config_digests = external_model_config_digests(self.model_config_archives)
+        if len(config_digests) != len(self.model_config_archives):
+            raise ValueError("duplicate model configuration archive")
+        if self.schema_version < 3 and config_digests:
+            raise ValueError(
+                "external model archives require protected manifest version 3"
+            )
         return self
 
 
@@ -188,6 +197,7 @@ class BackupHealth:
                 (item.image_digest, item.archive_sha256)
                 for item in self.manifest.image_archives
             ),
+            model_config_archives=frozenset(self.manifest.model_config_archives),
             sample_forecast_id=forecast_id,
             capture_manifest_sha256=capture_manifest_sha256,
             snapshot_sha256=snapshot_sha256,
@@ -234,6 +244,29 @@ def _regular_file(path: Path) -> bool:
         return False
 
 
+def verify_model_config_archives(target: Path, digests: list[str]) -> None:
+    if not digests:
+        return
+    configs = target / "model-configs"
+    if (
+        not configs.is_dir()
+        or configs.is_symlink()
+        or configs.stat().st_dev != target.stat().st_dev
+        or not configs.resolve().is_relative_to(target.resolve())
+    ):
+        raise ValueError(
+            "Protected model configuration directory leaves the backup volume"
+        )
+    for digest in external_model_config_digests(digests):
+        path = configs / f"{digest}.yaml"
+        if (
+            not _regular_file(path)
+            or path.stat().st_dev != target.stat().st_dev
+            or file_sha256(path) != digest
+        ):
+            raise ValueError("Protected model configuration is missing or corrupt")
+
+
 def verify_protected_backup(
     manifest_path: Path,
     *,
@@ -259,7 +292,7 @@ def verify_protected_backup(
             raise ValueError("protected backup manifest is missing or misplaced")
         raw = manifest_path.read_bytes()
         manifest = ProtectedBackupManifest.model_validate_json(raw)
-        if manifest.schema_version not in (1, 2):
+        if manifest.schema_version not in (1, 2, 3):
             raise ValueError("unsupported protected backup manifest version")
         expected_name = f"backup-{manifest.backup_id}"
         if manifest_path.name not in (
@@ -296,6 +329,7 @@ def verify_protected_backup(
             ):
                 raise ValueError("protected runtime image is missing or corrupt")
             verify_image_archive(archive, item.image_digest)
+        verify_model_config_archives(target, manifest.model_config_archives)
         return BackupHealth(
             status=BackupProofStatus.VERIFIED,
             manifest=manifest,

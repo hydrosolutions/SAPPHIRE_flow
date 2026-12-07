@@ -10,13 +10,17 @@ from datetime import datetime  # noqa: TC003 — Pydantic resolves this at runti
 from uuid import UUID, uuid4
 
 import psycopg
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sapphire_flow.db.engine import create_engine_from_env
 from sapphire_flow.flows.backup import build_pg_child_env
 from sapphire_flow.ops.protected_evidence_backup import PublishedForecastProof
 from sapphire_flow.store.forecast_preservation_store import (
     PgForecastPreservationStore,
+)
+from sapphire_flow.types.forecast_evidence import (
+    PROTECTED_ARCHIVE_GAPS,
+    external_model_config_digests,
 )
 from sapphire_flow.types.forecast_preservation import PreservationAttestation
 from sapphire_flow.types.ids import ForecastId
@@ -37,6 +41,7 @@ class AttestationInput(BaseModel):
     database_dump_sha256: str
     image_archive_sha256: str
     restored_at: datetime
+    model_config_archives: list[str] = Field(default_factory=list)
 
 
 def _describe() -> int:
@@ -55,10 +60,11 @@ def _describe() -> int:
             "SELECT forecast_id, manifest_json, snapshot_sha256, "
             "artifact_sha256 FROM forecast_evidence "
             "WHERE snapshot_sha256 IS NOT NULL AND artifact_sha256 IS NOT NULL "
-            "AND reason = 'runtime_image_bytes_unpinned' "
+            "AND reason = ANY(%s) "
             "AND manifest_json::jsonb ->> 'runtime_image_digest' "
             "~ '^sha256:[0-9a-f]{64}$' "
-            "ORDER BY created_at DESC LIMIT 1"
+            "ORDER BY created_at DESC LIMIT 1",
+            (sorted(PROTECTED_ARCHIVE_GAPS),),
         )
         rows = cursor.fetchall()
         cursor.execute(
@@ -67,6 +73,12 @@ def _describe() -> int:
             "'runtime_image_digest' ~ '^sha256:[0-9a-f]{64}$'"
         )
         image_rows = cursor.fetchall()
+        cursor.execute(
+            "SELECT DISTINCT jsonb_array_elements_text("
+            "manifest_json::jsonb -> 'external_model_config_sha256') "
+            "FROM forecast_evidence"
+        )
+        config_rows = cursor.fetchall()
     sample: dict[str, str] | None = None
     for forecast_id, raw, snapshot_sha, artifact_sha in rows:
         manifest = json.loads(raw)
@@ -99,7 +111,15 @@ def _describe() -> int:
             }
             break
     digests = sorted(digest for (digest,) in image_rows if digest is not None)
-    sys.stdout.write(json.dumps({"sample": sample, "image_digests": digests}))
+    sys.stdout.write(
+        json.dumps(
+            {
+                "sample": sample,
+                "image_digests": digests,
+                "model_config_digests": sorted(digest for (digest,) in config_rows),
+            }
+        )
+    )
     return 0
 
 
@@ -288,7 +308,12 @@ def _attest() -> int:
     engine = create_engine_from_env()
     try:
         with engine.begin() as conn:
-            attestation_id = PgForecastPreservationStore(conn).append(attestation)
+            attestation_id = PgForecastPreservationStore(conn).append(
+                attestation,
+                archived_model_configs=external_model_config_digests(
+                    payload.model_config_archives
+                ),
+            )
     finally:
         engine.dispose()
     sys.stdout.write(str(attestation_id))

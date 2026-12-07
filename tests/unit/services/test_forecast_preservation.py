@@ -70,6 +70,35 @@ def _proof(attestation: PreservationAttestation) -> BackupProof:
 
 
 class TestAssessEffectivePreservation:
+    def test_external_config_requires_archived_bytes_in_backup_proof(self) -> None:
+        evidence, attestation = _case()
+        digest = "e" * 64
+        manifest = json.loads(evidence.manifest_json)
+        manifest["external_model_config_sha256"] = [digest]
+        raw = json.dumps(manifest)
+        evidence = replace(
+            evidence,
+            manifest_json=raw,
+            reason="runtime_image_bytes_unpinned;external_model_config_bytes_unpinned",
+        )
+        attestation = replace(
+            attestation,
+            capture_manifest_sha256=hashlib.sha256(raw.encode()).hexdigest(),
+        )
+        proof = _proof(attestation)
+        missing = assess_effective_preservation(
+            attestation.forecast_id, evidence, attestation, proof
+        )
+        verified = assess_effective_preservation(
+            attestation.forecast_id,
+            evidence,
+            attestation,
+            replace(proof, model_config_archives=frozenset({digest})),
+        )
+
+        assert missing.effective_status is PreservationStatus.INCOMPLETE
+        assert verified.effective_status is PreservationStatus.COMPLETE
+
     def test_verified_restored_image_covers_only_capture_gap(self) -> None:
         evidence, attestation = _case()
 

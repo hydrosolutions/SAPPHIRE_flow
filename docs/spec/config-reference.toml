@@ -5,6 +5,12 @@
 # choices and audited provider capabilities must be explicit in private deployments.
 # SAPPHIRE Flow — config.toml reference
 #
+# Optional [aquacast_models.<installed_model_id>] entries are supplied by
+# private deployment overlays. The section replaces as a whole across
+# overlays and is omitted from configuration snapshots. See
+# docs/operations/aquacast-deployment-config.md and
+# config/examples/aquacast-deployment.example.toml.
+#
 # This file documents every config.toml field with its purpose, default value,
 # and which design doc defines it. Use v0 Swiss deployment values as examples.
 #

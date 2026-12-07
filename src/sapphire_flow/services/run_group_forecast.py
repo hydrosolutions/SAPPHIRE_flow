@@ -19,6 +19,7 @@ from sapphire_flow.exceptions import (
     StoreError,
 )
 from sapphire_flow.protocols.forecast_model import GroupInputGate
+from sapphire_flow.services.artifact_config import require_matching_artifact_config
 from sapphire_flow.services.forecast_evidence import capture_group_evidence
 from sapphire_flow.services.hindcast import is_connection_fatal
 from sapphire_flow.services.horizon_semantics import resolve_required_steps
@@ -1311,6 +1312,9 @@ def run_group_forecast(
         )
 
     try:
+        require_matching_artifact_config(
+            model, assignment.model_id, artifact_store, artifact_id
+        )
         artifact = model.deserialize_artifact(artifact_bytes)
         if (
             config.operational_weather.route

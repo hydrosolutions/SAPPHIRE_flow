@@ -21,7 +21,9 @@ trip the D1 relabel guard.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from forecast_interface import AggregationMethod, HorizonSemantics, Unit
@@ -89,6 +91,58 @@ class TestRealDiscovery:
         from sapphire_flow.services.model_registry import discover_models
 
         assert "cmal_pool_pt" in discover_models()
+
+    def test_deployment_loads_exact_bytes_and_keeps_bound_digest(
+        self, tmp_path: Path
+    ) -> None:
+        from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
+        from sapphire_flow.config.deployment import parse_deployment_config
+        from sapphire_flow.models.aquacast import CmalSmall
+        from sapphire_flow.services.model_registry import discover_models
+        from sapphire_flow.types.ids import ModelId
+
+        packaged = CmalSmall()
+        source = Path(packaged.config_path).read_bytes()
+        digest = hashlib.sha256(source).hexdigest()
+        path = tmp_path / "model.yaml"
+        path.write_bytes(source)
+        config = parse_deployment_config(
+            {
+                "max_retention_days": 600,
+                "aquacast_models": {
+                    "cmal_small": {
+                        "config_path": str(path),
+                        "config_sha256": digest,
+                        "runtime": {
+                            "device": "cpu",
+                            "batch_size": 64,
+                            "num_workers": 0,
+                        },
+                    }
+                },
+            }
+        )
+        models = discover_models(config=config)
+        model = models[ModelId("cmal_small")]
+        assert isinstance(model, ForecastInterfaceAdapter)
+        assert ModelId("cmal_pool_pt") not in models
+        assert (
+            model.data_requirements
+            == ForecastInterfaceAdapter(packaged).data_requirements
+        )
+        assert model.deployment_runtime == {
+            "device": "cpu",
+            "batch_size": 64,
+            "num_workers": 0,
+        }
+
+        path.write_bytes(b"invalid")
+
+        assert model.config_hash == digest
+        from sapphire_flow.exceptions import ConfigurationError
+
+        with pytest.raises(ConfigurationError, match="SHA-256 mismatch"):
+            discover_models(config=config)
 
 
 class TestRealConfigPrecipitationGuard:

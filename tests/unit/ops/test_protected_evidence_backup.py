@@ -24,6 +24,21 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+def test_protected_archive_verifies_exact_model_config_bytes(tmp_path: Path) -> None:
+    source = b"name: illustrative\n"
+    digest = hashlib.sha256(source).hexdigest()
+    config_dir = tmp_path / "model-configs"
+    config_dir.mkdir()
+    archive = config_dir / f"{digest}.yaml"
+    archive.write_bytes(source)
+
+    backup.verify_model_config_archives(tmp_path, [digest])
+
+    archive.write_bytes(b"different config")
+    with pytest.raises(ValueError, match="missing or corrupt"):
+        backup.verify_model_config_archives(tmp_path, [digest])
+
+
 def _image_archive(path: Path) -> str:
     layer = b"layer bytes"
     layer_digest = "sha256:" + hashlib.sha256(layer).hexdigest()

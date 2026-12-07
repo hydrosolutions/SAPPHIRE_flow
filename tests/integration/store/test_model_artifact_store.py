@@ -82,6 +82,36 @@ def _seed_group(conn: sa.Connection, station_id: StationId) -> StationGroupId:
 
 
 class TestPgModelArtifactStore:
+    def test_serving_config_binding_is_readable_and_immutable(
+        self, db_connection: sa.Connection, tmp_path: Path
+    ) -> None:
+        station_id = _seed_station(db_connection)
+        model_id = _seed_model(db_connection)
+        store = PgModelArtifactStore(db_connection, tmp_path)
+        digest = "a" * 64
+        stored = store.store_artifact(
+            model_id,
+            b"weights",
+            _T0,
+            _T1,
+            _T2,
+            station_id=station_id,
+            serving_config_sha256=digest,
+        )
+        record = store.fetch_artifact_record(stored.artifact_id)
+        assert record is not None
+        assert record.serving_config_sha256 == digest
+
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="configuration is immutable"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(
+                sa.update(model_artifacts)
+                .where(model_artifacts.c.id == stored.artifact_id)
+                .values(serving_config_sha256="b" * 64)
+            )
+
     def test_store_and_fetch_artifact(
         self, db_connection: sa.Connection, tmp_path: Path
     ) -> None:

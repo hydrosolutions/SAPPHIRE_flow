@@ -11,6 +11,7 @@ import structlog
 
 from sapphire_flow.config.operational_weather import OperationalPastWeatherRoute
 from sapphire_flow.exceptions import ModelOutputError
+from sapphire_flow.services.artifact_config import require_matching_artifact_config
 from sapphire_flow.services.ensemble_fanout import (
     ensembles_only,
     fan_out_ensemble,
@@ -594,6 +595,9 @@ def _run_single_model(
             max_bytes=config.operational_weather.max_evidence_bytes,
         )
     try:
+        require_matching_artifact_config(
+            model, assignment.model_id, artifact_store, artifact_id
+        )
         artifact = model.deserialize_artifact(artifact_bytes)  # type: ignore[union-attr]
         if (
             config.operational_weather.route

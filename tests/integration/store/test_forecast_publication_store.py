@@ -76,7 +76,11 @@ def _transaction(connection: sa.Connection) -> Iterator[sa.Connection]:
 
 
 def _seed(
-    connection: sa.Connection, *, with_evidence: bool = True, qc_failed: bool = False
+    connection: sa.Connection,
+    *,
+    with_evidence: bool = True,
+    qc_failed: bool = False,
+    model_config_digest: str | None = None,
 ) -> tuple[PgForecastPublicationStore, HumanPrincipal, ForecastId, StationId]:
     station_id = _seed_station(connection)
     model_id = _seed_model(connection)
@@ -87,14 +91,20 @@ def _seed(
     if with_evidence:
         snapshot = b"as-used-observations"
         artifact = b"model-weights"
+        manifest: dict[str, object] = {"runtime_image_digest": "sha256:" + "a" * 64}
+        reason = None
+        if model_config_digest is not None:
+            manifest["external_model_config_sha256"] = [model_config_digest]
+            reason = "runtime_image_bytes_unpinned;external_model_config_bytes_unpinned"
         evidence = ForecastEvidence(
-            status=EvidenceStatus.COMPLETE,
-            manifest_json=json.dumps({"runtime_image_digest": "sha256:" + "a" * 64}),
+            status=EvidenceStatus.INCOMPLETE if reason else EvidenceStatus.COMPLETE,
+            manifest_json=json.dumps(manifest),
             snapshot=snapshot,
             snapshot_sha256=hashlib.sha256(snapshot).hexdigest(),
             artifact=artifact,
             artifact_sha256=hashlib.sha256(artifact).hexdigest(),
             thresholds=(),
+            reason=reason,
         )
         forecast = replace(forecast, evidence=evidence)
     PgForecastStore(
@@ -355,6 +365,25 @@ class TestPgForecastPublicationStore:
         )
         decision = _publish(store, principal, forecast_id)
         assert decision.preservation_at_publish is PreservationAtPublish.VERIFIED
+
+    def test_external_config_must_be_archived_before_publication(
+        self, db_connection: sa.Connection
+    ) -> None:
+        digest = "e" * 64
+        store, principal, forecast_id, _ = _seed(
+            db_connection, model_config_digest=digest
+        )
+
+        with pytest.raises(
+            PublicationUnavailableError, match="configuration is not in"
+        ):
+            _publish(store, principal, forecast_id)
+
+        db_connection.execute(
+            sa.update(protected_backup_health).values(model_config_archives=[digest])
+        )
+        decision = _publish(store, principal, forecast_id)
+        assert decision.preservation_at_publish is PreservationAtPublish.BACKUP_PENDING
 
     @pytest.mark.parametrize("age_hours", [1, 40, -1])
     def test_proof_is_verified_only_inside_freshness_window(

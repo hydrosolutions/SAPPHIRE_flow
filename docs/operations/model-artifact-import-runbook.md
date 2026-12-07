@@ -45,6 +45,12 @@ describe the *real external training*; they are written into an immutable record
 
 ## Procedure
 
+When the worker uses deployment-owned configuration, follow the
+[AquaCast deployment procedure](aquacast-deployment-config.md) before import.
+Use the separately approved serving definition to compute
+`expected_config_hash`. The procedure below also applies to workers still
+using packaged definitions during the rollout.
+
 ### 1. Stage the artifact on the host
 
 ```bash

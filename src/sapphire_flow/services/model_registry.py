@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
 from typing import TYPE_CHECKING, Final, cast
 
 import structlog
@@ -20,7 +21,9 @@ from sapphire_flow.types.model import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
+    from sapphire_flow.config.deployment import DeploymentConfig
     from sapphire_flow.protocols.forecast_model import ForecastModel
     from sapphire_flow.protocols.stores import ModelStore, StationStore
     from sapphire_flow.types.datetime import UtcDatetime
@@ -29,6 +32,17 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 _ENTRY_POINT_GROUP = "sapphire_flow.models"
+_AQUACAST_MODULE = "sapphire_flow.models.aquacast"
+
+
+def installed_aquacast_model_ids() -> frozenset[ModelId]:
+    from sapphire_flow.types.ids import ModelId as _ModelId
+
+    return frozenset(
+        _ModelId(ep.name)
+        for ep in importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP)
+        if ep.module == _AQUACAST_MODULE
+    )
 
 
 def build_station_code_resolver(
@@ -190,7 +204,10 @@ def carry_model_classification(raw_model: object, adapted_model: object) -> None
 
 
 def discover_models(
-    *, include_evaluation_models: bool = False
+    *,
+    include_evaluation_models: bool = False,
+    config: DeploymentConfig | None = None,
+    config_path: str | Path | None = None,
 ) -> dict[ModelId, ForecastModel]:
     # adapt_if_fi wraps a `forecastinterface` model into the SAP3
     # StationForecastModel boundary; native SAP3 models pass through unchanged
@@ -198,13 +215,31 @@ def discover_models(
     # onboard-model, the forecast cycle — gets a SAP3-compatible model with
     # `data_requirements`, not a raw FI object exposing only `input_requirement`.
     from sapphire_flow.adapters.forecast_interface import adapt_if_fi
+    from sapphire_flow.config.aquacast import load_aquacast_models
     from sapphire_flow.types.ids import PERSISTENCE_DAILY_GRID_MODEL_ID
     from sapphire_flow.types.ids import ModelId as _ModelId
 
+    if config is not None:
+        configured = config.aquacast_models
+    elif path := config_path or os.environ.get("SAPPHIRE_CONFIG"):
+        configured = load_aquacast_models(path)
+    else:
+        configured = None
     eps = importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP)
+    if configured is not None:
+        supported = {_ModelId(ep.name) for ep in eps if ep.module == _AQUACAST_MODULE}
+        if unknown := configured.keys() - supported:
+            raise ConfigurationError(
+                f"Unknown AquaCast model IDs: {', '.join(sorted(unknown))}"
+            )
     result: dict[ModelId, ForecastModel] = {}
     for ep in eps:
         model_id = _ModelId(ep.name)
+        external = None
+        if configured is not None and ep.module == _AQUACAST_MODULE:
+            external = configured.get(model_id)
+            if external is None:
+                continue
         if (
             model_id == PERSISTENCE_DAILY_GRID_MODEL_ID
             and not include_evaluation_models
@@ -212,7 +247,7 @@ def discover_models(
             continue
         try:
             cls = ep.load()
-            raw_instance = cls()
+            raw_instance = cls() if external is None else cls(deployment=external)
             instance = adapt_if_fi(raw_instance)
             _assert_model_classification_declared(
                 model_id,
@@ -222,6 +257,10 @@ def discover_models(
             result[model_id] = instance
             log.info("model_discovered", model_id=ep.name)
         except UnsupportedModelRequirementError:
+            if external is not None:
+                raise ConfigurationError(
+                    f"AquaCast model {model_id} declares unsupported input requirements"
+                ) from None
             # Plan 156: one model's unsupported (multi-FUTURE-FORCED-
             # resolution) FI requirement must not darken the WHOLE registry —
             # unlike ConfigurationError below, this entry point is skipped
@@ -231,6 +270,11 @@ def discover_models(
             log.exception("model_discovery_classification_failed", model_id=ep.name)
             raise
         except Exception:
+            if external is not None:
+                raise ConfigurationError(
+                    f"AquaCast model {model_id} could not load its deployment "
+                    "configuration or optional AquaCast dependency"
+                ) from None
             log.exception("model_discovery_failed", model_id=ep.name)
     return result
 

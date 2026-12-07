@@ -1513,6 +1513,7 @@ def onboard_model(
                 station_id=unit.station_id,
                 group_id=unit.group_id,
                 status=ModelArtifactStatus.TRAINING,
+                serving_config_sha256=getattr(model, "serving_config_sha256", None),
             )
         except Exception as exc:
             log.error(

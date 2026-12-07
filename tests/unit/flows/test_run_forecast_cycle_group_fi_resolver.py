@@ -285,7 +285,7 @@ def _run_cycle(
         assert monkeypatch is not None
         monkeypatch.setattr(
             "sapphire_flow.services.model_registry.discover_models",
-            lambda: discovered,
+            lambda **_: discovered,
         )
     with capture_logs() as events:
         run_forecast_cycle_flow(

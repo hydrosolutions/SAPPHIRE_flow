@@ -196,7 +196,9 @@ def main() -> int:
 
         if config.daily_evaluation is None:
             raise ConfigurationError("daily evaluation is not configured")
-        model = discover_models().get(config.daily_evaluation.to_domain().model_id)
+        model = discover_models(config=config).get(
+            config.daily_evaluation.to_domain().model_id
+        )
         if model is None:
             raise ConfigurationError("configured model is unavailable")
         engine = create_engine_from_env()

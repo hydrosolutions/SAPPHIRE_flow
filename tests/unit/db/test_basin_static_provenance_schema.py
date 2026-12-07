@@ -112,6 +112,7 @@ class TestModelArtifactBasinVersionsTable:
             "status",
             "artifact_path",
             "sha256_hash",
+            "serving_config_sha256",
             "training_period_start",
             "training_period_end",
             "trained_at",
@@ -128,6 +129,7 @@ class TestModelArtifactBasinVersionsTable:
             if isinstance(c, sa.CheckConstraint)
         }
         assert "ck_model_artifacts_scope_xor" in check_names
+        assert "ck_model_artifacts_serving_config_sha256" in check_names
 
 
 class TestBasinsAdditiveColumn:
