@@ -4,53 +4,102 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="SAPPHIRE Flow documentation for forecasters, hydrologists, and technical operators.">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>SAPPHIRE Flow documentation</title>
     <link rel="stylesheet" href="styles.css">
+    <script src="water-motion.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="brand" href="index.html">SAPPHIRE Flow</a>
         <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
         </a>
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <nav class="site-nav" aria-label="Documentation">
+          <details class="nav-group" name="documentation-nav">
+            <summary>Forecasts</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Science</summary>
+            <ul class="nav-panel">
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Resources</summary>
+            <ul class="nav-panel">
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+          <details class="mobile-menu">
+            <summary>Menu</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+        </nav>
       </div>
     </header>
 
-    <main class="container" id="main-content" tabindex="-1">
-      <header class="page-heading">
-        <h1>SAPPHIRE Flow documentation</h1>
-        <p>For forecasters, hydrologists, and technical operators.</p>
+    <main id="main-content" tabindex="-1">
+      <header class="page-heading home-heading">
+        <div class="water-surface" id="water-surface" aria-hidden="true"></div>
+        <div class="container heading-inner">
+          <h1>SAPPHIRE Flow <span>documentation</span></h1>
+          <p>From weather and gauge readings to streamflow forecasts and their review.</p>
+          <p class="hero-actions"><a class="action hero-action" href="forecaster-manual.html">Read a forecast</a></p>
+          <button class="water-toggle" type="button" aria-controls="water-surface" hidden>Pause water animation</button>
+        </div>
       </header>
 
       <nav class="cards" aria-label="Documentation topics">
-        <a class="card" id="overview" href="overview.html">
-          <h2>Overview</h2>
-          <p>Forecast testing, planned improvements, and review before warnings.</p>
-        </a>
-        <a class="card manual" id="forecaster-manual" href="forecaster-manual.html">
-          <h2>Forecaster manual</h2>
-          <p>Practise reading forecast times, ranges, and thresholds.</p>
-        </a>
-        <a class="card" id="science-models-standards" href="science-models.html">
-          <h2>Science &amp; models</h2>
-          <p>Machine-learning forecasts, uncertainty, and basin attributes.</p>
-        </a>
-        <a class="card" id="forecast-evaluation" href="forecast-evaluation.html">
-          <h2>Forecast evaluation</h2>
-          <p>Verification methods, event detection, and a worked CRPS example.</p>
-        </a>
-        <a class="card" id="training" href="training.html">
-          <h2>Training</h2>
-          <p>Draft partner readiness checklist and training exercises.</p>
-        </a>
-        <a class="card" id="technical-reference" href="technical-reference.html">
-          <h2>Technical reference &amp; API</h2>
-          <p>Architecture, configuration, local demo, and the offline API example.</p>
-        </a>
+        <section class="topic-group" aria-labelledby="reading-heading">
+          <h2 id="reading-heading">How do I read a forecast?</h2>
+          <a class="card" id="overview" href="overview.html">
+            <h3>Overview</h3>
+            <p>Forecast testing, planned improvements, and review before warnings.</p>
+          </a>
+          <a class="card manual" id="forecaster-manual" href="forecaster-manual.html">
+            <h3>Forecaster manual</h3>
+            <p>Practise reading forecast times, ranges, and thresholds.</p>
+          </a>
+        </section>
+        <section class="topic-group" aria-labelledby="science-heading">
+          <h2 id="science-heading">How do forecasts work?</h2>
+          <a class="card" id="science-models-standards" href="science-models.html">
+            <h3>Science &amp; models</h3>
+            <p>Machine-learning forecasts, uncertainty, and basin attributes.</p>
+          </a>
+          <a class="card" id="forecast-evaluation" href="forecast-evaluation.html">
+            <h3>Forecast evaluation</h3>
+            <p>Verification methods, event detection, and a worked CRPS example.</p>
+          </a>
+        </section>
+        <section class="topic-group" aria-labelledby="getting-started-heading">
+          <h2 id="getting-started-heading">How do I get started?</h2>
+          <a class="card" id="training" href="training.html">
+            <h3>Training</h3>
+            <p>Draft partner readiness checklist and training exercises.</p>
+          </a>
+          <a class="card" id="technical-reference" href="technical-reference.html">
+            <h3>Technical reference &amp; API</h3>
+            <p>Architecture, configuration, local demo, and the offline API example.</p>
+          </a>
+        </section>
       </nav>
     </main>
 

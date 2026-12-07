@@ -13,21 +13,58 @@
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="brand" href="index.html">SAPPHIRE Flow</a>
         <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
         </a>
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <nav class="site-nav" aria-label="Documentation">
+          <details class="nav-group" name="documentation-nav">
+            <summary>Forecasts</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Science</summary>
+            <ul class="nav-panel">
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html" aria-current="page">Forecast evaluation</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Resources</summary>
+            <ul class="nav-panel">
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+          <details class="mobile-menu">
+            <summary>Menu</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html" aria-current="page">Forecast evaluation</a></li>
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+        </nav>
       </div>
     </header>
 
-    <main class="container" id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1">
       <header class="page-heading">
-        <p class="back-link"><a href="index.html">Documentation home</a></p>
-        <h1>Forecast evaluation</h1>
+        <div class="container heading-inner">
+          <p class="back-link"><a href="index.html">Documentation home</a></p>
+          <h1>Forecast evaluation</h1>
+        </div>
       </header>
 
       <div class="reference-layout">
         <nav class="contents reference-contents" aria-label="On this page">
+          <p class="contents-title" aria-hidden="true">On this page</p>
           <ul>
             <li><a href="#forecast-evaluation">Evaluation methods</a></li>
             <li><a href="#crps-example">Worked CRPS example</a></li>
@@ -57,31 +94,60 @@
                 with how often it was exceeded.</dd>
             </dl>
             <h3 id="crps-example">Worked CRPS example</h3>
+            <figure class="worked-figure" id="crps-spread">
+              <figcaption>Same median, different spread</figcaption>
+              <p class="plot-key">Observed flow <strong>20 m³/s</strong></p>
+              <div class="ensemble-example" role="img" aria-label="Each dot is one equally weighted member. Forecast A has members at 18, 20 and 22 with a CRPS of 0.44. Forecast B has members at 10, 20 and 30 with a CRPS of 2.22. Both medians match the observation of 20. All values are in cubic metres per second.">
+                <div class="ensemble-row">
+                  <span><strong>Forecast A</strong> · CRPS 0.44</span>
+                  <div class="ensemble-rail">
+                    <span class="member member-near-low"></span>
+                    <span class="member member-centre"></span>
+                    <span class="member member-near-high"></span>
+                  </div>
+                </div>
+                <div class="ensemble-row">
+                  <span><strong>Forecast B</strong> · CRPS 2.22</span>
+                  <div class="ensemble-rail">
+                    <span class="member member-low"></span>
+                    <span class="member member-centre"></span>
+                    <span class="member member-high"></span>
+                  </div>
+                </div>
+                <div class="plot-scale"><span>10</span><span>20</span><span>30</span></div>
+                <p class="axis-caption">Streamflow (m³/s)</p>
+              </div>
+              <p>Each dot is one member. Both forecasts centre on the observation
+                of 20 m³/s. Forecast A’s other members lie closer to it, and A has
+                the lower CRPS in this synthetic example.</p>
+            </figure>
             <p>Let <var>M</var> be the number of equally weighted ensemble members,
               <var>x<sub>i</sub></var> the forecast from member <var>i</var>, and
               <var>y</var> the observed streamflow.</p>
-            <math display="block" aria-label="CRPS equals the mean absolute error of the ensemble members minus half the mean absolute distance over all ordered pairs of members.">
-              <mtable>
-                <mtr>
-                  <mtd>
-                    <mi mathvariant="normal">CRPS</mi>
-                    <mo>=</mo>
-                    <mfrac><mn>1</mn><mi>M</mi></mfrac>
-                    <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
-                    <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><mi>y</mi><mo>|</mo>
-                  </mtd>
-                </mtr>
-                <mtr>
-                  <mtd>
-                    <mo>−</mo>
-                    <mfrac><mn>1</mn><mrow><mn>2</mn><msup><mi>M</mi><mn>2</mn></msup></mrow></mfrac>
-                    <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
-                    <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
-                    <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><msub><mi>x</mi><mi>j</mi></msub><mo>|</mo>
-                  </mtd>
-                </mtr>
-              </mtable>
-            </math>
+            <div class="formula" role="region" aria-label="Continuous ranked probability score equation" tabindex="0">
+              <math display="block" aria-label="CRPS equals the mean absolute error of the ensemble members minus half the mean absolute distance over all ordered pairs of members.">
+                <mtable>
+                  <mtr>
+                    <mtd>
+                      <mi mathvariant="normal">CRPS</mi>
+                      <mo>=</mo>
+                      <mfrac><mn>1</mn><mi>M</mi></mfrac>
+                      <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                      <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><mi>y</mi><mo>|</mo>
+                    </mtd>
+                  </mtr>
+                  <mtr>
+                    <mtd>
+                      <mo>−</mo>
+                      <mfrac><mn>1</mn><mrow><mn>2</mn><msup><mi>M</mi><mn>2</mn></msup></mrow></mfrac>
+                      <munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                      <munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover>
+                      <mo>|</mo><msub><mi>x</mi><mi>i</mi></msub><mo>−</mo><msub><mi>x</mi><mi>j</mi></msub><mo>|</mo>
+                    </mtd>
+                  </mtr>
+                </mtable>
+              </math>
+            </div>
             <p>The first term averages the absolute errors of the members. The second subtracts
               half the average absolute distance over all ordered pairs of members.
               <a href="https://tellusjournal.org/articles/10.1080/16000870.2019.1697165">Ben Bouallègue et al. (2020), equation 1 (open access)</a>.</p>
@@ -177,9 +243,11 @@
     </main>
 
     <footer class="site-footer">
-      <div class="container">
-        <a href="index.html">Documentation home</a>
-      </div>
+      <nav class="container page-links" aria-label="Documentation sequence">
+        <a class="page-previous" href="science-references.html" rel="prev">Previous<span>Scientific references</span></a>
+        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-next" href="training.html" rel="next">Next<span>Training</span></a>
+      </nav>
     </footer>
   </body>
 </html>

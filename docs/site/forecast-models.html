@@ -13,21 +13,58 @@
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="brand" href="index.html">SAPPHIRE Flow</a>
         <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo.jpg" width="1150" height="747" alt="hydrosolutions">
+          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
         </a>
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <nav class="site-nav" aria-label="Documentation">
+          <details class="nav-group" name="documentation-nav">
+            <summary>Forecasts</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Science</summary>
+            <ul class="nav-panel">
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" name="documentation-nav">
+            <summary>Resources</summary>
+            <ul class="nav-panel">
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+          <details class="mobile-menu">
+            <summary>Menu</summary>
+            <ul class="nav-panel">
+              <li><a href="overview.html">Overview</a></li>
+              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+              <li><a href="science-models.html">Science &amp; models</a></li>
+              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
+              <li><a href="training.html">Training</a></li>
+              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
+            </ul>
+          </details>
+        </nav>
       </div>
     </header>
 
-    <main class="container" id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1">
       <header class="page-heading">
-        <p class="back-link"><a href="science-models.html">Science &amp; models</a></p>
-        <h1>Machine learning &amp; forecast models</h1>
+        <div class="container heading-inner">
+          <p class="back-link"><a href="science-models.html">Science &amp; models</a></p>
+          <h1>Machine learning &amp; forecast models</h1>
+        </div>
       </header>
 
       <div class="reference-layout">
         <nav class="contents reference-contents" aria-label="On this page">
+          <p class="contents-title" aria-hidden="true">On this page</p>
           <ul>
             <li><a href="#aquacast-cmal">AquaCast CMAL model card</a></li>
             <li><a href="#machine-learning">How the model works</a></li>
@@ -72,12 +109,14 @@
               asymmetric Laplace density. The model estimates their shapes and relative
               weights from the inputs. With discharge <var>q</var> and the inputs to that
               run denoted by <var>x</var>, the resulting density is</p>
-            <math display="block" aria-label="The conditional density is the weighted sum of the three component densities">
-              <mi>p</mi><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo><mo>=</mo>
-              <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mn>3</mn></munderover>
-              <msub><mi>w</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
-              <msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo>
-            </math>
+            <div class="formula" role="region" aria-label="Predictive density equation" tabindex="0">
+              <math display="block" aria-label="The conditional density is the weighted sum of the three component densities">
+                <mi>p</mi><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo><mo>=</mo>
+                <munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>1</mn></mrow><mn>3</mn></munderover>
+                <msub><mi>w</mi><mi>k</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+                <msub><mi>f</mi><mi>k</mi></msub><mo>(</mo><mi>q</mi><mo>|</mo><mi>x</mi><mo>)</mo>
+              </math>
+            </div>
             <p>Here <var>f</var><sub><var>k</var></sub> is a component density and
               the non-negative weights <var>w</var><sub><var>k</var></sub> sum to one.
               The quantiles describe the conditional distribution at that lead.
@@ -130,9 +169,11 @@
     </main>
 
     <footer class="site-footer">
-      <div class="container">
-        <a href="index.html">Documentation home</a>
-      </div>
+      <nav class="container page-links" aria-label="Documentation sequence">
+        <a class="page-previous" href="forecast-inputs.html" rel="prev">Previous<span>Forecast inputs &amp; catchments</span></a>
+        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-next" href="science-references.html" rel="next">Next<span>Scientific references</span></a>
+      </nav>
     </footer>
   </body>
 </html>
