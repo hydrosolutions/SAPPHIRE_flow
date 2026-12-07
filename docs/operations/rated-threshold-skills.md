@@ -143,6 +143,19 @@ and probability sample counts.
 
 ## Interpretation and API
 
+The run-file command also accepts `--publish-with-receipt readers.json`. Once
+the active and rollback readers support event evidence schema 3, record the
+verified `api`, `forecast`, `scoring`, `review`, and `rollback` image references
+in the receipt's `consumers`, along with `schema_version`, `operator`, and
+`verified_at`. Publication recomputes the preview and stores each selected
+model's generations in one transaction. Use one model for its complete record
+or several models for a matched comparison. Each receives a distinct evaluation
+key. The receipt prints the generation IDs and row counts for API readback.
+The generation context includes the reported or inferred threshold evidence
+and the separate sample counts and digests for decisions and probabilities.
+When no metrics are defined, the receipt labels the result `context_only`.
+Use its generation ID to read the evidence from the threshold-context endpoint.
+
 For a unique qualified rating, compute the discharge crossing Q*=f(H_threshold).
 Compare Q_obs > Q* and use the original discharge member distribution or quantile
 CDF at Q*. This preserves nonlinear-curve probabilities and retains floods whose

@@ -41,6 +41,9 @@ from sapphire_flow.types.skill import SkillBreakdown, SkillDiagram, SkillScore
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from sapphire_flow.store.threshold_event_codec import (
+        ThresholdEventEvaluationPayload,
+    )
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.provisional_hindcast import ProvisionalSkillEvidence
     from sapphire_flow.types.rated_threshold_skill import RatedThresholdEvaluation
@@ -372,6 +375,7 @@ class PgSkillStore:
         evaluation_contexts: tuple[SkillEvaluationContext, ...] = (),
         threshold_evaluation: RatedThresholdEvaluation | None = None,
         provisional_evaluation: ProvisionalSkillEvidence | None = None,
+        event_threshold_evidence: ThresholdEventEvaluationPayload | None = None,
     ) -> None:
         """Plan 235 D3/D2c — the ONE atomic operation that makes a
         generation's already-inserted `skill_scores`/`skill_diagrams` rows
@@ -419,6 +423,22 @@ class PgSkillStore:
             )
         contexts = evaluation_contexts_content(evaluation_contexts)
         rated_content = rated_evaluation_content(threshold_evaluation)
+        if event_threshold_evidence is not None:
+            if (
+                threshold_evaluation is not None
+                or provisional_evaluation is not None
+                or event_threshold_evidence.station_id != station_id
+                or event_threshold_evidence.evaluation.evaluation_key
+                not in {
+                    item.evaluation.key
+                    for item in evaluation_contexts
+                    if item.evaluation is not None
+                }
+            ):
+                raise ValueError(
+                    "threshold event evidence does not match the generation"
+                )
+            rated_content = event_threshold_evidence.model_dump(mode="json")
         provisional_content = (
             provisional_evaluation.content
             if provisional_evaluation is not None
@@ -506,7 +526,9 @@ class PgSkillStore:
                 sg.c.id == generation_id
             )
         ).scalar_one_or_none()
-        return parse_rated_evaluation(raw) if raw is not None else None
+        if raw is None or raw.get("schema_version") == 3:
+            return None
+        return parse_rated_evaluation(raw)
 
     def count_generation_rows(self, generation_id: UUID) -> tuple[int, int]:
         """Returns (score_count, diagram_count) ACTUALLY persisted under

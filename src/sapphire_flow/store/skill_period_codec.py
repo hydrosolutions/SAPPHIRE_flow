@@ -58,6 +58,9 @@ class SkillEvaluationPayload(BaseModel):
     reference_time: datetime | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    event_scope_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None
+    )
 
     def to_domain(self) -> SkillEvaluation:
         return SkillEvaluation(
@@ -72,6 +75,7 @@ class SkillEvaluationPayload(BaseModel):
             reference_time=ensure_utc(self.reference_time)
             if self.reference_time is not None
             else None,
+            event_scope_sha256=self.event_scope_sha256,
         )
 
 

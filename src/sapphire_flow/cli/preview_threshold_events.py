@@ -23,6 +23,10 @@ from sapphire_flow.services.hindcast_verification import (
     evaluation_context,
     verification_sources,
 )
+from sapphire_flow.services.skill.publish_threshold_events import (
+    ThresholdPreviewRow,
+    publish_threshold_events,
+)
 from sapphire_flow.services.skill.rated_thresholds import (
     RatedCrossingExclusion,
     prepare_ratings,
@@ -48,6 +52,7 @@ from sapphire_flow.store.skill_period_codec import (
     evaluation_context_content,
 )
 from sapphire_flow.store.station_store import PgStationStore
+from sapphire_flow.store.threshold_event_codec import EventReaderCompatibility
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
     AggregationMethod,
@@ -122,7 +127,7 @@ def _score_events(
     reference: Mapping[UtcDatetime, float],
     manifest: RatedThresholdManifest | None,
     runoff_q5_m3s: float | None,
-) -> list[dict[str, object]]:
+) -> list[ThresholdPreviewRow]:
     thresholds: dict[str, ReportedLevelThreshold | float] = {}
     if manifest is not None:
         thresholds.update(
@@ -179,7 +184,7 @@ def _score_events(
                         sample, crossing
                     )
 
-    rows: list[dict[str, object]] = []
+    rows: list[ThresholdPreviewRow] = []
     for key in sorted(forecasts.keys() | exclusions.keys()):
         threshold, lead = key
         result = score_threshold_comparison(forecasts[key], observations[key])
@@ -228,6 +233,7 @@ def preview_threshold_events(
     if (
         evaluation.provisional
         or evaluation.reference is not EvaluationReference.ORDINARY
+        or evaluation.event_scope_sha256 is not None
     ):
         raise ConfigurationError(
             "threshold preview requires ordinary discharge hindcasts"
@@ -410,6 +416,27 @@ def preview_threshold_events(
         "reported_threshold_manifest_sha256": manifest.digest.value
         if manifest is not None
         else None,
+        "reported_thresholds": {
+            "source_url": manifest.source_url,
+            "retrieved_at": manifest.retrieved_at,
+            "reference_basis": manifest.reference_basis,
+            "reference_evidence": manifest.reference_evidence,
+            "reference_operator": manifest.reference_operator,
+            "reference_approved_at": manifest.reference_approved_at,
+            "threshold_basis": manifest.threshold_basis,
+            "levels_m": {item.level: item.value for item in manifest.thresholds},
+            "ratings": [
+                {
+                    "physical_sha256": item.content_sha256,
+                    "deliveries": item.references,
+                    "valid_from": item.valid_from,
+                    "valid_to": item.valid_to,
+                }
+                for item in prepare_ratings(manifest)
+            ],
+        }
+        if manifest is not None
+        else None,
         "runoff_threshold": fit_evidence,
         "threshold_results": results,
     }
@@ -423,8 +450,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "run_file", type=Path, help="JSON file with one station and its selected runs"
     )
+    parser.add_argument(
+        "--publish-with-receipt",
+        type=Path,
+        help="Publish using a JSON receipt of completed compatibility checks",
+    )
     args = parser.parse_args(argv)
     try:
+        receipt = (
+            EventReaderCompatibility.model_validate_json(
+                args.publish_with_receipt.read_bytes()
+            )
+            if args.publish_with_receipt is not None
+            else None
+        )
         request = ThresholdPreviewRun.model_validate_json(args.run_file.read_bytes())
         manifest = (
             parse_rated_threshold_manifest(
@@ -441,10 +480,12 @@ def main(argv: list[str] | None = None) -> int:
                 ) as conn,
                 conn.begin(),
             ):
-                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
-                result = preview_threshold_events(
-                    conn, request, manifest, ensure_utc(datetime.now(UTC))
-                )
+                if receipt is None:
+                    conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+                now = ensure_utc(datetime.now(UTC))
+                result = preview_threshold_events(conn, request, manifest, now)
+                if receipt is not None:
+                    result = publish_threshold_events(conn, result, receipt, now)
         finally:
             engine.dispose()
         sys.stdout.write(canonical_content(result, dataclass_values=True) + "\n")
