@@ -18,6 +18,7 @@ PUBLIC_FILES = (
     "science-models.html",
     "science-references.html",
     "styles.css",
+    "synthetic-forecast-interval.png",
     "technical-reference.html",
     "training.html",
 )
