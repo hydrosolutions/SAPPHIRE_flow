@@ -231,6 +231,46 @@ rules; none in env files or logs.
 
 **Lost password.** No email reset in the MVP: an administrator sets a temporary password and re-arms the required actions.
 
+## Codex review additions (2026-12-09, folded)
+
+Binding on the milestones below; where they conflict, this section wins.
+
+- **MFA switch has its own milestone (M1b, small code PR after the M1 spike).**
+  `SAPPHIRE_HUMAN_REQUIRE_MFA` is wired through Compose, default true, invalid
+  values rejected. Explicit false bypasses only the assurance check; every other
+  `_check_claims` rule stays. With true, the assurance configuration is required.
+  The existing token rejection tests run in both modes; both security sections
+  (`security.md:16-37`, `:239-249`) are updated. The M3/M4 TOTP exit checks apply
+  only when the setting is true; with it false they check password sign-in.
+- **M2 needs the realm import (from M3) before acceptance**, and the IdP database
+  and role must also be provisioned on existing volumes (`init-db.sh` runs only
+  at database initialization): add an idempotent provisioning step. Acceptance is
+  a real browser login including assets and JWKS through the internal ingress,
+  not only the discovery document; the admin console is reachable only through
+  a tested SSH tunnel.
+- **Browser contract, explicit:** transaction-bound S256 PKCE, `state` checked,
+  callback rejection tested; the API verifier has no token-type check, so a test
+  proves ID and refresh tokens are refused at the API (also with MFA off).
+- **Offboarding and restore order:** disable locally first (CLI), assert 401 with
+  an unexpired bearer, then disable at the IdP. Back up the IdP database
+  explicitly with the application database. After any restore, reconcile
+  revocations made since the backup before reopening access.
+- **M1 runs both candidates against identical criteria** (including lockout
+  thresholds, unlock and audit evidence), with the footprint ceiling agreed
+  before testing, benchmarked locally until staging is authorized.
+- **Reload and refresh:** in-memory tokens do not survive reload; specify session
+  recovery and draft preservation, and test logout, idle expiry and refresh-token
+  reuse when rotation is chosen.
+- **Bootstrap cleanup exit check:** named admin can sign in, the temporary
+  admin's sessions are revoked and the account deleted, the bootstrap secret mount
+  is removed.
+- **Issuer retirement procedure (written before institutional SSO):** verified
+  subject mapping, coordinated issuer/JWKS/client cutover, rollback, and explicit
+  retirement of the old `(issuer, sub)` links.
+- **CORS inventory:** the M4 test lists both GET routes and `rejected-forecasts`
+  (`api/cors.py:18-24,48-69`) and asserts a wrong origin receives no
+  `Access-Control-Allow-Origin`.
+
 ## Milestones
 
 Each milestone is a separate PR with a patch bump and a green full suite.
