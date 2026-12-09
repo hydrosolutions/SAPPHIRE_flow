@@ -1,5 +1,6 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: M1 (spike) and M1b (MFA switch) only. M2-M5 are NOT READY until the spike result is recorded and the security review clears.
 created: 2026-12-09
 ---
 
@@ -21,13 +22,16 @@ rotation, lockout, audit and config-as-code have been verified the same way.
 
 **Review status.** Independent Claude review 2026-12-09: READY WITH CHANGES
 (folded in below). Codex review 2026-12-09: NOT READY (four blockers, five
-should-fix; all folded in "Codex review additions"). A re-review of the folded
-plan and the owner-commissioned security review are still open.
+should-fix; all folded in "Codex review additions"). Final Claude review
+2026-12-09: ACCEPT WITH LISTED EDITS (applied). The owner-commissioned security
+review is still open and gates M2-M5.
 
-**Review gate.** This plan is DRAFT. Before READY it needs an independent Claude
-review AND an independent Codex review, plus an owner-commissioned security
-review (authentication, secrets, a new internet-facing container). No author
-approves their own output, and only the orchestrator sets READY.
+**Review gate.** Implementers MUST NOT implement M2-M5. Independent Claude and Codex reviews are done (three rounds,
+all folded). READY scope is M1 (spike, throwaway profile, no live effect) and M1b
+(the MFA switch, default true) only. M2-M5 stay NOT READY until the spike result
+is recorded and the owner-commissioned security review (authentication, secrets,
+a new container) clears. No author approves their own output, and only the
+orchestrator sets READY.
 
 First consumers: lead-hydrologist corrections (level-correction plan M4b,
 `2026-12-09-level-correction-alignment.md:317`) and forecast publication
@@ -60,7 +64,7 @@ fallback if the M1 spike fails; our own issuer (a) is a last resort only.**
 | Option | For | Against |
 |---|---|---|
 | (a) Own issuer in SAPPHIRE | `human_auth.py` unchanged; no new container | We write and maintain passwords, TOTP, lockout, PKCE, redirects, key rotation: most custom security code. Last resort, needs a new security review |
-| **Keycloak** (pick) | Mature; local users, enforced TOTP, brute-force lockout, admin console, identity brokering (SAML/OIDC), realm export as code | Java, heavy (about 0.5-1 GB RAM, unverified); large admin surface; `amr`/`nbf` need configuration (unverified) |
+| **Keycloak** (pick) | Mature; local users, enforced TOTP (when required), brute-force lockout, admin console, identity brokering (SAML/OIDC), realm export as code | Java, heavy (about 0.5-1 GB RAM, unverified); large admin surface; `amr`/`nbf` need configuration (unverified) |
 | Zitadel (fallback) | Lighter Go binary; local users, TOTP, OIDC and SAML federation; event audit trail | Younger; own Postgres schema; instance config as code less established (unverified) |
 | Authentik | Local users, MFA, federation, friendly UI | Python app plus worker; needs checking for Redis and token-claim control (unverified) |
 | Dex | Tiny; good broker | No local users or TOTP: it forwards to another IdP, so cannot be the first login. Rejected |
@@ -129,12 +133,12 @@ Authorization Code with PKCE only; exact redirect URI(s) and web origin equal to
 `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`; implicit and password grants off. Access
 token: RS256 (or ES256), lifetime at most 5-10 minutes (the verifier allows 30;
 shorter limits the window after a disable), audience mapper set to the API
-audience, `nbf` present. Required for the existing verifier: `nbf`, `aud`, and an
-MFA assurance value (see below).
+audience, `nbf` present. Required for the existing verifier: `nbf`, `aud`, and (when
+`SAPPHIRE_HUMAN_REQUIRE_MFA` is true) an MFA assurance value (see below).
 
 **Accounts.** An administrator creates each user in the admin console; there is
 no self-registration and no social login. A required-actions set forces a
-password change and TOTP enrolment at first login. Realm login is brute-force
+password change and, when the second factor is required, TOTP enrolment at first login. Realm login is brute-force
 protected (temporary lockout after N failures, then a wait; N and the wait are
 owner inputs).
 
@@ -181,7 +185,7 @@ about 30 minutes, maximum about 12 hours (owner inputs), so a lead signs in once
 per working day. Logout calls the IdP end-session endpoint. Disabling a user
 takes effect (i) at the API on the next request via `users.is_active` (existing
 behaviour), and (ii) at the IdP by ending sessions and blocking refresh; the
-CLI `disable` must be paired with an IdP disable (see M3).
+CLI `disable` comes first and is the authoritative cut-off; the IdP disable follows (see Offboarding and M3).
 
 **Mapping to SAPPHIRE.** The IdP user id is the stable `sub`. The local user is
 created by `hydrologists create --issuer <realm issuer URL> --subject <sub>`
@@ -205,8 +209,8 @@ the configured issuer.
 **Dashboard.** `sapphire-flow-map` (separate repo) uses an OIDC code+PKCE
 client library, holds the token in memory, and sends
 `Authorization: Bearer <token>`. CORS stays as today: exact dashboard origin,
-GET/POST only on the review prefix, GET on the named GET route, no wildcard, no
-credentials mode required because the header is explicit (`security.md:133`,
+GET/POST only on the review prefix, GET on the named GET route, no wildcard, the
+header is explicit and credentials are not used (the middleware permits them, `cors.py:54,68`) (`security.md:133`,
 `:645`). Plans 341 T3 and the correction plan add their routes to the scoped CORS
 list when they ship; this plan adds none. The IdP's own web-origin list is
 the same single origin.
@@ -268,7 +272,7 @@ Binding on the milestones below; where they conflict, this section wins.
 - **Issuer retirement procedure (written before institutional SSO):** verified
   subject mapping, coordinated issuer/JWKS/client cutover, rollback, and explicit
   retirement of the old `(issuer, sub)` links.
-- **CORS inventory:** the M4 test lists both GET routes and `rejected-forecasts`
+- **CORS inventory:** the M4 test lists both GET routes, naming `rejected-forecasts` and `evaluation-forecasts` exactly
   (`api/cors.py:18-24,48-69`) and asserts a wrong origin receives no
   `Access-Control-Allow-Origin`.
 
@@ -286,7 +290,8 @@ record numbers in this plan. **Pass requires all of:**
    `exp - iat` at most 30 min (target 5-10), clock skew at most 60 s.
 2. An `amr` or `acr` claim that is accepted for password+TOTP and absent or
    rejected for password-only. State the needed mapper or authentication-flow
-   level mapping; `SAPPHIRE_HUMAN_OIDC_MFA_AMR/_ACR` is set to that value.
+   level mapping; `SAPPHIRE_HUMAN_OIDC_MFA_AMR/_ACR` is set to that value. This still runs even though
+   the MVP runs with the second factor off: it proves the switch-on path.
    Proof is a negative integration test: take a real password-only token and a
    real TOTP token and assert `_check_claims` (`human_auth.py:153-163`) rejects
    the first and accepts the second. The mapper or level setting lives in the
@@ -317,10 +322,9 @@ verifier against the real IdP, covering 1, 2 and 6.
 
 First replace the stale in-API session text in `security.md:239-251` (HS256
 passwords) so the two documents do not contradict during review (moved up from
-M4). Add the pinned IdP service, `keycloak` database and role created by
-`docker/init-db.sh`, Docker secrets, healthcheck, resource limits, logging,
+M4). Add the pinned IdP service, `keycloak` database and role created by an idempotent provisioning step (`docker/init-db.sh` runs only at first database initialisation and today creates only `prefect`), Docker secrets, healthcheck, resource limits, logging,
 and a Caddy route exposing only `realms/sapphire` (admin console,
-`/realms/master`, `/admin`, `/metrics` and `/health` blocked). Read `docs/standards/cicd.md` and `security.md` before.
+`/realms/master`, `/admin`, `/metrics` and `/health` blocked). Acceptance depends on the M3 realm import and a real browser login (see Codex review additions); order M3's realm export and lint before M2 acceptance. Read `docs/standards/cicd.md` and `security.md` before.
 Exit check: `docker compose config` passes the existing compose lint/trivy
 gates; from outside the host the admin console returns 404/403 and the realm
 discovery document returns 200; API starts with `SAPPHIRE_HUMAN_OIDC_*` set to
@@ -331,22 +335,20 @@ patterns; a CI check that the admin path is not routed.
 
 Commit a realm export (no secrets): client, redirect URIs, token lifetimes,
 mappers, MFA flow, password policy, brute-force settings, session limits. Add
-a runbook: create user, force TOTP, `hydrologists create/grant`, disable (IdP +
-CLI `disable`, in that order, then verify 401), reset MFA, rotate keys, restore.
+a runbook: create user, force TOTP (when `SAPPHIRE_HUMAN_REQUIRE_MFA` is true), `hydrologists create/grant`, disable (CLI
+`disable` first, verify 401 with an unexpired bearer, then IdP disable), reset MFA, rotate keys, restore.
 Exit check: a fresh stack
 imports the realm and an administrator following only the runbook onboards a
 test hydrologist end to end; the backup/restore rehearsal restores IdP DB and
 `users` together and the test user can still sign in. Tests: realm-export lint
-(required settings present: MFA required action, PKCE, lifetime, no wildcard
+(required settings present: MFA required action when `SAPPHIRE_HUMAN_REQUIRE_MFA` is true, PKCE, lifetime, no wildcard
 redirect URI).
 
 ### M4. Dashboard sign-in contract (HIGH RISK: authentication, CORS)
 
-Document in `security.md` (replace the stale in-API §Session text at `:239-251`
-with the external-IdP design, noting HS256/refresh cookies are not used) and
-hand the dashboard repository the contract: issuer, client id, PKCE, redirect
+Hand the dashboard repository the contract: issuer, client id, PKCE, redirect
 URI, audience, token-in-memory rule, renewal method. Exit check: the dashboard
-(or a minimal test page on the exact origin) signs in with TOTP and calls one
+(or a minimal test page on the exact origin) signs in (with TOTP when required) and calls one
 named-human-protected route cross-origin from the exact origin; a request from
 another origin gets no CORS headers. Tests: existing CORS tests extended for the
 chosen origin; negative test for a different origin; token expired/unlinked user
@@ -376,7 +378,7 @@ read isolation changes; production deployment.
 
 1. **Which sign-in server?** We recommend running a well-known open-source one
    (Keycloak) next to the API rather than writing password and one-time-code
-   handling ourselves. Cost: one more container to run, back up and patch. Accept?
+   handling ourselves. Cost: one more container to run, back up and patch. DECIDED (owner, 2026-12-09): Keycloak first, Zitadel an equal candidate.
 2. **Who creates accounts and resets lost phones or passwords?** Recommend one
    named SAPPHIRE administrator plus a second person for approving MFA resets.
 3. **How long a working session?** Recommend a sign-in lasts at most 12 hours and
