@@ -103,8 +103,10 @@ CREATE UNIQUE INDEX uq_manual_stage_readings_current
 
 def downgrade() -> None:
     # An import locks stations (read) then this table; the DROP below needs
-    # ACCESS EXCLUSIVE on stations for the foreign key. A bounded wait makes the
-    # downgrade fail instead of deadlocking with a running import.
+    # ACCESS EXCLUSIVE on stations for the foreign key. Taking the locks in the
+    # importer's order is not simple here (the DROP acquires the stations lock
+    # itself), so the bounded wait stays: the downgrade fails instead of
+    # deadlocking. Run it only with imports and ingest stopped.
     op.execute("""
 SET LOCAL lock_timeout = '5s';
 LOCK TABLE manual_stage_readings IN ACCESS EXCLUSIVE MODE;

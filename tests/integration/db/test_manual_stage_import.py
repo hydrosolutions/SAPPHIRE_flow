@@ -320,7 +320,11 @@ class TestOperatorGuardIsTheDatabases:
     def test_a_row_cannot_be_moved_to_another_tenants_station(
         self, seeded: OperatorDb
     ) -> None:
-        move = "UPDATE manual_stage_readings SET station_id = :swiss"
+        # A valid paired supersede marker, so only the station check can refuse it.
+        move = (
+            "UPDATE manual_stage_readings SET station_id = :swiss, "
+            "superseded_at = now(), superseded_by_delivery_id = 'x'"
+        )
         with _station_column_granted(seeded):
             outcome = seeded.attempt([move])
             assert outcome.refused_by_guard, outcome

@@ -1691,8 +1691,11 @@ triggers exist and are enabled (`security.md` § Three levels of database identi
 and its stated limits). The base compose file is unchanged; nothing below is needed on a deployment that
 never imports a delivery. The same role also runs `cli/import_manual_stage` (Plan 545 M0); its grants on
 `manual_stage_readings` sit in the same `operator_guard_ok` block (`security.md` has the list). Downgrading
-migration `0103` removes its three guard triggers, so a bootstrap run afterwards fails the guard-count check
-(13) and leaves `sapphire_operator` `NOLOGIN` until the migration is re-applied.
+migration `0103` removes its three guard triggers and the table, so a bootstrap run afterwards fails the
+guard-count check (13) and then errors on the grants for the dropped table; whether `sapphire_operator` has
+LOGIN afterwards depends on whether the operator secret is configured, so re-apply the migration before
+relying on the role. Downgrade only with imports and ingest stopped (the downgrade fails after a 5 s lock
+wait rather than deadlocking with a running import).
 
 **Every bootstrap ends open operator sessions.** When the bootstrap SQL runs (after the wrapper's variable/secret checks and the preceding migrations succeeded), its first step terminates the role's backends (their locks — even an open `ALTER ROLE ... PASSWORD` or `LOCK TABLE` — cannot block it), commits `NOLOGIN` and the privilege revocations under a short lock timeout with up to three retry rounds (if the role still cannot be neutralised `init` aborts with a clear error, the one case where aborting is right), then terminates the role's backends twice with a short bounded wait (a session that survives only raises a WARNING; its privileges are already revoked), and removes any large object the operator owns (`lo_unlink`; `lo_*` stays PUBLIC for other roles). An in-flight import therefore rolls back atomically, so schedule imports outside deploys; deploys stop workers first. Login returns at the end of `init` only when the overlay secret is present.
 

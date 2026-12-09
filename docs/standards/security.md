@@ -1265,6 +1265,11 @@ retargeted, and an UPDATE must set one); the command's `enforce_tenant_isolation
 advisory lock (`PgManualStageStore.lock_station`), never
 `lock_tenant`, so live capture commits are not blocked.
 
+Known limits (accepted for M0): (a) a direct-SQL partial supersede `UPDATE` by the operator role can surface the
+failing row in PostgreSQL's server error detail (the operator already holds `SELECT` on the table, so no new
+exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
+changed-stage-reference rejection is tested with the fake store only.
+
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with
 `WHEN (session_user = 'sapphire_operator')` on `observations` and `rating_curves` (INSERT, UPDATE, DELETE),
 a matching `BEFORE INSERT` trigger on `stations`, and `BEFORE TRUNCATE` statement triggers refuse every
