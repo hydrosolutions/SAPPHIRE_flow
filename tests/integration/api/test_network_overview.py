@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from sapphire_flow.api import app
 from sapphire_flow.api.deps import get_connection, get_observation_clock
+from sapphire_flow.api.network_overview_schemas import NetworkOverviewResponse
 from sapphire_flow.api.security import hash_token
 from sapphire_flow.db.metadata import (
     access_token_stations,
@@ -31,8 +32,10 @@ from tests.integration.store.test_rejected_forecast_store import savepoint_facto
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
     from pathlib import Path
+    from uuid import UUID
 
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.forecast import OperationalForecast
     from tests.integration.db.test_role_bootstrap import _RoleBootstrapHarness
 
 
@@ -161,6 +164,49 @@ def overview_case(
 
 
 class TestCombinedPurposeAdmission:
+    @pytest.mark.parametrize(
+        "purposes",
+        [("provisional_rating",), ("standard", "provisional_rating")],
+    )
+    def test_provisional_rating_has_its_own_evidence_budget(
+        self,
+        overview_case: tuple[
+            sa.Connection,
+            TestClient,
+            OperationalForecast,
+            OperationalForecast,
+            str,
+            UUID,
+        ],
+        monkeypatch: pytest.MonkeyPatch,
+        purposes: tuple[str, ...],
+    ) -> None:
+        _, client, native, _, network, _ = overview_case
+        assert native.input_lineage is not None
+        ordinary_limit = len(native.input_lineage.content.encode()) - 1
+        monkeypatch.setattr(
+            "sapphire_flow.store.forecast_store.MAX_BOUNDED_FORECAST_HEADER_BYTES",
+            ordinary_limit,
+        )
+        path = f"/api/v1/networks/{network}/overview"
+        params = [("data_use", purpose) for purpose in purposes]
+
+        response = client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        forecasts = (
+            NetworkOverviewResponse.model_validate_json(response.content)
+            .items[0]
+            .forecasts
+        )
+        assert {item.data_use.value for item in forecasts} == set(purposes)
+        assert any(item.forecast_id == str(native.id) for item in forecasts)
+
+        monkeypatch.setattr(
+            "sapphire_flow.store.forecast_store.MAX_BOUNDED_PROVISIONAL_HEADER_BYTES",
+            ordinary_limit,
+        )
+        assert client.get(path, params=params).status_code == 503
+
     @pytest.mark.parametrize("model_count", [3, 4, 7])
     @pytest.mark.parametrize(
         "purposes",

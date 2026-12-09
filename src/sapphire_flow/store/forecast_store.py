@@ -71,6 +71,9 @@ from sapphire_flow.types.ids import (
 )
 
 MAX_BOUNDED_FORECAST_HEADERS = 3200
+MAX_BOUNDED_FORECAST_HEADER_BYTES = 8 * 1024 * 1024
+# Provisional headers include the immutable sample-level rating history.
+MAX_BOUNDED_PROVISIONAL_HEADER_BYTES = 32 * 1024 * 1024
 
 log = structlog.get_logger(__name__)
 
@@ -551,6 +554,11 @@ class PgForecastStore:
             return {}
         if len(forecast_ids) > MAX_BOUNDED_FORECAST_HEADERS:
             raise ValueError("forecast header admission exceeded")
+        header_byte_limit = (
+            MAX_BOUNDED_PROVISIONAL_HEADER_BYTES
+            if self._data_use is ForecastDataUse.PROVISIONAL_RATING
+            else MAX_BOUNDED_FORECAST_HEADER_BYTES
+        )
         with protect_lineage_errors(self._data_use):
             headers = (
                 sa.select(*forecast_columns(forecasts, self._data_use))
@@ -584,7 +592,7 @@ class PgForecastStore:
                 )
             ).scalar_subquery()
             header_rows = (
-                self._conn.execute(sa.select(headers).where(size <= 8 * 1024 * 1024))
+                self._conn.execute(sa.select(headers).where(size <= header_byte_limit))
                 .mappings()
                 .all()
             )
