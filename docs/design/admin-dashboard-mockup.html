@@ -617,14 +617,13 @@ function login(){
       <p class="mono" style="opacity:.8">Concept screen · sign-in is not real</p>
     </div>
     <div class="login-form"><div class="login-card">
-      <h2>Sign in</h2>
-      <p class="muted">Use the account you already have at your organisation.</p>
-      <button class="btn primary" data-act="login" type="button">Continue with organisation login</button>
-      <div class="sep">or</div>
-      <div class="field"><label for="em">Email (fallback account)</label><input id="em" type="email" placeholder="name@organisation.org"></div>
-      <div class="field"><label for="pw">Password</label><input id="pw" type="password" placeholder="••••••••"></div>
-      <button class="btn" data-act="login" type="button">Sign in with email</button>
-      <div class="ask" style="margin-top:6px"><b>Assumption</b><span>We can reuse the login NHS already gives its staff (for example OpenID Connect or SAML), so nobody needs a second password. The email option is only a fallback for people outside NHS. Please tell us if this does not fit.</span></div>
+      <h2>Sign in <span class="tag warn">Not built yet</span></h2>
+      <p class="muted">The dashboard has its own sign-in. There is no link to an external identity provider for now.</p>
+      <div class="field"><label for="un">Username</label><input id="un" type="text" autocomplete="username" placeholder="e.g. sita.gurung"></div>
+      <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" placeholder="••••••••"></div>
+      <div class="field"><label for="otp">One-time code</label><input id="otp" type="text" inputmode="numeric" maxlength="6" placeholder="6 digits"></div>
+      <button class="btn primary" data-act="login" type="button">Sign in</button>
+      <span class="muted">Accounts are created by an administrator. In this mockup any click signs you in, and "Viewing as" at the top shows the roles.</span>
     </div></div></div>`;
 }
 
@@ -902,8 +901,8 @@ function alField(label,key,type,extra){
   const z=S.al, f=z.f, d=z.preview?' disabled':'';
   return `<div class="field" style="max-width:260px"><label for="alf-${key}">${label}</label><input id="alf-${key}" data-alf="${key}" type="${type}" value="${esc(f[key]||'')}"${extra||''}${d}></div>`;
 }
-function alSeries(s){
-  const f=S.al.f, V=alVals(f), P=alPairs(s), st=P.pairs.length?alFit(P):null, n=45;
+function alSeries(s,f0){
+  const f=f0||S.al.f, V=alVals(f), P=alPairs(s), st=P.pairs.length?alFit(P):null, n=45;
   const end=f.to&&f.to<TODAY?f.to:TODAY, r=rng(+s.id.slice(3)*13+5);
   const iso=(i)=>{const d=new Date(end+'T00:00:00');d.setDate(d.getDate()-(n-1-i));return isoOf(d);};
   const mid=st?(st.lo+st.hi)/2:2.3, amp=st?(st.hi-st.lo)*.65:.55;
@@ -912,6 +911,31 @@ function alSeries(s){
   const fix=raw.map((q,i)=>inP(i)&&V.c0!=null?q+corrAt(V,q):q);
   const man=st?[3,10,16,23,30,37,43].map(i=>[i,raw[i]-ALDIFF[P.kind](raw[i])+(r()-.5)*.02]):[];
   return {n,iso,inP,raw,fix,man,share:V.hi!=null&&per.length?per.filter(q=>q>V.hi).length/per.length:0};
+}
+const alQ=(s,h)=>slope(s)*Math.max(h-.25,0)**1.6;
+function alQBlock(s,f){
+  const cur=curRt(s), head=`<b>Discharge: what the model sees (example data)</b>`;
+  if(!cur) return `<div class="stack">${head}<div class="callout info">No rating table yet, so discharge cannot be shown for this station.</div></div>`;
+  const V=alVals(f), sr=alSeries(s,f), P=alPairs(s), n=sr.n, Q=(h)=>alQ(s,h), dhm=s.id==='NP-0114';
+  const qraw=sr.raw.map(Q), qfix=sr.fix.map(Q), qman=sr.man.map(([i,h])=>[i,Q(h)]);
+  const qd=dhm?sr.raw.map((h,i)=>Q(h-ALDIFF[P.kind](h))*(1.02+Math.sin(i*1.7)*.015)):[];
+  const W=640,H=220,L=52,R=12,T=14,B=28, all=qraw.concat(qfix,qd,qman.map(m=>m[1])), lo0=Math.min(...all), hi0=Math.max(...all), pad=(hi0-lo0)*.12, lo=lo0-pad, hi=hi0+pad;
+  const x=i=>L+(W-L-R)*i/(n-1), y=q=>T+(H-T-B)*(1-(q-lo)/(hi-lo)), line=a=>a.map((q,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(q).toFixed(1)).join('');
+  let grid=''; for(let k=0;k<=3;k++){const q=lo+(hi-lo)*k/3;grid+=`<line x1="${L}" x2="${W-R}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)"/><text x="${L-8}" y="${y(q)+4}" text-anchor="end">${q.toFixed(0)}</text>`;}
+  const xt=[[0,'start'],[22,'middle'],[n-1,'end']].map(([i,a])=>`<text x="${x(i)}" y="${H-8}" text-anchor="${a}">${fmtD(sr.iso(i))}</text>`).join('');
+  const srt=sr.raw.slice().sort((a,b)=>a-b), pick=[['Low',srt[Math.floor(n*.1)]],['Median',srt[Math.floor(n*.5)]],['High',srt[Math.floor(n*.9)]]];
+  const rows=pick.map(([t,h])=>{const q0=Q(h),q1=Q(h+corrAt(V,h));return `<tr><td>${t} (${h.toFixed(2)} m)</td><td class="num r">${q0.toFixed(0)}</td><td class="num r">${q1.toFixed(0)}</td><td class="num r">${sgn(q1-q0,0)}</td><td class="num r">${sgn((q1/q0-1)*100,1)} %</td></tr>`;}).join('');
+  return `<div class="stack">${head}
+    <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Example discharge at ${esc(s.name)} through rating table v${cur.v}: automatic raw and corrected, from manual readings${dhm?', and DHM daily flow':''}">
+    ${grid}<text x="${L}" y="${T-3}" style="font-size:10px">m³/s</text>
+    ${dhm?`<path d="${line(qd)}" fill="none" stroke="var(--ink-2)" stroke-width="1.4" stroke-dasharray="2 3"/>`:''}
+    <path d="${line(qfix)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 3"/>
+    <path d="${line(qraw)}" fill="none" stroke="var(--obs)" stroke-width="1.6"/>
+    ${qman.map(([i,q])=>`<circle cx="${x(i)}" cy="${y(q)}" r="3.5" fill="var(--surface)" stroke="var(--warn)" stroke-width="2"/>`).join('')}${xt}</svg>
+    <div class="legend"><span><i style="background:var(--obs)"></i>Automatic, raw</span><span><i style="background:var(--accent)"></i>Automatic, corrected</span><span>○ From manual readings</span>${dhm?'<span><i style="background:var(--ink-2)"></i>DHM daily flow</span>':''}</div>
+    <span class="muted">All through rating table v${cur.v}, the same one for every line.</span>
+    <div class="scroll"><table><thead><tr><th>Effect of the correction on discharge</th><th class="r">Before (m³/s)</th><th class="r">After (m³/s)</th><th class="r">Change (m³/s)</th><th class="r">Change (%)</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <span class="muted">A wrong rating table is not visible in stage; compare with DHM daily flow.${dhm?'':' No DHM daily flow is loaded for this station.'}</span></div>`;
 }
 function alChart(s){
   const f=S.al.f, V=alVals(f), {n,iso,inP,raw,fix,man}=alSeries(s);
@@ -967,7 +991,10 @@ function alCheck(s){
     <details><summary>Pairs, dropped pairs and proposed record</summary><div class="stack"><p>Median difference ${sgn(q.med)} m; Theil–Sen slope ${sgn(q.b,3)} m per m of stage. Proposed: <b>${alLinOk(q)&&Math.abs(q.b)>.03?'linear ('+sgn(-q.md)+' m at '+q.mh.toFixed(2)+' m, tilt '+sgn(-q.b,3)+' m per m)':'constant ('+sgn(-q.med)+' m)'}</b>.${alLinOk(q)?'':' Linear is not proposed: it needs at least 20 pairs and 0.5 m of stage span; there are '+q.n+' pairs spanning '+(q.hi-q.lo).toFixed(2)+' m.'}</p>
       <div class="scroll" style="max-height:220px"><table><thead><tr><th>Date</th><th class="r">Manual (m)</th><th class="r">Automatic (m)</th><th class="r">Automatic − manual (m)</th></tr></thead><tbody>${D.map(p=>`<tr><td>${fmtD(p.d)}</td><td class="num r">${p.m.toFixed(2)}</td><td class="num r">${p.h.toFixed(2)}</td><td class="num r">${sgn(p.e)}</td></tr>`).join('')}</tbody></table></div>
       <span class="muted">Dropped pairs: ${P.dropped.map(x=>fmtD(x.d)+' ('+x.why+')').join('; ')||'none'}.</span></div></details>
-    <span class="muted">How to read this: a flat line means a constant offset; a tilted line means a scale problem; steps mean the gauge moved. Example data.</span></div>`;
+    <span class="muted">How to read this: a flat line means a constant offset; a tilted line means a scale problem; steps mean the gauge moved. Example data.</span>
+    <hr style="border:0;border-top:1px solid var(--line);width:100%">
+    <span class="muted">Discharge is what the model sees. The panel below shows what the proposed constant correction would do to it.</span>
+    ${alQBlock(s,Object.assign({fit:'const',from:'2000-01-01',to:'',basis:'est'},alProposal(s,'const')))}</div>`;
 }
 function alForm(s){
   const z=S.al; if(!z||z.id!==s.id) return '';
@@ -992,7 +1019,7 @@ function alForm(s){
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">${fields}</div>
     ${!isR&&!surv&&hasP?`<span class="muted">Checked range: ${f.lo} – ${f.hi} m (stages where pairs exist).</span>`:''}
     <label class="switch"><input type="checkbox" id="alf-re" data-alf="re"${f.re?' checked':''}${d}> <span>${isR?'Recompute derived discharge and quality checks for the affected readings':'Also request a recompute of history from the valid-from date (off by default: recompute is a separate step, dry run first)'}</span></label>
-    ${pl?`${isR?'':alChart(s)}${pl.err?`<div class="callout info">Typical error against the ${P.pairs.length} manual readings (mean of the absolute differences): <b>before ${pl.err.b.toFixed(2)} m, after ${pl.err.a.toFixed(2)} m</b>.</div>`:isR?'':'<div class="callout info">No manual readings to compare with, so no before and after numbers.</div>'}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
+    ${pl?`${isR?'':alChart(s)+alQBlock(s,z.f)}${pl.err?`<div class="callout info">Typical error against the ${P.pairs.length} manual readings (mean of the absolute differences): <b>before ${pl.err.b.toFixed(2)} m, after ${pl.err.a.toFixed(2)} m</b>.</div>`:isR?'':'<div class="callout info">No manual readings to compare with, so no before and after numbers.</div>'}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
       ${isR?`<div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. CHWRR re-surveyed the cross-section in October">${esc(f.why)}</textarea></div>`:''}
       <div class="field" style="max-width:320px"><label for="alf-who">${isR?'Lead hydrologist approving':'Lead hydrologist'} (a label, not a login)</label><input id="alf-who" data-alf="who" type="text" value="${esc(f.who)}"></div>
       ${ok||!isR?'':`<div class="callout info">You are viewing as ${S.role}. Only a lead hydrologist applies it, because it changes discharge and alerts.</div>`}
@@ -1250,11 +1277,10 @@ function people(){
       <div class="panel"><div class="panel-pad"><h2>Role permissions</h2><p class="muted">The administrator role always keeps user management. Decisions are separate from running steps.</p><ul class="list"><li><b>Hydrologist</b> (consultants included): views stations, skill and decisions, and reviews. Changes nothing.</li><li><b>Lead hydrologist</b>: adds correcting data and publishes; approves models and onboarding; adds, ends or replaces level corrections; corrects single readings; chooses the discharge and training source.</li><li><b>Administrator</b>: users, tokens, stations, imports and deployment. No forecast decisions.</li></ul></div>
         <div class="scroll"><table class="matrix"><thead><tr><th>Permission</th>${ROLES.map(r=>`<th>${r}</th>`).join('')}</tr></thead><tbody>${mrows}</tbody></table></div></div>
       <div class="panel panel-pad stack"><h2>How people sign in</h2>
-        <div class="row"><span class="pill info">Preferred</span><span>Organisation login (single sign-on): people use their existing NHS account.</span></div>
-        <div class="row"><span class="pill idle">Fallback</span><span>Email and password held by SAPPHIRE Flow, for people outside NHS.</span></div>
+        <div class="row"><span class="pill info">People</span><span>Username, password and a one-time code, held by SAPPHIRE Flow. An administrator creates the accounts. No external identity provider for now.</span></div>
         <div class="row"><span class="pill idle">Machines</span><span>API tokens with read-only forecast access, for tools such as the flow map.</span></div></div>
     </div>
-    <div class="ask"><b>Assumption</b><span>The NHS organisation login can be reused (OpenID Connect or SAML), NHS decides which colleague gets which role, and nobody both runs a step and approves it. Please tell us if this does not match how NHS works.</span></div>`;
+    <div class="ask"><b>Assumption</b><span>People sign in with accounts the dashboard holds itself (username, password, one-time code), an administrator creates them, NHS decides which colleague gets which role, and nobody both runs a step and approves it. Please tell us if this does not match how NHS works.</span></div>`;
 }
 function logTable(){
   const rows=S.log.slice().reverse().map(l=>`<tr><td class="muted" style="white-space:nowrap">${esc(l.t)}</td><td>${esc(l.who)} <span class="tag" title="Self-declared name, not a verified login">self-declared</span></td><td>${esc(l.st)}</td><td>${esc(l.model)}</td><td>${esc(l.what)}</td><td class="muted">${esc(l.note)}</td></tr>`).join('');
