@@ -102,3 +102,6 @@ first), because stage plausibility is judged against the rating's stage span; an
 exact replay of an accepted file is exempt from that check. A duplicate timestamp
 inside one file is rejected even when the values are identical. A delivery id is
 immutable: re-using it with any different content is refused.
+The delivery id and operator handle must be non-blank, trimmed and at most 128 characters; they are checked
+before any database write so a rejected row (which PostgreSQL would log) is never sent. A replay must repeat
+the original `--stage-reference`.

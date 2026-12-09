@@ -6,6 +6,7 @@ from __future__ import annotations
 import runpy
 import threading
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +18,8 @@ from alembic.operations import Operations
 from sqlalchemy.exc import DBAPIError
 
 from sapphire_flow.adapters.dhm_files import parse_staff_gauge
+from sapphire_flow.cli.import_manual_stage import run_import
+from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services.manual_stage_import import (
     ManualStageRequest,
     import_manual_stage,
@@ -168,6 +171,21 @@ class TestOperatorImport:
             assert _current(conn) == {0.05: "m0-a", 0.07: "m0-c"}
             assert _count(conn) == 6
 
+    def test_a_later_delivery_may_restore_an_earlier_value_only_with_supersede(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        _commit(db, _run)  # A: 0.05, 0.06
+        _commit(db, lambda c: _run(c, CHANGED, delivery_id="m0-c", supersede=True))
+        with (
+            _operator_transaction(db) as conn,
+            pytest.raises(Exception, match="--supersede"),
+        ):
+            _run(conn, TEXT, delivery_id="m0-d")
+        _commit(db, lambda c: _run(c, TEXT, delivery_id="m0-d", supersede=True))
+        with _operator_transaction(db) as conn:
+            assert _current(conn) == {0.05: "m0-a", 0.06: "m0-d"}
+            assert _count(conn) == 6
+
     def test_new_timestamps_under_an_imported_delivery_id_are_refused(
         self, db: OperatorDb, clean: None
     ) -> None:
@@ -295,14 +313,141 @@ class TestOperatorGuardIsTheDatabases:
         outcome = db.attempt([self._INSERT.format(station="swiss")])
         assert outcome.refused_by_guard, outcome
 
+    def test_the_insert_trigger_is_what_refuses_it(self, db: OperatorDb) -> None:
+        with _trigger_disabled(db, "insert"):
+            assert db.attempt([self._INSERT.format(station="swiss")]).ok
+
     def test_a_row_cannot_be_moved_to_another_tenants_station(
         self, seeded: OperatorDb
     ) -> None:
-        outcome = seeded.attempt(
-            ["UPDATE manual_stage_readings SET station_id = :swiss"]
+        move = "UPDATE manual_stage_readings SET station_id = :swiss"
+        with _station_column_granted(seeded):
+            outcome = seeded.attempt([move])
+            assert outcome.refused_by_guard, outcome
+            with _trigger_disabled(seeded, "update"):
+                assert seeded.attempt([move]).ok
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "UPDATE manual_stage_readings SET superseded_at = NULL, "
+            "superseded_by_delivery_id = NULL WHERE delivery_id = 'old'",
+            "UPDATE manual_stage_readings SET superseded_by_delivery_id = 'y' "
+            "WHERE delivery_id = 'old'",
+            "UPDATE manual_stage_readings SET superseded_at = now() "
+            "WHERE delivery_id = 'old'",
+            "UPDATE manual_stage_readings SET superseded_at = NULL, "
+            "superseded_by_delivery_id = NULL WHERE delivery_id = 'seed'",
+        ],
+        ids=["clear", "retarget", "re-mark", "null-marker-on-current-row"],
+    )
+    def test_supersede_markers_cannot_be_cleared_or_retargeted(
+        self, seeded: OperatorDb, statement: str
+    ) -> None:
+        with seeded.owner.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO manual_stage_readings (station_id, timestamp, "
+                    "stage_m, delivery_id, source_file, stage_reference, "
+                    "imported_by, imported_at, superseded_at, "
+                    "superseded_by_delivery_id) VALUES (:s447, "
+                    "'2024-01-01T03:15Z', 0.05, 'old', 'f', "
+                    "'assumed_same_as_rating', 'op', now(), now(), 'seed')"
+                ),
+                seeded.ids,
+            )
+        outcome = seeded.attempt([statement])
+        assert outcome.refused_by_guard, outcome
+        with _trigger_disabled(seeded, "update"):
+            assert seeded.attempt([statement]).ok
+
+
+@contextmanager
+def _trigger_disabled(db: OperatorDb, event: str) -> Iterator[None]:
+    name = f"trg_manual_stage_readings_operator_guard_{event}"
+    with db.owner.begin() as conn:
+        conn.execute(
+            sa.text(f"ALTER TABLE manual_stage_readings DISABLE TRIGGER {name}")
         )
-        assert not outcome.ok
-        assert outcome.pgcode == "42501"
+    try:
+        yield
+    finally:
+        with db.owner.begin() as conn:
+            conn.execute(
+                sa.text(f"ALTER TABLE manual_stage_readings ENABLE TRIGGER {name}")
+            )
+
+
+@contextmanager
+def _station_column_granted(db: OperatorDb) -> Iterator[None]:
+    with db.owner.begin() as conn:
+        conn.execute(
+            sa.text(
+                "GRANT UPDATE (station_id) ON manual_stage_readings "
+                "TO sapphire_operator"
+            )
+        )
+    try:
+        yield
+    finally:
+        with db.owner.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "REVOKE UPDATE (station_id) ON manual_stage_readings "
+                    "FROM sapphire_operator"
+                )
+            )
+
+
+class TestCommandBoundary:
+    def _request(self, delivery_id: str = "m0-cli") -> ManualStageRequest:
+        return ManualStageRequest(
+            file=parse_staff_gauge(TEXT),
+            sha256="d" * 64,
+            source_file="GHT_447.txt",
+            delivery_id=delivery_id,
+            stage_reference="assumed_same_as_rating",
+            supersede=False,
+            tenant_code="chwrr",
+            network="dhm",
+            operator="op",
+        )
+
+    def _rows(self, db: OperatorDb) -> object:
+        return db.scalar("SELECT count(*) FROM manual_stage_readings")
+
+    def test_a_dry_run_rolls_back_and_apply_commits(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        engine = db.engine()
+        try:
+            dry = run_import(
+                self._request(), identity=CHWRR, engine=engine, apply=False, now=NOW
+            )
+            assert (dry.inserted, self._rows(db)) == (2, 0)
+            run_import(
+                self._request(), identity=CHWRR, engine=engine, apply=True, now=NOW
+            )
+            assert self._rows(db) == 2
+        finally:
+            engine.dispose()
+
+    def test_only_the_operator_role_may_run_it(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        with pytest.raises(ConfigurationError, match="operator role"):
+            run_import(
+                self._request(), identity=CHWRR, engine=db.owner, apply=True, now=NOW
+            )
+        assert self._rows(db) == 0
+
+    @pytest.mark.parametrize("bad", ["", " ", " m0 "])
+    def test_a_bad_delivery_id_is_refused_before_the_database(
+        self, db: OperatorDb, bad: str
+    ) -> None:
+        with pytest.raises(ConfigurationError, match="delivery id"):
+            self._request(bad)
+        assert self._rows(db) == 0
 
 
 class TestDowngradeRace:
@@ -350,6 +495,47 @@ class TestDowngradeRace:
             thread.join(timeout=30)
         assert len(outcome) == 1 and outcome[0] is not None
         assert "retained manual stage" in str(outcome[0])
+
+
+class TestDowngradeDoesNotDeadlockWithAnImport:
+    def test_a_lock_held_on_stations_makes_the_downgrade_time_out(
+        self, db: OperatorDb
+    ) -> None:
+        migration = runpy.run_path(
+            str(
+                Path(__file__).resolve().parents[3]
+                / "alembic/versions/0103_manual_stage_readings.py"
+            )
+        )
+        outcome: list[BaseException | None] = []
+
+        def downgrade() -> None:
+            with db.owner.connect() as conn:
+                transaction = conn.begin()
+                try:
+                    with Operations.context(MigrationContext.configure(conn)):
+                        migration["downgrade"]()
+                    outcome.append(None)
+                except DBAPIError as exc:
+                    outcome.append(exc)
+                finally:
+                    transaction.rollback()
+
+        with db.owner.connect() as importer:
+            reading = importer.begin()
+            importer.execute(sa.text("LOCK TABLE stations IN ACCESS SHARE MODE"))
+            thread = threading.Thread(target=downgrade)
+            thread.start()
+            try:
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline and not outcome:
+                    time.sleep(0.1)
+            finally:
+                reading.rollback()
+                thread.join(timeout=30)
+        assert len(outcome) == 1
+        assert outcome[0] is not None, "downgrade waited for the import forever"
+        assert "lock timeout" in str(outcome[0])
 
 
 def _lock_waiter(db: OperatorDb) -> bool:

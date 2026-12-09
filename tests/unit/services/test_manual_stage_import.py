@@ -75,6 +75,8 @@ class World:
         *,
         delivery_id: str = "d1",
         supersede: bool = False,
+        stage_reference: str = "assumed_same_as_rating",
+        operator: str = "op",
         tenant: str = "chwrr",
         writable: frozenset[str] = frozenset({"chwrr"}),
     ):
@@ -84,11 +86,11 @@ class World:
                 sha256="a" * 64,
                 source_file="GHT_445.txt",
                 delivery_id=delivery_id,
-                stage_reference="assumed_same_as_rating",
+                stage_reference=stage_reference,  # type: ignore[arg-type]
                 supersede=supersede,
                 tenant_code=tenant,
                 network="dhm",
-                operator="op",
+                operator=operator,
             ),
             identity=DeploymentIdentityConfig(
                 writable_tenants=writable, global_admin=False
@@ -194,6 +196,12 @@ class TestConflicts:
         assert (replay.inserted, replay.superseded) == (0, 0)
         assert sorted(world.manual.current().values()) == [1.0, 1.35, 1.5]
 
+    def test_replay_with_a_different_stage_reference_is_refused(self) -> None:
+        world = World()
+        world.run()
+        with pytest.raises(ConfigurationError, match="stage reference"):
+            world.run(stage_reference="confirmed_same_as_rating")
+
     def test_new_timestamps_under_an_imported_delivery_id_are_refused(self) -> None:
         world = World()
         world.run()
@@ -208,6 +216,22 @@ class TestConflicts:
         shorter = HEAD + "01/Jan/2024,08:00,1.00\n"
         with pytest.raises(ConfigurationError, match="different content"):
             world.run(shorter)
+
+
+class TestRequestLabels:
+    @pytest.mark.parametrize("bad", ["", "   ", " d1", "d1 ", "x" * 129])
+    def test_a_bad_delivery_id_never_reaches_the_store(self, bad: str) -> None:
+        world = World()
+        with pytest.raises(ConfigurationError, match="delivery id"):
+            world.run(delivery_id=bad)
+        assert world.manual.rows == []
+        assert world.manual.locked == []
+
+    def test_a_blank_operator_never_reaches_the_store(self) -> None:
+        world = World()
+        with pytest.raises(ConfigurationError, match="operator"):
+            world.run(operator=" ")
+        assert world.manual.rows == []
 
 
 class TestSanityChecks:

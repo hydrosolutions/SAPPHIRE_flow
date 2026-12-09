@@ -1260,7 +1260,8 @@ migration `0103` adds row triggers `trg_manual_stage_readings_operator_guard_ins
 `operator_guard_manual_stage_row`) refusing any row whose station is outside tenant `chwrr` and any UPDATE that
 moves a row between stations, plus the shared `operator_guard_truncate` statement trigger. The bootstrap
 counts these three with the 0067 triggers (13 in all) and grants the operator nothing if one is missing or
-disabled; the command's `enforce_tenant_isolation` check remains in front. The import takes a station-keyed
+disabled; the update trigger also makes the supersede markers immutable (a set marker can never be cleared or
+retargeted, and an UPDATE must set one); the command's `enforce_tenant_isolation` check remains in front. The import takes a station-keyed
 advisory lock (`PgManualStageStore.lock_station`), never
 `lock_tenant`, so live capture commits are not blocked.
 

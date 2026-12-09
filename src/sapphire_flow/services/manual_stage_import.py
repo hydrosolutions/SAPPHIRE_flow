@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.manual_stage import StageReference
 
+MAX_LABEL_LENGTH = 128
 STAGE_MARGIN_M = 2.0
 """A stage may lie this far outside the station's rating-table stage span."""
 
@@ -55,6 +56,20 @@ class ManualStageRequest:
     tenant_code: str
     network: str
     operator: str
+
+    def __post_init__(self) -> None:
+        # Refused before any database write: a failing row constraint would make
+        # PostgreSQL log the whole row, including the restricted stage value.
+        for label, value in (
+            ("delivery id", self.delivery_id),
+            ("operator", self.operator),
+            ("source file", self.source_file),
+        ):
+            if not value or value != value.strip() or len(value) > MAX_LABEL_LENGTH:
+                raise ConfigurationError(
+                    f"Manual stage {label} must be non-blank, trimmed and at most "
+                    f"{MAX_LABEL_LENGTH} characters"
+                )
 
 
 def _rating_stage_span(
@@ -114,6 +129,12 @@ def import_manual_stage(
         ):
             raise ConfigurationError(
                 "Delivery id was already imported with different content"
+            )
+        if manual.fetch_delivery_stage_references(station.id, request.delivery_id) != {
+            request.stage_reference
+        }:
+            raise ConfigurationError(
+                "Delivery id was already imported with a different stage reference"
             )
         return ManualStageImportResult(
             code=station.code,

@@ -29,6 +29,14 @@ BEGIN
             TG_TABLE_SCHEMA, TG_TABLE_NAME
             USING ERRCODE = 'insufficient_privilege';
     END IF;
+    IF TG_OP = 'UPDATE' AND (
+        OLD.superseded_at IS NOT NULL OR NEW.superseded_at IS NULL
+    ) THEN
+        RAISE EXCEPTION
+            'operator UPDATE of %.% may only mark a current row superseded',
+            TG_TABLE_SCHEMA, TG_TABLE_NAME
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
     IF NOT EXISTS (
         SELECT 1
         FROM public.stations AS s
@@ -94,7 +102,11 @@ CREATE UNIQUE INDEX uq_manual_stage_readings_current
 
 
 def downgrade() -> None:
+    # An import locks stations (read) then this table; the DROP below needs
+    # ACCESS EXCLUSIVE on stations for the foreign key. A bounded wait makes the
+    # downgrade fail instead of deadlocking with a running import.
     op.execute("""
+SET LOCAL lock_timeout = '5s';
 LOCK TABLE manual_stage_readings IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
@@ -104,4 +116,5 @@ BEGIN
 END $$;
 DROP TABLE manual_stage_readings;
 DROP FUNCTION public.operator_guard_manual_stage_row();
+RESET lock_timeout;
 """)

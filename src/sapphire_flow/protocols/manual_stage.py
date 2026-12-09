@@ -21,6 +21,11 @@ class ManualStageStore(Protocol):
         """Every row of this delivery, superseded or not."""
         raise NotImplementedError
 
+    def fetch_delivery_stage_references(
+        self, station_id: StationId, delivery_id: str
+    ) -> set[str]:
+        raise NotImplementedError
+
     def fetch_current_values(
         self, station_id: StationId, start: UtcDatetime, end: UtcDatetime
     ) -> dict[UtcDatetime, tuple[float, str]]:

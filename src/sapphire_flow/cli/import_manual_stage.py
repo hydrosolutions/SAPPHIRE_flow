@@ -11,7 +11,7 @@ import os
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 import sqlalchemy as sa
 import structlog
@@ -23,6 +23,7 @@ from sapphire_flow.db.engine import create_engine_from_env
 from sapphire_flow.exceptions import ConfigurationError, SapphireError
 from sapphire_flow.logging import configure_cli_logging
 from sapphire_flow.services.manual_stage_import import (
+    ManualStageImportResult,
     ManualStageRequest,
     import_manual_stage,
 )
@@ -33,6 +34,10 @@ from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.manual_stage import StageReference
+
+if TYPE_CHECKING:
+    from sapphire_flow.config.deployment_identity import DeploymentIdentityConfig
+    from sapphire_flow.types.datetime import UtcDatetime
 
 log = structlog.get_logger(__name__)
 _MAX_BYTES = 8 * 1024 * 1024
@@ -58,6 +63,50 @@ def load_request(args: argparse.Namespace) -> ManualStageRequest:
         network=args.network,
         operator=args.operator,
     )
+
+
+def run_import(
+    request: ManualStageRequest,
+    *,
+    identity: DeploymentIdentityConfig,
+    engine: sa.Engine,
+    apply: bool,
+    now: UtcDatetime,
+) -> ManualStageImportResult:
+    """One transaction; a dry run executes the real import and rolls it back."""
+    with engine.connect() as conn, conn.begin() as transaction:
+        if (
+            conn.execute(sa.text("SELECT session_user")).scalar_one()
+            != "sapphire_operator"
+        ):
+            raise ConfigurationError(
+                "Manual stage import requires the limited operator role"
+            )
+        conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
+        result = import_manual_stage(
+            request,
+            identity=identity,
+            tenants=PgTenantStore(conn),
+            stations=PgStationStore(conn),
+            ratings=PgRatingCurveStore(conn),
+            manual=PgManualStageStore(conn),
+            audit=PgAuditLogStore(conn),
+            now=now,
+        )
+        if not apply:
+            transaction.rollback()
+    return result
+
+
+def _safe_reason(exc: Exception) -> str:
+    """Never the exception text of a database error: it can carry the row."""
+    if isinstance(exc, (ConfigurationError, DhmFileFormatError)):
+        return str(exc)
+    if isinstance(exc, SQLAlchemyError):
+        diag = getattr(getattr(exc, "orig", None), "diag", None)
+        constraint = getattr(diag, "constraint_name", None)
+        return f"{type(exc).__name__}; constraint={constraint}"
+    return type(exc).__name__
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -91,34 +140,20 @@ def main(argv: list[str] | None = None) -> int:
         request = load_request(args)
         engine = create_engine_from_env()
         try:
-            with engine.connect() as conn, conn.begin() as transaction:
-                if (
-                    conn.execute(sa.text("SELECT session_user")).scalar_one()
-                    != "sapphire_operator"
-                ):
-                    raise ConfigurationError(
-                        "Manual stage import requires the limited operator role"
-                    )
-                conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
-                result = import_manual_stage(
-                    request,
-                    identity=identity,
-                    tenants=PgTenantStore(conn),
-                    stations=PgStationStore(conn),
-                    ratings=PgRatingCurveStore(conn),
-                    manual=PgManualStageStore(conn),
-                    audit=PgAuditLogStore(conn),
-                    now=ensure_utc(datetime.now(UTC)),
-                )
-                if not args.apply:
-                    transaction.rollback()
-                log.info(
-                    "manual_stage.import_result",
-                    mode="apply" if args.apply else "dry_run",
-                    **asdict(result),
-                )
+            result = run_import(
+                request,
+                identity=identity,
+                engine=engine,
+                apply=args.apply,
+                now=ensure_utc(datetime.now(UTC)),
+            )
         finally:
             engine.dispose()
+        log.info(
+            "manual_stage.import_result",
+            mode="apply" if args.apply else "dry_run",
+            **asdict(result),
+        )
     except (
         SapphireError,
         DhmFileFormatError,
@@ -126,12 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         OSError,
         SQLAlchemyError,
     ) as exc:
-        reason = (
-            str(exc)
-            if isinstance(exc, (ConfigurationError, DhmFileFormatError))
-            else type(exc).__name__
-        )
-        log.error("manual_stage.import_refused", reason=reason)
+        log.error("manual_stage.import_refused", reason=_safe_reason(exc))
         return 1
     return 0
 

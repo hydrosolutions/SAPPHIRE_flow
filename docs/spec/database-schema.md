@@ -1700,3 +1700,5 @@ delivery id is immutable: the same id with different content (extra, missing or
 changed timestamps) is refused. The operator role is limited to `chwrr` stations
 by row triggers (see `security.md`). Downgrade takes an `ACCESS EXCLUSIVE` lock
 before its emptiness check.
+The downgrade sets a 5 s `lock_timeout` so it fails rather than deadlocking with a running import (the
+importer reads `stations` before this table; the downgrade drops the foreign key on `stations`).

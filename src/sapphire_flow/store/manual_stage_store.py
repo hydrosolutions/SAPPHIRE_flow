@@ -43,6 +43,16 @@ class PgManualStageStore:
         )
         return {utc_from_row(ts): float(value) for ts, value in rows}
 
+    def fetch_delivery_stage_references(
+        self, station_id: StationId, delivery_id: str
+    ) -> set[str]:
+        rows = self._conn.execute(
+            sa.select(t.c.stage_reference)
+            .where(t.c.station_id == station_id, t.c.delivery_id == delivery_id)
+            .distinct()
+        )
+        return {reference for (reference,) in rows}
+
     def fetch_current_values(
         self, station_id: StationId, start: UtcDatetime, end: UtcDatetime
     ) -> dict[UtcDatetime, tuple[float, str]]:
