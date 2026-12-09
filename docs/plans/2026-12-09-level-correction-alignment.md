@@ -387,8 +387,10 @@ Grants and roles (M4a)
   fully; station 450 agrees within 3% on 76% of days and runs 3-10% higher on
   19%, so the two series are not interchangeable. Consequence: the M3
   discharge comparison against CHWRR daily discharge is wanted, read-only, and
-  `discharge_source` must record which series a model trained on. Still open:
-  loading CHWRR daily flow as a reference table (own table, not `observations`).
+  `discharge_source` must record which series a model trained on. Owner approved
+  (2026-12-09) loading CHWRR daily flow as a read-only reference table (own table,
+  not `observations`, never eligible for training reads by accident); it is a
+  new Stage 1 import (M0b) feeding the M3 comparison.
 - DFL reference deferred, pending owner approval: DHM daily flow would help the
   comparison, but the existing DHM import writes `discharge`/`manual_import`,
   eligible for training (`import_dhm_delivery.py:369`); it would go in its own

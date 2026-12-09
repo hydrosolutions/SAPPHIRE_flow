@@ -343,7 +343,7 @@ read isolation changes; production deployment.
 4. **Lockout settings.** Recommend 5 wrong attempts, then a 15-minute wait.
 5. **Is email available** for later password resets? MVP: administrator resets.
 6. **Sign-in page address:** its own name (needs a DNS entry; recommended) or a sub-path. One tenant per deployment is assumed.
-7. **Second factor on an internal network?** Recommend off for the internal
+7. **Second factor on an internal network?** DECIDED (owner, 2026-12-09): off for the MVP via the explicit setting; required if exposure changes. Original recommendation: off for the internal
    MVP via an explicit setting, automatically required if exposure changes.
 8. **Zitadel from the start?** The spike runs both; the lighter one wins only if
    it passes the same checks.
