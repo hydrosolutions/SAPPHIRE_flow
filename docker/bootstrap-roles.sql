@@ -570,7 +570,8 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_events', 'bafu_unit_read_holds', 'bafu_unit_hold_releases',
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
-                       'operational_weather_cache', 'manual_stage_readings')
+                       'operational_weather_cache', 'manual_stage_readings',
+                       'level_corrections')
 ORDER BY c.relname
 \gexec
 
@@ -1076,16 +1077,20 @@ RESET lock_timeout;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_operator;
 GRANT USAGE ON SCHEMA public TO sapphire_operator;
 
--- Every guard trigger of migrations 0067 and 0103, by table, name, function and
+-- Every guard trigger of migrations 0067, 0103 and 0104, by table, name, function and
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
 -- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
 -- wrong-role condition is a broken guard).
--- The three manual_stage_readings guards (migration 0103) are expected only
--- while that table exists, so a downgrade past 0103 leaves the check meaningful.
-SELECT count(*) = 10 + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
-                            THEN 0 ELSE 3 END AS operator_guard_ok
+-- The three manual_stage_readings guards (migration 0103) and the three
+-- level_corrections guards (migration 0104) are expected only while their table
+-- exists, so a downgrade past either migration leaves the check meaningful.
+SELECT count(*) = 10
+    + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
+           THEN 0 ELSE 3 END
+    + CASE WHEN to_regclass('public.level_corrections') IS NULL
+           THEN 0 ELSE 3 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1112,6 +1117,12 @@ FROM (VALUES
     ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_update',
         'operator_guard_manual_stage_row', 19),
     ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('level_corrections', 'trg_level_corrections_operator_guard_insert',
+        'operator_guard_level_correction_row', 7),
+    ('level_corrections', 'trg_level_corrections_operator_guard_update',
+        'operator_guard_level_correction_row', 19),
+    ('level_corrections', 'trg_level_corrections_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t
@@ -1153,6 +1164,17 @@ JOIN pg_catalog.pg_proc p
                 ON public.manual_stage_readings TO sapphire_operator;
         END IF;
     END $$;
+    -- Plan 545 M1: level-correction records (add and end only). The column UPDATE
+    -- is the end marker; every other column is immutable. The overlap check and
+    -- the station lock need only the SELECT and the trigger; the table has no
+    -- sequence (uuid key).
+    DO $$ BEGIN
+        IF to_regclass('public.level_corrections') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.level_corrections TO sapphire_operator;
+            GRANT UPDATE (valid_to, ended_by, ended_at, end_reason)
+                ON public.level_corrections TO sapphire_operator;
+        END IF;
+    END $$;
 \else
     DO $$
     BEGIN
@@ -1172,6 +1194,15 @@ JOIN pg_catalog.pg_proc p
 DO $$ BEGIN
     IF to_regclass('public.manual_stage_readings') IS NOT NULL THEN
         GRANT SELECT ON public.manual_stage_readings TO sapphire_api;
+    END IF;
+END $$;
+
+-- Plan 545 M1: level corrections carry free-text reasons and names, so they are
+-- excluded from the blanket SELECT too; only the API reads them (the worker has no
+-- reader until Stage 2 grants one).
+DO $$ BEGIN
+    IF to_regclass('public.level_corrections') IS NOT NULL THEN
+        GRANT SELECT ON public.level_corrections TO sapphire_api;
     END IF;
 END $$;
 

@@ -345,6 +345,23 @@ stations = sa.Table(
         nullable=False,
         server_default="onboarding",
     ),
+    # Plan 545 M1: stored now, used only by Stage 2.
+    sa.Column(
+        "discharge_source",
+        sa.Text,
+        nullable=False,
+        server_default="manual_converted",
+    ),
+    sa.Column(
+        "level_correction_active",
+        sa.Boolean,
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.CheckConstraint(
+        "discharge_source IN ('manual_converted', 'corrected_automatic')",
+        name="ck_stations_discharge_source",
+    ),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
@@ -3891,5 +3908,126 @@ manual_stage_readings = sa.Table(
     sa.CheckConstraint(
         "(superseded_at IS NULL) = (superseded_by_delivery_id IS NULL)",
         name="ck_manual_stage_readings_superseded",
+    ),
+)
+
+# Plan 545 M1: time-limited stage corrections of the automatic water-level series.
+# Add and end only; half-open [valid_from, valid_to); no overlap per station and
+# series. Nothing reads or applies them in Stage 1.
+level_corrections = sa.Table(
+    "level_corrections",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False
+    ),
+    sa.Column(
+        "series",
+        sa.Text,
+        nullable=False,
+        server_default="automatic_water_level",
+    ),
+    sa.Column("method", sa.Text, nullable=False),
+    sa.Column("offset_m", sa.Double, nullable=False),
+    sa.Column("slope", sa.Double, nullable=False, server_default=sa.text("0")),
+    sa.Column("pivot_stage_m", sa.Double, nullable=True),
+    sa.Column("range_min_m", sa.Double, nullable=True),
+    sa.Column("range_max_m", sa.Double, nullable=True),
+    sa.Column("valid_from", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("valid_to", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("basis", sa.Text, nullable=False),
+    sa.Column("reason", sa.Text, nullable=False),
+    sa.Column("requested_by", sa.Text, nullable=False),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("surveyed_by", sa.Text, nullable=True),
+    sa.Column("survey_date", sa.Date, nullable=True),
+    sa.Column(
+        "stacks_on_proof_offset",
+        sa.Boolean,
+        nullable=False,
+        server_default=sa.text("false"),
+    ),
+    sa.Column("confirmed_by", sa.Text, nullable=True),
+    sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("fit_start", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("fit_end", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("ended_by", sa.Text, nullable=True),
+    sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("end_reason", sa.Text, nullable=True),
+    sa.Index(
+        "uq_level_corrections_open",
+        "station_id",
+        "series",
+        unique=True,
+        postgresql_where=sa.text("valid_to IS NULL"),
+    ),
+    sa.Index("ix_level_corrections_station_from", "station_id", "valid_from"),
+    sa.CheckConstraint(
+        "series = 'automatic_water_level'", name="ck_level_corrections_series"
+    ),
+    sa.CheckConstraint(
+        "method IN ('constant', 'linear')", name="ck_level_corrections_method"
+    ),
+    sa.CheckConstraint(
+        "basis IN ('estimated_from_pairs', 'surveyed_datum')",
+        name="ck_level_corrections_basis",
+    ),
+    sa.CheckConstraint(
+        "offset_m NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) "
+        "AND slope NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) "
+        + " ".join(
+            f"AND {c} IS DISTINCT FROM '{v}'::float8"
+            for c in ("pivot_stage_m", "range_min_m", "range_max_m")
+            for v in ("NaN", "Infinity", "-Infinity")
+        ),
+        name="ck_level_corrections_finite",
+    ),
+    sa.CheckConstraint(
+        "abs(offset_m) <= 1.0 AND abs(slope) <= 0.2 AND slope > -1",
+        name="ck_level_corrections_bounds",
+    ),
+    sa.CheckConstraint(
+        "(method = 'constant' AND slope = 0 AND pivot_stage_m IS NULL) "
+        "OR (method = 'linear' AND pivot_stage_m IS NOT NULL)",
+        name="ck_level_corrections_shape",
+    ),
+    sa.CheckConstraint(
+        "valid_to IS NULL OR valid_to > valid_from",
+        name="ck_level_corrections_interval",
+    ),
+    sa.CheckConstraint(
+        "(basis = 'estimated_from_pairs' AND range_min_m IS NOT NULL "
+        "AND range_max_m IS NOT NULL AND range_min_m <= range_max_m "
+        "AND fit_start IS NOT NULL AND fit_end IS NOT NULL AND fit_start < fit_end) "
+        "OR (basis = 'surveyed_datum' AND range_min_m IS NULL "
+        "AND range_max_m IS NULL)",
+        name="ck_level_corrections_range",
+    ),
+    sa.CheckConstraint(
+        "(basis = 'surveyed_datum' AND method = 'constant' "
+        "AND surveyed_by IS NOT NULL AND length(btrim(surveyed_by)) > 0 "
+        "AND survey_date IS NOT NULL) "
+        "OR (basis = 'estimated_from_pairs' "
+        "AND surveyed_by IS NULL AND survey_date IS NULL)",
+        name="ck_level_corrections_survey",
+    ),
+    sa.CheckConstraint(
+        "length(btrim(reason)) > 0 AND length(btrim(requested_by)) > 0",
+        name="ck_level_corrections_identity",
+    ),
+    sa.CheckConstraint(
+        "(confirmed_by IS NULL) = (confirmed_at IS NULL)",
+        name="ck_level_corrections_confirmed",
+    ),
+    sa.CheckConstraint(
+        "((ended_by IS NULL) = (ended_at IS NULL)) "
+        "AND ((ended_at IS NULL) = (end_reason IS NULL)) "
+        "AND (ended_at IS NULL OR valid_to IS NOT NULL)",
+        name="ck_level_corrections_ended",
     ),
 )

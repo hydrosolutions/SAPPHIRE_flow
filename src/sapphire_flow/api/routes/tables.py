@@ -44,6 +44,7 @@ _PROTECTED_INPUT_TABLES = frozenset(
         "bafu_unit_receipt_reconciliation",
         "bafu_unit_observation_read_state",
         "manual_stage_readings",
+        "level_corrections",
     }
 )
 SAPPHIRE_TABLES: frozenset[str] = (

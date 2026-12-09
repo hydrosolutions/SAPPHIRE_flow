@@ -33,6 +33,7 @@ TABLES = (
     "bafu_unit_receipt_reconciliation",
     "bafu_unit_observation_read_state",
     "manual_stage_readings",
+    "level_corrections",
 )
 
 

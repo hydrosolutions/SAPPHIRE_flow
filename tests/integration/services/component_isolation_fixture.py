@@ -2011,6 +2011,9 @@ def _check_success(
     assert raw_station.pop("srid") == 4326
     assert raw_station.pop("geometry_type") == "ST_Point"
     raw_station.pop("location")
+    # Plan 545 M1 stored-but-unused settings keep their defaults.
+    assert raw_station.pop("discharge_source") == "manual_converted"
+    assert raw_station.pop("level_correction_active") is False
     _station_sets(raw_station, _station_values(expected["expected_station"], ids))
     _submitted(observer, expected, ids)
     reverse = {value: key for key, value in ids.items()}

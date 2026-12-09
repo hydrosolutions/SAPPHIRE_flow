@@ -1702,3 +1702,28 @@ by row triggers (see `security.md`). Downgrade takes an `ACCESS EXCLUSIVE` lock
 before its emptiness check.
 The downgrade sets a 5 s `lock_timeout` so it fails rather than deadlocking with a running import (the
 importer reads `stations` before this table; the downgrade drops the foreign key on `stations`).
+
+
+## Level corrections (level correction Stage 1, M1)
+
+Migration 0104 adds `level_corrections`: time-limited stage corrections of the
+automatic water-level series (`series` is always `automatic_water_level`), one row
+per record. `method` is `constant` or `linear` (`offset_m`, `slope`, `pivot_stage_m`),
+`basis` is `estimated_from_pairs` (checked range `range_min_m`/`range_max_m` and fit
+period `fit_start`/`fit_end` required) or `surveyed_datum` (constant, no range,
+`surveyed_by` and `survey_date` required). CHECKs: finite numbers,
+`|offset_m| <= 1.0`, `|slope| <= 0.2`, `slope > -1`, `valid_to > valid_from`. The
+interval is half-open `[valid_from, valid_to)`; a partial unique index keeps one
+open-ended record per station and series, and the operator insert trigger rejects
+every other overlap (`tstzrange ... &&`, no `btree_gist`) under the station advisory
+lock (namespace `0x4C564343`, `PgLevelCorrectionStore.lock_station`). Lifecycle is
+add and end only: the end markers `valid_to`, `ended_by`, `ended_at`, `end_reason`
+are the only columns the operator may update, on an open record. `requested_by` is
+free text, not a verified person; `confirmed_by`/`confirmed_at` are nullable and set
+together. Also added to `stations` and used only by Stage 2: `discharge_source`
+(`manual_converted` default | `corrected_automatic`) and `level_correction_active`
+(default false). Downgrade refuses while records or non-default settings exist
+(5 s lock wait, run with imports and ingest stopped). Excluded from the blanket runtime SELECT and the admin
+table browser (free-text names and reasons); only `sapphire_api` has a named SELECT. The operator insert
+trigger requires READ COMMITTED isolation. `surveyed_by`/`survey_date` are required for `surveyed_datum` and
+forbidden otherwise (explicit NULL tests in the CHECK).

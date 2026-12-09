@@ -105,3 +105,30 @@ immutable: re-using it with any different content is refused.
 The delivery id and operator handle must be non-blank, trimmed and at most 128 characters; they are checked
 before any database write so a rejected row (which PostgreSQL would log) is never sent. A replay must repeat
 the original `--stage-reference`.
+
+## Level-correction records (developer and test CLI, Plan 545 M1)
+
+Stores a time-limited stage correction of the automatic water-level series. In
+Stage 1 NOTHING applies a record: forecasting, rating conversion, training,
+QC and readers ignore it. Run as the operator role; a dry run executes the real
+transaction and rolls it back, `--apply` commits.
+
+```sh
+uv run python -m sapphire_flow.cli.level_corrections \
+  --config /etc/sapphire/config.toml --tenant chwrr --station 450 \
+  --operator <handle> [--apply] add --method constant --basis estimated_from_pairs \
+  --offset-m 0.08 --range-min-m 0.4 --range-max-m 2.1 \
+  --valid-from 2026-01-01T00:00:00+00:00 --fit-start ... --fit-end ... \
+  --reason "<why>" --requested-by "<free text>"
+```
+
+`end --id <uuid> --valid-to <time> --reason ...` ends an open record;
+`change --id <uuid> <record arguments>` ends that record where the new one starts
+and adds the new one in one transaction. Nothing is edited or deleted. A
+`surveyed_datum` record needs `--surveyed-by` and `--survey-date` and has no range.
+The actor in the audit row is the SYSTEM with `--operator` in its detail;
+`--requested-by` is free text and is NOT a verified person. `--stacks-on-proof-offset`
+only records the acknowledgement; the CLI does not look up the effective offset and nothing enforces it against the
+rating-reference offset in Stage 1 (that belongs to Stage 2, M2/M4a, decision 9). An end time in the past is
+accepted in Stage 1. Run the CLI with the default READ COMMITTED isolation.
+Intervals are half-open `[valid_from, valid_to)` and may not overlap for a station.

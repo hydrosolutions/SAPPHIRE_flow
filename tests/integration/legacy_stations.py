@@ -1,7 +1,8 @@
-"""Seed stations at a schema older than migration 0087 or 0096.
+"""Seed stations at a schema older than migration 0087, 0096 or 0104.
 
 ``PgStationStore`` selects and writes the 0087 gauge columns and the 0096
-``ingest_paused`` column, which do not exist at older revisions. Inside this
+``ingest_paused`` column and the 0104 ``discharge_source`` and
+``level_correction_active`` columns, which do not exist at older revisions. Inside this
 context any missing one exists as a plain column, and is dropped again on exit
 so the next ``alembic upgrade`` can add it. At head the context does nothing.
 """
@@ -16,11 +17,13 @@ import sqlalchemy as sa
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-# Column -> definition added by 0087 (first two) and 0096 (last).
+# Column -> definition added by 0087 (first two), 0096 (third) and 0104 (last two).
 _COLUMNS = {
     "water_level_gauge_type": "text",
     "water_level_sensor_masl": "double precision",
     "ingest_paused": "boolean NOT NULL DEFAULT false",
+    "discharge_source": "text NOT NULL DEFAULT 'manual_converted'",
+    "level_correction_active": "boolean NOT NULL DEFAULT false",
 }
 
 

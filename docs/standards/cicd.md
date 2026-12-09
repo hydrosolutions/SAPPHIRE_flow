@@ -1694,6 +1694,10 @@ never imports a delivery. The same role also runs `cli/import_manual_stage` (Pla
 below `0103`: it expects the three manual-stage guard triggers (13 in all) and grants on `manual_stage_readings`
 only while that table exists. Downgrade only with imports and ingest stopped (the downgrade fails after a 5 s lock
 wait rather than deadlocking with a running import).
+Migration `0104` (level corrections, Plan 545 M1) adds three more guard triggers on `level_corrections` (16 in all;
+the bootstrap expects 10 + 3 while `manual_stage_readings` exists + 3 while `level_corrections` exists, and guards
+its grants with `to_regclass`) and the operator grants `SELECT, INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` on it; the same
+downgrade caveats as `0103` apply.
 
 **Every bootstrap ends open operator sessions.** When the bootstrap SQL runs (after the wrapper's variable/secret checks and the preceding migrations succeeded), its first step terminates the role's backends (their locks — even an open `ALTER ROLE ... PASSWORD` or `LOCK TABLE` — cannot block it), commits `NOLOGIN` and the privilege revocations under a short lock timeout with up to three retry rounds (if the role still cannot be neutralised `init` aborts with a clear error, the one case where aborting is right), then terminates the role's backends twice with a short bounded wait (a session that survives only raises a WARNING; its privileges are already revoked), and removes any large object the operator owns (`lo_unlink`; `lo_*` stays PUBLIC for other roles). An in-flight import therefore rolls back atomically, so schedule imports outside deploys; deploys stop workers first. Login returns at the end of `init` only when the overlay secret is present.
 

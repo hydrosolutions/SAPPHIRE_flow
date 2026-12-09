@@ -222,6 +222,14 @@ and test CLI (add, end, change as end plus add in one transaction; dry run,
 operator handle in audit detail and a free-text `requested_by`, which is NOT a
 verified person. Per-person audit exists only for the Stage 2 API.
 
+M1 implementation notes (for owner sign-off). (a) The residual is clamped to plus or minus 1 m
+(`MAX_RESIDUAL_M`, `types/level_correction.py`); the clamp is not in the DB CHECK, so a record may exceed 1 m
+before clamping. (b) Roles other than the operator (superuser, migrator) are guarded only by the partial unique
+index (one open record per station), not by the overlap trigger. (c) An end (`valid_to`) in the past is accepted in
+Stage 1; M2 must define its effect. (d) `stacks_on_proof_offset` is record-only in Stage 1: enforcing it against the
+rating-reference offset belongs to Stage 2 (M2/M4a, decision 9). (e) The table is excluded from the blanket
+SELECT and the table browser like `manual_stage_readings` (free-text names and reasons).
+
 Tests: constant, linear, edge holding, validity boundaries, apply/remove round
 trip, bounds, no-record identity; the trigger rejects overlap and cross-tenant
 writes on the PostGIS container; the CLI writes an audit row.

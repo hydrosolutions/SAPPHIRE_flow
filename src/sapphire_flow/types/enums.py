@@ -453,6 +453,8 @@ class AuditEventType(Enum):
     OPERATIONAL_WEATHER_REFRESH = "operational_weather_refresh"
     STATION_INGEST_PAUSE_CHANGED = "station_ingest_pause_changed"
     SKILL_COMPARISON_PUBLISHED = "skill_comparison_published"
+    LEVEL_CORRECTION_ADDED = "level_correction_added"
+    LEVEL_CORRECTION_ENDED = "level_correction_ended"
 
 
 class ProvisionalIfsTailMode(Enum):

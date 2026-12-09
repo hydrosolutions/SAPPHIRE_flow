@@ -4,6 +4,7 @@ from uuid import UUID
 from sapphire_flow.types.enums import AlertEligibility, ModelTier
 
 StationId = NewType("StationId", UUID)
+LevelCorrectionId = NewType("LevelCorrectionId", UUID)
 BasinId = NewType("BasinId", UUID)
 ForecastId = NewType("ForecastId", UUID)
 PublicationDecisionId = NewType("PublicationDecisionId", UUID)

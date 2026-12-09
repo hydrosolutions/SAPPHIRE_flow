@@ -521,6 +521,10 @@ def _signature(conn: sa.Connection, role: str) -> dict[str, list[str]]:
 _SUPERSEDE_COLUMNS = {
     ("manual_stage_readings", "superseded_at"),
     ("manual_stage_readings", "superseded_by_delivery_id"),
+    ("level_corrections", "valid_to"),
+    ("level_corrections", "ended_by"),
+    ("level_corrections", "ended_at"),
+    ("level_corrections", "end_reason"),
 }
 
 
@@ -584,7 +588,8 @@ def _assert_plain_role(db: OperatorDb) -> None:
             ),
             {"r": OPERATOR},
         ).one()
-        # The only column grants: the two supersede markers of Plan 545 M0.
+        # The only column grants: the supersede markers (Plan 545 M0) and the
+        # end markers of a level correction (M1).
         assert _column_acl_entries(conn, OPERATOR) == _SUPERSEDE_COLUMNS
     assert tuple(row)[:6] == (False,) * 6
     assert row.rolconnlimit == -1
@@ -928,7 +933,7 @@ class TestBootstrapConvergesToTheSafeStateWhenTheGuardIsBroken:
             db.scalar(
                 "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%operator_guard%'"
             )
-            == 13
+            == 16
         )
 
 
@@ -1788,5 +1793,5 @@ class TestCurrentHeadDowngradeRefusal:
         with pytest.raises(RuntimeError, match="0095 retains.*downgrade refused"):
             _alembic("downgrade", "0066")
         assert snapshot() == before
-        assert _guard_object_counts(db) == (13, 4)
+        assert _guard_object_counts(db) == (16, 5)
         assert _dml_privileges(db)
