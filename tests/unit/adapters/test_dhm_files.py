@@ -6,6 +6,7 @@ from sapphire_flow.adapters.dhm_files import (
     DhmFileFormatError,
     parse_daily_flow,
     parse_rating_tables,
+    parse_staff_gauge,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "dhm"
@@ -51,3 +52,70 @@ def test_rating_tables_reject_unknown_line_inside_block() -> None:
         parse_rating_tables(
             text.replace("0,2\n--------------------", "unknown\n--------------------")
         )
+
+
+STAFF = (
+    "Staff Gauge Readings of Station: 999 in m\n2024\n"
+    "02/Jan/2024,08:00,1.50\n01/Jan/2024,16:00,1.25\n01/Jan/2024,08:00,1.00\n"
+)
+
+
+class TestParseStaffGauge:
+    def test_rows_are_sorted_and_converted_from_nepal_local_time_to_utc(self) -> None:
+        parsed = parse_staff_gauge(STAFF)
+        assert parsed.station_code == "999"
+        assert [r.stage_m for r in parsed.readings] == [1.0, 1.25, 1.5]
+        assert [r.timestamp.isoformat() for r in parsed.readings] == [
+            "2024-01-01T02:15:00+00:00",
+            "2024-01-01T10:15:00+00:00",
+            "2024-01-02T02:15:00+00:00",
+        ]
+
+    def test_midnight_local_reading_falls_on_the_previous_utc_day(self) -> None:
+        text = "Staff Gauge Readings of Station: 999 in m\n2024\n01/Jan/2024,00:00,1\n"
+        (reading,) = parse_staff_gauge(text).readings
+        assert reading.timestamp.isoformat() == "2023-12-31T18:15:00+00:00"
+
+    def test_date_format_is_explicit_per_file(self) -> None:
+        text = "Staff Gauge Readings of Station: 999 in m\n2024\n2024-01-01,08:00,1\n"
+        parsed = parse_staff_gauge(text, date_format="%Y-%m-%d")
+        assert len(parsed.readings) == 1
+        with pytest.raises(DhmFileFormatError, match="invalid date"):
+            parse_staff_gauge(text)
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("Daily Flow of Station: 9 in m3/s\n", "invalid staff-gauge title"),
+            ("Staff Gauge Readings of Station: 9 in m\n2024\n", "no readings"),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2024\n01/Jan/2024,08:00,x\n",
+                "invalid stage",
+            ),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2024\n"
+                "01/Jan/2024,08:00,nan\n",
+                "non-finite stage",
+            ),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2024\n01/Jan/2024,25:00,1\n",
+                "invalid time",
+            ),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2024\n01/Jan/2024,08:00\n",
+                "unknown staff-gauge line",
+            ),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2024\n"
+                "01/Jan/2024,08:00,1\n01/Jan/2024,08:00,2\n",
+                "duplicate timestamp",
+            ),
+            (
+                "Staff Gauge Readings of Station: 9 in m\n2023\n01/Jan/2024,08:00,1\n",
+                "declared years do not match",
+            ),
+        ],
+    )
+    def test_rejects_malformed_files(self, text: str, message: str) -> None:
+        with pytest.raises(DhmFileFormatError, match=message):
+            parse_staff_gauge(text)

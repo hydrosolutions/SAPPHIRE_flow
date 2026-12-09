@@ -72,10 +72,15 @@ class TestBootstrapExpectsExactlyTheMigrationsTriggers:
         created = {name for _, name, _ in module.ROW_TRIGGERS}
         created.add(module.STATION_TRIGGER[1])
         created |= {name for _, name in module.TRUNCATE_TRIGGERS}
+        # Migration 0103 adds the manual-stage guards (checked by its own tests).
+        created |= {
+            f"trg_manual_stage_readings_operator_guard_{event}"
+            for event in ("insert", "update", "truncate")
+        }
         sql = _BOOTSTRAP_SQL.read_text()
         named = set(re.findall(r"'(trg_[a-z_]+_operator_guard_[a-z]+)'", sql))
         assert named == created
-        assert len(created) == 10
+        assert len(created) == 13
 
     def test_the_bootstrap_names_the_role_the_guard_watches(self) -> None:
         module = _load()

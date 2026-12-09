@@ -116,7 +116,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0097 retains declared hindcast and verification period identity.
 # Migration 0099 admits immutable October discharge through the scoped operator.
 # Migration 0102 binds model artifacts and protected evidence to serving YAML.
-_RELEASE_B_HEAD = "0102"
+# Migration 0103 stores delivered manual staff-gauge stage (level correction M0).
+_RELEASE_B_HEAD = "0103"
 
 
 def _down_revisions() -> dict[str, str | None]:

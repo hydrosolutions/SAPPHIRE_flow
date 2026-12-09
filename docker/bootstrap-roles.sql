@@ -570,7 +570,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_events', 'bafu_unit_read_holds', 'bafu_unit_hold_releases',
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
-                       'operational_weather_cache')
+                       'operational_weather_cache', 'manual_stage_readings')
 ORDER BY c.relname
 \gexec
 
@@ -1076,13 +1076,16 @@ RESET lock_timeout;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_operator;
 GRANT USAGE ON SCHEMA public TO sapphire_operator;
 
--- Every guard trigger of migration 0067, by table, name, function and
+-- Every guard trigger of migrations 0067 and 0103, by table, name, function and
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
 -- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
 -- wrong-role condition is a broken guard).
-SELECT count(*) = 10 AS operator_guard_ok
+-- The three manual_stage_readings guards (migration 0103) are expected only
+-- while that table exists, so a downgrade past 0103 leaves the check meaningful.
+SELECT count(*) = 10 + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
+                            THEN 0 ELSE 3 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1103,6 +1106,12 @@ FROM (VALUES
     ('rating_curves', 'trg_rating_curves_operator_guard_truncate',
         'operator_guard_truncate', 34),
     ('stations', 'trg_stations_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_insert',
+        'operator_guard_manual_stage_row', 7),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_update',
+        'operator_guard_manual_stage_row', 19),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t
@@ -1135,6 +1144,15 @@ JOIN pg_catalog.pg_proc p
     -- to draw its key; the store drops the implicit RETURNING.
     GRANT INSERT ON audit_log TO sapphire_operator;
     GRANT USAGE ON SEQUENCE audit_log_id_seq TO sapphire_operator;
+    -- Plan 545 M0: manual staff-gauge stage import. The column UPDATE is the
+    -- supersede marker only; stage values and identity columns are immutable.
+    DO $$ BEGIN
+        IF to_regclass('public.manual_stage_readings') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.manual_stage_readings TO sapphire_operator;
+            GRANT UPDATE (superseded_at, superseded_by_delivery_id)
+                ON public.manual_stage_readings TO sapphire_operator;
+        END IF;
+    END $$;
 \else
     DO $$
     BEGIN
@@ -1148,6 +1166,14 @@ JOIN pg_catalog.pg_proc p
 \else
     ALTER ROLE sapphire_operator NOLOGIN;
 \endif
+
+-- Plan 545 M0: restricted manual stage is excluded from the blanket SELECT above;
+-- only the API (the M3 diagnose path) reads it. The worker role has no access.
+DO $$ BEGIN
+    IF to_regclass('public.manual_stage_readings') IS NOT NULL THEN
+        GRANT SELECT ON public.manual_stage_readings TO sapphire_api;
+    END IF;
+END $$;
 
 -- Minimal invoker guard reads only; no activation or protected-content grants.
 GRANT SELECT (tenant_id, state) ON provisional_discharge_permissions

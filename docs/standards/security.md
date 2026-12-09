@@ -1248,6 +1248,28 @@ import writes none) and no `SELECT` on `audit_log`: the store drops the implicit
 confidentiality or availability (a role holding `DELETE`/`UPDATE` can still `LOCK TABLE` or
 `SELECT ... FOR UPDATE` and block ingest, and advisory locks are open to any role).
 
+**Manual staff-gauge stage (Plan 545 M0, migration `0103`).** `manual_stage_readings` is restricted DHM data
+held outside `observations`. It is excluded from the blanket runtime `SELECT` in `bootstrap-roles.sql` and from
+the admin table browser (`_PROTECTED_INPUT_TABLES`); `sapphire_api` gets one explicit `SELECT` (the later
+diagnose endpoint) and `sapphire_worker` has none. The operator holds `SELECT`/`INSERT` on it plus
+`UPDATE (superseded_at, superseded_by_delivery_id)` only (inside the `operator_guard_ok` block; the two
+column ACL entries are the single permitted column grants in `test_operator_role.py`), no `DELETE`, and no
+`UPDATE` of any stage or identity column. Tenant isolation is the database's, as for `observations`:
+migration `0103` adds row triggers `trg_manual_stage_readings_operator_guard_insert`/`_update`
+(`SECURITY INVOKER`, `WHEN (session_user = 'sapphire_operator')`, pinned `search_path`, function
+`operator_guard_manual_stage_row`) refusing any row whose station is outside tenant `chwrr` and any UPDATE that
+moves a row between stations, plus the shared `operator_guard_truncate` statement trigger. The bootstrap
+counts these three with the 0067 triggers (13 in all) and grants the operator nothing if one is missing or
+disabled; the update trigger also makes the supersede markers immutable (a set marker can never be cleared or
+retargeted, and an UPDATE must set one); the command's `enforce_tenant_isolation` check remains in front. The import takes a station-keyed
+advisory lock (`PgManualStageStore.lock_station`), never
+`lock_tenant`, so live capture commits are not blocked.
+
+Known limits (accepted for M0): (a) a direct-SQL partial supersede `UPDATE` by the operator role can surface the
+failing row in PostgreSQL's server error detail (the operator already holds `SELECT` on the table, so no new
+exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
+changed-stage-reference rejection is tested with the fake store only.
+
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with
 `WHEN (session_user = 'sapphire_operator')` on `observations` and `rating_curves` (INSERT, UPDATE, DELETE),
 a matching `BEFORE INSERT` trigger on `stations`, and `BEFORE TRUNCATE` statement triggers refuse every

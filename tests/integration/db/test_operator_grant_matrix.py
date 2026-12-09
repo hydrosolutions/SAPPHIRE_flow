@@ -29,6 +29,7 @@ from testcontainers.postgres import PostgresContainer
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.ids import TenantId
 from tests.integration.db.dhm_import_support import (
+    run_manual_stage,
     run_qc,
     run_replace,
     run_stations,
@@ -44,11 +45,14 @@ class Command(Enum):
     STATIONS = "stations"
     REPLACE = "replace"
     QC = "qc"
+    MANUAL_STAGE = "manual_stage"
 
 
 _ALL = frozenset(Command)
 _REPLACE_QC = frozenset({Command.REPLACE, Command.QC})
+_REPLACE_MANUAL = frozenset({Command.REPLACE, Command.MANUAL_STAGE})
 _ONLY_REPLACE = frozenset({Command.REPLACE})
+_ONLY_MANUAL = frozenset({Command.MANUAL_STAGE})
 _ONLY_STATIONS = frozenset({Command.STATIONS})
 
 
@@ -97,7 +101,7 @@ MATRIX: tuple[Grant, ...] = (
     ),
     Grant(
         sql="GRANT SELECT ON rating_curves TO {role}",
-        commands=_ONLY_REPLACE,
+        commands=_REPLACE_MANUAL,
         denied_on="table rating_curves",
     ),
     Grant(
@@ -130,6 +134,24 @@ MATRIX: tuple[Grant, ...] = (
         commands=_ONLY_REPLACE,
         denied_on="table observations",
     ),
+    Grant(
+        sql="GRANT SELECT ON manual_stage_readings TO {role}",
+        commands=_ONLY_MANUAL,
+        denied_on="table manual_stage_readings",
+    ),
+    Grant(
+        sql="GRANT INSERT ON manual_stage_readings TO {role}",
+        commands=_ONLY_MANUAL,
+        denied_on="table manual_stage_readings",
+    ),
+    Grant(
+        sql=(
+            "GRANT UPDATE (superseded_at, superseded_by_delivery_id) "
+            "ON manual_stage_readings TO {role}"
+        ),
+        commands=_ONLY_MANUAL,
+        denied_on="table manual_stage_readings",
+    ),
 )
 
 
@@ -141,6 +163,7 @@ _RUNNERS: dict[Command, Callable[[sa.Connection], None]] = {
     Command.STATIONS: run_stations,
     Command.REPLACE: run_replace,
     Command.QC: run_qc,
+    Command.MANUAL_STAGE: run_manual_stage,
 }
 
 _WIPE_CHWRR_ROWS = (

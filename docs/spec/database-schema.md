@@ -1678,3 +1678,27 @@ output artifact/issue time. Standard and expired-test purpose semantics remain
 separate. Publication remains standard-only. Runtime cannot SELECT protected
 lineage columns; `native_rating_lineage(uuid,boolean)` exposes only native-purpose
 rows. Downgrade refuses surviving native provenance or native forecasts.
+
+
+## Manual staff-gauge stage (level correction Stage 1, M0)
+
+Migration 0103 adds `manual_stage_readings`: delivered manual stage per station
+and UTC timestamp (`stage_m`, `delivery_id`, `source_file`, declared
+`stage_reference`, `imported_by`, `imported_at`, nullable `qc_flag`, and the
+`superseded_at` / `superseded_by_delivery_id` pair, both set or both NULL). A
+partial unique index keeps one current row per station and timestamp, and
+`(station_id, timestamp, delivery_id)` is unique so a delivery is judged against
+its own history. It is not in `observations`. Restricted: excluded from the blanket
+runtime SELECT and the table browser; only `sapphire_api` (diagnose path) reads it
+and only the operator import writes it. Downgrade refuses while rows exist.
+
+Every delivery stores all of its rows. A row repeating the current value of an
+earlier delivery is stored already superseded (`superseded_by_delivery_id` names
+the delivery holding the current row), so a replay is judged only against the
+delivery's own rows and can never restore a value a later delivery corrected. A
+delivery id is immutable: the same id with different content (extra, missing or
+changed timestamps) is refused. The operator role is limited to `chwrr` stations
+by row triggers (see `security.md`). Downgrade takes an `ACCESS EXCLUSIVE` lock
+before its emptiness check.
+The downgrade sets a 5 s `lock_timeout` so it fails rather than deadlocking with a running import (the
+importer reads `stations` before this table; the downgrade drops the foreign key on `stations`).

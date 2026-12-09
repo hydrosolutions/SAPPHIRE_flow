@@ -5312,9 +5312,10 @@ def run_qualification_case(
         "provisional_evaluation_grants",
         "operational_weather_cache",
         "forecast_weather_summaries",
+        "manual_stage_readings",
     ]
     names = [*unchanged_tables, "stations"]
-    assert len(names) == len(set(names)) == 74
+    assert len(names) == len(set(names)) == 75
     assert set(names) == set(db.metadata.tables)
     shared = assert_shared_requirements()
     original_assembler = nepal_onboarding.assemble_station_training_data

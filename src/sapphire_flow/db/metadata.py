@@ -3837,3 +3837,59 @@ operational_weather_cache = sa.Table(
         name="ck_operational_weather_json",
     ),
 )
+
+# Plan 545 M0: delivered manual staff-gauge stage. Restricted DHM data, kept out of
+# `observations`; written only by the operator import command, read only by the
+# diagnose endpoint. Excluded from the blanket runtime SELECT and the table browser.
+manual_stage_readings = sa.Table(
+    "manual_stage_readings",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False
+    ),
+    sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("stage_m", sa.Double, nullable=False),
+    sa.Column("delivery_id", sa.Text, nullable=False),
+    sa.Column("source_file", sa.Text, nullable=False),
+    sa.Column("stage_reference", sa.Text, nullable=False),
+    sa.Column("imported_by", sa.Text, nullable=False),
+    sa.Column("imported_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("qc_flag", sa.Text, nullable=True),
+    sa.Column("superseded_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("superseded_by_delivery_id", sa.Text, nullable=True),
+    sa.UniqueConstraint(
+        "station_id",
+        "timestamp",
+        "delivery_id",
+        name="uq_manual_stage_readings_delivery",
+    ),
+    sa.Index(
+        "uq_manual_stage_readings_current",
+        "station_id",
+        "timestamp",
+        unique=True,
+        postgresql_where=sa.text("superseded_at IS NULL"),
+    ),
+    sa.CheckConstraint(
+        "stage_m NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+        name="ck_manual_stage_readings_finite",
+    ),
+    sa.CheckConstraint(
+        "stage_reference IN ('assumed_same_as_rating', 'confirmed_same_as_rating')",
+        name="ck_manual_stage_readings_reference",
+    ),
+    sa.CheckConstraint(
+        "length(btrim(delivery_id)) > 0 AND length(btrim(imported_by)) > 0",
+        name="ck_manual_stage_readings_identity",
+    ),
+    sa.CheckConstraint(
+        "(superseded_at IS NULL) = (superseded_by_delivery_id IS NULL)",
+        name="ck_manual_stage_readings_superseded",
+    ),
+)
