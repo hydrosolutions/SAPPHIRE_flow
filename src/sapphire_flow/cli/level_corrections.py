@@ -107,8 +107,6 @@ def run_command(
         conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
         tenants, stations = PgTenantStore(conn), PgStationStore(conn)
         store, audit = PgLevelCorrectionStore(conn), PgAuditLogStore(conn)
-        tenants, stations = PgTenantStore(conn), PgStationStore(conn)
-        store, audit = PgLevelCorrectionStore(conn), PgAuditLogStore(conn)
         if args.command == "end":
             end_level_correction(
                 ctx,
@@ -171,7 +169,8 @@ def _record_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--stacks-on-proof-offset",
         action="store_true",
-        help="acknowledge the record sits on top of a non-zero proof offset",
+        help="record the acknowledgement that the record sits on a non-zero proof "
+        "offset; Stage 1 only stores it, enforcement is Stage 2 (M2/M4a)",
     )
 
 

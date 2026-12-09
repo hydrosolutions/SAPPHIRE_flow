@@ -3292,7 +3292,8 @@ lock or a row lock. Migration 0104 also adds `stations.discharge_source` and
 `stations.level_correction_active` (stored, unused until Stage 2). A new operator-written table
 needs: guard triggers plus the bootstrap guard count and `operator_guard_ok` grants,
 `test_operator_grant_matrix.py` (a command and its grants), `test_operator_role.py` column-ACL set,
-and a decision on the blanket SELECT and table-browser exposure. Verify
+and the blanket-SELECT exclusion, `_PROTECTED_INPUT_TABLES` and `test_tables_protected_storage.py` (this table is
+excluded: free-text names and reasons). Lock order is station advisory lock first, then the row. Verify
 `tests/unit/types/test_level_correction.py`, `tests/unit/services/test_level_correction.py`,
 `tests/integration/db/test_level_correction_store.py` and the grant-matrix and operator-role tests.
 

@@ -128,5 +128,7 @@ and adds the new one in one transaction. Nothing is edited or deleted. A
 `surveyed_datum` record needs `--surveyed-by` and `--survey-date` and has no range.
 The actor in the audit row is the SYSTEM with `--operator` in its detail;
 `--requested-by` is free text and is NOT a verified person. `--stacks-on-proof-offset`
-only records the acknowledgement; the CLI does not look up the effective offset.
+only records the acknowledgement; the CLI does not look up the effective offset and nothing enforces it against the
+rating-reference offset in Stage 1 (that belongs to Stage 2, M2/M4a, decision 9). An end time in the past is
+accepted in Stage 1. Run the CLI with the default READ COMMITTED isolation.
 Intervals are half-open `[valid_from, valid_to)` and may not overlap for a station.

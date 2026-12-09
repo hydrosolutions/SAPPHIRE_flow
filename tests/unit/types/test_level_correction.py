@@ -163,6 +163,10 @@ class TestInvariants:
         with pytest.raises(ValueError, match="slope"):
             linear(slope=-1.0)
 
+    def test_an_estimated_record_forbids_survey_fields(self) -> None:
+        with pytest.raises(ValueError, match="surveyed datum only"):
+            record(surveyed_by="someone")
+
     def test_linear_needs_a_pivot(self) -> None:
         with pytest.raises(ValueError, match="pivot"):
             linear(pivot_stage_m=None)

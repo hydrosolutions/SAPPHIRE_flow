@@ -1277,9 +1277,18 @@ The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at,
 'sapphire_operator')`, pinned `search_path`, function `operator_guard_level_correction_row`) that refuse a station
 outside tenant `chwrr`, an INSERT that is pre-ended, an INSERT whose half-open interval overlaps any other record of
 the station (taken under the station advisory lock the store uses), and any UPDATE that is not the end of an open
-record, plus the shared `operator_guard_truncate` trigger; the bootstrap counts them (16 in all). The table is not
-restricted DHM data: `sapphire_api` and `sapphire_worker` read it through the blanket SELECT and the table browser
-lists it. The CLI actor is the SYSTEM (operator handle in the audit detail); `requested_by` is free text and is not a
+record, plus the shared `operator_guard_truncate` trigger; the bootstrap counts them (16 in all). The insert guard
+raises unless the transaction isolation is `read committed`: only then does the overlap check see the row a
+concurrent insert just committed once the advisory lock is granted. Lock order is the station advisory lock first,
+then the row (store and CLI); a direct session that locks the row first can deadlock with them and PostgreSQL
+aborts one transaction (40P01), never producing an overlap. Roles outside the operator (superuser, migrator) are
+guarded only by the partial unique index (one open record per station). `stacks_on_proof_offset` is record-only
+in Stage 1: nothing checks it against the rating-reference offset; enforcement belongs to Stage 2 (M2/M4a,
+decision 9). The table is not
+restricted DHM data, but it carries free-text reasons and names (`requested_by`, `surveyed_by`), so it follows the
+manual-stage pattern: excluded from the blanket runtime `SELECT` and from the admin table browser
+(`_PROTECTED_INPUT_TABLES`); `sapphire_api` has one named `SELECT` and `sapphire_worker` none (Stage 2 grants a
+reader when it needs one). The CLI actor is the SYSTEM (operator handle in the audit detail); `requested_by` is free text and is not a
 verified person.
 
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with

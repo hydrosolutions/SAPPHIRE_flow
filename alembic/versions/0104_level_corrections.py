@@ -9,7 +9,14 @@ The operator role is limited by the database to stations of tenant `chwrr` and
 to a non-overlapping insert / an end-only update (row triggers with WHEN
 session_user = 'sapphire_operator', the 0067 / 0103 pattern). The insert trigger
 takes the station-keyed advisory lock of `PgLevelCorrectionStore.lock_station`
-before its overlap check, so concurrent inserts for one station serialise.
+before its overlap check, so concurrent inserts for one station serialise; it
+refuses any isolation level but READ COMMITTED (a waiter must see the row that
+just committed).
+
+Lock order: station advisory lock first, then the correction row. The store and
+CLI follow it. A direct SQL session that locks the row first (an UPDATE that ends
+a record) and then inserts a replacement can deadlock with such a command;
+PostgreSQL detects it and aborts one transaction (40P01), never an overlap.
 
 `stations.discharge_source` and `stations.level_correction_active` are stored
 here and used only by Stage 2.
@@ -62,6 +69,16 @@ BEGIN
             USING ERRCODE = 'insufficient_privilege';
     END IF;
     IF TG_OP = 'INSERT' THEN
+        -- The overlap check below must see every committed row once the lock is
+        -- granted. Only READ COMMITTED takes a fresh snapshot per statement;
+        -- under REPEATABLE READ or SERIALIZABLE a waiter keeps its old snapshot
+        -- and could miss the row that just committed.
+        IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION
+                'operator INSERT of %.% requires READ COMMITTED isolation',
+                TG_TABLE_SCHEMA, TG_TABLE_NAME
+                USING ERRCODE = 'invalid_transaction_state';
+        END IF;
         PERFORM pg_catalog.pg_advisory_xact_lock(
             {_LOCK_NAMESPACE},
             ('x' || substr(replace(NEW.station_id::text, '-', ''), 1, 8))::bit(32)::int
@@ -143,8 +160,11 @@ CREATE TABLE level_corrections (
    AND fit_start IS NOT NULL AND fit_end IS NOT NULL AND fit_start < fit_end)
   OR (basis = 'surveyed_datum' AND range_min_m IS NULL AND range_max_m IS NULL)),
  CONSTRAINT ck_level_corrections_survey CHECK (
-  basis <> 'surveyed_datum' OR (method = 'constant'
-   AND length(btrim(surveyed_by)) > 0 AND survey_date IS NOT NULL)),
+  (basis = 'surveyed_datum' AND method = 'constant'
+   AND surveyed_by IS NOT NULL AND length(btrim(surveyed_by)) > 0
+   AND survey_date IS NOT NULL)
+  OR (basis = 'estimated_from_pairs'
+   AND surveyed_by IS NULL AND survey_date IS NULL)),
  CONSTRAINT ck_level_corrections_identity CHECK (
   length(btrim(reason)) > 0 AND length(btrim(requested_by)) > 0),
  CONSTRAINT ck_level_corrections_confirmed

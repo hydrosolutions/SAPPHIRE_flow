@@ -570,7 +570,8 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_events', 'bafu_unit_read_holds', 'bafu_unit_hold_releases',
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
-                       'operational_weather_cache', 'manual_stage_readings')
+                       'operational_weather_cache', 'manual_stage_readings',
+                       'level_corrections')
 ORDER BY c.relname
 \gexec
 
@@ -1195,6 +1196,11 @@ DO $$ BEGIN
         GRANT SELECT ON public.manual_stage_readings TO sapphire_api;
     END IF;
 END $$;
+
+-- Plan 545 M1: level corrections carry free-text reasons and names, so they are
+-- excluded from the blanket SELECT too; only the API reads them (the worker has no
+-- reader until Stage 2 grants one).
+GRANT SELECT ON level_corrections TO sapphire_api;
 
 -- Minimal invoker guard reads only; no activation or protected-content grants.
 GRANT SELECT (tenant_id, state) ON provisional_discharge_permissions

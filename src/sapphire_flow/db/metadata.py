@@ -4009,8 +4009,11 @@ level_corrections = sa.Table(
         name="ck_level_corrections_range",
     ),
     sa.CheckConstraint(
-        "basis <> 'surveyed_datum' OR (method = 'constant' "
-        "AND length(btrim(surveyed_by)) > 0 AND survey_date IS NOT NULL)",
+        "(basis = 'surveyed_datum' AND method = 'constant' "
+        "AND surveyed_by IS NOT NULL AND length(btrim(surveyed_by)) > 0 "
+        "AND survey_date IS NOT NULL) "
+        "OR (basis = 'estimated_from_pairs' "
+        "AND surveyed_by IS NULL AND survey_date IS NULL)",
         name="ck_level_corrections_survey",
     ),
     sa.CheckConstraint(

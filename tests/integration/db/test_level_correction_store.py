@@ -181,6 +181,71 @@ class TestOperatorGuardIsTheDatabases:
         assert db.attempt([statement]).refused_by_guard
 
 
+class TestIsolationLevel:
+    def test_the_insert_guard_requires_read_committed(
+        self,
+        db: OperatorDb,  # noqa: F811
+    ) -> None:
+        insert = _sql("s447", "2026-01-01", None)
+        for level in ("REPEATABLE READ", "SERIALIZABLE"):
+            outcome = db.attempt([f"SET TRANSACTION ISOLATION LEVEL {level}", insert])
+            assert outcome.pgcode == "25000", outcome
+            assert "READ COMMITTED" in outcome.message
+        with _trigger_disabled(db, "insert"):
+            assert db.attempt(
+                ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", insert]
+            ).ok
+
+    def test_read_committed_is_accepted(self, db: OperatorDb) -> None:  # noqa: F811
+        assert db.attempt(
+            [
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+                _sql("s447", "2026-01-01", None),
+            ]
+        ).ok
+
+
+class TestSurveyColumns:
+    _SURVEYED = (
+        "INSERT INTO level_corrections (station_id, method, offset_m, valid_from, "
+        "basis, reason, requested_by, created_at, surveyed_by, survey_date) VALUES "
+        "(:s447, 'constant', 0.1, '2026-01-01', 'surveyed_datum', 'r', 'x', now(), "
+        "{by}, {on})"
+    )
+
+    @pytest.mark.parametrize(
+        ("by", "on"),
+        [("NULL", "'2026-01-02'"), ("'surveyor'", "NULL"), ("NULL", "NULL")],
+        ids=["no-surveyor", "no-date", "neither"],
+    )
+    def test_a_surveyed_datum_needs_both_fields(
+        self,
+        db: OperatorDb,  # noqa: F811
+        by: str,
+        on: str,
+    ) -> None:
+        with db.owner.begin() as conn, pytest.raises(sa.exc.IntegrityError) as caught:
+            conn.execute(sa.text(self._SURVEYED.format(by=by, on=on)), db.ids)
+        assert "ck_level_corrections_survey" in str(caught.value)
+
+    def test_both_fields_are_accepted(self, db: OperatorDb) -> None:  # noqa: F811
+        statement = self._SURVEYED.format(by="'surveyor'", on="'2026-01-02'")
+        assert db.attempt([statement]).ok
+
+    def test_an_estimated_record_forbids_survey_fields(
+        self,
+        db: OperatorDb,  # noqa: F811
+    ) -> None:
+        statement = (
+            _sql("s447", "2026-01-01", None)
+            .replace("fit_end)", "fit_end, surveyed_by)")
+            .replace("'2025-06-01')", "'2025-06-01', 'surveyor')")
+        )
+        with db.owner.begin() as conn, pytest.raises(sa.exc.IntegrityError) as caught:
+            conn.execute(sa.text(statement), db.ids)
+        assert "ck_level_corrections_survey" in str(caught.value)
+
+
 class TestEndOnly:
     @pytest.fixture
     def open_record(self, db: OperatorDb, clean: None) -> Iterator[None]:  # noqa: F811
@@ -446,6 +511,199 @@ class TestCommandBoundary:
             assert denied.permission_denied
         finally:
             engine.dispose()
+
+
+class TestWhoCanReadTheTable:
+    def _as(self, db: OperatorDb, role: str, password: str) -> object:  # noqa: F811
+        engine = sa.create_engine(
+            db.harness.role_url(role, password), poolclass=sa.pool.NullPool
+        )
+        try:
+            return db.attempt(["SELECT count(*) FROM level_corrections"], engine=engine)
+        finally:
+            engine.dispose()
+
+    def test_the_api_role_can_select(self, db: OperatorDb) -> None:  # noqa: F811
+        assert self._as(db, "sapphire_api", "api-pw").ok  # type: ignore[attr-defined]
+
+    def test_the_worker_role_cannot_read(self, db: OperatorDb) -> None:  # noqa: F811
+        outcome = self._as(db, "sapphire_worker", "worker-pw")
+        assert outcome.permission_denied, outcome  # type: ignore[attr-defined]
+
+
+class TestLockOrder:
+    """Station advisory lock first, then the row, in the store and CLI path."""
+
+    def _seed(self, db: OperatorDb) -> LevelCorrection:  # noqa: F811
+        record = _record("s447", db, datetime(2026, 1, 1, tzinfo=UTC), None)
+        with db.owner.begin() as conn:
+            PgLevelCorrectionStore(conn).add(record)
+        return record
+
+    _END = (
+        "UPDATE level_corrections SET valid_to = '2026-03-01', ended_by = 'direct', "
+        "ended_at = now(), end_reason = 'x' WHERE id = :id"
+    )
+
+    def test_end_plus_add_against_a_direct_end_waits_without_deadlock(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+    ) -> None:
+        old = self._seed(db)
+        new = _record("s447", db, datetime(2026, 3, 1, tzinfo=UTC), None)
+        ended, direct_started = threading.Event(), threading.Event()
+        outcome: dict[str, str] = {}
+
+        def command() -> None:
+            engine = db.engine()
+            try:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
+                    store = PgLevelCorrectionStore(conn)
+                    store.lock_station(old.station_id)
+                    store.end(
+                        old.id,
+                        valid_to=new.valid_from,
+                        ended_by="cli",
+                        ended_at=NOW,
+                        end_reason="change",
+                    )
+                    ended.set()
+                    direct_started.wait(timeout=10)
+                    time.sleep(0.5)
+                    store.add(new)
+                outcome["command"] = "committed"
+            finally:
+                engine.dispose()
+
+        def direct() -> None:
+            ended.wait(timeout=10)
+            engine = db.engine()
+            try:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
+                    direct_started.set()
+                    conn.execute(sa.text(self._END), {"id": old.id})
+                outcome["direct"] = "committed"
+            except sa.exc.DBAPIError as exc:
+                outcome["direct"] = str(exc.orig)
+            finally:
+                engine.dispose()
+
+        threads = [threading.Thread(target=f) for f in (command, direct)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        assert outcome["command"] == "committed"
+        assert "may only end an open record" in outcome["direct"]
+        assert db.scalar("SELECT count(*) FROM level_corrections") == 2
+
+    def test_a_row_first_session_is_aborted_by_the_deadlock_detector_not_hung(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+    ) -> None:
+        old = self._seed(db)
+        new = _record("s447", db, datetime(2026, 3, 1, tzinfo=UTC), None)
+        row_locked, advisory_held = threading.Event(), threading.Event()
+        outcome: dict[str, str] = {}
+
+        def direct_end_then_insert() -> None:
+            engine = db.engine()
+            try:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '15s'"))
+                    conn.execute(sa.text(self._END), {"id": old.id})
+                    row_locked.set()
+                    advisory_held.wait(timeout=10)
+                    PgLevelCorrectionStore(conn).add(new)
+                outcome["direct"] = "committed"
+            except sa.exc.DBAPIError as exc:
+                outcome["direct"] = str(exc.orig.sqlstate)  # type: ignore[union-attr]
+            finally:
+                engine.dispose()
+
+        def command() -> None:
+            row_locked.wait(timeout=10)
+            engine = db.engine()
+            try:
+                with engine.begin() as conn:
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '15s'"))
+                    store = PgLevelCorrectionStore(conn)
+                    store.lock_station(old.station_id)
+                    advisory_held.set()
+                    store.end(
+                        old.id,
+                        valid_to=new.valid_from,
+                        ended_by="cli",
+                        ended_at=NOW,
+                        end_reason="change",
+                    )
+                outcome["command"] = "committed"
+            except (sa.exc.DBAPIError, ValueError) as exc:
+                outcome["command"] = str(getattr(exc.orig, "sqlstate", exc))  # type: ignore[union-attr]
+            finally:
+                engine.dispose()
+
+        threads = [
+            threading.Thread(target=f) for f in (direct_end_then_insert, command)
+        ]
+        started = time.monotonic()
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=40)
+        assert time.monotonic() - started < 30, "sessions hung instead of aborting"
+        assert "40P01" in outcome.values(), outcome
+        assert (
+            db.scalar("SELECT count(*) FROM level_corrections WHERE valid_to IS NULL")
+            <= 1
+        )
+
+
+class TestFailedReplacementRollsTheEndBack:
+    def test_the_end_is_undone_when_the_replacement_is_refused(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Owner-written blocker overlapping the open record (the operator cannot
+        # create this); ending the open record at T0+5d leaves a replacement
+        # starting then that overlaps the blocker, so the INSERT is refused
+        # after the end succeeded.
+        with db.owner.begin() as conn:
+            for start, end in (("2026-01-01", None), ("2026-01-11", "2026-01-21")):
+                conn.execute(sa.text(_sql("s447", start, end)), db.ids)
+            old_id = conn.scalar(
+                sa.text("SELECT id FROM level_corrections WHERE valid_to IS NULL")
+            )
+        args = _parser().parse_args(
+            [
+                "--tenant", "chwrr", "--station", "447", "--operator", "op",
+                "change", "--id", str(old_id),
+                "--method", "constant", "--basis", "estimated_from_pairs",
+                "--offset-m", "0.2", "--range-min-m", "1", "--range-max-m", "3",
+                "--valid-from", (T0 + timedelta(days=5)).isoformat(),
+                "--reason", "again", "--requested-by", "x",
+                "--fit-start", "2025-01-01T00:00:00+00:00",
+                "--fit-end", "2025-06-01T00:00:00+00:00",
+            ]
+        )  # fmt: skip
+        engine = db.engine()
+        try:
+            with pytest.raises(LevelCorrectionOverlapError):
+                run_command(args, identity=CHWRR, engine=engine, apply=True, now=NOW)
+        finally:
+            engine.dispose()
+        still_open = db.scalar(
+            "SELECT count(*) FROM level_corrections "
+            "WHERE valid_to IS NULL AND ended_at IS NULL"
+        )
+        assert still_open == 1
+        assert db.scalar("SELECT count(*) FROM level_corrections") == 2
 
 
 class TestStationSettings:

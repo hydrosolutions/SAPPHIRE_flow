@@ -94,6 +94,8 @@ class LevelCorrection:
             if not (self.surveyed_by and self.survey_date):
                 raise ValueError("a surveyed datum needs surveyed_by and survey_date")
         else:
+            if self.surveyed_by is not None or self.survey_date is not None:
+                raise ValueError("survey fields belong to a surveyed datum only")
             if self.range_min_m is None or self.range_max_m is None:
                 raise ValueError("an estimated correction needs a checked range")
             if self.range_min_m > self.range_max_m:

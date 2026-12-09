@@ -145,18 +145,27 @@ class TestChange:
         assert ended.valid_to == new.valid_from
         assert added.id == new.id
 
-    def test_a_replacement_that_cannot_be_added_is_refused(self) -> None:
+    def test_a_refused_replacement_is_raised_after_the_end_was_applied(self) -> None:
+        # The service has no transaction of its own: the end stays applied in the
+        # store and the caller's transaction undoes it (proved against Postgres in
+        # tests/integration/db/test_level_correction_store.py).
         world = World()
         old = world.add(valid_to=None)
-        blocker = world.rec(
-            valid_from=T0 - timedelta(days=9), valid_to=T0 - timedelta(days=1)
+        world.store.records.append(
+            world.rec(
+                valid_from=T0 + timedelta(days=10), valid_to=T0 + timedelta(days=20)
+            )
         )
-        world.store.records.append(blocker)
-        new = world.rec(valid_from=T0 - timedelta(days=5), valid_to=None)
-        with pytest.raises((LevelCorrectionOverlapError, ValueError)):
+        new = world.rec(valid_from=T0 + timedelta(days=5), valid_to=None)
+        with pytest.raises(LevelCorrectionOverlapError):
             change_level_correction(
                 world.ctx,
                 **world.wiring(),  # type: ignore[arg-type]
                 ending=old.id,
                 replacement=new,
             )
+        assert world.store.fetch(old.id).valid_to == new.valid_from  # type: ignore[union-attr]
+        assert world.store.fetch(new.id) is None
+        assert [e.event_type for e in world.audit.entries][-1] is (
+            AuditEventType.LEVEL_CORRECTION_ENDED
+        )

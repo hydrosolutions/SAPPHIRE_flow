@@ -1723,6 +1723,7 @@ free text, not a verified person; `confirmed_by`/`confirmed_at` are nullable and
 together. Also added to `stations` and used only by Stage 2: `discharge_source`
 (`manual_converted` default | `corrected_automatic`) and `level_correction_active`
 (default false). Downgrade refuses while records or non-default settings exist
-(5 s lock wait, run with imports and ingest stopped). Readable by `sapphire_api` and
-`sapphire_worker` through the blanket SELECT and listed by the admin table browser;
-corrections are not restricted DHM data.
+(5 s lock wait, run with imports and ingest stopped). Excluded from the blanket runtime SELECT and the admin
+table browser (free-text names and reasons); only `sapphire_api` has a named SELECT. The operator insert
+trigger requires READ COMMITTED isolation. `surveyed_by`/`survey_date` are required for `surveyed_datum` and
+forbidden otherwise (explicit NULL tests in the CHECK).
