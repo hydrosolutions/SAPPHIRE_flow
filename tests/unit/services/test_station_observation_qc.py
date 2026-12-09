@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -491,3 +492,62 @@ class TestParityWithLiveIngest:
         zero = _live_and_mine(PARITY_CASES["skip_empties_the_group"])[0]
         assert zero.counts["unchecked"] == 48 and zero.zero_rule_groups
         assert not _live_and_mine(PARITY_CASES["one_rule_group"])[0].zero_rule_groups
+
+
+def _flat_wiggle(n: int, step: timedelta) -> list[RawObservation]:
+    return _raws([2.0 + 0.001 * (i % 50) for i in range(n)], step, "water_level")
+
+
+class TestBulkLoad:
+    def test_twenty_thousand_readings_are_checked_in_seconds(self) -> None:
+        # The cohort-size check once re-counted the whole cohort for every
+        # reading (quadratic): ~100k readings never finished.
+        started = time.monotonic()
+        report, _ = _mine(_flat_wiggle(20_000, timedelta(minutes=10)), datum=0.0)
+        assert report.counts["passed"] == 20_000
+        assert time.monotonic() - started < 20
+
+
+class TestUndeclaredCadence:
+    def test_ten_minute_series_is_checked(self) -> None:
+        report, _ = _mine(_flat_wiggle(200, timedelta(minutes=10)), datum=0.0)
+        assert (report.counts["passed"], report.zero_rule_groups) == (200, ())
+
+    def test_five_minute_series_has_no_rule_and_stays_unchecked(self) -> None:
+        # Rules are matched on the exact inferred step; none declares 300 s.
+        report, _ = _mine(_flat_wiggle(200, timedelta(minutes=5)), datum=0.0)
+        assert report.counts["unchecked"] == 200
+        (group,) = report.zero_rule_groups
+        assert (group.reason, group.inferred_time_step_seconds) == (
+            "no_rule_declares_it",
+            300.0,
+        )
+
+    def test_a_declared_five_minute_rule_set_checks_the_series(self) -> None:
+        declared = QcRuleSet(
+            version="t",
+            rules=(
+                QcRuleParams(
+                    rule_id="range_check",
+                    rule_version="1.0.0",
+                    parameter="water_level",
+                    time_step=timedelta(minutes=5),
+                    thresholds={"value_min": -2.0, "value_max": 20.0},
+                ),
+            ),
+        )
+        raws = _flat_wiggle(200, timedelta(minutes=5))
+        reader, obs = _loaded(raws)
+        report = run_stage1_qc(
+            obs,
+            reader,
+            FakeClimBaselineStore(),
+            STATION,
+            "water_level",
+            declared,
+            station_networks=NETWORKS,
+            datum=0.0,
+            overrides=(),
+            target_ids=frozenset(o.id for o in obs),
+        )
+        assert (report.counts["passed"], report.zero_rule_groups) == (200, ())

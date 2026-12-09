@@ -2621,6 +2621,16 @@ exclude unprotected, unheld legacy rows. No raw event SELECT is granted to API.
 QC reads use `QcContextWindow` (station, parameter, optional source, and half-open
 time window) and a shared immutable dependency digest. Migration 0078 materializes
 the bounded cohort and its excluded/absent/partial-release boundary markers once.
+Migration 0107 derives each row's segment with a running window sum over one combined
+timeline instead of joining two materialized CTEs: the join was planned from pre-load row
+estimates and became a quadratic nested loop on a fresh bulk load. Segment values are
+unchanged; `tests/integration/store/test_observation_qc_window_scaling.py` compares the 0078
+definition with the current one and bounds the 20,000-row read. Likewise
+`services/qc.py::_require_shared_context` must stay linear in the cohort (hoisted cohort count;
+`tests/unit/services/test_station_observation_qc.py::TestBulkLoad`). QC rules are matched on the
+exact inferred time step (`QcRuleSet.rules_for`); a step no `[[qc_rules.rules]]` declares (for
+example 300 s) leaves rows `qc_unchecked` by design (Plan 272/323) -- declare rules, do not widen
+the match.
 The digest covers row presence, numeric/provenance state, latest unit fingerprint,
 and effective eligibility; no global historical event ledger is hashed. Source-filtered
 reads exclude other sources from both segmentation and dependencies. Unfiltered

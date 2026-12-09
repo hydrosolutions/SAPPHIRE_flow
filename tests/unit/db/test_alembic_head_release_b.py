@@ -120,7 +120,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0104 stores level corrections and two station settings (M1).
 # Migration 0105 stores the CHWRR daily-discharge reference table (M0b).
 # Migration 0106 appends the dated native rating selection register.
-_RELEASE_B_HEAD = "0106"
+# Migration 0107 replaces the QC window segment join with a running window sum.
+_RELEASE_B_HEAD = "0107"
 
 
 def _down_revisions() -> dict[str, str | None]:

@@ -70,11 +70,8 @@ def _require_shared_context(observations: list[Observation]) -> None:
         raise ConfigurationError("unit-governed QC requires shared bounded context")
     if bounded:
         first = bounded[0]
-        if any(
-            t.cohort_size is not None
-            and t.cohort_size != len({o.id for o in observations})
-            for t in bounded
-        ):
+        cohort = len({o.id for o in observations})
+        if any(t.cohort_size is not None and t.cohort_size != cohort for t in bounded):
             raise ConfigurationError("QC neighbours require the full cohort")
         if len(bounded) != len(observations) or any(
             t.window != first.window or t.context_sha256 != first.context_sha256

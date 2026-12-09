@@ -699,8 +699,8 @@ is deferred.
 gauge type and datum (set at station creation), converts the reading, stores it and writes one
 audit row, then runs the same Stage 1 quality checks as live ingest (in memory on a dry run).
 Dry run by default; `--apply` writes. Exit 0 ok, 2 usage or bad file, 3 refused: the station has
-no datum (range and outlier checks would be skipped), no quality rule applies to the series (too
-few readings per day), or the stored data changed while the checks ran. With `--apply` a
+no datum (range and outlier checks would be skipped), no quality rule applies to the series (rules
+are matched on the series' exact time step, see below), or the stored data changed while the checks ran. With `--apply` a
 refusal rolls the whole load back ("NOTHING WAS SAVED"). `--allow-unchecked` accepts the first
 two, not the third:
 
@@ -709,6 +709,16 @@ uv run python -m sapphire_flow.cli.load_station_observations water-level \
   --tenant chwrr --station-code 00001 --network research --csv "$SANDBOX_DIR/gauge_heights.csv" \
   --time-column timestamp_npt --value-column water_level_m   # add --apply to write
 ```
+
+**Time steps with no rule, and large files.** The built-in rules exist only for 10-minute,
+hourly and daily series. A 5-minute (or any other) series gets no rule, so every row stays
+`qc_unchecked` and the load is refused (`no_rule_declares_it`, with the step it inferred); with
+`--allow-unchecked` the rows are saved unchecked, not passed. To have them checked, declare
+`[[qc_rules.rules]]` rows for that step (same `parameter`, `time_step_seconds = 300`, thresholds
+chosen for that cadence, not copied blindly from the 10-minute rows) in the deployment config, then load again. One call may
+carry the whole file (about 100,000 rows took roughly a minute on a laptop database after
+migration 0107); there is no need to split it by month. Before 0107 a fresh bulk load planned
+a quadratic join and a single call over about 100,000 rows did not finish.
 
 `discharge` (measured discharge, for a station that has it) takes the same flags except
 `--value-kind`. The command prints one worked example (`example: reading 2 m -> stored 1482 m
