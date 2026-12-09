@@ -29,6 +29,7 @@ from testcontainers.postgres import PostgresContainer
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.ids import TenantId
 from tests.integration.db.dhm_import_support import (
+    run_level_correction,
     run_manual_stage,
     run_qc,
     run_replace,
@@ -46,6 +47,7 @@ class Command(Enum):
     REPLACE = "replace"
     QC = "qc"
     MANUAL_STAGE = "manual_stage"
+    LEVEL_CORRECTION = "level_correction"
 
 
 _ALL = frozenset(Command)
@@ -53,6 +55,7 @@ _REPLACE_QC = frozenset({Command.REPLACE, Command.QC})
 _REPLACE_MANUAL = frozenset({Command.REPLACE, Command.MANUAL_STAGE})
 _ONLY_REPLACE = frozenset({Command.REPLACE})
 _ONLY_MANUAL = frozenset({Command.MANUAL_STAGE})
+_ONLY_LEVEL = frozenset({Command.LEVEL_CORRECTION})
 _ONLY_STATIONS = frozenset({Command.STATIONS})
 
 
@@ -152,6 +155,24 @@ MATRIX: tuple[Grant, ...] = (
         commands=_ONLY_MANUAL,
         denied_on="table manual_stage_readings",
     ),
+    Grant(
+        sql="GRANT SELECT ON level_corrections TO {role}",
+        commands=_ONLY_LEVEL,
+        denied_on="table level_corrections",
+    ),
+    Grant(
+        sql="GRANT INSERT ON level_corrections TO {role}",
+        commands=_ONLY_LEVEL,
+        denied_on="table level_corrections",
+    ),
+    Grant(
+        sql=(
+            "GRANT UPDATE (valid_to, ended_by, ended_at, end_reason) "
+            "ON level_corrections TO {role}"
+        ),
+        commands=_ONLY_LEVEL,
+        denied_on="table level_corrections",
+    ),
 )
 
 
@@ -164,6 +185,7 @@ _RUNNERS: dict[Command, Callable[[sa.Connection], None]] = {
     Command.REPLACE: run_replace,
     Command.QC: run_qc,
     Command.MANUAL_STAGE: run_manual_stage,
+    Command.LEVEL_CORRECTION: run_level_correction,
 }
 
 _WIPE_CHWRR_ROWS = (

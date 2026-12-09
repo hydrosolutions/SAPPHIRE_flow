@@ -1,0 +1,182 @@
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.ids import LevelCorrectionId, StationId
+from sapphire_flow.types.level_correction import (
+    LevelCorrection,
+    RangeFlag,
+    apply_level_correction,
+    remove_level_correction,
+)
+
+T0 = ensure_utc(datetime(2026, 1, 1, tzinfo=UTC))
+T1 = T0 + timedelta(days=10)
+
+
+def record(**overrides: object) -> LevelCorrection:
+    base: dict[str, object] = {
+        "id": LevelCorrectionId(uuid4()),
+        "station_id": StationId(uuid4()),
+        "method": "constant",
+        "offset_m": 0.10,
+        "slope": 0.0,
+        "pivot_stage_m": None,
+        "range_min_m": 1.0,
+        "range_max_m": 3.0,
+        "valid_from": T0,
+        "valid_to": T1,
+        "basis": "estimated_from_pairs",
+        "reason": "paired readings",
+        "requested_by": "someone",
+        "created_at": T0,
+        "fit_start": T0 - timedelta(days=30),
+        "fit_end": T0,
+    }
+    base.update(overrides)
+    return LevelCorrection(**base)  # type: ignore[arg-type]
+
+
+def linear(**overrides: object) -> LevelCorrection:
+    return record(
+        **{
+            "method": "linear",
+            "offset_m": 0.10,
+            "slope": 0.10,
+            "pivot_stage_m": 2.0,
+            **overrides,
+        }
+    )
+
+
+def surveyed(**overrides: object) -> LevelCorrection:
+    return record(
+        **{
+            "basis": "surveyed_datum",
+            "range_min_m": None,
+            "range_max_m": None,
+            "fit_start": None,
+            "fit_end": None,
+            "surveyed_by": "surveyor",
+            "survey_date": date(2026, 1, 1),
+            **overrides,
+        }
+    )
+
+
+class TestApply:
+    def test_no_record_is_identity(self) -> None:
+        applied = apply_level_correction(2.0, T0, [])
+        assert (applied.value_m, applied.record_id) == (2.0, None)
+        assert applied.range_flag is RangeFlag.WITHIN
+
+    def test_constant_adds_the_offset(self) -> None:
+        rec = record()
+        applied = apply_level_correction(2.0, T0, [rec])
+        assert applied.value_m == pytest.approx(2.10)
+        assert applied.record_id == rec.id
+
+    def test_linear_is_offset_plus_slope_about_the_pivot(self) -> None:
+        assert apply_level_correction(2.5, T0, [linear()]).value_m == pytest.approx(
+            2.5 + 0.10 + 0.10 * 0.5
+        )
+
+    def test_holds_the_edge_residual_above_and_below_the_range(self) -> None:
+        rec = linear()
+        above = apply_level_correction(5.0, T0, [rec])
+        below = apply_level_correction(0.2, T0, [rec])
+        assert above.value_m == pytest.approx(5.0 + 0.10 + 0.10 * 1.0)
+        assert above.range_flag is RangeFlag.ABOVE
+        assert below.value_m == pytest.approx(0.2 + 0.10 + 0.10 * -1.0)
+        assert below.range_flag is RangeFlag.BELOW
+
+    def test_surveyed_datum_has_no_range_and_never_holds(self) -> None:
+        applied = apply_level_correction(50.0, T0, [surveyed(offset_m=-0.3)])
+        assert applied.value_m == pytest.approx(49.7)
+        assert applied.range_flag is RangeFlag.WITHIN
+
+    def test_validity_is_half_open(self) -> None:
+        rec = record()
+        assert apply_level_correction(2.0, T0, [rec]).record_id == rec.id
+        assert apply_level_correction(2.0, T1, [rec]).record_id is None
+        assert (
+            apply_level_correction(2.0, T0 - timedelta(seconds=1), [rec]).value_m == 2.0
+        )
+
+    def test_an_open_ended_record_covers_the_future(self) -> None:
+        rec = record(valid_to=None)
+        assert apply_level_correction(2.0, T1 + timedelta(days=999), [rec]).record_id
+
+    def test_the_residual_is_clamped(self) -> None:
+        rec = linear(offset_m=1.0, slope=0.2, range_min_m=-100.0, range_max_m=100.0)
+        assert apply_level_correction(50.0, T0, [rec]).value_m == pytest.approx(51.0)
+
+    def test_two_covering_records_are_refused(self) -> None:
+        with pytest.raises(ValueError, match="more than one"):
+            apply_level_correction(2.0, T0, [record(), record()])
+
+
+class TestRemove:
+    @pytest.mark.parametrize("stage", [0.2, 1.0, 1.7, 3.0, 4.5])
+    def test_round_trips_through_apply_for_linear(self, stage: float) -> None:
+        rec = linear(slope=-0.2)
+        corrected = apply_level_correction(stage, T0, [rec]).value_m
+        assert remove_level_correction(corrected, T0, [rec]) == pytest.approx(stage)
+
+    def test_round_trips_through_the_clamp(self) -> None:
+        rec = linear(offset_m=1.0, slope=0.2, range_min_m=-100.0, range_max_m=100.0)
+        corrected = apply_level_correction(50.0, T0, [rec]).value_m
+        assert remove_level_correction(corrected, T0, [rec]) == pytest.approx(50.0)
+
+    def test_no_record_is_identity(self) -> None:
+        assert remove_level_correction(2.0, T0, []) == 2.0
+
+
+class TestInvariants:
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            ({"offset_m": 1.1}, "offset"),
+            ({"offset_m": float("nan")}, "finite"),
+            ({"valid_to": T0}, "valid_to"),
+            ({"slope": 0.1}, "no slope"),
+            ({"range_min_m": None}, "checked range"),
+            ({"range_min_m": 4.0}, "minimum exceeds"),
+            ({"fit_start": None}, "fit period"),
+            ({"reason": " "}, "blank"),
+            ({"confirmed_by": "x"}, "together"),
+            ({"ended_by": "x"}, "together"),
+        ],
+    )
+    def test_invalid_records_are_refused(
+        self, overrides: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            record(**overrides)
+
+    def test_slope_bounds(self) -> None:
+        with pytest.raises(ValueError, match="slope"):
+            linear(slope=0.21)
+        with pytest.raises(ValueError, match="slope"):
+            linear(slope=-1.0)
+
+    def test_linear_needs_a_pivot(self) -> None:
+        with pytest.raises(ValueError, match="pivot"):
+            linear(pivot_stage_m=None)
+
+    def test_a_surveyed_datum_needs_survey_fields_and_no_range(self) -> None:
+        with pytest.raises(ValueError, match="surveyed_by"):
+            surveyed(surveyed_by=None)
+        with pytest.raises(ValueError, match="no range"):
+            surveyed(range_min_m=1.0, range_max_m=2.0)
+
+    def test_records_are_frozen(self) -> None:
+        with pytest.raises(AttributeError):
+            record().offset_m = 0.5  # type: ignore[misc]
+
+    def test_replace_revalidates(self) -> None:
+        with pytest.raises(ValueError, match="offset"):
+            replace(record(), offset_m=5.0)

@@ -125,3 +125,63 @@ def run_manual_stage(conn: sa.Connection) -> None:
             audit=PgAuditLogStore(conn),
             now=NOW,
         )
+
+
+def run_level_correction(conn: sa.Connection) -> None:
+    """Plan 545 M1: add a record, then end it, as one command."""
+    from uuid import uuid4
+
+    from sapphire_flow.services.level_correction import (
+        LevelCorrectionContext,
+        add_level_correction,
+        end_level_correction,
+    )
+    from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
+    from sapphire_flow.types.ids import LevelCorrectionId
+    from sapphire_flow.types.level_correction import LevelCorrection
+
+    tenants, stations = PgTenantStore(conn), PgStationStore(conn)
+    assert tenants.fetch_tenant_by_code("chwrr") is not None
+    station = stations.fetch_station_by_code("447", "dhm")
+    assert station is not None
+    start = ensure_utc(datetime(2026, 1, 1, tzinfo=UTC))
+    record = LevelCorrection(
+        id=LevelCorrectionId(uuid4()),
+        station_id=station.id,
+        method="constant",
+        offset_m=0.1,
+        slope=0.0,
+        pivot_stage_m=None,
+        range_min_m=1.0,
+        range_max_m=3.0,
+        valid_from=start,
+        valid_to=None,
+        basis="estimated_from_pairs",
+        reason="pairs",
+        requested_by="free text",
+        created_at=NOW,
+        fit_start=ensure_utc(datetime(2025, 1, 1, tzinfo=UTC)),
+        fit_end=ensure_utc(datetime(2025, 6, 1, tzinfo=UTC)),
+    )
+    ctx = LevelCorrectionContext(
+        identity=CHWRR,
+        tenant_code="chwrr",
+        network="dhm",
+        station_code="447",
+        operator="op",
+        now=NOW,
+    )
+    store, audit = PgLevelCorrectionStore(conn), PgAuditLogStore(conn)
+    add_level_correction(
+        ctx, tenants=tenants, stations=stations, store=store, audit=audit, record=record
+    )
+    end_level_correction(
+        ctx,
+        tenants=tenants,
+        stations=stations,
+        store=store,
+        audit=audit,
+        record_id=record.id,
+        valid_to=ensure_utc(datetime(2026, 6, 1, tzinfo=UTC)),
+        reason="ended",
+    )

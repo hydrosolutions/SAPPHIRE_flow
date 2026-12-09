@@ -3277,6 +3277,25 @@ table-browser `_PROTECTED_INPUT_TABLES`, and `test_operator_grant_matrix.py` /
 `tests/integration/db/test_manual_stage_import.py` and the grant-matrix and
 protected-table tests.
 
+### Level corrections (level-correction Stage 1, M1)
+
+`cli/level_corrections.py` (operator role, dry run unless `--apply`) calls
+`services/level_correction.py` (add, end, change = end plus add in one transaction),
+which writes only `level_corrections` through `store/level_correction_store.py` (Protocol
+`protocols/level_correction.py`) and one SYSTEM audit row per change. The pure apply and
+remove functions live in `types/level_correction.py` and have NO caller in Stage 1: nothing
+may apply a record in forecasting, rating conversion, training, observations, QC, polling or
+readers (that is Stage 2, not READY). The record is in the rating frame (raw stage plus the
+effective offset). Half-open `[valid_from, valid_to)` intervals; the overlap check and the
+operator trigger both take the station advisory lock (namespace `0x4C564343`), never the tenant
+lock or a row lock. Migration 0104 also adds `stations.discharge_source` and
+`stations.level_correction_active` (stored, unused until Stage 2). A new operator-written table
+needs: guard triggers plus the bootstrap guard count and `operator_guard_ok` grants,
+`test_operator_grant_matrix.py` (a command and its grants), `test_operator_role.py` column-ACL set,
+and a decision on the blanket SELECT and table-browser exposure. Verify
+`tests/unit/types/test_level_correction.py`, `tests/unit/services/test_level_correction.py`,
+`tests/integration/db/test_level_correction_store.py` and the grant-matrix and operator-role tests.
+
 ### Bounded skill windows and grid persistence
 
 Migration0100, `types/skill_evaluation.py` and `store/skill_period_codec.py` retain

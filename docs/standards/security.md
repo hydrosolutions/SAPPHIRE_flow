@@ -1270,6 +1270,18 @@ failing row in PostgreSQL's server error detail (the operator already holds `SEL
 exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
 changed-stage-reference rejection is tested with the fake store only.
 
+**Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
+The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
+`operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers
+`trg_level_corrections_operator_guard_insert`/`_update` (`SECURITY INVOKER`, `WHEN (session_user =
+'sapphire_operator')`, pinned `search_path`, function `operator_guard_level_correction_row`) that refuse a station
+outside tenant `chwrr`, an INSERT that is pre-ended, an INSERT whose half-open interval overlaps any other record of
+the station (taken under the station advisory lock the store uses), and any UPDATE that is not the end of an open
+record, plus the shared `operator_guard_truncate` trigger; the bootstrap counts them (16 in all). The table is not
+restricted DHM data: `sapphire_api` and `sapphire_worker` read it through the blanket SELECT and the table browser
+lists it. The CLI actor is the SYSTEM (operator handle in the audit detail); `requested_by` is free text and is not a
+verified person.
+
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with
 `WHEN (session_user = 'sapphire_operator')` on `observations` and `rating_curves` (INSERT, UPDATE, DELETE),
 a matching `BEFORE INSERT` trigger on `stations`, and `BEFORE TRUNCATE` statement triggers refuse every
