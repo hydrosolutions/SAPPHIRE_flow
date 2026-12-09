@@ -1200,7 +1200,11 @@ END $$;
 -- Plan 545 M1: level corrections carry free-text reasons and names, so they are
 -- excluded from the blanket SELECT too; only the API reads them (the worker has no
 -- reader until Stage 2 grants one).
-GRANT SELECT ON level_corrections TO sapphire_api;
+DO $$ BEGIN
+    IF to_regclass('public.level_corrections') IS NOT NULL THEN
+        GRANT SELECT ON public.level_corrections TO sapphire_api;
+    END IF;
+END $$;
 
 -- Minimal invoker guard reads only; no activation or protected-content grants.
 GRANT SELECT (tenant_id, state) ON provisional_discharge_permissions
