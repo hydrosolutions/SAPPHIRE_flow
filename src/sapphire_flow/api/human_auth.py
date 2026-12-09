@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import jwt
 import sqlalchemy as sa
+import structlog
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from fastapi import Depends, HTTPException, Request
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
 _PREFIX = "SAPPHIRE_HUMAN_OIDC_"
 _MFA_SWITCH = "SAPPHIRE_HUMAN_REQUIRE_MFA"
+_ACCESS_TOKEN_TYP = "Bearer"
+log = structlog.get_logger(__name__)
 _MAX_LIFETIME_SECONDS = 1800
 _CLOCK_SKEW_SECONDS = 60
 _ALGORITHMS = frozenset({"RS256", "ES256"})
@@ -73,8 +76,8 @@ def _csv_env(name: str) -> frozenset[str]:
 
 
 def _load_mfa_requirement() -> MfaRequirement:
-    raw = os.environ.get(_MFA_SWITCH, "").strip().lower()
-    if not raw:
+    raw = os.environ.get(_MFA_SWITCH, "")
+    if raw == "":
         return MfaRequirement.REQUIRED
     try:
         return MfaRequirement(raw)
@@ -88,6 +91,8 @@ def load_oidc_config() -> OidcConfig | None:
     mfa = _load_mfa_requirement()
     if not any(values.values()):
         return None
+    if mfa is MfaRequirement.DISABLED:
+        log.warning("human_oidc_mfa_check_disabled", switch=_MFA_SWITCH)
     return OidcConfig(
         issuer=values["ISSUER"],
         audience=values["AUDIENCE"],
@@ -158,6 +163,8 @@ class HumanTokenVerifier:
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject.strip():
             raise HumanAuthError("OIDC subject is missing")
+        if claims.get("typ") != _ACCESS_TOKEN_TYP:
+            raise HumanAuthError("OIDC token is not an access token")
         times = (claims.get("iat"), claims.get("exp"), claims.get("nbf"))
         if any(type(value) is not int for value in times):
             raise HumanAuthError("OIDC token times must be integer timestamps")

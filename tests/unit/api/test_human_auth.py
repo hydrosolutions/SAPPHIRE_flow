@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 import jwt
 import pytest
+import structlog.testing
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
@@ -92,6 +93,7 @@ def _claims(**overrides: object) -> dict[str, object]:
         "iss": _ISSUER,
         "aud": _AUDIENCE,
         "sub": "hydrologist-17",
+        "typ": "Bearer",
         "iat": int((_NOW - timedelta(minutes=5)).timestamp()),
         "nbf": int((_NOW - timedelta(minutes=5)).timestamp()),
         "exp": int((_NOW + timedelta(minutes=25)).timestamp()),
@@ -227,7 +229,12 @@ class TestHumanTokenVerifier:
 
     @pytest.mark.parametrize(
         "claims_change",
-        [{"amr": ["pwd"]}, {"amr": None}, {"acr": "urn:password"}],
+        [
+            {"amr": ["pwd"]},
+            {"amr": None},
+            {"amr": None, "acr": "urn:password"},
+            {"amr": ["pwd"], "acr": "urn:password"},
+        ],
     )
     def test_mfa_disabled_accepts_tokens_without_assurance(
         self,
@@ -255,6 +262,19 @@ class TestHumanTokenVerifier:
         verifier, private = mfa_disabled_setup
         claims = _claims(**change)
         with pytest.raises(HumanAuthError):
+            verifier.verify(_token(private, claims))
+
+    @pytest.mark.parametrize("typ", ["ID", "Refresh", "Offline", None])
+    def test_non_access_token_with_valid_aud_and_timing_is_refused(
+        self,
+        token_setup: tuple[HumanTokenVerifier, RSAPrivateKey],
+        typ: str | None,
+    ) -> None:
+        verifier, private = token_setup
+        claims = _claims(typ=typ)
+        if typ is None:
+            del claims["typ"]
+        with pytest.raises(HumanAuthError, match="access token"):
             verifier.verify(_token(private, claims))
 
     def test_mfa_disabled_still_refuses_refresh_style_token(
@@ -350,7 +370,7 @@ class TestMfaSwitch:
         monkeypatch.setenv("SAPPHIRE_HUMAN_OIDC_MFA_AMR", "mfa")
         monkeypatch.delenv("SAPPHIRE_HUMAN_OIDC_MFA_ACR", raising=False)
 
-    @pytest.mark.parametrize("raw", [None, "", "true", "TRUE"])
+    @pytest.mark.parametrize("raw", [None, "", "true"])
     def test_defaults_to_required(
         self, monkeypatch: pytest.MonkeyPatch, raw: str | None
     ) -> None:
@@ -362,13 +382,24 @@ class TestMfaSwitch:
         assert config is not None
         assert config.mfa is MfaRequirement.REQUIRED
 
+    def test_disabled_mfa_logs_a_startup_warning(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SAPPHIRE_HUMAN_REQUIRE_MFA", "false")
+        with structlog.testing.capture_logs() as logs:
+            load_oidc_config()
+        assert [e["event"] for e in logs] == ["human_oidc_mfa_check_disabled"]
+
     def test_explicit_false_disables(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SAPPHIRE_HUMAN_REQUIRE_MFA", "false")
         config = load_oidc_config()
         assert config is not None
         assert config.mfa is MfaRequirement.DISABLED
 
-    @pytest.mark.parametrize("raw", ["0", "no", "off", "flase", "maybe"])
+    @pytest.mark.parametrize(
+        "raw",
+        ["FALSE", " false ", "False", "TRUE", " true", "0", "no", "off", "  ", "maybe"],
+    )
     def test_invalid_value_is_rejected(
         self, monkeypatch: pytest.MonkeyPatch, raw: str
     ) -> None:
