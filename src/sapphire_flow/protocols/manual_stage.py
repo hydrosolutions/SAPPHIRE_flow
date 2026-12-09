@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sapphire_flow.adapters.dhm_files import StaffGaugeReading
     from sapphire_flow.types.datetime import UtcDatetime
@@ -37,7 +37,12 @@ class ManualStageStore(Protocol):
         stage_reference: StageReference,
         imported_by: str,
         imported_at: UtcDatetime,
+        history_only: Mapping[UtcDatetime, str],
     ) -> None:
+        """Store every reading of the delivery. Timestamps in `history_only`
+        repeat the value of a current row of another delivery (the mapped id);
+        they are stored already superseded, so the delivery's own history is
+        complete without a second current row."""
         raise NotImplementedError
 
     def supersede_current(

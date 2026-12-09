@@ -1,3 +1,4 @@
+import inspect
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -18,7 +19,6 @@ from sapphire_flow.types.rating_curve import RatingCurve
 from tests.conftest import make_station_config
 from tests.fakes.fake_stores import (
     FakeAuditLogStore,
-    FakeObservationStore,
     FakeRatingCurveStore,
     FakeStationStore,
     FakeTenantStore,
@@ -68,7 +68,6 @@ class World:
             )
         self.manual = FakeManualStageStore()
         self.audit = FakeAuditLogStore()
-        self.observations = FakeObservationStore()
 
     def run(
         self,
@@ -109,7 +108,9 @@ class TestImport:
         result = world.run()
         assert result.inserted == 3
         assert sorted(world.manual.current().values()) == [1.0, 1.25, 1.5]
-        assert world.observations.fetch_delivery_observations("d1", []) == []
+        assert "observation" not in " ".join(
+            inspect.signature(import_manual_stage).parameters
+        )
         assert world.manual.locked == [world.station.id]
 
     def test_writes_one_audit_row(self) -> None:
@@ -147,8 +148,8 @@ class TestConflicts:
         world = World()
         world.run()
         result = world.run(CHANGED, delivery_id="d2", supersede=True)
-        assert (result.inserted, result.superseded, result.already_current) == (1, 1, 2)
-        assert len(world.manual.rows) == 4
+        assert (result.inserted, result.superseded, result.redundant) == (1, 1, 2)
+        assert len(world.manual.rows) == 6
         assert sorted(world.manual.current().values()) == [1.0, 1.35, 1.5]
 
     def test_replaying_a_superseded_delivery_leaves_the_current_row_unchanged(
@@ -161,14 +162,62 @@ class TestConflicts:
         assert (replay.inserted, replay.replayed) == (0, 3)
         assert sorted(world.manual.current().values()) == [1.0, 1.35, 1.5]
 
-    def test_identical_values_from_another_delivery_are_not_duplicated(self) -> None:
+    def test_identical_values_add_history_not_a_second_current_row(
+        self,
+    ) -> None:
         world = World()
         world.run()
         result = world.run(TEXT, delivery_id="d2")
-        assert (result.inserted, result.already_current) == (0, 3)
+        assert (result.inserted, result.redundant) == (0, 3)
+        assert len(world.manual.current()) == 3
+        assert len(world.manual.fetch_delivery_values(world.station.id, "d2")) == 3
+
+    def test_replaying_a_repeating_delivery_never_overwrites_a_later_correction(
+        self,
+    ) -> None:
+        world = World()
+        world.run()  # A
+        world.run(TEXT, delivery_id="b")  # B repeats A's values
+        world.run(CHANGED, delivery_id="c", supersede=True)  # C corrects one value
+        for supersede in (False, True):
+            replay = world.run(TEXT, delivery_id="b", supersede=supersede)
+            assert (replay.inserted, replay.superseded) == (0, 0)
+        assert sorted(world.manual.current().values()) == [1.0, 1.35, 1.5]
+
+    def test_a_superseded_delivery_replayed_with_supersede_does_not_restore_it(
+        self,
+    ) -> None:
+        world = World()
+        world.run()
+        world.run(CHANGED, delivery_id="d2", supersede=True)
+        replay = world.run(TEXT, delivery_id="d1", supersede=True)
+        assert (replay.inserted, replay.superseded) == (0, 0)
+        assert sorted(world.manual.current().values()) == [1.0, 1.35, 1.5]
+
+    def test_new_timestamps_under_an_imported_delivery_id_are_refused(self) -> None:
+        world = World()
+        world.run()
+        longer = TEXT + "01/Jan/2024,18:00,1.6\n"
+        with pytest.raises(ConfigurationError, match="different content"):
+            world.run(longer)
+        assert len(world.manual.rows) == 3
+
+    def test_a_file_missing_rows_of_the_imported_delivery_id_is_refused(self) -> None:
+        world = World()
+        world.run()
+        shorter = HEAD + "01/Jan/2024,08:00,1.00\n"
+        with pytest.raises(ConfigurationError, match="different content"):
+            world.run(shorter)
 
 
 class TestSanityChecks:
+    def test_an_accepted_file_replays_after_the_rating_tables_are_gone(self) -> None:
+        world = World()
+        world.run()
+        world.ratings = FakeRatingCurveStore()
+        replay = world.run()
+        assert (replay.inserted, replay.replayed) == (0, 3)
+
     def test_implausible_stage_is_rejected_without_writing(self) -> None:
         world = World()
         with pytest.raises(ConfigurationError, match="plausible range"):

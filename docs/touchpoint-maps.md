@@ -3267,8 +3267,10 @@ must never write `observations`, the polling cursor, QC, readers, training or
 forecast code. Stage is stored untransformed; the parser
 (`adapters/dhm_files.py::parse_staff_gauge`) converts local clock time with
 `nepal_local_instant`. A station-keyed advisory lock is taken, never the tenant
-lock. Replay is judged against the delivery's own rows; a different value for an
-existing timestamp is refused unless `--supersede`. Any new table, restricted
+lock. Every delivery stores all its rows (a value repeating the current row is stored
+as superseded history); replay is judged against the delivery's own rows only, a
+delivery id is immutable, and a different value for an existing timestamp is refused
+unless `--supersede`. Operator row triggers (migration 0103) limit writes to `chwrr`. Any new table, restricted
 read path or operator grant must be added to the bootstrap exclusion list, the
 table-browser `_PROTECTED_INPUT_TABLES`, and `test_operator_grant_matrix.py` /
 `test_operator_role.py`. Verify `tests/unit/services/test_manual_stage_import.py`,

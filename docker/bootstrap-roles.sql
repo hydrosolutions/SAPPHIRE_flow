@@ -1076,13 +1076,13 @@ RESET lock_timeout;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_operator;
 GRANT USAGE ON SCHEMA public TO sapphire_operator;
 
--- Every guard trigger of migration 0067, by table, name, function and
+-- Every guard trigger of migrations 0067 and 0103, by table, name, function and
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
 -- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
 -- wrong-role condition is a broken guard).
-SELECT count(*) = 10 AS operator_guard_ok
+SELECT count(*) = 13 AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1103,6 +1103,12 @@ FROM (VALUES
     ('rating_curves', 'trg_rating_curves_operator_guard_truncate',
         'operator_guard_truncate', 34),
     ('stations', 'trg_stations_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_insert',
+        'operator_guard_manual_stage_row', 7),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_update',
+        'operator_guard_manual_stage_row', 19),
+    ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t

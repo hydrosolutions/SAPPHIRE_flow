@@ -10,7 +10,7 @@ from sapphire_flow.db.metadata import manual_stage_readings as t
 from sapphire_flow.store._helpers import utc_from_row
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sapphire_flow.adapters.dhm_files import StaffGaugeReading
     from sapphire_flow.types.datetime import UtcDatetime
@@ -66,6 +66,7 @@ class PgManualStageStore:
         stage_reference: StageReference,
         imported_by: str,
         imported_at: UtcDatetime,
+        history_only: Mapping[UtcDatetime, str],
     ) -> None:
         rows = [
             {
@@ -77,6 +78,8 @@ class PgManualStageStore:
                 "stage_reference": stage_reference,
                 "imported_by": imported_by,
                 "imported_at": imported_at,
+                "superseded_at": imported_at if r.timestamp in history_only else None,
+                "superseded_by_delivery_id": history_only.get(r.timestamp),
             }
             for r in readings
         ]

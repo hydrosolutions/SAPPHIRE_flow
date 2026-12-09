@@ -1691,3 +1691,12 @@ partial unique index keeps one current row per station and timestamp, and
 its own history. It is not in `observations`. Restricted: excluded from the blanket
 runtime SELECT and the table browser; only `sapphire_api` (diagnose path) reads it
 and only the operator import writes it. Downgrade refuses while rows exist.
+
+Every delivery stores all of its rows. A row repeating the current value of an
+earlier delivery is stored already superseded (`superseded_by_delivery_id` names
+the delivery holding the current row), so a replay is judged only against the
+delivery's own rows and can never restore a value a later delivery corrected. A
+delivery id is immutable: the same id with different content (extra, missing or
+changed timestamps) is refused. The operator role is limited to `chwrr` stations
+by row triggers (see `security.md`). Downgrade takes an `ACCESS EXCLUSIVE` lock
+before its emptiness check.

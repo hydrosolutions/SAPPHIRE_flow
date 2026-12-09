@@ -3,11 +3,18 @@ supersede update, and who may (not) read `manual_stage_readings`."""
 
 from __future__ import annotations
 
+import runpy
+import threading
+import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy.exc import DBAPIError
 
 from sapphire_flow.adapters.dhm_files import parse_staff_gauge
 from sapphire_flow.services.manual_stage_import import (
@@ -32,7 +39,7 @@ from tests.integration.db.test_role_bootstrap import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 NOW = ensure_utc(datetime(2026, 12, 1, tzinfo=UTC))
 HEAD = "Staff Gauge Readings of Station: 447 in m\n2024\n"
@@ -86,6 +93,33 @@ def seeded(db: OperatorDb) -> Iterator[OperatorDb]:  # noqa: F811
         conn.execute(sa.text("DELETE FROM manual_stage_readings"))
 
 
+@pytest.fixture
+def clean(db: OperatorDb) -> Iterator[None]:  # noqa: F811
+    yield
+    with db.owner.begin() as conn:
+        conn.execute(sa.text("DELETE FROM manual_stage_readings"))
+
+
+def _commit(db: OperatorDb, work: Callable[[sa.Connection], object]) -> None:  # noqa: F811
+    engine = db.engine()
+    try:
+        with engine.begin() as conn:
+            work(conn)
+    finally:
+        engine.dispose()
+
+
+def _current(conn: sa.Connection) -> dict[float, str]:
+    return dict(
+        conn.execute(
+            sa.text(
+                "SELECT stage_m, delivery_id FROM manual_stage_readings "
+                "WHERE superseded_at IS NULL ORDER BY stage_m"
+            )
+        ).all()  # type: ignore[arg-type]
+    )
+
+
 def _count(conn: sa.Connection) -> int:
     return conn.scalar(sa.text("SELECT count(*) FROM manual_stage_readings")) or 0
 
@@ -102,29 +136,48 @@ class TestOperatorImport:
                 observations
             )
 
-    def test_replay_then_conflict_then_supersede_as_the_operator(
-        self, db: OperatorDb
+    def test_conflict_is_refused_then_supersede_keeps_history(
+        self, db: OperatorDb, clean: None
     ) -> None:
+        _commit(db, _run)
+        with (
+            _operator_transaction(db) as conn,
+            pytest.raises(Exception, match="--supersede"),
+        ):
+            _run(conn, CHANGED, delivery_id="m0-b")
+        _commit(db, lambda c: _run(c, CHANGED, delivery_id="m0-b", supersede=True))
         with _operator_transaction(db) as conn:
-            _run(conn)
-            _run(conn)
-            assert _count(conn) == 2
-            with pytest.raises(Exception, match="--supersede"):
-                _run(conn, CHANGED, delivery_id="m0-b")
+            assert _current(conn) == {0.05: "m0-a", 0.07: "m0-b"}
+            assert _count(conn) == 4
+
+    def test_replays_in_fresh_transactions_never_overwrite_a_later_correction(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        _commit(db, _run)  # A
+        _commit(db, lambda c: _run(c, delivery_id="m0-b"))  # B repeats A
+        _commit(db, lambda c: _run(c, CHANGED, delivery_id="m0-c", supersede=True))
+        for delivery_id, text in (("m0-b", TEXT), ("m0-a", TEXT), ("m0-c", CHANGED)):
+            for supersede in (False, True):
+                _commit(
+                    db,
+                    lambda c, d=delivery_id, t=text, f=supersede: _run(
+                        c, t, delivery_id=d, supersede=f
+                    ),
+                )
         with _operator_transaction(db) as conn:
-            _run(conn)
-            _run(conn, CHANGED, delivery_id="m0-b", supersede=True)
-            _run(conn)
-            current = dict(
-                conn.execute(
-                    sa.text(
-                        "SELECT stage_m, delivery_id FROM manual_stage_readings "
-                        "WHERE superseded_at IS NULL ORDER BY stage_m"
-                    )
-                ).all()
-            )
-            assert current == {0.05: "m0-a", 0.07: "m0-b"}
-            assert _count(conn) == 3
+            assert _current(conn) == {0.05: "m0-a", 0.07: "m0-c"}
+            assert _count(conn) == 6
+
+    def test_new_timestamps_under_an_imported_delivery_id_are_refused(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        _commit(db, _run)
+        longer = TEXT + "01/Jan/2024,16:00,0.08\n"
+        with (
+            _operator_transaction(db) as conn,
+            pytest.raises(Exception, match="different content"),
+        ):
+            _run(conn, longer)
 
     def test_the_station_lock_does_not_block_the_tenant_lock(
         self, db: OperatorDb
@@ -223,3 +276,86 @@ class TestStorageConstraints:
                 ),
                 seeded.ids,
             )
+
+
+class TestOperatorGuardIsTheDatabases:
+    _INSERT = (
+        "INSERT INTO manual_stage_readings (station_id, timestamp, stage_m, "
+        "delivery_id, source_file, stage_reference, imported_by, imported_at) "
+        "VALUES (:{station}, '2024-01-01T02:15Z', 0.05, 'x', 'f', "
+        "'assumed_same_as_rating', 'op', now())"
+    )
+
+    def test_a_chwrr_station_is_accepted(self, db: OperatorDb) -> None:
+        assert db.attempt([self._INSERT.format(station="s447")]).ok
+
+    def test_another_tenants_station_is_refused_by_the_guard(
+        self, db: OperatorDb
+    ) -> None:
+        outcome = db.attempt([self._INSERT.format(station="swiss")])
+        assert outcome.refused_by_guard, outcome
+
+    def test_a_row_cannot_be_moved_to_another_tenants_station(
+        self, seeded: OperatorDb
+    ) -> None:
+        outcome = seeded.attempt(
+            ["UPDATE manual_stage_readings SET station_id = :swiss"]
+        )
+        assert not outcome.ok
+        assert outcome.pgcode == "42501"
+
+
+class TestDowngradeRace:
+    def test_downgrade_waits_for_a_concurrent_import_then_refuses(
+        self, db: OperatorDb, clean: None
+    ) -> None:
+        migration = runpy.run_path(
+            str(
+                Path(__file__).resolve().parents[3]
+                / "alembic/versions/0103_manual_stage_readings.py"
+            )
+        )
+        outcome: list[BaseException | None] = []
+
+        def downgrade() -> None:
+            with db.owner.connect() as conn:
+                transaction = conn.begin()
+                try:
+                    with Operations.context(MigrationContext.configure(conn)):
+                        migration["downgrade"]()
+                    outcome.append(None)
+                except DBAPIError as exc:
+                    outcome.append(exc)
+                finally:
+                    transaction.rollback()
+
+        with db.owner.connect() as writer:
+            writing = writer.begin()
+            writer.execute(
+                sa.text(
+                    "INSERT INTO manual_stage_readings (station_id, timestamp, "
+                    "stage_m, delivery_id, source_file, stage_reference, "
+                    "imported_by, imported_at) VALUES (:s447, now(), 0.05, 'r', "
+                    "'f', 'assumed_same_as_rating', 'op', now())"
+                ),
+                db.ids,
+            )
+            thread = threading.Thread(target=downgrade)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not _lock_waiter(db):
+                time.sleep(0.05)
+            assert _lock_waiter(db), "downgrade never queued behind the import"
+            writing.commit()
+            thread.join(timeout=30)
+        assert len(outcome) == 1 and outcome[0] is not None
+        assert "retained manual stage" in str(outcome[0])
+
+
+def _lock_waiter(db: OperatorDb) -> bool:
+    return bool(
+        db.scalar(
+            "SELECT count(*) FROM pg_locks WHERE NOT granted "
+            "AND relation = 'manual_stage_readings'::regclass"
+        )
+    )

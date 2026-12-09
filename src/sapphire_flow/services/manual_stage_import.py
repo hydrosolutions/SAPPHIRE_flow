@@ -41,7 +41,7 @@ class ManualStageImportResult:
     inserted: int
     superseded: int
     replayed: int
-    already_current: int
+    redundant: int
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -105,6 +105,49 @@ def import_manual_stage(
     manual.lock_station(station.id)
 
     readings = request.file.readings
+    own = manual.fetch_delivery_values(station.id, request.delivery_id)
+    if own:
+        # A delivery id is immutable: only an exact replay is accepted, judged
+        # against this delivery's own history and never against the current row.
+        if own.keys() != {r.timestamp for r in readings} or any(
+            own[r.timestamp] != r.stage_m for r in readings
+        ):
+            raise ConfigurationError(
+                "Delivery id was already imported with different content"
+            )
+        return ManualStageImportResult(
+            code=station.code,
+            source_rows=len(readings),
+            inserted=0,
+            superseded=0,
+            replayed=len(readings),
+            redundant=0,
+        )
+
+    current = manual.fetch_current_values(
+        station.id, readings[0].timestamp, readings[-1].timestamp
+    )
+    to_insert: list[StaffGaugeReading] = []
+    to_supersede: list[StaffGaugeReading] = []
+    redundant: dict[UtcDatetime, str] = {}
+    conflicts = 0
+    for reading in readings:
+        existing = current.get(reading.timestamp)
+        if existing is None:
+            to_insert.append(reading)
+        elif existing[0] == reading.stage_m:
+            redundant[reading.timestamp] = existing[1]
+        elif request.supersede:
+            to_supersede.append(reading)
+            to_insert.append(reading)
+        else:
+            conflicts += 1
+    if conflicts:
+        raise ConfigurationError(
+            f"{conflicts} reading(s) differ from the current stored value; "
+            "re-run with --supersede to replace them (old rows are kept)"
+        )
+
     low, high = _rating_stage_span(ratings, station.id)
     implausible = [
         r
@@ -119,40 +162,6 @@ def import_manual_stage(
     if readings[-1].timestamp >= now:
         raise ConfigurationError("Manual stage delivery must contain past readings")
 
-    own = manual.fetch_delivery_values(station.id, request.delivery_id)
-    current = manual.fetch_current_values(
-        station.id, readings[0].timestamp, readings[-1].timestamp
-    )
-    to_insert: list[StaffGaugeReading] = []
-    to_supersede: list[StaffGaugeReading] = []
-    conflicts = 0
-    replayed = 0
-    already_current = 0
-    for reading in readings:
-        previous = own.get(reading.timestamp)
-        if previous is not None:
-            if previous != reading.stage_m:
-                raise ConfigurationError(
-                    "Delivery id was already imported with different content"
-                )
-            replayed += 1
-            continue
-        existing = current.get(reading.timestamp)
-        if existing is None:
-            to_insert.append(reading)
-        elif existing[0] == reading.stage_m:
-            already_current += 1
-        elif request.supersede:
-            to_supersede.append(reading)
-            to_insert.append(reading)
-        else:
-            conflicts += 1
-    if conflicts:
-        raise ConfigurationError(
-            f"{conflicts} reading(s) differ from the current stored value; "
-            "re-run with --supersede to replace them (old rows are kept)"
-        )
-
     if to_supersede:
         manual.supersede_current(
             station.id,
@@ -162,44 +171,45 @@ def import_manual_stage(
         )
     manual.insert_readings(
         station.id,
-        to_insert,
+        readings,
         delivery_id=request.delivery_id,
         source_file=request.source_file,
         stage_reference=request.stage_reference,
         imported_by=request.operator,
         imported_at=now,
+        history_only=redundant,
     )
     stored = manual.fetch_delivery_values(station.id, request.delivery_id)
-    if any(stored.get(r.timestamp) != r.stage_m for r in to_insert):
+    if any(stored.get(r.timestamp) != r.stage_m for r in readings):
         raise ConfigurationError("Manual stage read-back differs from the file")
     result = ManualStageImportResult(
         code=station.code,
         source_rows=len(readings),
         inserted=len(to_insert),
         superseded=len(to_supersede),
-        replayed=replayed,
-        already_current=already_current,
+        replayed=0,
+        redundant=len(redundant),
     )
-    if to_insert:
-        audit.append_entry(
-            AuditEntry.system(  # pyright: ignore[reportUnknownMemberType]
-                event_type=AuditEventType.DELIVERY_IMPORTED,
-                target_type="station",
-                target_id=str(station.id),
-                detail={
-                    "command": "manual_stage",
-                    "delivery_id": request.delivery_id,
-                    "source_sha256": request.sha256,
-                    "source_file": request.source_file,
-                    "stage_reference": request.stage_reference,
-                    "operator": request.operator,
-                    "code": station.code,
-                    "rows": result.source_rows,
-                    "inserted": result.inserted,
-                    "superseded": result.superseded,
-                },
-                ip_address=None,
-                created_at=now,
-            )
+    audit.append_entry(
+        AuditEntry.system(  # pyright: ignore[reportUnknownMemberType]
+            event_type=AuditEventType.DELIVERY_IMPORTED,
+            target_type="station",
+            target_id=str(station.id),
+            detail={
+                "command": "manual_stage",
+                "delivery_id": request.delivery_id,
+                "source_sha256": request.sha256,
+                "source_file": request.source_file,
+                "stage_reference": request.stage_reference,
+                "operator": request.operator,
+                "code": station.code,
+                "rows": result.source_rows,
+                "inserted": result.inserted,
+                "superseded": result.superseded,
+                "redundant": result.redundant,
+            },
+            ip_address=None,
+            created_at=now,
         )
+    )
     return result

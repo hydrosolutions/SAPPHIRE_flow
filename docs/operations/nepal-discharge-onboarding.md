@@ -96,3 +96,9 @@ tables must already be imported: stage must lie within the rating's stage span p
 for an existing timestamp is refused unless `--supersede` is passed (the old row is
 kept, marked superseded). Use `--date-format` when a file's dates differ from
 `dd/Mon/yyyy`. The file must be outside the checkout; no stage values are logged.
+
+The importer refuses until the station's rating tables are loaded (import ratings
+first), because stage plausibility is judged against the rating's stage span; an
+exact replay of an accepted file is exempt from that check. A duplicate timestamp
+inside one file is rejected even when the values are identical. A delivery id is
+immutable: re-using it with any different content is refused.

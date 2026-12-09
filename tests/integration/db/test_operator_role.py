@@ -518,20 +518,24 @@ def _signature(conn: sa.Connection, role: str) -> dict[str, list[str]]:
     return signature
 
 
-_SUPERSEDE_COLUMN_GRANTS = 2
+_SUPERSEDE_COLUMNS = {
+    ("manual_stage_readings", "superseded_at"),
+    ("manual_stage_readings", "superseded_by_delivery_id"),
+}
 
 
-def _column_acl_entries(conn: sa.Connection, role: str) -> int:
-    return (
-        conn.scalar(
+def _column_acl_entries(conn: sa.Connection, role: str) -> set[tuple[str, str]]:
+    return {
+        (table, column)
+        for table, column in conn.execute(
             sa.text(
-                "SELECT count(*) FROM pg_attribute WHERE attacl IS NOT NULL "
-                "AND attacl::text LIKE :pattern"
+                "SELECT c.relname, a.attname FROM pg_attribute a "
+                "JOIN pg_class c ON c.oid = a.attrelid "
+                "WHERE a.attacl IS NOT NULL AND a.attacl::text LIKE :pattern"
             ),
             {"pattern": f"%{role}=%"},
         )
-        or 0
-    )
+    }
 
 
 def _assert_grants_equal_the_matrix(db: OperatorDb) -> None:
@@ -581,7 +585,7 @@ def _assert_plain_role(db: OperatorDb) -> None:
             {"r": OPERATOR},
         ).one()
         # The only column grants: the two supersede markers of Plan 545 M0.
-        assert _column_acl_entries(conn, OPERATOR) == _SUPERSEDE_COLUMN_GRANTS
+        assert _column_acl_entries(conn, OPERATOR) == _SUPERSEDE_COLUMNS
     assert tuple(row)[:6] == (False,) * 6
     assert row.rolconnlimit == -1
     assert (memberships, settings) == (0, 0)
@@ -924,7 +928,7 @@ class TestBootstrapConvergesToTheSafeStateWhenTheGuardIsBroken:
             db.scalar(
                 "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%operator_guard%'"
             )
-            == 10
+            == 13
         )
 
 
@@ -1784,5 +1788,5 @@ class TestCurrentHeadDowngradeRefusal:
         with pytest.raises(RuntimeError, match="0095 retains.*downgrade refused"):
             _alembic("downgrade", "0066")
         assert snapshot() == before
-        assert _guard_object_counts(db) == (10, 3)
+        assert _guard_object_counts(db) == (13, 4)
         assert _dml_privileges(db)

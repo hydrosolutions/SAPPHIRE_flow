@@ -1254,9 +1254,14 @@ the admin table browser (`_PROTECTED_INPUT_TABLES`); `sapphire_api` gets one exp
 diagnose endpoint) and `sapphire_worker` has none. The operator holds `SELECT`/`INSERT` on it plus
 `UPDATE (superseded_at, superseded_by_delivery_id)` only (inside the `operator_guard_ok` block; the two
 column ACL entries are the single permitted column grants in `test_operator_role.py`), no `DELETE`, and no
-`UPDATE` of any stage or identity column. Unlike `observations` there is no row trigger: the tenant check is
-the command's (`enforce_tenant_isolation`), so a hand-written SQL session as the operator could write another
-tenant's station. The import takes a station-keyed advisory lock (`PgManualStageStore.lock_station`), never
+`UPDATE` of any stage or identity column. Tenant isolation is the database's, as for `observations`:
+migration `0103` adds row triggers `trg_manual_stage_readings_operator_guard_insert`/`_update`
+(`SECURITY INVOKER`, `WHEN (session_user = 'sapphire_operator')`, pinned `search_path`, function
+`operator_guard_manual_stage_row`) refusing any row whose station is outside tenant `chwrr` and any UPDATE that
+moves a row between stations, plus the shared `operator_guard_truncate` statement trigger. The bootstrap
+counts these three with the 0067 triggers (13 in all) and grants the operator nothing if one is missing or
+disabled; the command's `enforce_tenant_isolation` check remains in front. The import takes a station-keyed
+advisory lock (`PgManualStageStore.lock_station`), never
 `lock_tenant`, so live capture commits are not blocked.
 
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with

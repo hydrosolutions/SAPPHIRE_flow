@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sapphire_flow.adapters.dhm_files import StaffGaugeReading
     from sapphire_flow.types.datetime import UtcDatetime
@@ -49,6 +49,7 @@ class FakeManualStageStore:
         stage_reference: StageReference,
         imported_by: str,
         imported_at: UtcDatetime,
+        history_only: Mapping[UtcDatetime, str],
     ) -> None:
         self.rows.extend(
             {
@@ -56,7 +57,7 @@ class FakeManualStageStore:
                 "timestamp": r.timestamp,
                 "stage_m": r.stage_m,
                 "delivery_id": delivery_id,
-                "superseded_at": None,
+                "superseded_at": imported_at if r.timestamp in history_only else None,
             }
             for r in readings
         )

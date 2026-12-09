@@ -1,4 +1,13 @@
-"""Manual staff-gauge stage in its own table (level-correction Stage 1, M0)."""
+"""Manual staff-gauge stage in its own table (level-correction Stage 1, M0).
+
+Data model: every delivery stores ALL of its rows. A row whose value repeats the
+current row of an earlier delivery is stored already superseded (superseded_by =
+the delivery holding the current row), so a delivery is always judged against its
+own history and a replay can never restore a value a later delivery corrected.
+
+The operator role is limited by the database to stations of tenant `chwrr`
+(row triggers with WHEN session_user = 'sapphire_operator', the 0067 pattern).
+"""
 
 from alembic import op
 
@@ -6,6 +15,37 @@ revision = "0103"
 down_revision = "0102"
 branch_labels = None
 depends_on = None
+
+
+_GUARD_FUNCTION = """
+CREATE FUNCTION public.operator_guard_manual_stage_row() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.station_id IS DISTINCT FROM OLD.station_id THEN
+        RAISE EXCEPTION 'operator UPDATE of %.% may not move a row between stations',
+            TG_TABLE_SCHEMA, TG_TABLE_NAME
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.stations AS s
+        JOIN public.tenants AS t ON t.id = s.tenant_id
+        WHERE s.id = NEW.station_id AND t.code = 'chwrr'
+    ) THEN
+        RAISE EXCEPTION
+            'operator % of %.% refused: the station is outside tenant %',
+            TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME, 'chwrr'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$
+"""
+
+_WHEN = "WHEN (session_user = 'sapphire_operator')"
 
 
 def upgrade() -> None:
@@ -37,10 +77,25 @@ CREATE TABLE manual_stage_readings (
 CREATE UNIQUE INDEX uq_manual_stage_readings_current
  ON manual_stage_readings (station_id, "timestamp") WHERE superseded_at IS NULL;
 """)
+    op.execute(_GUARD_FUNCTION)
+    for event in ("insert", "update"):
+        op.execute(
+            f"CREATE TRIGGER trg_manual_stage_readings_operator_guard_{event} "
+            f"BEFORE {event.upper()} ON public.manual_stage_readings "
+            f"FOR EACH ROW {_WHEN} "
+            "EXECUTE FUNCTION public.operator_guard_manual_stage_row()"
+        )
+    op.execute(
+        "CREATE TRIGGER trg_manual_stage_readings_operator_guard_truncate "
+        "BEFORE TRUNCATE ON public.manual_stage_readings "
+        f"FOR EACH STATEMENT {_WHEN} "
+        "EXECUTE FUNCTION public.operator_guard_truncate()"
+    )
 
 
 def downgrade() -> None:
     op.execute("""
+LOCK TABLE manual_stage_readings IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
  IF EXISTS (SELECT 1 FROM manual_stage_readings) THEN
@@ -48,4 +103,5 @@ BEGIN
  END IF;
 END $$;
 DROP TABLE manual_stage_readings;
+DROP FUNCTION public.operator_guard_manual_stage_row();
 """)
