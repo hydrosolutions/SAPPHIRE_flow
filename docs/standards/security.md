@@ -1248,6 +1248,17 @@ import writes none) and no `SELECT` on `audit_log`: the store drops the implicit
 confidentiality or availability (a role holding `DELETE`/`UPDATE` can still `LOCK TABLE` or
 `SELECT ... FOR UPDATE` and block ingest, and advisory locks are open to any role).
 
+**Manual staff-gauge stage (Plan 545 M0, migration `0103`).** `manual_stage_readings` is restricted DHM data
+held outside `observations`. It is excluded from the blanket runtime `SELECT` in `bootstrap-roles.sql` and from
+the admin table browser (`_PROTECTED_INPUT_TABLES`); `sapphire_api` gets one explicit `SELECT` (the later
+diagnose endpoint) and `sapphire_worker` has none. The operator holds `SELECT`/`INSERT` on it plus
+`UPDATE (superseded_at, superseded_by_delivery_id)` only (inside the `operator_guard_ok` block; the two
+column ACL entries are the single permitted column grants in `test_operator_role.py`), no `DELETE`, and no
+`UPDATE` of any stage or identity column. Unlike `observations` there is no row trigger: the tenant check is
+the command's (`enforce_tenant_isolation`), so a hand-written SQL session as the operator could write another
+tenant's station. The import takes a station-keyed advisory lock (`PgManualStageStore.lock_station`), never
+`lock_tenant`, so live capture commits are not blocked.
+
 **The row limit is the database's, not Python's** (migration `0067`). A `SECURITY INVOKER` row trigger with
 `WHEN (session_user = 'sapphire_operator')` on `observations` and `rating_curves` (INSERT, UPDATE, DELETE),
 a matching `BEFORE INSERT` trigger on `stations`, and `BEFORE TRUNCATE` statement triggers refuse every

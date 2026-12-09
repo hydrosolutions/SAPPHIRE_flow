@@ -74,3 +74,25 @@ and `skill-diagrams` routes. No new observation access is granted by scoring.
 
 Rollback software must retain both restricted-delivery filters. Schema downgrade
 refuses while October observations remain. Do not delete evidence to force it.
+
+## Manual staff-gauge stage (GHT files)
+
+Manual stage lands in its own restricted table `manual_stage_readings`, never in
+`observations`. Run as the operator role, first without `--apply` (the dry run
+executes the real transaction and rolls it back):
+
+```sh
+uv run python -m sapphire_flow.cli.import_manual_stage \
+  --config /etc/sapphire/config.toml --file /private/dhm/GHT_450.txt \
+  --tenant chwrr --delivery-id <unique-delivery-id> \
+  --stage-reference assumed_same_as_rating --operator <handle>
+```
+
+`--stage-reference` records the GHT-to-rating datum claim (`assumed_same_as_rating`
+or, once confirmed, `confirmed_same_as_rating`); stage is never transformed.
+Clock times are Nepal local time and are converted to UTC. The station's rating
+tables must already be imported: stage must lie within the rating's stage span plus
+2 m. Re-running a delivery is a no-op; a later delivery that gives a different value
+for an existing timestamp is refused unless `--supersede` is passed (the old row is
+kept, marked superseded). Use `--date-format` when a file's dates differ from
+`dd/Mon/yyyy`. The file must be outside the checkout; no stage values are logged.

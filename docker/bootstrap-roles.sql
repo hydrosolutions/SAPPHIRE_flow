@@ -570,7 +570,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_events', 'bafu_unit_read_holds', 'bafu_unit_hold_releases',
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
-                       'operational_weather_cache')
+                       'operational_weather_cache', 'manual_stage_readings')
 ORDER BY c.relname
 \gexec
 
@@ -1135,6 +1135,11 @@ JOIN pg_catalog.pg_proc p
     -- to draw its key; the store drops the implicit RETURNING.
     GRANT INSERT ON audit_log TO sapphire_operator;
     GRANT USAGE ON SEQUENCE audit_log_id_seq TO sapphire_operator;
+    -- Plan 545 M0: manual staff-gauge stage import. The column UPDATE is the
+    -- supersede marker only; stage values and identity columns are immutable.
+    GRANT SELECT, INSERT ON manual_stage_readings TO sapphire_operator;
+    GRANT UPDATE (superseded_at, superseded_by_delivery_id)
+        ON manual_stage_readings TO sapphire_operator;
 \else
     DO $$
     BEGIN
@@ -1148,6 +1153,10 @@ JOIN pg_catalog.pg_proc p
 \else
     ALTER ROLE sapphire_operator NOLOGIN;
 \endif
+
+-- Plan 545 M0: restricted manual stage is excluded from the blanket SELECT above;
+-- only the API (the M3 diagnose path) reads it. The worker role has no access.
+GRANT SELECT ON manual_stage_readings TO sapphire_api;
 
 -- Minimal invoker guard reads only; no activation or protected-content grants.
 GRANT SELECT (tenant_id, state) ON provisional_discharge_permissions

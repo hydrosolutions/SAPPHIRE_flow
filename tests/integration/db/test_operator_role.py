@@ -518,6 +518,9 @@ def _signature(conn: sa.Connection, role: str) -> dict[str, list[str]]:
     return signature
 
 
+_SUPERSEDE_COLUMN_GRANTS = 2
+
+
 def _column_acl_entries(conn: sa.Connection, role: str) -> int:
     return (
         conn.scalar(
@@ -577,7 +580,8 @@ def _assert_plain_role(db: OperatorDb) -> None:
             ),
             {"r": OPERATOR},
         ).one()
-        assert _column_acl_entries(conn, OPERATOR) == 0
+        # The only column grants: the two supersede markers of Plan 545 M0.
+        assert _column_acl_entries(conn, OPERATOR) == _SUPERSEDE_COLUMN_GRANTS
     assert tuple(row)[:6] == (False,) * 6
     assert row.rolconnlimit == -1
     assert (memberships, settings) == (0, 0)

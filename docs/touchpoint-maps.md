@@ -3258,6 +3258,23 @@ Verify real operator-role import/retry/rollback, altered evidence/cross-scope
 denials, manifest integrity, local-day offsets and both deliveries' API visibility.
 No forecast status, model assignment or September replacement change is involved.
 
+### Manual stage import (level-correction Stage 1, M0)
+
+`cli/import_manual_stage.py` (operator role, dry run unless `--apply`) calls
+`services/manual_stage_import.py`, which writes only `manual_stage_readings`
+through `store/manual_stage_store.py` (Protocol `protocols/manual_stage.py`). It
+must never write `observations`, the polling cursor, QC, readers, training or
+forecast code. Stage is stored untransformed; the parser
+(`adapters/dhm_files.py::parse_staff_gauge`) converts local clock time with
+`nepal_local_instant`. A station-keyed advisory lock is taken, never the tenant
+lock. Replay is judged against the delivery's own rows; a different value for an
+existing timestamp is refused unless `--supersede`. Any new table, restricted
+read path or operator grant must be added to the bootstrap exclusion list, the
+table-browser `_PROTECTED_INPUT_TABLES`, and `test_operator_grant_matrix.py` /
+`test_operator_role.py`. Verify `tests/unit/services/test_manual_stage_import.py`,
+`tests/integration/db/test_manual_stage_import.py` and the grant-matrix and
+protected-table tests.
+
 ### Bounded skill windows and grid persistence
 
 Migration0100, `types/skill_evaluation.py` and `store/skill_period_codec.py` retain

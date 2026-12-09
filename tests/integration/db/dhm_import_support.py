@@ -87,3 +87,41 @@ def run_qc(conn: sa.Connection) -> None:
         audit_log_store=PgAuditLogStore(conn),
         now=NOW,
     )
+
+
+_STAFF_HEAD = "Staff Gauge Readings of Station: 447 in m\n2024\n"
+
+
+def run_manual_stage(conn: sa.Connection) -> None:
+    """Plan 545 M0: import, then a superseding delivery, as one command."""
+    from sapphire_flow.adapters.dhm_files import parse_staff_gauge
+    from sapphire_flow.services.manual_stage_import import (
+        ManualStageRequest,
+        import_manual_stage,
+    )
+    from sapphire_flow.store.manual_stage_store import PgManualStageStore
+
+    for delivery_id, stage, supersede in (
+        ("m0-a", "0.05", False),
+        ("m0-b", "0.06", True),
+    ):
+        import_manual_stage(
+            ManualStageRequest(
+                file=parse_staff_gauge(_STAFF_HEAD + f"01/Jan/2024,08:00,{stage}\n"),
+                sha256="c" * 64,
+                source_file="GHT_447.txt",
+                delivery_id=delivery_id,
+                stage_reference="assumed_same_as_rating",
+                supersede=supersede,
+                tenant_code="chwrr",
+                network="dhm",
+                operator="op",
+            ),
+            identity=CHWRR,
+            tenants=PgTenantStore(conn),
+            stations=PgStationStore(conn),
+            ratings=PgRatingCurveStore(conn),
+            manual=PgManualStageStore(conn),
+            audit=PgAuditLogStore(conn),
+            now=NOW,
+        )

@@ -6,6 +6,12 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import TYPE_CHECKING
+
+from sapphire_flow.adapters.nepal_local_day import nepal_local_date, nepal_local_instant
+
+if TYPE_CHECKING:
+    from sapphire_flow.types.datetime import UtcDatetime
 
 
 class DhmFileFormatError(ValueError):
@@ -23,6 +29,19 @@ class DailyFlowFile:
     station_code: str
     declared_years: tuple[int, ...]
     values: tuple[DailyFlowValue, ...]
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class StaffGaugeReading:
+    timestamp: UtcDatetime
+    stage_m: float
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class StaffGaugeFile:
+    station_code: str
+    declared_years: tuple[int, ...]
+    readings: tuple[StaffGaugeReading, ...]
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -48,6 +67,8 @@ class RatingTableFile:
 
 _DAILY_TITLE = re.compile(r"Daily Flow of Station:\s*(.+?)\s+in m3/s\s*$")
 _DAILY_VALUE = re.compile(r"(\d{2}/[A-Za-z]{3}/\d{4}),([^,]+)\s*$")
+_STAFF_TITLE = re.compile(r"Staff Gauge Readings of Station:\s*(.+?)\s+in m\s*$")
+_STAFF_ROW = re.compile(r"([^,]+),(\d{1,2}:\d{2}),([^,]+)\s*$")
 _YEAR = re.compile(r"\d{4}")
 _RATING_TYPE = re.compile(r"Rating Type No\s*=\s*(\d+)\s*$")
 _RATING_POINT = re.compile(r"([^,]+),([^,]+)\s*$")
@@ -121,6 +142,56 @@ def parse_daily_flow(text: str) -> DailyFlowFile:
         station_code=match.group(1).strip(),
         declared_years=tuple(years),
         values=tuple(values),
+    )
+
+
+def parse_staff_gauge(text: str, *, date_format: str = "%d/%b/%Y") -> StaffGaugeFile:
+    """Manual staff-gauge stage rows; the clock times are Nepal local time and
+    are returned as UTC instants, sorted. Nothing about the stage is altered."""
+    lines = [(number, raw.strip()) for number, raw in enumerate(text.splitlines(), 1)]
+    nonblank = [(number, raw) for number, raw in lines if raw]
+    if not nonblank:
+        raise DhmFileFormatError("staff-gauge file is empty")
+    first_number, title = nonblank[0]
+    match = _STAFF_TITLE.fullmatch(title)
+    if match is None:
+        raise DhmFileFormatError(f"line {first_number}: invalid staff-gauge title")
+
+    years: list[int] = []
+    readings: list[StaffGaugeReading] = []
+    seen: set[datetime] = set()
+    for line_number, raw in nonblank[1:]:
+        if _YEAR.fullmatch(raw):
+            years.append(int(raw))
+            continue
+        row = _STAFF_ROW.fullmatch(raw)
+        if row is None:
+            raise DhmFileFormatError(f"line {line_number}: unknown staff-gauge line")
+        day = _day(row.group(1), date_format, line_number=line_number)
+        try:
+            clock = datetime.strptime(row.group(2), "%H:%M").time()
+            instant = nepal_local_instant(day, clock)
+        except ValueError:
+            raise DhmFileFormatError(f"line {line_number}: invalid time") from None
+        stage = _number(row.group(3), line_number=line_number, label="stage")
+        if instant in seen:
+            raise DhmFileFormatError(f"line {line_number}: duplicate timestamp")
+        seen.add(instant)
+        readings.append(StaffGaugeReading(timestamp=instant, stage_m=stage))
+
+    if not readings:
+        raise DhmFileFormatError("staff-gauge file has no readings")
+    observed = {nepal_local_date(r.timestamp).year for r in readings}
+    if set(years) != observed:
+        raise DhmFileFormatError(
+            "declared years do not match data years: "
+            f"absent={sorted(set(years) - observed)}, "
+            f"undeclared={sorted(observed - set(years))}"
+        )
+    return StaffGaugeFile(
+        station_code=match.group(1).strip(),
+        declared_years=tuple(years),
+        readings=tuple(sorted(readings, key=lambda r: r.timestamp)),
     )
 
 
