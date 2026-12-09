@@ -406,3 +406,85 @@ class TestPreviewAndEffect:
         assert (
             d.effect_table([point(0, 1.0)], None, [curve(T0 - timedelta(days=1))]) == []
         )
+
+
+class TestReviewFixes:
+    def test_dense_candidate_pairs_beyond_the_edge_cap_are_refused_before_building(
+        self,
+    ) -> None:
+        # 3,000 manual and 1,000 automatic readings, all inside one window:
+        # both row caps hold but 3,000,000 candidate pairs exceed the edge cap.
+        automatic = [
+            d.StagePoint(timestamp=at(i / 60), stage_m=1.0) for i in range(1000)
+        ]
+        manual = [d.StagePoint(timestamp=at(i / 60), stage_m=1.1) for i in range(3000)]
+        with pytest.raises(d.DiagnosisLimitError, match="candidate pairs"):
+            d.pair_readings(manual, automatic)
+
+    def test_an_excursion_that_returns_to_its_start_is_a_fast_change(self) -> None:
+        automatic = [point(-30, 1.0), point(0, 1.2), point(30, 1.0)]
+        result = d.pair_readings([point(0, 1.1)], automatic)
+        assert result.pairs == ()
+        assert result.dropped_fast_change == 1
+
+    def test_duplicate_instants_leave_the_rate_unassessed_not_a_division(self) -> None:
+        automatic = [point(0, 1.0), point(0, 1.0)]
+        result = d.pair_readings([point(0, 1.1)], automatic)
+        assert (len(result.pairs), result.rate_unassessed) == (1, 1)
+
+    def test_a_day_split_across_ratings_is_detected_even_when_one_side_is_out_of_range(
+        self,
+    ) -> None:
+        change = datetime(2025, 1, 2, 6, 15, tzinfo=UTC)
+        first = curve(T0 - timedelta(days=30), change)
+        second = curve(change, None, version=2)
+        morning = [p for p in day_points(2, 2.0) if p.timestamp < change]
+        afternoon = [p for p in day_points(2, 9.0) if p.timestamp >= change]
+        result = d.compare_with_reference(
+            "automatic_raw",
+            [*morning, *afternoon],
+            [first, second],
+            {date(2025, 1, 2): 40.0},
+        )
+        assert result.sections == ()
+        assert result.gaps["day_spans_two_ratings"] == 1
+
+    def test_an_effect_beyond_the_rating_is_a_gap_not_a_clamped_discharge(self) -> None:
+        rating = curve(T0 - timedelta(days=30))
+        pairs, _ = synthetic_pairs(30, offset=0.5, lo=3.0, hi=3.9)
+        autos = [point(i, 3.8 + i / 1000) for i in range(101)]  # up to 3.9 m
+        diagnosis = d.diagnose_stage(pairs, autos)
+        record = d.preview_record(
+            diagnosis, station_id=STATION, valid_from=T0, created_at=T0
+        )
+        (section,) = d.effect_table(autos, record, [rating])
+        high = section.rows[2]
+        assert high.corrected_stage_m > 4.0
+        assert high.gap == "stage_outside_rating"
+        assert high.corrected_m3s is None and high.difference_m3s is None
+
+    def test_linear_is_judged_even_when_the_constant_offset_is_not_storable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pairs, autos = synthetic_pairs(40, offset=0.05, slope=0.04)
+        monkeypatch.setattr(
+            d,
+            "_bounds",
+            lambda offset, slope: (slope != 0.0, None if slope else "constant barred"),
+        )
+        result = d.diagnose_stage(pairs, autos)
+        assert result.constant is not None and not result.constant.within_bounds
+        assert result.recommended == "linear"
+        assert "Constant not storable" in result.recommendation_note
+
+    def test_three_percent_tolerance_is_judged_at_four_decimals_of_the_ratio(
+        self,
+    ) -> None:
+        rating = curve(T0 - timedelta(days=30))
+        # 1.96 m converts to 38.8 m3/s: exactly 0.97 of the reference 40.
+        result = d.compare_with_reference(
+            "automatic_raw", day_points(2, 1.96), [rating], {date(2025, 1, 2): 40.0}
+        )
+        (section,) = result.sections
+        assert section.days_differing == 0
+        assert section.mean_difference_pct == pytest.approx(-3.0)

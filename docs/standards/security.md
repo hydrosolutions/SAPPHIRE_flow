@@ -1274,8 +1274,12 @@ changed-stage-reference rejection is tested with the fake store only.
 (`require_reviewer`: reviewer or admin; a consumer token gets 403) with station scope (404 out of scope) and a tenant check (a
 tenant-bound token whose tenant differs from the station's gets 404; admin tokens are global, as elsewhere). It is the ONLY reader
 of `manual_stage_readings` and `reference_daily_discharge`, as `sapphire_api` with its named `SELECT`s;
-`tests/unit/test_restricted_reference_readers.py` fails when another module names either table. It writes nothing (no audit row, no
-`last_used_at` beyond the usual token update) and is bounded (window, row caps, Theil-Sen subsample). Its discharge values are
+`tests/unit/test_restricted_reference_readers.py` fails when another module names either table. It writes no data (no audit row); the only write of the request is the usual
+`last_used_at` stamp of authentication (`require_principal`), whose token-row lock lasts until the request ends. That
+lock cannot be released early (the request connection is one `engine.begin()` transaction by design), so the analysis is
+bounded: `SET LOCAL statement_timeout = '20s'`, a window and row caps, a candidate-pair cap and a Theil-Sen subsample. The
+integration test asserts the request issues only SELECT, SET LOCAL and that one UPDATE. Every result that depends on the
+unreadable feed offset carries `provisional: true` and the response lists `assumptions: ["feed_offset_assumed_zero"]`. Its discharge values are
 restricted DHM data derived from rating tables, so the route is not part of the consumer or map contract.
 
 **CHWRR daily-discharge reference (Plan 545 M0b, migration `0105`).** `reference_daily_discharge` holds delivered
@@ -1287,8 +1291,11 @@ diagnose path. The operator holds `SELECT` and `INSERT` only (inside the `operat
 `DELETE`, no sequence. Migration `0105` adds `trg_reference_daily_discharge_operator_guard_insert` (function
 `operator_guard_reference_discharge_row`, `SECURITY INVOKER`, `WHEN (session_user = 'sapphire_operator')`, pinned
 `search_path`; refuses a station outside tenant `chwrr`) and the shared `operator_guard_truncate` trigger; the bootstrap
-counts them (18 in all). The import takes the station-keyed advisory lock (`PgReferenceDischargeStore.lock_station`,
-namespace `0x52454644`), never `lock_tenant`. The audit row carries the file digest, never values.
+counts them (20 in all). The import takes the station-keyed advisory lock (`PgReferenceDischargeStore.lock_station`,
+namespace `0x52454644`), never `lock_tenant`. The audit row carries the file digest, never values. A second table, `reference_discharge_deliveries` (same exclusions,
+operator `SELECT, INSERT`, same tenant guard function), binds each delivery id to its file digest even when every day was
+already stored. A cross-tenant refusal writes no audit row: the import is one transaction that the refusal rolls back, so a
+row written there would vanish (the same reason `import_manual_stage` passes no audit store to the isolation check).
 
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the

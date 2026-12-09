@@ -298,7 +298,10 @@ manual, automatic raw, automatic corrected (the recommended candidate, in memory
 (e) The feed-to-curve binding lives in restricted evidence tables that `sapphire_api`
 cannot read and this milestone adds no grant, so the preview treats stage as stored
 (offset 0) and reports `binding_not_read` in `gaps`; exact curve ids and versions are
-reported per section. (f) Admin tokens are global, so an admin sees any tenant's station,
+reported per section. (e2) Review fixes: provisional flags and `assumptions` in the schema; the request writes
+no data but the token stamp (its row lock lasts until the request ends, so the analysis
+has a 20 s statement timeout); a candidate-pair cap of 2,000,000; the delivery ledger table
+`reference_discharge_deliveries` in migration 0105. (f) Admin tokens are global, so an admin sees any tenant's station,
 as on the other routes.
 
 Automatic inputs: documented onboarding leaves captures at RAW status

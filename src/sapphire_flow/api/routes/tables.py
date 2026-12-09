@@ -46,6 +46,7 @@ _PROTECTED_INPUT_TABLES = frozenset(
         "manual_stage_readings",
         "level_corrections",
         "reference_daily_discharge",
+        "reference_discharge_deliveries",
     }
 )
 SAPPHIRE_TABLES: frozenset[str] = (

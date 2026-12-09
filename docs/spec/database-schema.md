@@ -1719,7 +1719,10 @@ with a stored day is refused, an identical day is skipped. Correcting a stored d
 an owner decision plus a migration-level operation. Excluded from the blanket runtime
 SELECT and the table browser; only `sapphire_api` has a named SELECT (the M3 diagnose
 path). The operator role is limited to `chwrr` stations by an insert row trigger and
-the shared truncate trigger (see `security.md`). Downgrade refuses while rows exist
+the shared truncate trigger (see `security.md`). A second table
+`reference_discharge_deliveries` (unique `(station_id, delivery_id)`, file digest, counts) records every accepted delivery,
+including one whose days were all stored already, so a delivery id can never be reused with a different file; it has the same
+exclusions, grants and tenant guard. Downgrade refuses while rows exist in either table
 (5 s lock wait, run with imports stopped).
 
 

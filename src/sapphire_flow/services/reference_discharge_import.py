@@ -130,21 +130,37 @@ def import_reference_discharge(
         inserted=len(missing),
         already_present=len(values) - len(missing),
     )
-    if not missing:
+    if known and not missing:
         return result
 
-    reference.insert_values(
-        station.id,
-        missing,
-        delivery_id=request.delivery_id,
-        source_file=request.source_file,
-        source_sha256=request.sha256,
-        imported_by=request.operator,
-        imported_at=now,
-    )
-    after = reference.fetch_values(station.id, values[0].day, values[-1].day)
-    if any(after.get(v.day, (None,))[0] != v.discharge_m3s for v in values):
-        raise ConfigurationError("Reference discharge read-back differs from the file")
+    if missing:
+        reference.insert_values(
+            station.id,
+            missing,
+            delivery_id=request.delivery_id,
+            source_file=request.source_file,
+            source_sha256=request.sha256,
+            imported_by=request.operator,
+            imported_at=now,
+        )
+        after = reference.fetch_values(station.id, values[0].day, values[-1].day)
+        if any(after.get(v.day, (None,))[0] != v.discharge_m3s for v in values):
+            raise ConfigurationError(
+                "Reference discharge read-back differs from the file"
+            )
+    if not known:
+        # Also for a delivery whose days were all stored already: the id stays
+        # bound to this file digest under the station lock.
+        reference.record_delivery(
+            station.id,
+            delivery_id=request.delivery_id,
+            source_file=request.source_file,
+            source_sha256=request.sha256,
+            imported_by=request.operator,
+            imported_at=now,
+            rows_inserted=result.inserted,
+            rows_already_present=result.already_present,
+        )
     audit.append_entry(
         AuditEntry.system(  # pyright: ignore[reportUnknownMemberType]
             event_type=AuditEventType.DELIVERY_IMPORTED,

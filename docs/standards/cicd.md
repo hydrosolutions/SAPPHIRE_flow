@@ -1699,9 +1699,9 @@ the bootstrap expects 10 + 3 while `manual_stage_readings` exists + 3 while `lev
 its grants with `to_regclass`) and the operator grants `SELECT, INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` on it; the same
 downgrade caveats as `0103` apply.
 Migration `0105` (CHWRR daily-discharge reference, Plan 545 M0b) adds two guard triggers on
-`reference_daily_discharge` (insert and truncate only; the table is insert-only, so no update guard; 18 in all): the
-bootstrap expects 10 + 3 + 3 + 2 while the respective tables exist (each `to_regclass`-guarded) and grants the operator
-`SELECT, INSERT` on it. `cli/import_reference_discharge` is the writer; same downgrade caveats as `0103`.
+`reference_daily_discharge` (insert and truncate only; the table is insert-only, so no update guard) and two more on
+`reference_discharge_deliveries` (20 in all): the bootstrap expects 10 + 3 + 3 + 4 while the respective tables exist (each `to_regclass`-guarded) and grants the operator
+`SELECT, INSERT` on both. `cli/import_reference_discharge` is the writer; same downgrade caveats as `0103`.
 
 **Every bootstrap ends open operator sessions.** When the bootstrap SQL runs (after the wrapper's variable/secret checks and the preceding migrations succeeded), its first step terminates the role's backends (their locks — even an open `ALTER ROLE ... PASSWORD` or `LOCK TABLE` — cannot block it), commits `NOLOGIN` and the privilege revocations under a short lock timeout with up to three retry rounds (if the role still cannot be neutralised `init` aborts with a clear error, the one case where aborting is right), then terminates the role's backends twice with a short bounded wait (a session that survives only raises a WARNING; its privileges are already revoked), and removes any large object the operator owns (`lo_unlink`; `lo_*` stays PUBLIC for other roles). An in-flight import therefore rolls back atomically, so schedule imports outside deploys; deploys stop workers first. Login returns at the end of `init` only when the overlay secret is present.
 

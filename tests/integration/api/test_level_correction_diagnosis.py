@@ -17,6 +17,7 @@ from sapphire_flow.adapters.nepal_local_day import nepal_local_date
 from sapphire_flow.api import app
 from sapphire_flow.api import level_correction_diagnosis as diagnosis_module
 from sapphire_flow.api.deps import get_connection
+from sapphire_flow.api.security import Principal
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.store.station_store import PgStationStore
@@ -202,6 +203,13 @@ class TestDiagnosis:
         assert body["inputs"]["manual_stage_references"] == ["assumed_same_as_rating"]
         assert body["inputs"]["reference_days"] == 14
         assert "nothing is stored" in body["preview"]
+        assert body["assumptions"] == ["feed_offset_assumed_zero"]
+        assert stage["provisional"] is True
+        assert all(
+            s["provisional"] is (s["series"] != "manual")
+            for s in body["discharge"]["series"]
+        )
+        assert all(e["provisional"] for e in body["discharge"]["effect"])
         by_name = {s["series"]: s for s in body["discharge"]["series"]}
         (raw,) = by_name["automatic_raw"]["sections"]
         (corrected,) = by_name["automatic_corrected"]["sections"]
@@ -214,16 +222,18 @@ class TestDiagnosis:
         assert manual["days_differing"] == 0
         (effect,) = body["discharge"]["effect"]
         assert [r["label"] for r in effect["rows"]] == ["low", "median", "high"]
+        assert all(r["gap"] is None for r in effect["rows"])
         assert all(r["difference_m3s"] > 0 for r in effect["rows"])
         assert any(g["code"] == "binding_not_read" for g in body["gaps"])
 
-    def test_the_request_writes_nothing(
+    def test_the_request_writes_no_data_and_only_stamps_the_token(
         self, client: TestClient, db_connection: sa.Connection, seeded: StationId
     ) -> None:
         tables = (
             "observations",
             "manual_stage_readings",
             "reference_daily_discharge",
+            "reference_discharge_deliveries",
             "level_corrections",
             "rating_curves",
             "audit_log",
@@ -237,13 +247,27 @@ class TestDiagnosis:
 
         headers = _token(db_connection, seeded)
         before = counts()
-        assert (
-            client.get(
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, *_args):  # noqa: ANN001, ANN202
+            statements.append(
+                statement.strip().split()[0].upper()
+                + " "
+                + statement.split()[1].upper()
+            )
+
+        sa.event.listen(db_connection, "before_cursor_execute", record)
+        try:
+            response = client.get(
                 URL.format(sid=seeded), params=WINDOW, headers=headers
-            ).status_code
-            == 200
-        )
+            )
+        finally:
+            sa.event.remove(db_connection, "before_cursor_execute", record)
+        assert response.status_code == 200
         assert counts() == before
+        writes = [s for s in statements if not s.startswith(("SELECT", "SET LOCAL"))]
+        # Only the authentication stamp of the token row is written.
+        assert writes == ["UPDATE ACCESS_TOKENS"]
 
     def test_failed_readings_are_excluded_and_unchecked_ones_are_counted(
         self, client: TestClient, db_connection: sa.Connection, tenants: None
@@ -316,6 +340,21 @@ class TestAccess:
         )
         assert response.status_code == 404
 
+    def test_the_tenant_check_alone_refuses_a_foreign_tenant_token(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        seeded: StationId,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        foreign = _station(db_connection, OTHER_TENANT, 11)
+        headers = _token(db_connection, foreign, tenant=OTHER_TENANT)
+        # Scope would admit the station; only the tenant comparison can refuse it.
+        monkeypatch.setattr(Principal, "station_in_scope", lambda self, station: True)
+        response = client.get(URL.format(sid=seeded), params=WINDOW, headers=headers)
+        assert response.status_code == 404
+        assert "pair_count" not in response.text
+
     def test_a_global_admin_is_served(
         self, client: TestClient, db_connection: sa.Connection, seeded: StationId
     ) -> None:
@@ -335,6 +374,32 @@ class TestAccess:
             headers=_token(db_connection, seeded),
         )
         assert response.status_code == 400
+
+
+class TestNonFiniteReadings:
+    def test_nan_and_infinite_readings_are_excluded_and_counted(
+        self, client: TestClient, db_connection: sa.Connection, seeded: StationId
+    ) -> None:
+        db_connection.execute(
+            sa.text(
+                "INSERT INTO observations (id, station_id, timestamp, parameter, "
+                "value, source, qc_status, created_at) VALUES "
+                "(gen_random_uuid(), :s, '2025-01-05T00:01:00Z', 'water_level', "
+                "'NaN'::float8, 'measured', 'qc_passed', now()), "
+                "(gen_random_uuid(), :s, '2025-01-05T00:02:00Z', 'water_level', "
+                "'Infinity'::float8, 'measured', 'qc_passed', now())"
+            ),
+            {"s": seeded},
+        )
+        body = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=_token(db_connection, seeded)
+        ).json()
+        assert body["inputs"]["automatic_readings"] == 15 * 144
+        gap = next(
+            g for g in body["gaps"] if g["code"] == "non_finite_readings_excluded"
+        )
+        assert gap["detail"].startswith("2 automatic")
+        assert body["stage"]["pair_count"] == 42
 
 
 class TestBounds:

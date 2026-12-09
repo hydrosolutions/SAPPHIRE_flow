@@ -7,6 +7,7 @@ stored, no forecast changes, and no record is applied anywhere."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
@@ -43,6 +44,11 @@ RATING_FRAME_NOTE = (
     "feed-to-curve binding evidence is restricted and is not read by this preview, "
     "so a nonzero rating-reference offset is not applied."
 )
+
+
+ASSUMPTION_FEED_OFFSET_ZERO = "feed_offset_assumed_zero"
+"""The one assumption every automatic-series result depends on: the rating-reference
+offset of the feed is unreadable here, so it is taken as 0."""
 
 
 class DiagnosisBase(BaseModel):
@@ -108,6 +114,8 @@ class StageOut(DiagnosisBase):
     share_recent_below_range: float | None
     recent_readings: int
     pairs_dropped: PairsDroppedOut
+    provisional: bool
+    """True: the proposed record rests on `assumptions`; not a confirmed value."""
 
 
 class DifferingDayOut(DiagnosisBase):
@@ -138,22 +146,27 @@ class SeriesOut(DiagnosisBase):
     gaps: dict[str, int]
     days_without_reference: int
     sections: list[SectionOut]
+    provisional: bool
+    """True for the automatic series (they depend on the feed offset assumption);
+    False for the manual series, which uses the rating directly."""
 
 
 class EffectRowOut(DiagnosisBase):
     label: Literal["low", "median", "high"]
     stage_m: float
     corrected_stage_m: float
-    raw_m3s: float
-    corrected_m3s: float
-    difference_m3s: float
+    raw_m3s: float | None
+    corrected_m3s: float | None
+    difference_m3s: float | None
     difference_pct: float | None
+    gap: str | None
 
 
 class SectionEffectOut(DiagnosisBase):
     curve_id: str
     curve_version: int
     rows: list[EffectRowOut]
+    provisional: bool
 
 
 class DischargeOut(DiagnosisBase):
@@ -170,6 +183,8 @@ class LevelCorrectionDiagnosis(DiagnosisBase):
     window_to: datetime
     pairing_window_minutes: int
     preview: str
+    assumptions: list[str]
+    """Assumptions the provisional results rest on (see the `provisional` fields)."""
     inputs: InputsOut
     stage: StageOut
     discharge: DischargeOut
@@ -188,7 +203,7 @@ class DiagnosisReader:
 
     def automatic(
         self, station_id: StationId, start: UtcDatetime, end: UtcDatetime
-    ) -> tuple[list[core.StagePoint], dict[str, int]]:
+    ) -> tuple[list[core.StagePoint], dict[str, int], int]:
         o = observations
         rows = self._conn.execute(
             sa.select(o.c.timestamp, o.c.value, o.c.qc_status)
@@ -209,14 +224,19 @@ class DiagnosisReader:
             raise core.DiagnosisLimitError(
                 f"more than {MAX_AUTOMATIC_READINGS} automatic readings in the window"
             )
+        finite = [(ts, float(v), st) for ts, v, st in rows if math.isfinite(v)]
         by_status: dict[str, int] = {}
-        for _, _, status in rows:
+        for _, _, status in finite:
             by_status[status] = by_status.get(status, 0) + 1
-        return _stage_points([(ts, float(v)) for ts, v, _ in rows]), by_status
+        return (
+            _stage_points([(ts, v) for ts, v, _ in finite]),
+            by_status,
+            len(rows) - len(finite),
+        )
 
     def manual(
         self, station_id: StationId, start: UtcDatetime, end: UtcDatetime
-    ) -> tuple[list[core.StagePoint], list[str]]:
+    ) -> tuple[list[core.StagePoint], list[str], int]:
         m = manual_stage_readings
         rows = self._conn.execute(
             sa.select(m.c.timestamp, m.c.stage_m, m.c.stage_reference)
@@ -233,9 +253,11 @@ class DiagnosisReader:
             raise core.DiagnosisLimitError(
                 f"more than {MAX_MANUAL_READINGS} manual readings in the window"
             )
+        finite = [(ts, float(v), ref) for ts, v, ref in rows if math.isfinite(v)]
         return (
-            _stage_points([(ts, float(v)) for ts, v, _ in rows]),
-            sorted({ref for _, _, ref in rows}),
+            _stage_points([(ts, v) for ts, v, _ in finite]),
+            sorted({ref for _, _, ref in finite}),
+            len(rows) - len(finite),
         )
 
     def reference(
@@ -289,8 +311,8 @@ def build_diagnosis(
         raise core.DiagnosisLimitError(
             f"`window` must be {MIN_PAIRING_MINUTES}-{MAX_PAIRING_MINUTES} minutes"
         )
-    automatic, by_status = reader.automatic(station_id, start, end)
-    manual, references = reader.manual(station_id, start, end)
+    automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
+    manual, references, manual_nonfinite = reader.manual(station_id, start, end)
     curves = reader.curves(station_id)
     days = _complete_days(start, end)
     reference_days = reader.reference(
@@ -357,6 +379,14 @@ def build_diagnosis(
                 detail="No CHWRR daily discharge on complete days of the window.",
             )
         )
+    if automatic_nonfinite or manual_nonfinite:
+        gaps.append(
+            Gap(
+                code="non_finite_readings_excluded",
+                detail=f"{automatic_nonfinite} automatic and {manual_nonfinite} "
+                "manual readings with a NaN or infinite value were excluded.",
+            )
+        )
     gaps.append(Gap(code="binding_not_read", detail=RATING_FRAME_NOTE))
 
     stage = StageOut.model_validate(
@@ -367,7 +397,8 @@ def build_diagnosis(
                 "automatic_already_paired": pairing.dropped_automatic_taken,
                 "fast_change": pairing.dropped_fast_change,
                 "rate_unassessed_kept": pairing.rate_unassessed,
-            }
+            },
+            "provisional": True,
         }
     )
     return LevelCorrectionDiagnosis(
@@ -376,6 +407,7 @@ def build_diagnosis(
         window_to=end,
         pairing_window_minutes=pairing_window_minutes,
         preview=PREVIEW_NOTICE,
+        assumptions=[ASSUMPTION_FEED_OFFSET_ZERO],
         inputs=InputsOut(
             automatic_readings=len(automatic),
             automatic_by_qc_status=dict(sorted(by_status.items())),
@@ -389,8 +421,16 @@ def build_diagnosis(
             reference="chwrr_daily_discharge",
             tolerance_pct=tolerance_pct,
             rating_frame=RATING_FRAME_NOTE,
-            series=[SeriesOut.model_validate(asdict(s)) for s in series],
-            effect=[SectionEffectOut.model_validate(asdict(e)) for e in effect],
+            series=[
+                SeriesOut.model_validate(
+                    asdict(s) | {"provisional": s.series != "manual"}
+                )
+                for s in series
+            ],
+            effect=[
+                SectionEffectOut.model_validate(asdict(e) | {"provisional": True})
+                for e in effect
+            ],
         ),
         gaps=gaps,
     )

@@ -41,6 +41,8 @@ MIN_PAIRS_LINEAR = 20
 MIN_SPAN_LINEAR_M = 0.5
 MAX_THEIL_SEN_PAIRS = 2_000
 MAX_PAIRS = 50_000
+MAX_CANDIDATE_EDGES = 2_000_000
+"""Manual-to-automatic candidate pairs held at once while pairing."""
 DEFAULT_WINDOW = timedelta(minutes=30)
 MAX_RATE_M_PER_H = 0.05
 LINEAR_GAIN = 0.8
@@ -104,11 +106,22 @@ def pair_readings(
         raise DiagnosisLimitError("too many manual readings to pair")
     autos = sorted(automatic, key=lambda p: p.timestamp)
     times = [p.timestamp for p in autos]
+    spans: list[tuple[int, int]] = []
+    total_edges = 0
+    for reading in manual:
+        lo = bisect.bisect_left(times, reading.timestamp - window)
+        hi = bisect.bisect_right(times, reading.timestamp + window)
+        spans.append((lo, hi))
+        total_edges += hi - lo
+        if total_edges > MAX_CANDIDATE_EDGES:
+            raise DiagnosisLimitError(
+                f"more than {MAX_CANDIDATE_EDGES} candidate pairs; narrow the "
+                "window or the pairing `window`"
+            )
     edges: list[tuple[float, UtcDatetime, UtcDatetime, int, int]] = []
     has_candidate: set[int] = set()
     for m_index, reading in enumerate(manual):
-        lo = bisect.bisect_left(times, reading.timestamp - window)
-        hi = bisect.bisect_right(times, reading.timestamp + window)
+        lo, hi = spans[m_index]
         for a_index in range(lo, hi):
             gap = abs((times[a_index] - reading.timestamp).total_seconds())
             edges.append((gap, times[a_index], reading.timestamp, a_index, m_index))
@@ -127,12 +140,18 @@ def pair_readings(
     unassessed = 0
     for m_index in sorted(matched):
         reading = manual[m_index]
-        lo = bisect.bisect_left(times, reading.timestamp - window)
-        hi = bisect.bisect_right(times, reading.timestamp + window)
+        lo, hi = spans[m_index]
         local = autos[lo:hi]
-        if len(local) >= 2:
-            hours = (local[-1].timestamp - local[0].timestamp).total_seconds() / 3600
-            if abs(local[-1].stage_m - local[0].stage_m) / hours > max_rate_m_per_h:
+        hours = (
+            (local[-1].timestamp - local[0].timestamp).total_seconds() / 3600
+            if len(local) >= 2
+            else 0.0
+        )
+        if hours > 0:
+            stages = [p.stage_m for p in local]
+            # The whole range over the window, so an excursion that returns to
+            # its starting level still counts as a fast change.
+            if (max(stages) - min(stages)) / hours > max_rate_m_per_h:
                 fast += 1
                 continue
         else:
@@ -323,19 +342,24 @@ def diagnose_stage(
                     within_bounds=lok,
                     bounds_note=lnote,
                 )
-        recommended = "constant" if constant.within_bounds else None
-        note = "Constant offset recommended."
-        if not constant.within_bounds:
-            note = f"Constant offset not storable: {constant.bounds_note}."
-        elif (
+        linear_wins = (
             linear is not None
             and linear.within_bounds
             and linear.residual_mad_m < LINEAR_GAIN * constant.residual_mad_m
-        ):
+        )
+        if linear_wins:
             recommended = "linear"
             note = "Linear recommended: it reduces the residual spread."
-        elif linear is not None and not linear.within_bounds:
-            note += f" Linear not storable: {linear.bounds_note}."
+            if not constant.within_bounds:
+                note += f" Constant not storable: {constant.bounds_note}."
+        elif constant.within_bounds:
+            recommended = "constant"
+            note = "Constant offset recommended."
+            if linear is not None and not linear.within_bounds:
+                note += f" Linear not storable: {linear.bounds_note}."
+        else:
+            recommended = None
+            note = f"Constant offset not storable: {constant.bounds_note}."
     return StageDiagnosis(
         pair_count=count,
         period_start=ordered[0].timestamp,
@@ -454,10 +478,13 @@ class EffectRow:
     label: Literal["low", "median", "high"]
     stage_m: float
     corrected_stage_m: float
-    raw_m3s: float
-    corrected_m3s: float
-    difference_m3s: float
+    raw_m3s: float | None
+    corrected_m3s: float | None
+    difference_m3s: float | None
     difference_pct: float | None
+    gap: str | None = None
+    """Set (and the discharges None) when either stage is outside the rating
+    table: the converter would return a clamped boundary, which is not an effect."""
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -493,7 +520,9 @@ def resolve_curve(
 
 
 def _percent(converted: float, reference: float) -> float:
-    return (converted - reference) / reference * 100.0
+    """Percent difference from the ratio rounded to 4 decimals, so a tolerance of
+    3 percent classifies 0.97 against 1.00 as within, not as a float artefact."""
+    return round((round(converted / reference, 4) - 1.0) * 100.0, 6)
 
 
 def compare_with_reference(
@@ -511,12 +540,14 @@ def compare_with_reference(
         gaps[code] = gaps.get(code, 0) + 1
 
     per_day: dict[date, list[tuple[str, float, int]]] = {}
+    day_curves: dict[date, set[str]] = {}
     for point in series:
         curve, gap = resolve_curve(curves, point.timestamp)
         if curve is None:
             bump(gap or "no_rating")
             continue
         key = str(curve.id)
+        day_curves.setdefault(nepal_local_date(point.timestamp), set()).add(key)
         resolved.curves[key] = curve
         converter = resolved.converters.get(key)
         if converter is None:
@@ -535,7 +566,7 @@ def compare_with_reference(
     without_reference = 0
     for day, rows in sorted(per_day.items()):
         sections = {key for key, _, _ in rows}
-        if len(sections) > 1:
+        if len(day_curves[day]) > 1:
             bump("day_spans_two_ratings")
             continue
         hours = {hour for _, _, hour in rows}
@@ -625,8 +656,26 @@ def effect_table(
             corrected = apply_level_correction(
                 stage, record.valid_from, [record]
             ).value_m
-            raw_q = converter.convert(stage).discharge
-            new_q = converter.convert(corrected).discharge
+            raw_result = converter.convert(stage)
+            new_result = converter.convert(corrected)
+            if (
+                raw_result.range_flag is not RatingRange.IN_RANGE
+                or new_result.range_flag is not RatingRange.IN_RANGE
+            ):
+                rows.append(
+                    EffectRow(
+                        label=label,  # type: ignore[arg-type]
+                        stage_m=stage,
+                        corrected_stage_m=corrected,
+                        raw_m3s=None,
+                        corrected_m3s=None,
+                        difference_m3s=None,
+                        difference_pct=None,
+                        gap="stage_outside_rating",
+                    )
+                )
+                continue
+            raw_q, new_q = raw_result.discharge, new_result.discharge
             rows.append(
                 EffectRow(
                     label=label,  # type: ignore[arg-type]

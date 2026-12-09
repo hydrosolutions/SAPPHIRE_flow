@@ -35,6 +35,7 @@ TABLES = (
     "manual_stage_readings",
     "level_corrections",
     "reference_daily_discharge",
+    "reference_discharge_deliveries",
 )
 
 

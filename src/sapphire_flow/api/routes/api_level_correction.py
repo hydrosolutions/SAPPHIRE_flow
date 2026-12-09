@@ -64,6 +64,9 @@ def level_correction_diagnosis(
         principal.tenant_id is not None and station.tenant_id != principal.tenant_id
     ):
         raise HTTPException(status_code=404, detail="Station not found")
+    # The token stamp from authentication keeps its row lock until this request
+    # ends, so bound the analysis (and with it the lock) in time.
+    conn.execute(sa.text("SET LOCAL statement_timeout = '20s'"))
     end = ensure_utc(_aware(to, "to") or now.astimezone(UTC))
     start = ensure_utc(
         _aware(from_, "from") or end - timedelta(days=DEFAULT_WINDOW_DAYS)

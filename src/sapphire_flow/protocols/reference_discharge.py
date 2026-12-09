@@ -21,6 +21,22 @@ class ReferenceDischargeStore(Protocol):
         """Source digests recorded under this delivery id (empty if unused)."""
         raise NotImplementedError
 
+    def record_delivery(
+        self,
+        station_id: StationId,
+        *,
+        delivery_id: str,
+        source_file: str,
+        source_sha256: str,
+        imported_by: str,
+        imported_at: UtcDatetime,
+        rows_inserted: int,
+        rows_already_present: int,
+    ) -> None:
+        """Bind the delivery id to its digest; called once per accepted delivery,
+        also when every day of the file was already stored."""
+        raise NotImplementedError
+
     def fetch_values(
         self, station_id: StationId, start: date, end: date
     ) -> dict[date, tuple[float, str]]:

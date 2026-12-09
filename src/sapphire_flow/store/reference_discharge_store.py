@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import reference_daily_discharge as t
+from sapphire_flow.db.metadata import (
+    reference_discharge_deliveries as ledger,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -36,11 +39,36 @@ class PgReferenceDischargeStore:
         self, station_id: StationId, delivery_id: str
     ) -> set[str]:
         rows = self._conn.execute(
-            sa.select(t.c.source_sha256)
-            .where(t.c.station_id == station_id, t.c.delivery_id == delivery_id)
-            .distinct()
+            sa.select(ledger.c.source_sha256).where(
+                ledger.c.station_id == station_id, ledger.c.delivery_id == delivery_id
+            )
         )
         return {digest for (digest,) in rows}
+
+    def record_delivery(
+        self,
+        station_id: StationId,
+        *,
+        delivery_id: str,
+        source_file: str,
+        source_sha256: str,
+        imported_by: str,
+        imported_at: UtcDatetime,
+        rows_inserted: int,
+        rows_already_present: int,
+    ) -> None:
+        self._conn.execute(
+            sa.insert(ledger).values(
+                station_id=station_id,
+                delivery_id=delivery_id,
+                source_file=source_file,
+                source_sha256=source_sha256,
+                imported_by=imported_by,
+                imported_at=imported_at,
+                rows_inserted=rows_inserted,
+                rows_already_present=rows_already_present,
+            )
+        )
 
     def fetch_values(
         self, station_id: StationId, start: date, end: date

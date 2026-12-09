@@ -3289,10 +3289,12 @@ has no grant; the only reader is the M3 diagnose path as `sapphire_api`). It mus
 October delivery); the file name must be `DFL_<station>.txt` of its own station; `day` is the
 Nepal civil date. Insert-only: an identical stored day is skipped, a different value is refused
 (no supersede), a delivery id is bound to one file digest. Station-keyed advisory lock, never the
-tenant lock. Migration 0105 operator guard triggers: insert and truncate (18 guards in all). A
+tenant lock. Migration 0105 operator guard triggers: insert and truncate on the day table and on the
+delivery ledger `reference_discharge_deliveries` (20 guards in all; an all-overlap delivery still
+writes its ledger row). A
 change here must keep the bootstrap exclusion list, `_PROTECTED_INPUT_TABLES`,
 `test_operator_grant_matrix.py`, `test_tables_protected_storage.py` and the isolation oracle
-table count (77) in step. Verify `tests/unit/services/test_reference_discharge_import.py`,
+table count (78) in step. Verify `tests/unit/services/test_reference_discharge_import.py`,
 `tests/integration/db/test_reference_discharge_import.py` and the protected-table tests.
 
 ### Level-correction diagnosis (level-correction Stage 1, M3)

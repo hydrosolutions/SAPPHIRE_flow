@@ -86,6 +86,7 @@ def seeded(db: OperatorDb) -> Iterator[OperatorDb]:  # noqa: F811
     yield db
     with db.owner.begin() as conn:
         conn.execute(sa.text("DELETE FROM reference_daily_discharge"))
+        conn.execute(sa.text("DELETE FROM reference_discharge_deliveries"))
 
 
 @pytest.fixture
@@ -93,6 +94,7 @@ def clean(db: OperatorDb) -> Iterator[None]:  # noqa: F811
     yield
     with db.owner.begin() as conn:
         conn.execute(sa.text("DELETE FROM reference_daily_discharge"))
+        conn.execute(sa.text("DELETE FROM reference_discharge_deliveries"))
 
 
 def _commit(db: OperatorDb, work: Callable[[sa.Connection], object]) -> None:  # noqa: F811
@@ -166,6 +168,28 @@ class TestOperatorImport:
                 tb.rollback()
 
 
+class TestDeliveryLedger:
+    def test_an_all_overlap_delivery_still_binds_its_id_to_its_digest(
+        self,
+        db: OperatorDb,
+        clean: None,  # noqa: F811
+    ) -> None:
+        _commit(db, lambda c: _run(c, _request()))
+        _commit(db, lambda c: _run(c, _request(delivery_id="m0b-b", sha="c")))
+        with (
+            _operator_transaction(db) as conn,
+            pytest.raises(ConfigurationError, match="different file"),
+        ):
+            _run(conn, _request(delivery_id="m0b-b", sha="d"))
+        with _operator_transaction(db) as conn:
+            assert (
+                conn.scalar(
+                    sa.text("SELECT count(*) FROM reference_discharge_deliveries")
+                )
+                == 2
+            )
+
+
 class TestOperatorGrantsAreNarrow:
     @pytest.mark.parametrize(
         "statement",
@@ -174,6 +198,8 @@ class TestOperatorGrantsAreNarrow:
             "UPDATE reference_daily_discharge SET delivery_id = 'x'",
             "DELETE FROM reference_daily_discharge",
             "TRUNCATE reference_daily_discharge",
+            "UPDATE reference_discharge_deliveries SET rows_inserted = 0",
+            "DELETE FROM reference_discharge_deliveries",
         ],
     )
     def test_operator_cannot_rewrite_or_delete_history(
@@ -222,6 +248,32 @@ class TestWhoCanReadTheTable:
     ) -> None:
         outcome = self._as(seeded, "sapphire_api", "api-pw", statement)
         assert outcome.permission_denied, outcome  # type: ignore[attr-defined]
+
+
+class TestRuntimeRolePrivileges:
+    @pytest.mark.parametrize(
+        "table",
+        [
+            "reference_daily_discharge",
+            "reference_discharge_deliveries",
+            "manual_stage_readings",
+        ],
+    )
+    def test_only_the_api_role_may_read_the_restricted_tables(
+        self,
+        db: OperatorDb,
+        table: str,  # noqa: F811
+    ) -> None:
+        def can(role: str, privilege: str) -> object:
+            return db.scalar(
+                f"SELECT has_table_privilege('{role}', '{table}', '{privilege}')"
+            )
+
+        assert can("sapphire_api", "SELECT") is True
+        assert can("sapphire_worker", "SELECT") is False
+        for role in ("sapphire_api", "sapphire_worker"):
+            for privilege in ("INSERT", "UPDATE", "DELETE"):
+                assert can(role, privilege) is False
 
 
 class TestStorageConstraints:

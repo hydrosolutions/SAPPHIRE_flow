@@ -186,6 +186,16 @@ MATRIX: tuple[Grant, ...] = (
         commands=_ONLY_REFERENCE,
         denied_on="table reference_daily_discharge",
     ),
+    Grant(
+        sql="GRANT SELECT ON reference_discharge_deliveries TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_discharge_deliveries",
+    ),
+    Grant(
+        sql="GRANT INSERT ON reference_discharge_deliveries TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_discharge_deliveries",
+    ),
 )
 
 

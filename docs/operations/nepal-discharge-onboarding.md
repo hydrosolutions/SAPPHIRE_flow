@@ -125,7 +125,7 @@ must exist. One value per station and Nepal civil day. Re-running a file is a no
 a file overlapping an earlier delivery adds only the new days; a file that gives a
 different value for a stored day is refused and nothing is written (the table is
 insert-only; correcting a stored day needs an owner decision). A delivery id is tied
-to one file (its sha256). Days must be in the past and at most 100000 m3/s. The file
+to one file (its sha256), also when every day of the file was already stored. Days must be in the past and at most 100000 m3/s. The file
 must be outside the checkout; no values are logged.
 
 ## Level-correction records (developer and test CLI, Plan 545 M1)

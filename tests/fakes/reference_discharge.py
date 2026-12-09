@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 class FakeReferenceDischargeStore:
     def __init__(self) -> None:
         self.rows: list[dict[str, object]] = []
+        self.deliveries: list[dict[str, object]] = []
         self.locked: list[StationId] = []
 
     def lock_station(self, station_id: StationId) -> None:
@@ -23,10 +24,31 @@ class FakeReferenceDischargeStore:
         self, station_id: StationId, delivery_id: str
     ) -> set[str]:
         return {
-            r["source_sha256"]  # type: ignore[misc]
-            for r in self.rows
-            if r["station_id"] == station_id and r["delivery_id"] == delivery_id
+            d["source_sha256"]  # type: ignore[misc]
+            for d in self.deliveries
+            if d["station_id"] == station_id and d["delivery_id"] == delivery_id
         }
+
+    def record_delivery(
+        self,
+        station_id: StationId,
+        *,
+        delivery_id: str,
+        source_file: str,
+        source_sha256: str,
+        imported_by: str,
+        imported_at: UtcDatetime,
+        rows_inserted: int,
+        rows_already_present: int,
+    ) -> None:
+        self.deliveries.append(
+            {
+                "station_id": station_id,
+                "delivery_id": delivery_id,
+                "source_sha256": source_sha256,
+                "rows_inserted": rows_inserted,
+            }
+        )
 
     def fetch_values(
         self, station_id: StationId, start: date, end: date

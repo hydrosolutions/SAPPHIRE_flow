@@ -9,6 +9,10 @@ runtime role). A later delivery that disagrees with a stored day is refused by
 the importer; correcting a stored day is an owner decision plus a migration-level
 operation.
 
+A second table, `reference_discharge_deliveries`, records every accepted delivery
+(station, delivery id, file digest, counts), including one whose days were all
+already stored, so a delivery id can never be reused with a different file.
+
 The operator role is limited by the database to stations of tenant `chwrr` (a row
 trigger with WHEN session_user = 'sapphire_operator', the 0067 / 0103 pattern).
 """
@@ -66,6 +70,23 @@ CREATE TABLE reference_daily_discharge (
   CHECK (length(btrim(delivery_id)) > 0 AND length(btrim(imported_by)) > 0
          AND source_sha256 ~ '^[0-9a-f]{64}$')
 );
+
+CREATE TABLE reference_discharge_deliveries (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ station_id uuid NOT NULL REFERENCES stations (id),
+ delivery_id text NOT NULL,
+ source_file text NOT NULL,
+ source_sha256 text NOT NULL,
+ imported_by text NOT NULL,
+ imported_at timestamptz NOT NULL,
+ rows_inserted integer NOT NULL,
+ rows_already_present integer NOT NULL,
+ CONSTRAINT uq_reference_discharge_deliveries UNIQUE (station_id, delivery_id),
+ CONSTRAINT ck_reference_discharge_deliveries_identity
+  CHECK (length(btrim(delivery_id)) > 0 AND length(btrim(imported_by)) > 0
+         AND source_sha256 ~ '^[0-9a-f]{64}$'
+         AND rows_inserted >= 0 AND rows_already_present >= 0)
+);
 """)
     op.execute(_GUARD_FUNCTION)
     op.execute(
@@ -73,6 +94,18 @@ CREATE TABLE reference_daily_discharge (
         "BEFORE INSERT ON public.reference_daily_discharge "
         f"FOR EACH ROW {_WHEN} "
         "EXECUTE FUNCTION public.operator_guard_reference_discharge_row()"
+    )
+    op.execute(
+        "CREATE TRIGGER trg_reference_discharge_deliveries_operator_guard_insert "
+        "BEFORE INSERT ON public.reference_discharge_deliveries "
+        f"FOR EACH ROW {_WHEN} "
+        "EXECUTE FUNCTION public.operator_guard_reference_discharge_row()"
+    )
+    op.execute(
+        "CREATE TRIGGER trg_reference_discharge_deliveries_operator_guard_truncate "
+        "BEFORE TRUNCATE ON public.reference_discharge_deliveries "
+        f"FOR EACH STATEMENT {_WHEN} "
+        "EXECUTE FUNCTION public.operator_guard_truncate()"
     )
     op.execute(
         "CREATE TRIGGER trg_reference_daily_discharge_operator_guard_truncate "
@@ -87,12 +120,15 @@ def downgrade() -> None:
     op.execute("""
 SET LOCAL lock_timeout = '5s';
 LOCK TABLE reference_daily_discharge IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE reference_discharge_deliveries IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
- IF EXISTS (SELECT 1 FROM reference_daily_discharge) THEN
+ IF EXISTS (SELECT 1 FROM reference_daily_discharge)
+  OR EXISTS (SELECT 1 FROM reference_discharge_deliveries) THEN
   RAISE EXCEPTION 'cannot downgrade with retained reference daily discharge';
  END IF;
 END $$;
+DROP TABLE reference_discharge_deliveries;
 DROP TABLE reference_daily_discharge;
 DROP FUNCTION public.operator_guard_reference_discharge_row();
 RESET lock_timeout;

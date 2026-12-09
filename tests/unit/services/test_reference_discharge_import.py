@@ -130,6 +130,26 @@ class TestImport:
         assert len(world.audit.entries) == 2
 
 
+class TestDeliveryLedger:
+    def test_an_all_overlap_delivery_binds_its_id_to_its_digest(self) -> None:
+        world = World()
+        world.run()
+        result = world.run(delivery_id="d2", sha256=SHA_B)
+        assert (result.inserted, result.already_present) == (0, 3)
+        assert len(world.reference.rows) == 3
+        assert len(world.audit.entries) == 2
+        with pytest.raises(ConfigurationError, match="different file"):
+            world.run(delivery_id="d2", sha256="c" * 64)
+
+    def test_a_replay_of_an_all_overlap_delivery_writes_nothing_more(self) -> None:
+        world = World()
+        world.run()
+        world.run(delivery_id="d2", sha256=SHA_B)
+        world.run(delivery_id="d2", sha256=SHA_B)
+        assert len(world.reference.deliveries) == 2
+        assert len(world.audit.entries) == 2
+
+
 class TestConflicts:
     def test_a_different_value_for_a_stored_day_is_refused_and_nothing_written(
         self,

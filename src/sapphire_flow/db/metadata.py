@@ -3946,6 +3946,38 @@ reference_daily_discharge = sa.Table(
     ),
 )
 
+# Plan 545 M0b: one row per accepted reference delivery, so a delivery id stays bound
+# to its file digest even when every day of the file was already stored.
+reference_discharge_deliveries = sa.Table(
+    "reference_discharge_deliveries",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False
+    ),
+    sa.Column("delivery_id", sa.Text, nullable=False),
+    sa.Column("source_file", sa.Text, nullable=False),
+    sa.Column("source_sha256", sa.Text, nullable=False),
+    sa.Column("imported_by", sa.Text, nullable=False),
+    sa.Column("imported_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("rows_inserted", sa.Integer, nullable=False),
+    sa.Column("rows_already_present", sa.Integer, nullable=False),
+    sa.UniqueConstraint(
+        "station_id", "delivery_id", name="uq_reference_discharge_deliveries"
+    ),
+    sa.CheckConstraint(
+        "length(btrim(delivery_id)) > 0 AND length(btrim(imported_by)) > 0 "
+        "AND source_sha256 ~ '^[0-9a-f]{64}$' "
+        "AND rows_inserted >= 0 AND rows_already_present >= 0",
+        name="ck_reference_discharge_deliveries_identity",
+    ),
+)
+
 # Plan 545 M1: time-limited stage corrections of the automatic water-level series.
 # Add and end only; half-open [valid_from, valid_to); no overlap per station and
 # series. Nothing reads or applies them in Stage 1.

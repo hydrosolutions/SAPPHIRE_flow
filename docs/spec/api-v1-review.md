@@ -889,6 +889,14 @@ Response blocks:
   table, or a day split across two curves are counted as gaps and never guessed.
   `effect` lists raw versus corrected discharge at the low (10th), median and high (90th
   percentile) stage of each section.
+- Provisional marking: the top-level `assumptions` lists `feed_offset_assumed_zero`; `stage.provisional`
+  (the proposed record), each automatic series' `provisional` and every effect section's `provisional` are
+  `true` (the manual series is `false`). An effect row whose raw or corrected stage is outside the rating table
+  has `gap: "stage_outside_rating"` and no discharge. Non-finite readings are excluded and counted in `gaps`.
+  Pairing is refused (422) beyond 2,000,000 candidate pairs; a pair is dropped when the automatic stage range
+  across the window exceeds 0.05 m/h (so a return to the starting level still counts). A day split across two
+  rating curves is detected before out-of-range readings are removed. The 3 percent tolerance is judged on the
+  ratio rounded to 4 decimals.
 - `gaps`: explicit gaps (no automatic readings, no manual readings, no rating, no
   reference discharge) and the standing `binding_not_read` note: the feed-to-curve
   binding evidence is restricted, so the preview reads stage as stored (effective offset 0).

@@ -571,7 +571,8 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
                        'operational_weather_cache', 'manual_stage_readings',
-                       'level_corrections', 'reference_daily_discharge')
+                       'level_corrections', 'reference_daily_discharge',
+                       'reference_discharge_deliveries')
 ORDER BY c.relname
 \gexec
 
@@ -1093,7 +1094,7 @@ SELECT count(*) = 10
     + CASE WHEN to_regclass('public.level_corrections') IS NULL
            THEN 0 ELSE 3 END
     + CASE WHEN to_regclass('public.reference_daily_discharge') IS NULL
-           THEN 0 ELSE 2 END AS operator_guard_ok
+           THEN 0 ELSE 4 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1132,6 +1133,12 @@ FROM (VALUES
         'operator_guard_reference_discharge_row', 7),
     ('reference_daily_discharge',
         'trg_reference_daily_discharge_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('reference_discharge_deliveries',
+        'trg_reference_discharge_deliveries_operator_guard_insert',
+        'operator_guard_reference_discharge_row', 7),
+    ('reference_discharge_deliveries',
+        'trg_reference_discharge_deliveries_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t
@@ -1190,6 +1197,8 @@ JOIN pg_catalog.pg_proc p
         IF to_regclass('public.reference_daily_discharge') IS NOT NULL THEN
             GRANT SELECT, INSERT ON public.reference_daily_discharge
                 TO sapphire_operator;
+            GRANT SELECT, INSERT ON public.reference_discharge_deliveries
+                TO sapphire_operator;
         END IF;
     END $$;
 \else
@@ -1229,6 +1238,7 @@ END $$;
 DO $$ BEGIN
     IF to_regclass('public.reference_daily_discharge') IS NOT NULL THEN
         GRANT SELECT ON public.reference_daily_discharge TO sapphire_api;
+        GRANT SELECT ON public.reference_discharge_deliveries TO sapphire_api;
     END IF;
 END $$;
 
