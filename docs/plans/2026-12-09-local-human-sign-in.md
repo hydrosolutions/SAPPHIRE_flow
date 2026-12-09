@@ -39,30 +39,40 @@ Unverified: the claim set a stock Keycloak token carries (M1 spike).
 
 ## Options
 
-**(a) SAPPHIRE as its own minimal OIDC issuer.** The API (or a small service)
-mints RS256 tokens and serves JWKS. `human_auth.py` would need no change, and an
-external IdP becomes a second issuer. But we would write and maintain password
-hashing, TOTP enrolment and verification, lockout, session and refresh handling,
-key generation and rotation, the authorization endpoint with PKCE, and
-redirect-URI validation. That is a lot of security-critical custom code for a
-small team, and every piece needs its own review. Not recommended.
+Owner decision (2026-12-09): simple, robust, open source, and swappable or
+connectable to institutional login later. Pick: **Keycloak; Zitadel is the named
+fallback if the M1 spike fails; our own issuer (a) is a last resort only.**
 
-**(b) Off-the-shelf self-hosted OIDC server as the issuer (recommended).**
-The verifier is already an OIDC resource server, so the cheapest secure path is
-to run a mature IdP and point the existing configuration at it. We write no
-password, TOTP or session code. Candidate: **Keycloak** (mature; built-in TOTP
-enforcement, brute-force detection, admin console, required actions, audit
-events, realm export). Alternatives to compare in the spike: Authentik, Zitadel.
-Dex is excluded (no user store or MFA). Future SSO is a Keycloak identity broker
-or a second issuer.
+| Option | For | Against |
+|---|---|---|
+| (a) Own issuer in SAPPHIRE | `human_auth.py` unchanged; no new container | We write and maintain passwords, TOTP, lockout, PKCE, redirects, key rotation: most custom security code. Last resort, needs a new security review |
+| **Keycloak** (pick) | Mature; local users, enforced TOTP, brute-force lockout, admin console, identity brokering (SAML/OIDC), realm export as code | Java, heavy (about 0.5-1 GB RAM, unverified); large admin surface; `amr`/`nbf` need configuration (unverified) |
+| Zitadel (fallback) | Lighter Go binary; local users, TOTP, OIDC and SAML federation; event audit trail | Younger; own Postgres schema; instance config as code less established (unverified) |
+| Authentik | Local users, MFA, federation, friendly UI | Python app plus worker; needs checking for Redis and token-claim control (unverified) |
+| Dex | Tiny; good broker | No local users or TOTP: it forwards to another IdP, so cannot be the first login. Rejected |
+| Authelia | Light; TOTP | A forward-auth proxy for web apps, not a general API token issuer. Rejected |
+| (c) Session cookie in API | None over (a) | Same custom code as (a), CSRF exposure, bypasses the bearer-only verifier (`security.md:645`). Rejected |
 
-**(c) Session cookie inside the API.** Same custom credential code as (a), adds
-CSRF exposure, and bypasses the bearer-only verifier (`security.md:645`). No.
+**Why a broker.** SAPPHIRE trusts exactly ONE issuer, the IdP. Institutional
+login (a CHWRR or national SAML/OIDC provider) is later added INSIDE the IdP as
+a brokered identity provider; users still receive tokens issued by our IdP.
+So SAPPHIRE never needs a second issuer, which removes the single-issuer
+limit of `human_auth.py` (one issuer from config, `:36-55`, `:131`) as a
+problem: no code change for SSO, only IdP configuration.
 
-**Recommendation: (b), Keycloak, with (a) as the fallback only if the spike
-fails.** Why: least custom crypto and credential code; the contract the API
-already enforces is standard OIDC; replacing or adding an IdP later is
-configuration, not a rewrite.
+**The `sub` rule that keeps swap cheap.** A SAPPHIRE user is linked by
+`(issuer, sub)` in `user_external_identities` (`metadata.py:2720-2734`), where
+`issuer` is always the IdP's and `sub` is the IdP's stable user id. When a
+person with a local account later signs in through their institution, the IdP
+links the federated login to the SAME IdP user (account linking), so `sub` and
+the SAPPHIRE `users` row do not change and audit rows keyed by user UUID stay
+continuous. Never key on email or username. If we ever replace the IdP itself
+(Keycloak to Zitadel), the issuer string changes: add the new
+`(issuer, sub)` with `hydrologists link-identity` (`cli/hydrologists.py:171`),
+which already supports several identities per user, then retire the old one;
+the config switches issuer once, in one maintenance window. Unverified: that
+Keycloak's account-linking flow keeps `sub` stable for an existing local user
+(M1 checks it).
 
 ### Cost of (b), stated honestly
 
@@ -177,18 +187,31 @@ Each milestone is a separate PR with a patch bump and a green full suite.
 
 ### M1. Spike and decision record (HIGH RISK: security, authentication)
 
-Run the candidate IdP on a throwaway host/profile (not in the default compose),
-prove it can emit exactly what `HumanTokenVerifier` requires, and record the
-choice in this plan. Exit check, from a script that logs in with a test user via
-code+PKCE: (1) token verifies through the unmodified `HumanTokenVerifier`;
-(2) password-only login does NOT yield an accepted MFA claim, password+TOTP
-does; (3) `nbf`, `aud`, `iss`, 5-10 min lifetime, `sub` stable across logins;
-(4) `GET` with the token resolves the principal for a CLI-created user; a
-disabled user gets 401 on the next request; (5) key rotation rehearsal passes;
-(6) measured memory. Tests: an integration test (marked, using the project's
-existing container pattern) for the verifier against the real IdP discovery
-document. If (2) or (3) fails without custom code, switch to Authentik/Zitadel
-or escalate (option a) before M2.
+Run Keycloak first on a throwaway profile (not in the default compose) and
+record numbers in this plan. **Pass requires all of:**
+
+1. Tokens verify through the UNMODIFIED `HumanTokenVerifier`: RS256 or ES256,
+   `iss`, `aud` (audience mapper), `iat`, `nbf` (may need a mapper, unverified),
+   `exp - iat` at most 30 min (target 5-10), clock skew at most 60 s.
+2. An `amr` or `acr` claim that is accepted for password+TOTP and absent or
+   rejected for password-only. State the needed mapper or authentication-flow
+   level mapping; `SAPPHIRE_HUMAN_OIDC_MFA_AMR/_ACR` is set to that value.
+3. The HTTPS JWKS URL is reachable from the API container inside the
+   deployment (via Caddy or internal TLS), with `iss` equal to the configured
+   issuer.
+4. Memory measured on the staging host AND the Nepal cloud host after one
+   login burst; record the numbers and set a ceiling (proposal: 1 GB resident;
+   owner confirms).
+5. Realm configuration exports as code with no secrets.
+6. `sub` is stable across logins; a CLI-created user resolves; a disabled user
+   gets 401 on the next request; key rotation rehearsal passes; account linking
+   keeps `sub` (see the `sub` rule).
+
+**Decision rule.** Keycloak passes all: Keycloak. Fails on footprint or claims:
+run the same spike on Zitadel. Both fail: option (a), with a new plan revision
+and a new independent security review before any code.
+Tests: an integration test (marked, existing container pattern) for the
+verifier against the real IdP, covering 1, 2 and 6.
 
 ### M2. Compose service and Caddy route (HIGH RISK: container/compose, network exposure)
 
@@ -235,10 +258,7 @@ Create the real leads, verify end to end, record who tested. Not production
 
 ## Out of scope
 
-Institutional SSO or brokering (later; a second issuer needs a small
-`human_auth.py` change to allow several issuers, because it takes ONE issuer
-from config today, `human_auth.py:131` - verified, so "no change needed" holds
-only for a single issuer); self-service registration; email password reset;
+Institutional SSO (later, configured inside the IdP as a broker; no SAPPHIRE change); self-service registration; email password reset;
 a user-management UI (the IdP console and CLI suffice for a few leads);
 per-user SAPPHIRE login-event rows; WebAuthn; service tokens (unchanged);
 read isolation changes; production deployment.
