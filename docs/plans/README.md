@@ -10,6 +10,7 @@ Historical workflow citations (including archived plans) can be read in the
 The retired `check_readiness.py` helper and its former command examples are historical,
 not implementation prerequisites; they are available at the same revision.
 
+- **Level correction: align the automatic gauge with the manual series** — [DRAFT](2026-12-09-level-correction-alignment.md). Time-limited stage correction on the automatic series, diagnosis from paired readings, applied before the rating table in training and forecasting.
 - **Nepal Engression registration** — [READY for registration](2026-12-07-engression-registration.md). Adds opt-in discovery and defines a disposable recent-period evaluation using native members.
 - **Deployment-owned AquaCast model configuration** — [READY](2026-12-06-deployment-owned-model-config.md). Adds private model files and public examples, with a verified rollout before packaged YAML is removed.
 - **SAPPHIRE Flow modelling documentation** — [PARTIAL](2026-12-06-modelling-documentation.md); first public methods pages prepared, benchmarks pending review, and separate AquaCast public methods site targeted for 20 December.

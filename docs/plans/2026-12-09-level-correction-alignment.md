@@ -1,0 +1,303 @@
+---
+status: DRAFT
+created: 2026-12-09
+---
+
+# Level correction: align the automatic gauge with the manual series
+
+Training discharge comes from the manual gauge (3 readings a day, delivered
+late) converted with the rating tables, which belong to the manual gauge's
+datum. Live forecasting uses the nearby automatic level sensor. It should share
+the reference elevation but may not. A hydrologist needs an MVP way to (1)
+diagnose how automatic and manual stage relate, (2) apply a correction to the
+automatic stage, before the rating table, in training and in forecasting, and
+(3) record a corrected reference (surveyed datum) when the two gauges do not
+share one. Cases 2 and 3 use one mechanism with a different `basis`.
+
+## Verified starting point
+
+Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December 2026.
+
+| Topic | What exists today |
+|---|---|
+| Observation storage | One `observations` table (`db/metadata.py:601`). `source` is `measured`, `manual_import`, `rating_curve_derived` or `component_derived` (`types/enums.py:280`). The unique key includes `source`, so a manual and an automatic `water_level` row at the same timestamp can coexist. Raw values are stored as delivered. |
+| Manual vs automatic series | No explicit series identifier. The DHM delivery import stores only **discharge** as `manual_import` (`services/dhm_discharge_delivery.py:120`) plus rating tables (`cli/import_dhm_delivery.py:307`). Manual **stage** readings are not stored anywhere I could find. Owner: manual station data have no automatic ingest; DHM staff deliver them periodically and they are onboarded by hand. Native automatic level is `measured` `water_level` (`services/rating_derived.py:99`). |
+| Level to discharge | `RatingConverter` (`services/rating_conversion.py`). Forecast path: `services/rating_derived.py::derive_rating_sample` (measured level, plus `reference.offset_m` unless owner-assumed same zero, then `convert_provisional_level`), assembled by `services/rating_inputs.py` and `flows/_native_rating.py`. Offline path: `cli/load_station_observations.py derive-discharge`. |
+| Rating versioning | `rating_curves` has `version`, `valid_from`, `valid_to`, one active curve per station (`db/metadata.py:703-753`). Curves are selected by time (`select_eligible_rating`). |
+| Existing offsets and datums | `stations.water_level_datum_masl` and gauge type: ONE fixed value per station, used for QC and for loading levels (`types/station.py:54`, `services/qc_datum.py`, Plan 403). `RatingReferenceProof.offset_m` (`types/rating_reference.py`): constant per feed/curve binding, evidence-gated, no validity period, no stage pairing. `observations.rating_curve_correction_version` is a nullable column nothing populates (`db/metadata.py:628`); the plan does not use it. |
+| Time-limited stage correction | **Does not exist.** Verified: no `level_correction` anywhere in `src/` or `alembic/`; grep hits only a design note. |
+| Training source | `services/training_data.py:450-457` reads only **stored** rows of the `forecast_targets` parameter (default `discharge`, `qc_passed`), with no source filter. For Nepal that is the manual-converted `manual_import` series. There is no corrected-automatic option, and a correction applied only at read time never reaches training. |
+| Conversion call sites | Real conversions: `services/provisional_discharge.py:125-127` (level plus `offset_m`), `services/rating_derived.py` (~line 126), `services/station_rating.py:148-167` (`derive_discharge`), inverse in `api/forecast_peak_comparison.py:249` (discharge to level, subtracts `offset_m`). Not conversions: `services/rating_delivery.py:144` validates a curve's own first point (curve-internal, exempt); `services/station_promotion.py:191` only reads stored derived rows (consumer; sees corrections after M5 recompute). |
+| Datum in the conversion path | `stations.water_level_datum_masl` appears in none of `rating_conversion.py`, `rating_derived.py`, `provisional_discharge.py` (grep). It is applied at QC and at load (`services/station_observation_load.py`), not at conversion. |
+| History versioning | `store/observation_version_store.py` archives overwritten observation values per superseding **rating curve** (`archive_observation_values(observations, superseded_by_curve_id)`, table `observation_versions`). It is keyed on a curve id, so reuse for corrections needs a small extension (M5). |
+| API and roles | `AccessTokenRole` is consumer / reviewer / admin and GET-only (`types/enums.py:366`, Plan 401 D1). Human OIDC principals carry per-station `HumanPermission` REVIEW and PUBLISH (`types/human_auth.py`, `api/human_auth.py`). **No "hydrologist" role exists**, so the MVP write path is an administrator CLI. Existing mutations: alert acknowledge (`api/routes/api_alerts.py:117`), publish/withdraw (`api/routes/forecast_publication.py:208`), plus CLI writers with dry run, `--apply`, tenant check and an audit row (`cli/load_station_observations.py`, `cli/create_station.py`). |
+| Audit and tenancy | `AuditEventType` is additive (`types/enums.py:394`, e.g. `RATING_CURVE_STORED`). `enforce_tenant_isolation` and `resolve_run_principal` guard CLI writes. The DHM delivery import locks the tenant row (`tenants.lock_tenant`, `services/dhm_discharge_delivery.py:109`), checks existing rows and refuses collisions (`DeliveryCollisionError`), and is operator-run and file-based (`cli/import_dhm_delivery.py`). |
+| Migrations | Alembic, hand-written SQL via `op.execute`, mirrored in `db/metadata.py`. Head is `0102` (`alembic/versions/0102_artifact_serving_config.py`). Live-DB migration is HIGH RISK. |
+| Mockup | `docs/design/admin-dashboard-mockup.html` tab `align` ("Rating & offset"). Another agent is editing it; this plan does not touch it. |
+
+## Decisions
+
+1. Correct in stage space on the automatic series, never in discharge space.
+   Raw readings are never modified; the correction is a visible layer.
+2. One list of level-correction records per station. Stored method is only
+   `constant` or `linear` (offset plus slope on stage); no quadratic. Typing
+   values by hand is a way to fill the parameters, not a third method.
+3. Record fields: station, series (automatic `measured` `water_level`), method,
+   parameters, checked stage range (min and max of the paired readings; NULL
+   for `surveyed_datum`), `valid_from`, `valid_to` (NULL = open), `basis`
+   (`estimated_from_pairs` | `surveyed_datum`), reason, who, when, and an
+   optional `stacks_on_proof_offset` acknowledgement (decision 9).
+4. For `estimated_from_pairs`, outside the checked range the correction holds
+   its value at the nearest edge (no slope extrapolation) and the diagnose view
+   flags "above checked range" (flood peaks are rarely covered by three
+   readings a day). A `surveyed_datum` record has no range; hold-at-edge does
+   not apply.
+5. Diagnose pairs each manual reading one-to-one with the nearest automatic
+   reading inside a window (default plus or minus 30 min, configurable; an
+   automatic reading is used at most once). Fast-change rule: drop a pair when
+   the automatic stage changes by more than 0.05 m per hour across the window
+   (default, configurable). Statistics: median difference for constant;
+   Theil-Sen for linear. Linear is proposed only with at least 20 pairs and a
+   stage span of at least 0.5 m (defaults, configurable); otherwise propose
+   constant and say why. Computed on demand; no background job, no refit, no
+   drift alarm (deferred).
+6. Lifecycle is add and end only. A change is end plus add in one transaction.
+   Nothing is deleted or updated in place, so there is no `superseded_at`.
+7. A change to a past period recomputes stored derived history; issued
+   forecasts are not rewritten.
+8. Training source: manual-converted until the overlap is sufficient, then the
+   corrected automatic series, chosen per station by a hydrologist and recorded.
+   Where a `manual_import` discharge row and a derived row share a timestamp,
+   training uses only the source selected for that station (explicit setting,
+   default manual); rows of the other source are ignored, never mixed.
+9. Stage frame: the rating sees `raw stage + proof offset_m`. Fitting, the
+   checked range and application all use that frame, so a stored record is
+   the residual after the proof offset. Because two shifts then act on one
+   series, `offset_m` stacking is guarded:  if the active rating-reference proof for the station
+   has `offset_m != 0`, saving or applying a correction is refused unless the
+   record carries the explicit `stacks_on_proof_offset` acknowledgement, and
+   the diagnosis is computed in the same frame.
+10. `surveyed_datum` records do not duplicate Plan 403's
+    `stations.water_level_datum_masl`, which stays the absolute gauge zero for
+    QC and loaders (not in the conversion path, see table). A `surveyed_datum`
+    record is a time-limited constant shift of the automatic series onto the
+    manual gauge's reference; the two never feed each other.
+11. Leakage (fitting and scoring on the same overlap) is documented only, not
+    enforced or flagged in skill or hindcast (non-goal). The diagnosis and the
+    record show the pair period, so a reviewer can see it.
+12. No record means no behaviour change anywhere.
+
+## Milestones
+
+Each merges alone. Every code commit bumps the patch version. M3 depends on M0;
+M1, M2, M4 and M5 do not (hand entry with `surveyed_datum` needs no pairs).
+
+### M0. Manual stage import (operator-run, file-based)
+
+Scope: a CLI like `cli/import_dhm_delivery.py` and `cli/load_station_observations.py`:
+dry run by default, `--apply`, tenant check, one audit row, a tenant lock and a
+`delivery_id`. It reads a CSV of manual stage readings and stores them as
+`water_level` rows with `source=MANUAL_IMPORT` (the unique key already lets
+them coexist with `measured`). Idempotent: re-importing the same file is a
+no-op; a differing value for an existing key is refused with a collision error,
+as the DHM import does. The stored level convention follows the existing
+loaders (`services/station_observation_load.py`: datum plus reading for a staff
+gauge), so the manual series is on the same reference the rating tables use.
+It sets `source=MANUAL_IMPORT` and applies no transformation of its own: the
+file declares its stage reference (gauge-relative or metres a.s.l.) and the
+importer converts only by that declaration. The generic loader is not reused
+as is, since `station_observation_load.py` defaults to `measured` and can
+transform readings. Automation of delivery is an explicit non-goal. Proposed
+file format: open question 2. Acceptance needs a representative, timestamped
+delivery with a declared stage reference.
+
+Tests: parse errors, local-to-UTC time (Nepal day rules), idempotent rerun,
+collision refused, dry run writes nothing, tenant isolation, audit row.
+
+Exit: full suite; one representative timestamped delivery with a declared
+reference imported on staging in dry run, counts checked by the owner.
+
+### M1. Storage, type and pure apply function (HIGH RISK: live-DB migration)
+
+Scope: table `level_corrections` (id, station_id FK, series, method,
+offset_m, slope, pivot_stage_m, checked_min_m, checked_max_m, valid_from,
+valid_to, basis, stacks_on_proof_offset, reason, created_by, created_at).
+CHECKs: method/basis values, finite numbers, `valid_to > valid_from`, range
+present for `estimated_from_pairs` and NULL for `surveyed_datum`. Overlap: a
+partial unique index allowing one open-ended record per station and series
+(mirrors `uq_rating_curves_station_active`), plus a check for closed periods
+inside the store under a station row lock (the `lock_tenant` pattern); no
+`btree_gist`. Frozen dataclass `LevelCorrection` with `__post_init__`
+invariants; pure `apply_level_correction(level, at, records)` returning the
+value, the record id or None, and an `above_range`/`below_range` flag; inverse
+`remove_level_correction(corrected, at, records)` for the discharge-to-level
+path. Store Protocol and `PgLevelCorrectionStore`.
+
+Touchpoints: `db/metadata.py`, `alembic/versions/0103_level_corrections.py`,
+`types/`, `store/`, `docs/spec/types-and-protocols.md`, `docs/touchpoint-maps.md`
+(Persistence / API write path).
+
+Tests: constant, linear, edge holding, `valid_from`/`valid_to` boundaries,
+apply/remove round trip, overlap rejection (open-ended and closed), no-record
+identity; integration test of constraints against the PostGIS container.
+
+Exit: suite green; migration up and down on a copy of a staging dump; no
+existing table changed.
+
+### M2. Apply in forecasting and derive-discharge (HIGH RISK: material scientific behaviour)
+
+Scope: first enumerate every level-to-discharge and discharge-to-level call
+site (`grep` for `RatingConverter`, `.convert(`, `.inverse(`,
+`convert_provisional_level`, `convert_level_to_discharge`) and list each in the
+PR as corrected or documented exempt. Known sites, verified above:
+`services/rating_derived.py` and `services/provisional_discharge.py:125-127`
+(correct), `services/station_rating.py:148-167` (correct), the inverse in
+`api/forecast_peak_comparison.py:249` (must subtract the correction too),
+`services/rating_delivery.py:144` (exempt, curve-internal),
+`services/station_promotion.py:191` (exempt, reads stored rows). Correction is
+applied after `offset_m` and only on automatic `measured` levels. Rating input
+lineage records which correction record fed a forecast. Saving or applying a
+record obeys decision 9. With no record the outputs are identical. Training is
+not touched here (M5).
+
+Reconciliation and history (`store/rating_derived_store.py`): live-read
+fingerprints are held until reconciliation persists them into
+`rating_derived_discharge` (around line 209), so the correction must be part
+of what is fingerprinted and persisted. The frozen-history SQL (around line
+400; migration 0095 around line 524, not re-read by me, unverified) checks
+extrapolation from raw stage plus proof offset only; a correction that moves a
+stage across a rating-table endpoint could wrongly reject history. Fix that
+check to use the corrected stage, and add a test with a correction crossing a
+table endpoint through both forecast issuance and history retrieval.
+
+Tests: golden test with no records; with a record, expected shifted discharge;
+the inverse path round-trips; lineage names the record; the refusal when
+`offset_m != 0` without acknowledgement.
+
+Exit: suite green; frozen rating-history fixtures unchanged
+(`docs/touchpoint-maps.md`, "Forecast-specific frozen rating history"); the
+grep-based site list in the PR shows every site corrected or exempt with a
+reason.
+
+### M3. Diagnose endpoint, read-only (needs M0)
+
+Scope: `GET /api/v1/stations/{id}/level-correction/diagnosis?from=&to=&window=`
+with station scope and tenant isolation like the other station GET routes
+(`api/routes/api_stations.py`). Returns pairs (manual, automatic, delta,
+timestamps), pairs dropped and why, median, spread, Theil-Sen, the proposed
+record (decision 5 rules, with the reason when linear is not proposed), the
+share of recent automatic readings above the checked range, and the pair period.
+
+Tests: one-to-one pairing, fast-change drop, min-pair and min-span rules,
+median and Theil-Sen on synthetic data with a known offset, "too few pairs"
+status, out-of-scope station gives 404.
+
+Exit: OpenAPI/contract test updated; timing measured on a year of staging pairs.
+
+### M4. Write path: add and end (HIGH RISK: user-visible behaviour, authorization)
+
+Scope: administrator CLI only (dry run default, `--apply`, one audit row, the
+`load_station_observations` pattern). Write authority is the existing
+`WritePrincipal` (`types/write_principal.py`), built by
+`resolve_run_principal` (`services/write_principal.py:47`) from deployment
+config (`writable_tenants`, `global_admin`, operator) and checked with
+`enforce_tenant_isolation`; the database credential is the operator's CLI
+credential (grants for the new table to be decided in M1 review; unverified).
+API tokens are GET-only, OIDC roles are review and publish, and the alert
+acknowledge route returns 501, so no HTTP path writes. Commands: add, end, and
+change (end plus add in one transaction). New `AuditEventType` members. Overlap
+check under the station lock (M1). Warn above 0.5 m ("check the datum first").
+There is no hydrologist role today; hydrologist writes from the dashboard are a
+later milestone that waits on a role decision, not part of this MVP.
+
+Tests: allowed write (principal with the station's tenant) and denied writes
+(other tenant, no operator identity, API-token or OIDC caller); overlap
+rejected; end-then-add leaves no gap or overlap; change is
+atomic; audit row; tenant isolation; dry run writes nothing.
+
+Exit: suite green; write-path and audit touchpoint maps updated.
+
+### M5. History recompute and training source
+
+Scope: after a record is added or changed with `valid_from` in the past, an
+explicit dry-run-first command re-derives stored `rating_curve_derived`
+discharge in the affected window (the `derive-discharge` path, same QC) and
+archives the overwritten values through `observation_versions`, extending
+`PgObservationVersionStore` (now keyed on a superseding curve id) to also
+carry a superseding correction id. Raw level rows are untouched; issued
+forecasts and their lineage are untouched. Curve choice: the derive CLI uses
+ONE curve for the whole window (`cli/load_station_observations.py` around
+650-716), skips out-of-range stages and upserts only the rows it emits. For a
+window spanning several rating versions, recompute per interval with the curve
+valid at each timestamp (`select_eligible_rating`). Where a correction now
+pushes a stage out of range, the previously derived row is retired (archived
+in `observation_versions` and removed from the usable set), not left stale. Training source selection is the explicit per-station setting below, never
+inferred. Then add the per-station training
+source setting of decision 8 in `services/training_data.py:450-457`, because
+training reads stored rows only.
+
+Tests: a past record changes derived rows in the window only; rerun is
+idempotent; old values are archived; issued forecasts unchanged; training with
+the setting on manual and on derived picks exactly one source per timestamp.
+
+Exit: staging dry run on one station, counts reviewed by the owner.
+
+## Risks and non-goals
+
+- A wrong correction silently shifts every forecast. Mitigations: explicit
+  per-station records, lineage names the record, large offsets warn, nothing
+  is automatic.
+- A datum error looks like an offset; the warning and `surveyed_datum` basis
+  help but cannot detect it.
+- The correction is only as good as paired-reading coverage at high stage.
+- Non-goals: automating manual data delivery or import, hydrologist dashboard
+  writes, quadratic or rating-shape fixes, correction in discharge space,
+  automatic refitting, drift alarms, leakage flagging in skill or hindcast,
+  correcting the manual series, changing rating tables, rewriting issued
+  forecasts.
+
+## Open questions for the owner
+
+1. Who may write a correction? No hydrologist role exists; API tokens are
+   read-only and human accounts only review and publish. Recommendation:
+   administrators write corrections by command line for the MVP; the dashboard
+   only shows the diagnosis; dashboard writes wait for a role decision.
+2. What file will DHM staff's manual stage readings arrive in? Recommendation:
+   a simple CSV with one row per reading: station code, local date and time,
+   stage in metres, plus a note on whether the stage is gauge-relative. If the
+   real files differ, we write a small converter rather than change the
+   importer.
+3. Should a "surveyed datum" record also update the station's gauge-zero value?
+   Recommendation: no; keep them separate, and update the station datum with
+   its own command only when the sensor itself moved.
+4. Which pairing window and fast-change limit suit the real gauges?
+   Recommendation: start with 30 minutes and 0.05 m per hour, and tune on the
+   first station.
+5. Swiss stations too, or only Nepal? Recommendation: mechanism is generic;
+   enable per station, start with one Nepal station.
+
+## Mockup changes needed (tab `align`, "Rating & offset")
+
+For the mockup agent, so mockup and plan agree:
+
+1. Rename the offset to "level correction" and scope it to water level on the
+   automatic series only; remove the parameter picker (`OPAR`/`f.par`).
+2. Method choice is only "constant" or "linear"; add a read-only "checked
+   stage range" and an "above checked range" flag; no quadratic.
+3. Add a basis field (estimated from pairs | surveyed datum); range is hidden
+   for surveyed datum.
+4. Show validity as from and to (to may be open), with an overlap error.
+5. Replace "edit" with "end" and "end and replace"; no in-place change.
+6. Add a diagnose panel: pairs table and chart, dropped pairs, median,
+   Theil-Sen, proposed record, with the minimum-pairs and minimum-span message.
+7. Show a manual-stage import status or empty state ("no manual readings
+   imported yet"), and no automatic-ingest wording.
+8. Add the stacking acknowledgement when the station's rating reference has a
+   non-zero offset.
+9. Keep the 0.5 m warning and the "raw readings stay stored" and "applied
+   before the rating table" wording.
+10. Mark writes as administrator-only (hand or command line), not hydrologist.
+11. Station overview "Live offset" row reads "Level correction" and links to
+    the active record.
+12. Add a per-station training-source choice (manual-converted | corrected
+    automatic) with the one-source-per-timestamp note.
