@@ -32,6 +32,7 @@ from tests.integration.db.dhm_import_support import (
     run_level_correction,
     run_manual_stage,
     run_qc,
+    run_reference_discharge,
     run_replace,
     run_stations,
 )
@@ -48,6 +49,7 @@ class Command(Enum):
     QC = "qc"
     MANUAL_STAGE = "manual_stage"
     LEVEL_CORRECTION = "level_correction"
+    REFERENCE_DISCHARGE = "reference_discharge"
 
 
 _ALL = frozenset(Command)
@@ -56,6 +58,7 @@ _REPLACE_MANUAL = frozenset({Command.REPLACE, Command.MANUAL_STAGE})
 _ONLY_REPLACE = frozenset({Command.REPLACE})
 _ONLY_MANUAL = frozenset({Command.MANUAL_STAGE})
 _ONLY_LEVEL = frozenset({Command.LEVEL_CORRECTION})
+_ONLY_REFERENCE = frozenset({Command.REFERENCE_DISCHARGE})
 _ONLY_STATIONS = frozenset({Command.STATIONS})
 
 
@@ -173,6 +176,26 @@ MATRIX: tuple[Grant, ...] = (
         commands=_ONLY_LEVEL,
         denied_on="table level_corrections",
     ),
+    Grant(
+        sql="GRANT SELECT ON reference_daily_discharge TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_daily_discharge",
+    ),
+    Grant(
+        sql="GRANT INSERT ON reference_daily_discharge TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_daily_discharge",
+    ),
+    Grant(
+        sql="GRANT SELECT ON reference_discharge_deliveries TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_discharge_deliveries",
+    ),
+    Grant(
+        sql="GRANT INSERT ON reference_discharge_deliveries TO {role}",
+        commands=_ONLY_REFERENCE,
+        denied_on="table reference_discharge_deliveries",
+    ),
 )
 
 
@@ -186,6 +209,7 @@ _RUNNERS: dict[Command, Callable[[sa.Connection], None]] = {
     Command.QC: run_qc,
     Command.MANUAL_STAGE: run_manual_stage,
     Command.LEVEL_CORRECTION: run_level_correction,
+    Command.REFERENCE_DISCHARGE: run_reference_discharge,
 }
 
 _WIPE_CHWRR_ROWS = (

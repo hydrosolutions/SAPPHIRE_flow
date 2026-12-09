@@ -86,6 +86,4 @@ def downgrade() -> None:
         table_name="observation_versions",
     )
     op.drop_table("observation_versions")
-    op.drop_constraint(
-        "uq_observations_id_station", "observations", type_="unique"
-    )
+    op.drop_constraint("uq_observations_id_station", "observations", type_="unique")

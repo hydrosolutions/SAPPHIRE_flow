@@ -1704,6 +1704,28 @@ The downgrade sets a 5 s `lock_timeout` so it fails rather than deadlocking with
 importer reads `stations` before this table; the downgrade drops the foreign key on `stations`).
 
 
+## CHWRR daily discharge reference (level correction Stage 1, M0b)
+
+Migration 0105 adds `reference_daily_discharge`: delivered CHWRR daily discharge
+(`DFL_<station>.txt`) per station and Nepal civil day (`day` date, `discharge_m3s`,
+`delivery_id`, `source_file`, `source_sha256`, `imported_by`, `imported_at`). CHWRR
+daily discharge is the truth the models train on; this table only lets the diagnose
+endpoint compare it with discharge converted from stage. It is NOT `observations`:
+training, QC, forecasting and polling never read it (the worker role has no grant).
+One value per `(station_id, day)` (unique); CHECK `discharge_m3s >= 0` and finite,
+non-blank identity, lowercase 64-hex `source_sha256`. Insert-only: no supersede
+column, no UPDATE or DELETE for any runtime role; a later delivery that disagrees
+with a stored day is refused, an identical day is skipped. Correcting a stored day is
+an owner decision plus a migration-level operation. Excluded from the blanket runtime
+SELECT and the table browser; only `sapphire_api` has a named SELECT (the M3 diagnose
+path). The operator role is limited to `chwrr` stations by an insert row trigger and
+the shared truncate trigger (see `security.md`). A second table
+`reference_discharge_deliveries` (unique `(station_id, delivery_id)`, file digest, counts) records every accepted delivery,
+including one whose days were all stored already, so a delivery id can never be reused with a different file; it has the same
+exclusions, grants and tenant guard. Downgrade refuses while rows exist in either table
+(5 s lock wait, run with imports stopped).
+
+
 ## Level corrections (level correction Stage 1, M1)
 
 Migration 0104 adds `level_corrections`: time-limited stage corrections of the

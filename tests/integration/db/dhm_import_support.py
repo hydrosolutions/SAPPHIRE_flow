@@ -127,6 +127,44 @@ def run_manual_stage(conn: sa.Connection) -> None:
         )
 
 
+_DFL_HEAD = "Daily Flow of Station: 447 in m3/s\n2024\n"
+
+
+def run_reference_discharge(conn: sa.Connection) -> None:
+    """Plan 545 M0b: import, then an overlapping delivery, as one command."""
+    from sapphire_flow.adapters.dhm_files import parse_daily_flow
+    from sapphire_flow.services.reference_discharge_import import (
+        ReferenceDischargeRequest,
+        import_reference_discharge,
+    )
+    from sapphire_flow.store.reference_discharge_store import (
+        PgReferenceDischargeStore,
+    )
+
+    rows = "01/Jan/2024,5\n02/Jan/2024,6\n"
+    for delivery_id, text, digest in (
+        ("m0b-a", _DFL_HEAD + rows, "c" * 64),
+        ("m0b-b", _DFL_HEAD + rows + "03/Jan/2024,7\n", "d" * 64),
+    ):
+        import_reference_discharge(
+            ReferenceDischargeRequest(
+                file=parse_daily_flow(text),
+                sha256=digest,
+                source_file="DFL_447.txt",
+                delivery_id=delivery_id,
+                tenant_code="chwrr",
+                network="dhm",
+                operator="op",
+            ),
+            identity=CHWRR,
+            tenants=PgTenantStore(conn),
+            stations=PgStationStore(conn),
+            reference=PgReferenceDischargeStore(conn),
+            audit=PgAuditLogStore(conn),
+            now=NOW,
+        )
+
+
 def run_level_correction(conn: sa.Connection) -> None:
     """Plan 545 M1: add a record, then end it, as one command."""
     from uuid import uuid4

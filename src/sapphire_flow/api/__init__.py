@@ -163,3 +163,11 @@ from sapphire_flow.api.routes import (  # noqa: E402
 )
 
 app.include_router(_station_history.router, dependencies=[Depends(require_principal)])
+
+from sapphire_flow.api.routes import (  # noqa: E402
+    api_level_correction as _level_correction,
+)
+
+# Plan 545 M3 - read-only diagnosis; reviewer or admin token only. The one reader
+# of the restricted manual-stage and CHWRR daily-discharge reference tables.
+app.include_router(_level_correction.router, dependencies=[Depends(require_reviewer)])

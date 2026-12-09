@@ -119,3 +119,50 @@ class TestParseStaffGauge:
     def test_rejects_malformed_files(self, text: str, message: str) -> None:
         with pytest.raises(DhmFileFormatError, match=message):
             parse_staff_gauge(text)
+
+
+_H = "Daily Flow of Station: 1 in m3/s\n2024\n"
+
+
+class TestParseDailyFlowRealLayout:
+    """The DFL layout of the delivered files (Plan 545 M0b), built synthetically:
+    CRLF line ends, a byte-order mark, year lines with a trailing blank, a station
+    code with a decimal point."""
+
+    TEXT = (
+        "Daily Flow of Station: 604.5 in m3/s\r\n 2024 \r\n 2025 \r\n"
+        "31/Dec/2024,400\r\n01/Jan/2025,12.5 \r\n"
+    )
+
+    def test_parses_crlf_trailing_blanks_and_decimal_station_code(self) -> None:
+        parsed = parse_daily_flow(self.TEXT.lstrip("﻿"))
+        assert parsed.station_code == "604.5"
+        assert parsed.declared_years == (2024, 2025)
+        assert [(v.day.isoformat(), v.discharge_m3s) for v in parsed.values] == [
+            ("2024-12-31", 400.0),
+            ("2025-01-01", 12.5),
+        ]
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            (
+                _H + "02/Jan/2024,1\n01/Jan/2024,1\n",
+                "ascending",
+            ),
+            (
+                _H + "01/Jan/2024,1\n01/Jan/2024,2\n",
+                "duplicate date",
+            ),
+            (_H + "01/Jan/2024,-1\n", "negative"),
+            (_H + "01/Jan/2024,nan\n", "non-finite"),
+            (
+                _H + "01/Jan/2024,-999.9x\n",
+                "invalid",
+            ),
+            (_H + "1/1/2024,5\n", "unknown"),
+        ],
+    )
+    def test_rejects_malformed_rows(self, text: str, message: str) -> None:
+        with pytest.raises(DhmFileFormatError, match=message):
+            parse_daily_flow(text)

@@ -571,7 +571,8 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation', 'observation_qc_boundaries',
                        'operational_weather_cache', 'manual_stage_readings',
-                       'level_corrections')
+                       'level_corrections', 'reference_daily_discharge',
+                       'reference_discharge_deliveries')
 ORDER BY c.relname
 \gexec
 
@@ -1077,20 +1078,23 @@ RESET lock_timeout;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_operator;
 GRANT USAGE ON SCHEMA public TO sapphire_operator;
 
--- Every guard trigger of migrations 0067, 0103 and 0104, by table, name, function and
+-- Every guard trigger of migrations 0067, 0103, 0104 and 0105, by table, name, function and
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
 -- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
 -- wrong-role condition is a broken guard).
 -- The three manual_stage_readings guards (migration 0103) and the three
--- level_corrections guards (migration 0104) are expected only while their table
--- exists, so a downgrade past either migration leaves the check meaningful.
+-- level_corrections guards (migration 0104) and the two reference_daily_discharge
+-- guards (migration 0105) are expected only while their table exists, so a
+-- downgrade past any of those migrations leaves the check meaningful.
 SELECT count(*) = 10
     + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
            THEN 0 ELSE 3 END
     + CASE WHEN to_regclass('public.level_corrections') IS NULL
-           THEN 0 ELSE 3 END AS operator_guard_ok
+           THEN 0 ELSE 3 END
+    + CASE WHEN to_regclass('public.reference_daily_discharge') IS NULL
+           THEN 0 ELSE 4 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1123,6 +1127,18 @@ FROM (VALUES
     ('level_corrections', 'trg_level_corrections_operator_guard_update',
         'operator_guard_level_correction_row', 19),
     ('level_corrections', 'trg_level_corrections_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('reference_daily_discharge',
+        'trg_reference_daily_discharge_operator_guard_insert',
+        'operator_guard_reference_discharge_row', 7),
+    ('reference_daily_discharge',
+        'trg_reference_daily_discharge_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('reference_discharge_deliveries',
+        'trg_reference_discharge_deliveries_operator_guard_insert',
+        'operator_guard_reference_discharge_row', 7),
+    ('reference_discharge_deliveries',
+        'trg_reference_discharge_deliveries_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t
@@ -1175,6 +1191,16 @@ JOIN pg_catalog.pg_proc p
                 ON public.level_corrections TO sapphire_operator;
         END IF;
     END $$;
+    -- Plan 545 M0b: CHWRR daily discharge reference. INSERT and the SELECT the
+    -- importer's comparison needs; no UPDATE or DELETE (insert-only table).
+    DO $$ BEGIN
+        IF to_regclass('public.reference_daily_discharge') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.reference_daily_discharge
+                TO sapphire_operator;
+            GRANT SELECT, INSERT ON public.reference_discharge_deliveries
+                TO sapphire_operator;
+        END IF;
+    END $$;
 \else
     DO $$
     BEGIN
@@ -1203,6 +1229,16 @@ END $$;
 DO $$ BEGIN
     IF to_regclass('public.level_corrections') IS NOT NULL THEN
         GRANT SELECT ON public.level_corrections TO sapphire_api;
+    END IF;
+END $$;
+
+-- Plan 545 M0b: the CHWRR daily-discharge reference is restricted DHM data and is
+-- excluded from the blanket SELECT. Only the API (the M3 diagnose path) reads it;
+-- the worker role, and so training, QC and forecasting, has no access.
+DO $$ BEGIN
+    IF to_regclass('public.reference_daily_discharge') IS NOT NULL THEN
+        GRANT SELECT ON public.reference_daily_discharge TO sapphire_api;
+        GRANT SELECT ON public.reference_discharge_deliveries TO sapphire_api;
     END IF;
 END $$;
 

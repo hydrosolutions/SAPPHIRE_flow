@@ -400,7 +400,7 @@ Role-to-endpoint mapping. Enforced via FastAPI dependency injection (`Depends(re
 | `GET /api/v1/stations/{id}/forecasts` (all statuses) | ✓ | ✓ | ✓ | ✓ | — | — |
 | `GET /api/v1/stations/{id}/observations` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET /api/v1/alerts` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
+| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
 | `POST /api/v1/forecasts/{id}/adjust` | — | — | — | ✓ | — | — |
 | `PATCH /api/v1/forecasts/{id}/status` | — | — | — | ✓ | — | — |
 | `POST /api/v1/alerts/{id}/acknowledge` | — | — | ✓ | ✓ | — | — |
@@ -1285,6 +1285,33 @@ Known limits (accepted for M0): (a) a direct-SQL partial supersede `UPDATE` by t
 failing row in PostgreSQL's server error detail (the operator already holds `SELECT` on the table, so no new
 exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
 changed-stage-reference rejection is tested with the fake store only.
+
+**Level-correction diagnosis route (Plan 545 M3).** `GET /api/v1/stations/{id}/level-correction/diagnosis` is a REVIEW route
+(`require_reviewer`: reviewer or admin; a consumer token gets 403) with station scope (404 out of scope) and a tenant check (a
+tenant-bound token whose tenant differs from the station's gets 404; admin tokens are global, as elsewhere). It is the ONLY reader
+of `manual_stage_readings` and `reference_daily_discharge`, as `sapphire_api` with its named `SELECT`s;
+`tests/unit/test_restricted_reference_readers.py` fails when another module names either table. It writes no data (no audit row); the only write of the request is the usual
+`last_used_at` stamp of authentication (`require_principal`), whose token-row lock lasts until the request ends. That
+lock cannot be released early (the request connection is one `engine.begin()` transaction by design), so the analysis is
+bounded: `SET LOCAL statement_timeout = '20s'`, a window and row caps, a candidate-pair cap and a Theil-Sen subsample. The
+integration test asserts the request issues only SELECT, SET LOCAL and that one UPDATE. Every result that depends on the
+unreadable feed offset carries `provisional: true` and the response lists `assumptions: ["feed_offset_assumed_zero"]`. Its discharge values are
+restricted DHM data derived from rating tables, so the route is not part of the consumer or map contract.
+
+**CHWRR daily-discharge reference (Plan 545 M0b, migration `0105`).** `reference_daily_discharge` holds delivered
+CHWRR daily discharge (restricted DHM data) as a read-only reference for the diagnose comparison. It is the training
+truth's copy, so it must never become an input by accident: it is not in `observations`, it is excluded from the blanket
+runtime `SELECT` and from the admin table browser (`_PROTECTED_INPUT_TABLES`), `sapphire_worker` has no grant (so
+training, QC, forecasting and polling cannot read it), and `sapphire_api` has one named `SELECT` used only by the
+diagnose path. The operator holds `SELECT` and `INSERT` only (inside the `operator_guard_ok` block): no `UPDATE`, no
+`DELETE`, no sequence. Migration `0105` adds `trg_reference_daily_discharge_operator_guard_insert` (function
+`operator_guard_reference_discharge_row`, `SECURITY INVOKER`, `WHEN (session_user = 'sapphire_operator')`, pinned
+`search_path`; refuses a station outside tenant `chwrr`) and the shared `operator_guard_truncate` trigger; the bootstrap
+counts them (20 in all). The import takes the station-keyed advisory lock (`PgReferenceDischargeStore.lock_station`,
+namespace `0x52454644`), never `lock_tenant`. The audit row carries the file digest, never values. A second table, `reference_discharge_deliveries` (same exclusions,
+operator `SELECT, INSERT`, same tenant guard function), binds each delivery id to its file digest even when every day was
+already stored. A cross-tenant refusal writes no audit row: the import is one transaction that the refusal rolls back, so a
+row written there would vanish (the same reason `import_manual_stage` passes no audit store to the isolation check).
 
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
