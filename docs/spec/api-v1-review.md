@@ -848,3 +848,47 @@ assignments/cadences. Clients ranking available models use the lowest active
 priority, not an inactive row. The projection does not change runtime dispatch or
 declare a model scientifically superior. Group identity/source is not exposed.
 Inconsistent membership or tenant identity returns a generic 503 without metadata.
+
+
+## Level-correction diagnosis (Plan 545 M3, REVIEW-gated, read-only)
+
+`GET /api/v1/stations/{station_id}/level-correction/diagnosis?from=&to=&window=`
+
+Reviewer or admin token only (a consumer token gets 403); the station must be in the
+token's scope and tenant (404 otherwise, never a hint that it exists). It is a PREVIEW:
+nothing is stored, no forecast changes, and no correction is applied anywhere. It is not
+part of the committed flow-map OpenAPI contract (`api-v1-map.openapi.json` lists only the
+map's routes), so `MAP_CONTRACT_VERSION` is unchanged; the route is pinned in the route
+matrix test (`REVIEW`).
+
+Parameters: `from` and `to` (timezone-aware; default the 90 days ending now; at most 400
+days), `window` (pairing window in minutes, default 30, allowed 5-120). Bounds, all 422:
+more than 200,000 automatic or 50,000 manual readings in the window, or a window outside
+the limits above. Theil-Sen runs on at most 2,000 pairs chosen by even spacing in time order.
+
+Response blocks:
+- `inputs`: counts read (automatic by QC status; manual readings and their declared stage
+  reference; CHWRR reference days; rating curves). Automatic readings are `measured`
+  `water_level` with QC `qc_passed`, `raw` or `qc_unchecked`; failed, suspect and missing are excluded.
+- `stage`: one-to-one pairs (nearest automatic reading within the window, each automatic
+  reading used once, ties to the earliest; a pair is dropped when the automatic stage
+  changes by more than 0.05 m/h across the window), counts of pairs dropped by reason,
+  median, mean, spread (MAD, IQR), Theil-Sen, the constant and linear candidates with
+  bounds checks (|offset| 1.0 m, |slope| 0.2), the recommendation and why, the checked
+  range, the pair period, and the share of the last 7 days of automatic readings above
+  and below the checked range. Minimum support: constant 10 pairs; linear 20 pairs and a
+  stage span of 0.5 m, else constant with the reason.
+- `discharge`: for each of manual, automatic raw and automatic corrected (the
+  recommended candidate applied in memory), stage is converted with the rating curve
+  valid at each timestamp, averaged per Nepal civil day (manual needs 2 readings, automatic
+  needs readings in 20 of 24 local hours; only complete days inside the window), and
+  compared with the CHWRR daily discharge from `reference_daily_discharge`. Reported per
+  rating-curve section: days compared, days differing by more than 3 percent, median, mean
+  and largest percent difference, and the differing days (at most 50, largest first).
+  Readings with no valid curve, an expired curve, a tied curve, a stage outside the rating
+  table, or a day split across two curves are counted as gaps and never guessed.
+  `effect` lists raw versus corrected discharge at the low (10th), median and high (90th
+  percentile) stage of each section.
+- `gaps`: explicit gaps (no automatic readings, no manual readings, no rating, no
+  reference discharge) and the standing `binding_not_read` note: the feed-to-curve
+  binding evidence is restricted, so the preview reads stage as stored (effective offset 0).

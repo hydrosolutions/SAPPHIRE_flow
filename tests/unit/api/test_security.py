@@ -433,6 +433,7 @@ class TestRouteAuthMatrixExhaustive:
         ): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/review-options"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/review-series"): "REVIEW",
+        ("GET", "/api/v1/stations/{station_id}/level-correction/diagnosis"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/rejected-forecasts"): "REVIEW_OR_HUMAN",
         (
             "GET",

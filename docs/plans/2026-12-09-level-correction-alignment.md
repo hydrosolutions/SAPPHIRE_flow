@@ -281,6 +281,26 @@ Theil-Sen on synthetic data with a known offset, "too few pairs", 404 out of
 scope, rating valid at each timestamp, gap reporting, window and pair caps,
 subsampling determinism, effect table on a known curve.
 
+M3 implementation notes (decisions the plan did not fix). (a) Route
+`api/routes/api_level_correction.py`, REVIEW class; not in the map OpenAPI contract
+(map routes only), pinned in the route-matrix test. (b) Defaults: window 90 days
+ending now, at most 400 days; pairing window 30 min (5-120); caps 200,000 automatic
+and 50,000 manual readings (422). (c) Candidates: constant always (10+ pairs), linear
+when supported; linear is recommended only when its residual MAD is strictly below
+0.8 times the constant's; a candidate beyond the bounds (|offset| 1.0, |slope| 0.2) is
+reported and not previewed. The checked range is the min and max automatic stage of the
+pairs; the pivot is the median pair stage. (d) CHWRR comparison: per Nepal civil day,
+only days complete inside the window; manual day mean needs 2 readings, automatic day
+mean needs 20 of 24 local hours; a day whose readings use two curves is excluded;
+stage outside the rating table is excluded (the converter clamps); tolerance 3 percent
+(the owner's measured agreement band), the differing days listed capped at 50. Series:
+manual, automatic raw, automatic corrected (the recommended candidate, in memory).
+(e) The feed-to-curve binding lives in restricted evidence tables that `sapphire_api`
+cannot read and this milestone adds no grant, so the preview treats stage as stored
+(offset 0) and reports `binding_not_read` in `gaps`; exact curve ids and versions are
+reported per section. (f) Admin tokens are global, so an admin sees any tenant's station,
+as on the other routes.
+
 Automatic inputs: documented onboarding leaves captures at RAW status
 (`docs/operations/nepal-provisional-observation-mappings.md:54`), and the staging
 database does not hold the automatic history, so a rating import supplies
@@ -411,11 +431,11 @@ Grants and roles (M4a)
   (2026-12-09) loading CHWRR daily flow as a read-only reference table (own table,
   not `observations`, never eligible for training reads by accident); it is a
   new Stage 1 import (M0b) feeding the M3 comparison.
-- DFL reference deferred, pending owner approval: DHM daily flow would help the
-  comparison, but the existing DHM import writes `discharge`/`manual_import`,
-  eligible for training (`import_dhm_delivery.py:369`); it would go in its own
-  table like manual stage, not `observations` (whose API accepts arbitrary
-  parameter names, `api_stations.py:380`).
+- DFL reference (approved 2026-12-09, built as M0b): the existing DHM import writes
+  `discharge`/`manual_import`, eligible for training (`import_dhm_delivery.py:369`),
+  so the daily-flow reference goes in its own table like manual stage, not
+  `observations` (whose API accepts arbitrary parameter names,
+  `api_stations.py:380`).
 - Non-goals: automating manual data delivery, second-person confirmation,
   quadratic fixes, correction in discharge space, automatic refitting, drift
   alarms, skill flagging, correcting the manual series, changing rating tables,
@@ -434,7 +454,7 @@ Grants and roles (M4a)
 
 ## Escalations for the owner
 
-1. Approve a later DHM daily-flow reference import (comparison only).
+1. (Resolved 2026-12-09: approved and built as M0b, comparison only.)
 
 ## Mockup
 

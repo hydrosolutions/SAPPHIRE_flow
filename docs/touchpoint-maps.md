@@ -3295,6 +3295,23 @@ change here must keep the bootstrap exclusion list, `_PROTECTED_INPUT_TABLES`,
 table count (77) in step. Verify `tests/unit/services/test_reference_discharge_import.py`,
 `tests/integration/db/test_reference_discharge_import.py` and the protected-table tests.
 
+### Level-correction diagnosis (level-correction Stage 1, M3)
+
+`api/routes/api_level_correction.py` (REVIEW class, `require_reviewer`) calls
+`api/level_correction_diagnosis.py` (bounded reads as `sapphire_api`, response models) over the
+pure `services/level_correction_diagnosis.py` (pairing, median / Theil-Sen, proposal, discharge
+preview and comparison). It is the only reader of `manual_stage_readings` and
+`reference_daily_discharge` (`tests/unit/test_restricted_reference_readers.py`). Must-not-change:
+it writes nothing and stores nothing; `apply_level_correction` (M1) is used only on an in-memory
+preview record; nothing in forecasting, rating conversion, training, QC, polling or readers may
+call the diagnosis or read either table. CHWRR daily discharge is the training truth, so the
+comparison reports differences and never replaces or fills a CHWRR value. A new route needs the
+route-matrix entry in `tests/unit/api/test_security.py`; it is not in the map contract
+(`api/map_contract.py::_MAP_ROUTES`), so no contract version bump. The feed-to-curve binding is
+restricted evidence the API role cannot read: the preview uses the stored stage (offset 0) and
+says so in `gaps`. Verify `tests/unit/services/test_level_correction_diagnosis.py` and
+`tests/integration/api/test_level_correction_diagnosis.py`.
+
 ### Level corrections (level-correction Stage 1, M1)
 
 `cli/level_corrections.py` (operator role, dry run unless `--apply`) calls

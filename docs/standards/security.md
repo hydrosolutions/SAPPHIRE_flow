@@ -384,7 +384,7 @@ Role-to-endpoint mapping. Enforced via FastAPI dependency injection (`Depends(re
 | `GET /api/v1/stations/{id}/forecasts` (all statuses) | ✓ | ✓ | ✓ | ✓ | — | — |
 | `GET /api/v1/stations/{id}/observations` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET /api/v1/alerts` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
+| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
 | `POST /api/v1/forecasts/{id}/adjust` | — | — | — | ✓ | — | — |
 | `PATCH /api/v1/forecasts/{id}/status` | — | — | — | ✓ | — | — |
 | `POST /api/v1/alerts/{id}/acknowledge` | — | — | ✓ | ✓ | — | — |
@@ -1269,6 +1269,14 @@ Known limits (accepted for M0): (a) a direct-SQL partial supersede `UPDATE` by t
 failing row in PostgreSQL's server error detail (the operator already holds `SELECT` on the table, so no new
 exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
 changed-stage-reference rejection is tested with the fake store only.
+
+**Level-correction diagnosis route (Plan 545 M3).** `GET /api/v1/stations/{id}/level-correction/diagnosis` is a REVIEW route
+(`require_reviewer`: reviewer or admin; a consumer token gets 403) with station scope (404 out of scope) and a tenant check (a
+tenant-bound token whose tenant differs from the station's gets 404; admin tokens are global, as elsewhere). It is the ONLY reader
+of `manual_stage_readings` and `reference_daily_discharge`, as `sapphire_api` with its named `SELECT`s;
+`tests/unit/test_restricted_reference_readers.py` fails when another module names either table. It writes nothing (no audit row, no
+`last_used_at` beyond the usual token update) and is bounded (window, row caps, Theil-Sen subsample). Its discharge values are
+restricted DHM data derived from rating tables, so the route is not part of the consumer or map contract.
 
 **CHWRR daily-discharge reference (Plan 545 M0b, migration `0105`).** `reference_daily_discharge` holds delivered
 CHWRR daily discharge (restricted DHM data) as a read-only reference for the diagnose comparison. It is the training
