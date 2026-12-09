@@ -117,6 +117,22 @@ class TestNativeReconciliationFlow:
             and result[0].state is RatingReconciliationState.HELD
         )
 
+    def test_logs_how_long_each_station_and_the_whole_step_took(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from structlog.testing import capture_logs
+
+        configured, dhm = config()
+        monkeypatch.setattr(flow, "_load_adapter_config", lambda: dhm)
+        with capture_logs() as events:
+            flow._reconcile_native_ratings_task.fn(RecordingWriter(), configured, NOW)
+        by_event = {e["event"]: e for e in events}
+        station = by_event["ingest.rating_reconciliation_station"]
+        assert station["window_days"] == 30
+        assert station["state"] == "complete"
+        assert station["duration_s"] >= 0
+        assert by_event["ingest.rating_reconciliation_complete"]["stations"] == 1
+
     def test_missing_native_adapter_is_station_hold(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
