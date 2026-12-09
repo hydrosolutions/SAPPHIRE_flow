@@ -261,7 +261,7 @@ class TestHumanTokenVerifier:
         self, mfa_disabled_setup: tuple[HumanTokenVerifier, RSAPrivateKey]
     ) -> None:
         verifier, private = mfa_disabled_setup
-        refresh = {
+        refresh: dict[str, object] = {
             "iss": _ISSUER,
             "aud": _ISSUER,
             "sub": "hydrologist-17",
