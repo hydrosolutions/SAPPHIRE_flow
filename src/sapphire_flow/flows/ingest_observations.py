@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING, Literal, cast
 
 import structlog
@@ -171,8 +172,10 @@ def _reconcile_native_ratings_task(
             for binding in bindings
         )
     outcomes = []
+    run_started = perf_counter()
     midnight = ensure_utc(now.replace(hour=0, minute=0, second=0, microsecond=0))
     for binding in bindings:
+        station_started = perf_counter()
         lower = start or ensure_utc(
             midnight - timedelta(days=binding.reconciliation_days)
         )
@@ -231,6 +234,19 @@ def _reconcile_native_ratings_task(
                 else None,
             )
         )
+        log.info(
+            "ingest.rating_reconciliation_station",
+            station_id=str(binding.station_id),
+            window_days=(upper - lower).days,
+            state=outcomes[-1].state.value,
+            failed_chunks=failed,
+            duration_s=round(perf_counter() - station_started, 1),
+        )
+    log.info(
+        "ingest.rating_reconciliation_complete",
+        stations=len(bindings),
+        duration_s=round(perf_counter() - run_started, 1),
+    )
     return tuple(outcomes)
 
 

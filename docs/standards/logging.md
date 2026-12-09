@@ -538,6 +538,8 @@ This shows every QC decision for the station: `observation.qc_passed`, `observat
 
 **Calculated-station derivation (Plan 015 step 2.5)** emits `ingest.derivation_complete` (counts of `derived` / `missing`) and, per skipped timestamp, `observation.derivation_skipped` (with `calculated_station_id`, `parameter`, `timestamp`, and a `reason` naming the missing / failed / ineligible component). A skipped derivation is surfaced *only* via this event plus the stored `qc_status = 'missing'` placeholder — there is no component-freshness monitor in v0 (Flow 4 deferred).
 
+**Provisional-rating reconciliation (post-QC, #759)** emits `ingest.rating_reconciliation_station` per bound station (`station_id`, `window_days`, `state`, `failed_chunks`, `duration_s`) and one `ingest.rating_reconciliation_complete` per call (`stations`, `duration_s`). It is the step between `ingest.qc_complete` and `ingest.complete`; read these to see where a slow run spent its time. Runs with no bindings emit neither.
+
 ## Per-step timing instrumentation (D6)
 
 Mandatory from v0 for every Flow 1 step (see `v0-scope.md` D6).
