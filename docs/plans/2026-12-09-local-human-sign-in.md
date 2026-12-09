@@ -10,6 +10,19 @@ named-human principal the API already accepts. The CHWRR identity provider is
 unknown; the owner decided (2026-12-09) to run our own sign-in now. Institutional
 SSO stays a later wish and must remain possible.
 
+**Deployment context (owner, 2026-12-09).** The system runs on an internal
+network, not reachable from the public internet. Individual accounts stay
+(they are what makes "who corrected this" auditable and lets access end per
+person). Hardening that only matters for an exposed service is reduced to a
+"required if exposure ever changes" list, marked (EXPOSED) below. The owner's
+choice of identity server: Keycloak first, Zitadel as a fully equal candidate in
+the same spike; if both pass, prefer the lighter one only after its claims, key
+rotation, lockout, audit and config-as-code have been verified the same way.
+
+**Review status.** Independent Claude review 2026-12-09: READY WITH CHANGES
+(four blockers and the should-fix items are folded in below). Codex review and
+the owner-commissioned security review are still open.
+
 **Review gate.** This plan is DRAFT. Before READY it needs an independent Claude
 review AND an independent Codex review, plus an owner-commissioned security
 review (authentication, secrets, a new internet-facing container). No author
@@ -85,8 +98,28 @@ Keycloak's account-linking flow keeps `sub` stable for an existing local user
   restored out of step with `users` rows is the main new failure mode, so the
   rehearsal must restore both together and sign in afterwards.
 - A Caddy route, a new image to patch (Dependabot covers compose), admin credential and signing keys to protect, an upgrade runbook.
-- The admin console must NOT be internet-reachable: Caddy exposes only the
-  realm OIDC paths; use an SSH tunnel for the console, like the Prefect UI.
+- The admin console must NOT be routed by Caddy at all, even on an internal
+  network: only the `sapphire` realm OIDC paths are routed; `/realms/master`,
+  `/admin`, `/metrics` and `/health` are blocked, and an exit test proves it.
+  Console access is by SSH tunnel, like the Prefect UI. Decide whether users get
+  the realm account page (`/account`); default no. (EXPOSED) A rate limit on the
+  login endpoint at Caddy, on top of the IdP's own lockout.
+
+**First admin.** The bootstrap admin comes from a Docker secret, is used once to
+create a named administrator (with the second factor if it is on), and is then
+deleted. A second named administrator is created in M3 (it is needed to approve
+resets; today none exists).
+
+**Offboarding.** The authoritative cut-off is the CLI `disable`
+(`hydrologists.py:122`, flips `users.is_active`, seen on the next API request).
+The IdP disable only ends renewal and is hygiene. The runbook says so and a
+test shows a token still valid at the IdP gets 401 after the CLI disable.
+
+**Upgrades.** A pinned image, a pre-upgrade realm export and database backup,
+and a documented rollback. This is the main ongoing work for one IT person.
+
+**Broker linking.** When institutional sign-in is added later, the first-login
+flow is link-only (never auto-create), so `sub` for existing people is kept.
 
 ## Design (option b)
 
@@ -110,7 +143,16 @@ breached/blacklist, no forced periodic rotation. Hashing is the IdP's built-in
 algorithm and iteration count in the realm export and have the security review
 confirm it).
 
-**MFA (mandatory, `security.md:242`).** TOTP is a required action and the
+**Second factor (owner decision pending; recommendation below).** The system is
+internal-only, so we recommend an explicit setting: second factor OFF for the
+internal MVP, ON automatically required if the service is ever reachable from
+outside. Today the verifier always demands the assurance claim, so this needs a
+small separate code change: a `SAPPHIRE_HUMAN_REQUIRE_MFA` setting (default
+true), a test for both values, and an update of `security.md:242`. The spike
+still proves the claim so switching it on later is a configuration change, not
+a project. Everything below about TOTP applies when the setting is on.
+
+**MFA when required (`security.md:242`).** TOTP is a required action and the
 browser flow has a conditional OTP step that cannot be skipped. The token must
 carry the assurance the verifier demands. Keycloak does not emit `amr` by
 default and `acr` needs level-of-assurance mapping (unverified for the pinned
@@ -121,6 +163,13 @@ produced without custom code, stop and escalate rather than relaxing
 `_check_claims`. TOTP seeds live in the IdP database; MFA reset (lost phone) is
 an administrator action with a second administrator or an out-of-band identity
 check (owner decision).
+
+**Token renewal (blocker from review).** An iframe silent renewal breaks when
+the browser blocks third-party cookies, and a full-page redirect loses unsaved
+state such as a correction preview. M1 picks one: rotating refresh tokens held
+in memory by the client library (preferred), or an IdP hostname on the same
+site as the dashboard. A reload, and a token expiry in the middle of an edit,
+must not lose a preview or force a surprise sign-in; both are spike criteria.
 
 **Session, refresh, logout.** The IdP browser session cookie is `Secure`,
 `HttpOnly`, `SameSite`. The dashboard keeps the access token in memory only (not
@@ -167,7 +216,8 @@ the IdP only proves who someone is. The runbook gives the exact three-step order
 create IdP user (console), run `create`, run `grant`.
 
 **Audit.** IdP event log (login, failed login, lockout, MFA, admin changes;
-retention unverified) is exported with backups. SAPPHIRE `audit_log` keeps grant,
+retention is set explicitly in the realm export, not left to the default) is
+exported with backups. SAPPHIRE `audit_log` keeps grant,
 link and disable rows (`hydrologists.py:25`) and, from T2/T3, decisions by user
 UUID; join by `sub`. The API sees only tokens, so no SAPPHIRE login rows; if the
 security review needs them, an IdP event webhook is a follow-up.
@@ -196,6 +246,10 @@ record numbers in this plan. **Pass requires all of:**
 2. An `amr` or `acr` claim that is accepted for password+TOTP and absent or
    rejected for password-only. State the needed mapper or authentication-flow
    level mapping; `SAPPHIRE_HUMAN_OIDC_MFA_AMR/_ACR` is set to that value.
+   Proof is a negative integration test: take a real password-only token and a
+   real TOTP token and assert `_check_claims` (`human_auth.py:153-163`) rejects
+   the first and accepts the second. The mapper or level setting lives in the
+   realm export, not in prose.
 3. The HTTPS JWKS URL is reachable from the API container inside the
    deployment (via Caddy or internal TLS), with `iss` equal to the configured
    issuer.
@@ -203,22 +257,29 @@ record numbers in this plan. **Pass requires all of:**
    login burst; record the numbers and set a ceiling (proposal: 1 GB resident;
    owner confirms).
 5. Realm configuration exports as code with no secrets.
+5a. Renewal: a page reload and a token expiry during an edit lose nothing and
+   do not rely on third-party cookies (see Token renewal).
+5b. Footprint and usability: login page payload on a slow link; whether the
+   login pages support Nepali (unverified); upgrade and rollback rehearsed once.
 6. `sub` is stable across logins; a CLI-created user resolves; a disabled user
    gets 401 on the next request; key rotation rehearsal passes; account linking
    keeps `sub` (see the `sub` rule).
 
-**Decision rule.** Keycloak passes all: Keycloak. Fails on footprint or claims:
-run the same spike on Zitadel. Both fail: option (a), with a new plan revision
+**Decision rule.** Run Keycloak first. If it passes all, Keycloak. If it fails
+on footprint or claims, or if the owner prefers the lighter option, run the same
+spike on Zitadel and choose by the same criteria. Both fail: option (a), with a new plan revision
 and a new independent security review before any code.
 Tests: an integration test (marked, existing container pattern) for the
 verifier against the real IdP, covering 1, 2 and 6.
 
 ### M2. Compose service and Caddy route (HIGH RISK: container/compose, network exposure)
 
-Add the pinned IdP service, `keycloak` database and role created by
+First replace the stale in-API session text in `security.md:239-251` (HS256
+passwords) so the two documents do not contradict during review (moved up from
+M4). Add the pinned IdP service, `keycloak` database and role created by
 `docker/init-db.sh`, Docker secrets, healthcheck, resource limits, logging,
-and a Caddy route exposing only `realms/sapphire` (admin console and
-`/admin` blocked). Read `docs/standards/cicd.md` and `security.md` before.
+and a Caddy route exposing only `realms/sapphire` (admin console,
+`/realms/master`, `/admin`, `/metrics` and `/health` blocked). Read `docs/standards/cicd.md` and `security.md` before.
 Exit check: `docker compose config` passes the existing compose lint/trivy
 gates; from outside the host the admin console returns 404/403 and the realm
 discovery document returns 200; API starts with `SAPPHIRE_HUMAN_OIDC_*` set to
@@ -256,6 +317,13 @@ Owner-triggered, on the staging host only, after the security review clears.
 Create the real leads, verify end to end, record who tested. Not production
 (owner: MVP, no production deployment anywhere).
 
+## Dependencies
+
+Stage 1 of the level-correction plan (developer CLI only) does not need this
+plan. The Stage 2 steps where hydrologists write from the browser (level plan
+M2/M4a) depend on M1 to M4 here, and M4a also needs a rewrite of the
+`users.role` CHECK and `HumanPermission` (that is the level plan's work).
+
 ## Out of scope
 
 Institutional SSO (later, configured inside the IdP as a broker; no SAPPHIRE change); self-service registration; email password reset;
@@ -275,3 +343,7 @@ read isolation changes; production deployment.
 4. **Lockout settings.** Recommend 5 wrong attempts, then a 15-minute wait.
 5. **Is email available** for later password resets? MVP: administrator resets.
 6. **Sign-in page address:** its own name (needs a DNS entry; recommended) or a sub-path. One tenant per deployment is assumed.
+7. **Second factor on an internal network?** Recommend off for the internal
+   MVP via an explicit setting, automatically required if exposure changes.
+8. **Zitadel from the start?** The spike runs both; the lighter one wins only if
+   it passes the same checks.

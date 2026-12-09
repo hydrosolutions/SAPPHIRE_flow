@@ -380,6 +380,15 @@ Grants and roles (M4a)
   a bad table shows as a stage-dependent discharge bias that stage alone cannot show.
 - Hindsight: a correction fitted on an overlap makes skill on that period
   optimistic; the record stores its fit period, flagging is a follow-up.
+- Training truth (owner, 2026-12-09): CHWRR discharge is the truth we train on.
+  Discharge converted from water level through the rating tables is a
+  comparison and gap-filler only and never overrides a CHWRR value. Measured on
+  2024-2025 pilot files (read in memory, nothing stored): station 280 agrees
+  fully; station 450 agrees within 3% on 76% of days and runs 3-10% higher on
+  19%, so the two series are not interchangeable. Consequence: the M3
+  discharge comparison against CHWRR daily discharge is wanted, read-only, and
+  `discharge_source` must record which series a model trained on. Still open:
+  loading CHWRR daily flow as a reference table (own table, not `observations`).
 - DFL reference deferred, pending owner approval: DHM daily flow would help the
   comparison, but the existing DHM import writes `discharge`/`manual_import`,
   eligible for training (`import_dhm_delivery.py:369`); it would go in its own
