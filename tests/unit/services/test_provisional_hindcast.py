@@ -202,7 +202,7 @@ def test_real_persistence_retains_provisional_lineage_and_isolation() -> None:
     )
     assert len(stored) == 1
     assert stored[0].provisional_evidence is not None
-    assert stored[0].ensemble.forecast_horizon_steps == 15
+    assert stored[0].ensemble.forecast_horizon_steps == 10
     assert min(stored[0].ensemble.values["valid_time"]) == ISSUE - timedelta(hours=6)
 
 

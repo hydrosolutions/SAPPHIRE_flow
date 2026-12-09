@@ -73,8 +73,8 @@ def pair_complete_daily_hindcasts(
         if (
             first.period_definition is None
             or first.period_definition != second.period_definition
-            or first.forecast_horizon_steps != 15
-            or second.forecast_horizon_steps != 15
+            or first.forecast_horizon_steps not in (10, 15)
+            or second.forecast_horizon_steps != first.forecast_horizon_steps
             or first.issued_at != primary.hindcast_step
             or second.issued_at != fallback.hindcast_step
             or not first.values["value"].is_finite().fill_null(False).all()

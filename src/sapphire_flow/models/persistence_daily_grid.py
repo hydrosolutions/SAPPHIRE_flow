@@ -40,7 +40,8 @@ if TYPE_CHECKING:
 
 _STEP = timedelta(days=1)
 _ORIGIN = timedelta(hours=18)
-_HORIZON = 15
+_HORIZON = 10
+_MAX_ARTIFACT_SPREAD = 1 / 13.5
 _GRID = TimeGrid(step=_STEP, origin=_ORIGIN, label=PeriodLabel.START)
 
 
@@ -49,9 +50,10 @@ class DailyPersistenceArtifact:
     spread_pct_per_step: float = 0.05
 
     def __post_init__(self) -> None:
-        if not math.isfinite(
-            self.spread_pct_per_step
-        ) or not 0 <= self.spread_pct_per_step <= 1 / (_HORIZON * 0.9):
+        if (
+            not math.isfinite(self.spread_pct_per_step)
+            or not 0 <= self.spread_pct_per_step <= _MAX_ARTIFACT_SPREAD
+        ):
             raise ValueError(
                 "persistence spread must be finite and between 0 and 1/13.5"
             )
@@ -63,6 +65,8 @@ class DailyPersistenceArtifact:
 
 class DailyGridPersistenceModel:
     artifact_scope = ArtifactScope.STATION
+    # Keep the v1 artifact fingerprint used by imports and existing deployments.
+    # The output horizon does not change the stored grid or spread.
     config_hash = hashlib.sha256(
         b"persistence-daily-grid-v1;86400;64800;start;mean;15;linear-relative-spread"
     ).hexdigest()
