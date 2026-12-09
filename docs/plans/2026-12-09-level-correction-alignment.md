@@ -120,13 +120,13 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 Each milestone merges alone, with the full suite and the independent review
 AGENTS.md requires. Version rule: the PR advances the `RELEASE_TARGET` patch at
 most once (docs/standards/cicd.md, temporary development rule). Stage 1 exit: M0, M1 and M3 merged, suite green, independent reviews done, and
-a staging diagnosis for stations 450 and 280 checked by the owner. Stage 2 cannot start
+the offline pilot-file check of M3 reviewed by the owner. Stage 2 cannot start
 before Stage 1 is merged and its design is reviewed.
 
 ### M0. Manual stage import into its own table (operator-run, file-based)
 
 Scope: a CLI like `cli/import_dhm_delivery.py`: dry run by default, `--apply`,
-tenant check, one audit row (its `_audit_import` pattern), `lock_tenant`, a
+tenant check, one audit row (its `_audit_import` pattern), a station-keyed advisory lock, a
 `delivery_id`. It stores manual stage in a NEW table `manual_stage_readings`
 (station_id, timestamp UTC, `stage_m`, delivery_id and source file, imported_by,
 imported_at, optional `qc_flag`, `superseded_at`; one CURRENT row per station
@@ -134,8 +134,13 @@ and timestamp), read only by the diagnose endpoint. It is not in
 `observations`: Stage 1 writes nothing to `observations`, the polling cursor,
 QC or forecast code, and M3 only READS automatic readings. M0 owns this table,
 its migration, grants and exclusions. The importer
-applies no stage transformation: each file declares its stage reference. A
-re-import is a no-op. Sanity checks instead of QC: parse errors rejected; stage
+applies no stage transformation: each file declares its stage reference. Replay: re-running a delivery already
+imported, including one whose rows were later superseded, is a no-op judged
+against that delivery's own history, never a conflict against the current row.
+The import must NOT take the tenant advisory lock (`lock_tenant`): it would
+block live native capture commits (`store/native_capture_store.py:222`). A
+station-keyed lock distinct from the tenant lock is used, so live capture is
+unaffected (it never touches this table or that key). Sanity checks instead of QC: parse errors rejected; stage
 inside a plausible range for the station's rating; a later delivery with a
 different value for an existing timestamp is rejected unless the operator passes
 an explicit `--supersede`, which keeps the old row marked superseded; the
@@ -147,7 +152,7 @@ the importer converts `HH:MM` through the same zone, tested with a historical
 date and a midnight case.
 
 Access: the table and the diagnosis are restricted DHM data. Only an operator
-command writes it (tenant-checked, audited, `lock_tenant` advisory lock). The
+command writes it (tenant-checked, audited). The
 bootstrap grants `sapphire_api` and `sapphire_worker` blanket SELECT except a
 named exclusion list (`docker/bootstrap-roles.sql:556-575`), and the admin table
 browser lists every non-protected table (`api/routes/tables.py:48`,
@@ -156,8 +161,10 @@ browser lists every non-protected table (`api/routes/tables.py:48`,
 path (M3), behind `require_principal` (`api/security.py:169`) for scoped
 reviewer and admin tokens. There is no human login in Stage 1 and no exposure
 through consumer routes (`api_stations.py:399` excludes delivery ids from
-`observations`, which this table is not in). Test in M0: the worker role and
-the table browser cannot read it.
+`observations`, which this table is not in). `sapphire_operator` grants on the table go inside the `operator_guard_ok` block
+(`bootstrap-roles.sql:1124-1132`): INSERT, a column-scoped UPDATE for
+superseding, and SELECT; `tests/integration/db/test_operator_grant_matrix.py` is
+extended. Test in M0: the worker role and the table browser cannot read it.
 
 Input structure (samples; no data values or paths recorded). Manual stage:
 `GHT_<station>.txt`: line 1 "Staff Gauge Readings of Station: <id> in m",
@@ -170,14 +177,11 @@ unsorted, so the importer takes an explicit date format per file and sorts.
 correction for the manual gauges (method unknown): a separate DHM product,
 never the automatic series (question 2).
 
-Exploratory check (not validated; same-day pairing): about 2,000 pairs each at
-stations 450 and 280 for 2024-25, medians within 1 to 3 cm.
-
 Tests: the table is the only place manual stage lands (no `observations` row);
 parse errors, implausible stage, conflicting duplicates, historical-date and
 midnight local-to-UTC conversion, per-file date format and sorting, idempotent rerun,
-dry run writes nothing, tenant isolation, the worker role and the table browser cannot
-read it, `--supersede` marks the old row, a conflicting duplicate is rejected.
+dry run writes nothing, tenant isolation, a replay leaves the current row unchanged, the
+worker role and the table browser cannot read it, `--supersede` marks the old row, a conflicting duplicate is rejected.
 
 Exit: a representative timestamped delivery with a declared stage reference;
 `GHT_450` and `GHT_280` for 2024 and 2025 imported in dry run and the counts
@@ -186,7 +190,8 @@ compared with the files; the exclusion tests pass.
 ### M1. Storage, pure apply function, developer CLI (HIGH RISK: live-DB migration)
 
 Scope: table `level_corrections` only (fields of decision 3; `requested_by` free
-text) via `alembic/versions/0103_level_corrections.py` mirrored in
+text) via a new Alembic revision (numbers are assigned at merge: whichever of M0 or M1
+merges first takes 0103, the other the next free number) mirrored in
 `db/metadata.py`, plus the `stations.discharge_source` and
 `level_correction_active` columns (stored, unused in Stage 1). Grants: the CLI
 runs as `sapphire_operator`, whose grants sit in the `operator_guard_ok` block
@@ -194,10 +199,11 @@ of `docker/bootstrap-roles.sql:1124-1132`, and bootstrap first revokes all its
 table privileges, so the block adds INSERT, a column-scoped UPDATE (`valid_to`
 and the end fields only) and the SELECT the overlap check needs on
 `level_corrections`, plus USAGE on any new sequence; `sapphire_api` gets SELECT.
-The 0079 INSERT-only pattern cannot support ENDING a record. Whether a
-cross-tenant guard trigger like the operator guard (bootstrap ~1087-1110) is
-added is decided in the milestone review; absent it, the CLI relies on
-`enforce_tenant_isolation` on the station's tenant. CHECKs: method and basis
+Tenant isolation and the overlap rule are enforced by the database for the
+operator role by an operator-guard-style trigger on `level_corrections`
+(bootstrap ~1087-1110 pattern) that checks the station's tenant and rejects
+overlapping intervals; the CLI also calls `enforce_tenant_isolation`.
+CHECKs: method and basis
 values, finite numbers, `valid_to > valid_from`, range present only for
 `estimated_from_pairs`, survey fields present for `surveyed_datum`, bounds of
 decision 5. Overlap: ALL interval overlaps (closed against open too) are
@@ -205,7 +211,7 @@ checked with half-open `[valid_from, valid_to)` boundaries under a
 transaction-scoped advisory lock keyed on the station (the operator has no
 UPDATE on `stations`, so a row lock is impossible; compare `lock_tenant`,
 `tenant_store.py:46`); a partial unique index also keeps one open-ended record
-per station and series; no `btree_gist`. Migration 0103 follows head 0102.
+per station and series; no `btree_gist`.
 Frozen dataclass `LevelCorrection`; pure `apply_level_correction` returning the
 value, record id or None and an above/below-range flag; inverse
 `remove_level_correction`; Protocol and `PgLevelCorrectionStore`. A developer
@@ -215,8 +221,8 @@ operator handle in audit detail and a free-text `requested_by`, which is NOT a
 verified person. Per-person audit exists only for the Stage 2 API.
 
 Tests: constant, linear, edge holding, validity boundaries, apply/remove round
-trip, overlap rejection, bounds, no-record identity; constraints on the PostGIS
-container; the CLI writes an audit row and refuses overlap.
+trip, bounds, no-record identity; the trigger rejects overlap and cross-tenant
+writes on the PostGIS container; the CLI writes an audit row.
 
 Exit: suite green; migration up and down on a staging dump copy; the operator
 can add and end a record and the API role can read it, on a bootstrapped database.
@@ -245,14 +251,21 @@ Theil-Sen on synthetic data with a known offset, "too few pairs", 404 out of
 scope, rating valid at each timestamp, gap reporting, window and pair caps,
 subsampling determinism, effect table on a known curve.
 
-Automatic inputs for the staging check on stations 450 and 280: documented
-onboarding leaves captures at RAW status
-(`docs/operations/nepal-provisional-observation-mappings.md:54`), and a rating
-import supplies neither QC-passed overlap nor feed bindings. So M3 reads
-`measured` `water_level` and accepts `qc_passed` readings, or RAW readings only
-when the response flags them explicitly as unchecked; live ingestion and QC are
-not changed. The 2026-12-01 rating-table import is a prerequisite. Exit:
-contract test updated; timing measured on the first delivery.
+Automatic inputs: documented onboarding leaves captures at RAW status
+(`docs/operations/nepal-provisional-observation-mappings.md:54`), and the staging
+database does not hold the automatic history, so a rating import supplies
+neither QC-passed overlap nor feed-to-curve bindings. The endpoint reads
+`measured` `water_level`, accepts `qc_passed` readings or RAW readings flagged
+as unchecked, and reports "no automatic readings" and "no binding" as explicit
+gaps; live ingestion and QC are not changed.
+
+Exit, two parts: (a) the pure pairing, fit and preview functions are tested
+offline on the real pilot files for stations 450 and 280 (2024-2025 automatic
+10-minute series, GHT manual files, RT tables) as LOCAL-ONLY fixtures that are
+never committed (restricted DHM data), plus small synthetic fixtures committed
+in the repo; (b) the endpoint is tested on synthetic database fixtures, with a
+contract test. A staging run on real data is a follow-up that needs the
+automatic history loaded.
 
 ## Stage 2 (NOT ready): apply in live paths
 
@@ -351,8 +364,7 @@ Grants and roles (M4a)
 
 ## Risks and non-goals
 
-- A wrong correction silently shifts every forecast (Stage 2); records are
-  explicit and per station. A datum error looks like an offset, and coverage at
+- A wrong correction silently shifts every forecast (Stage 2). A datum error looks like an offset, and coverage at
   high stage limits the correction; warnings cannot detect either.
 - GHT and RT datums are believed identical, but rating tables may contain errors;
   a bad table shows as a stage-dependent discharge bias that stage alone cannot show.
@@ -385,5 +397,5 @@ Grants and roles (M4a)
 
 ## Mockup
 
-The mockup shows the target state, including Stage 2 features. Stage 1 delivers
-only the manual-stage import, the stored record and the diagnosis.
+The mockup shows the target state (including Stage 2); Stage 1 delivers the
+import, the stored record and the diagnosis.
