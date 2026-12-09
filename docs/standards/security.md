@@ -15,8 +15,9 @@ sessions and user-management HTTP routes remain deferred. One local user UUID
 belongs to one tenant and may be linked to one or more exact `(issuer, sub)`
 OIDC identities. A signed access token must pass the configured HTTPS JWKS,
 issuer, API audience, RS256 or ES256 algorithm, required `iat`/`nbf`/`exp`,
-30-minute maximum lifetime, 60-second maximum clock skew and configured MFA
-`amr` or `acr` assurance value. An unlisted or disabled local user is denied.
+30-minute maximum lifetime, 60-second maximum clock skew and, while
+`SAPPHIRE_HUMAN_REQUIRE_MFA` is true (the default), a configured MFA `amr` or
+`acr` assurance value. An unlisted or disabled local user is denied.
 Service access tokens remain GET-only and cannot act as named humans.
 
 Station permissions are local `review` and `publish` grants. Publish requires
@@ -32,8 +33,16 @@ T3 will expose the human write route.
 
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,
-`AUDIENCE`, `JWKS_URL`, `ALGORITHM`, and at least one of `MFA_AMR` or `MFA_ACR`
-(comma-separated accepted claim values). The actual CHWRR provider, its MFA
+`AUDIENCE`, `JWKS_URL`, `ALGORITHM`, and, while `SAPPHIRE_HUMAN_REQUIRE_MFA` is
+true, at least one of `MFA_AMR` or `MFA_ACR` (comma-separated accepted claim
+values).
+`SAPPHIRE_HUMAN_REQUIRE_MFA` accepts only `true` (default; unset or empty also mean true, so Compose passes it through empty) or `false`; any other
+value fails API startup. Owner decision 2026-12-09: the MVP runs on an internal
+network not reachable from the internet, so the second factor may be switched
+off explicitly. `false` bypasses ONLY the `amr`/`acr` assurance check; issuer,
+audience, signature, algorithm, `kid`, `nbf`/`exp`/`iat`, lifetime and clock
+skew stay enforced. It must be set back to `true` before the service is exposed
+beyond the internal network. The actual CHWRR provider, its MFA
 assurance policy and signing-key rollover must be verified before activation.
 `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` is an exact origin: only that origin gets
 GET/POST CORS permission under `/api/v1/review/forecasts`, for the named-human
@@ -239,7 +248,7 @@ A separate principal kind — distinct from the three HTTP read roles above.
 ### Session-based authentication (human users)
 
 - OAuth2 password flow via FastAPI
-- MFA: TOTP mandatory for all human roles (org admin, IT admin, model admin, forecaster). Enforced at login — no bypass.
+- MFA: TOTP is required for all human roles (org admin, IT admin, model admin, forecaster) whenever `SAPPHIRE_HUMAN_REQUIRE_MFA` is true (the default). Internal-network MVP (owner decision 2026-12-09): an explicit `false` skips only the assurance-claim check at the API; it must be `true` before any external exposure. This section describes the deferred in-API design; the shipped path verifies IdP-issued RS256/ES256 tokens (see above).
 - Access tokens: JWT, short-lived (30 min). Signed with HS256 using `SECRET_KEY`.
 - Refresh tokens: opaque, 7-day expiry, stored hashed (SHA-256) in `refresh_tokens` table. HttpOnly, Secure, SameSite=Strict cookies — never in localStorage.
 - Token refresh: POST /api/v1/auth/refresh. Issues new access token if refresh token is valid. Refresh token rotation: each use invalidates the old token and issues a new one.
