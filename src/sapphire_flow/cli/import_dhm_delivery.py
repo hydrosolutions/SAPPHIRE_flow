@@ -9,7 +9,7 @@ import tomllib
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
@@ -74,6 +74,8 @@ from sapphire_flow.types.station import StationConfig
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    import sqlalchemy as sa
 
     from sapphire_flow.adapters.dhm_files import DailyFlowFile, RatingTableFile
     from sapphire_flow.protocols.stores import (
@@ -709,7 +711,7 @@ def run_delivery_qc(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Import restricted DHM history")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("stations", "replace", "qc", "ratings-only"):
+    for name in ("stations", "replace", "qc", "ratings-only", "rating-selection"):
         command = commands.add_parser(name)
         command.add_argument("--tenant", required=True)
         command.add_argument("--dry-run", action="store_true")
@@ -717,7 +719,106 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--input-dir", required=True, type=Path)
         if name == "ratings-only":
             command.add_argument("--manifest", required=True, type=Path)
+            command.add_argument(
+                "--candidates",
+                action="store_true",
+                help="Materialize candidates after all readers support baselines",
+            )
+        if name == "rating-selection":
+            command.add_argument("--station", required=True)
+            command.add_argument("--event-id", required=True, type=UUID)
+            command.add_argument("--authority", required=True)
+            actions = command.add_subparsers(dest="action", required=True)
+            actions.add_parser("pin")
+            approve = actions.add_parser("approve")
+            approve.add_argument("--file-id", required=True, type=UUID)
+            reference = approve.add_mutually_exclusive_group(required=True)
+            reference.add_argument("--reference-id", type=UUID)
+            reference.add_argument("--reference", type=Path)
+            approve.add_argument("--supersedes", type=UUID)
+            approve.add_argument("--preliminary", action="store_true")
+            withdraw = actions.add_parser("withdraw")
+            withdraw.add_argument("--target-id", required=True, type=UUID)
     return parser
+
+
+def _record_rating_selection(
+    conn: sa.Connection,
+    args: argparse.Namespace,
+    tenant_id: TenantId,
+    now: UtcDatetime,
+) -> None:
+    from sapphire_flow.config.deployment import load_config
+    from sapphire_flow.config.dhm import DhmConfig
+    from sapphire_flow.flows.ingest_observations import load_adapter_config
+    from sapphire_flow.store.rating_reference_store import (
+        PgProtectedReferenceWriter,
+        parse_reference_evidence,
+    )
+    from sapphire_flow.store.rating_selection_store import PgRatingSelectionStore
+    from sapphire_flow.types.ids import RatingReferenceProofId
+
+    config = load_config()
+    dhm = load_adapter_config()
+    bindings = [
+        item.to_domain()
+        for item in config.provisional_ratings
+        if item.station_code == args.station
+        and item.tenant_id == tenant_id
+        and item.dated_selection
+    ]
+    if not isinstance(dhm, DhmConfig) or len(bindings) != 1:
+        raise ConfigurationError(
+            "rating selection requires a unique dated station opt-in"
+        )
+    binding = bindings[0]
+    register = PgRatingSelectionStore(conn)
+    if args.action == "pin":
+        register.pin_baseline(
+            binding, dhm, event_id=args.event_id, authority=args.authority, now=now
+        )
+    elif args.action == "approve":
+        reference_id = args.reference_id
+        if args.reference is not None:
+            reference = parse_reference_evidence(
+                args.reference.read_text(encoding="utf-8")
+            )
+            if (
+                reference.tenant_id != binding.tenant_id
+                or reference.station_id != binding.station_id
+            ):
+                raise ConfigurationError(
+                    "rating reference exceeds station approval scope"
+                )
+            reference_id = PgProtectedReferenceWriter(conn).append_reference_evidence(
+                reference
+            )
+        register.append_approval(
+            binding,
+            dhm,
+            event_id=args.event_id,
+            file_id=args.file_id,
+            reference_id=RatingReferenceProofId(reference_id),
+            target_id=args.supersedes,
+            preliminary=args.preliminary,
+            authority=args.authority,
+            now=now,
+        )
+    else:
+        register.append_withdrawal(
+            binding,
+            dhm,
+            event_id=args.event_id,
+            target_id=args.target_id,
+            authority=args.authority,
+            now=now,
+        )
+    log.info(
+        "dhm_import.rating_selection",
+        station=args.station,
+        action=args.action,
+        event_id=str(args.event_id),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -734,7 +835,9 @@ def main(argv: list[str] | None = None) -> int:
     identity = _require_chwrr_identity(config_path)
     metadata_path = config_path.resolve().parent / "tests/fixtures/dhm/stations.toml"
     metadata = (
-        None if args.command == "ratings-only" else load_station_metadata(metadata_path)
+        None
+        if args.command in {"ratings-only", "rating-selection"}
+        else load_station_metadata(metadata_path)
     )
     rating_files = ()
     if args.command == "ratings-only":
@@ -757,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
                 tenant_store = PgTenantStore(conn)
                 audit_log_store = PgAuditLogStore(conn)
                 now = ensure_utc(datetime.now(UTC))
-                if args.command == "ratings-only":
+                if args.command in {"ratings-only", "rating-selection"}:
                     from sapphire_flow.services.rating_delivery import (
                         admit_rating_deliveries,
                     )
@@ -766,10 +869,17 @@ def main(argv: list[str] | None = None) -> int:
                     tenant = tenant_store.fetch_tenant_by_code(DELIVERY_TENANT_CODE)
                     if tenant is None:
                         raise ConfigurationError(_TENANT_MISSING)
-                    admitted = admit_rating_deliveries(
-                        conn, tenant.id, rating_files, now=now
-                    )
-                    log.info("dhm_import.ratings_only", files_admitted=admitted)
+                    if args.command == "ratings-only":
+                        admitted = admit_rating_deliveries(
+                            conn,
+                            tenant.id,
+                            rating_files,
+                            now=now,
+                            candidates=args.candidates,
+                        )
+                        log.info("dhm_import.ratings_only", files_admitted=admitted)
+                    else:
+                        _record_rating_selection(conn, args, tenant.id, now)
                 elif args.command == "stations":
                     assert metadata is not None
                     created = register_stations(

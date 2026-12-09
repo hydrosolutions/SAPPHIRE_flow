@@ -28,21 +28,43 @@ from sapphire_flow.services.rating_derived import (
     derive_rating_sample,
     select_eligible_rating,
 )
+from sapphire_flow.services.rating_selection import (
+    RatingSelection,
+    resolve_rating_selection,
+)
 from sapphire_flow.store.audit_log_store import PgAuditLogStore
-from sapphire_flow.store.native_capture_store import resolve_native_captures
+from sapphire_flow.store.native_capture_store import (
+    native_captures_at,
+    resolve_native_captures,
+)
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
+from sapphire_flow.store.rating_selection_store import (
+    ApprovedRating,
+    PgRatingSelectionStore,
+    rating_series,
+)
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.auth import AuditEntry
-from sapphire_flow.types.enums import AuditEventType, ObservationSource
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.enums import (
+    AggregationMethod,
+    AuditEventType,
+    ObservationSource,
+    QcStatus,
+)
 from sapphire_flow.types.native_capture import (
     CanonicalProviderIdentity,
     CapturedLevelReference,
     CapturedSourceVersion,
     Sha256Digest,
 )
-from sapphire_flow.types.rating_derived import NativeCaptureFeed, NativeFeedCustody
+from sapphire_flow.types.rating_derived import (
+    NativeCaptureFeed,
+    NativeFeedCustody,
+    RatingDerivedDischarge,
+)
 from sapphire_flow.types.rating_evidence import RatingEvidenceMode
 from sapphire_flow.types.rating_reconciliation import (
     AuditRecordState,
@@ -56,17 +78,20 @@ from sapphire_flow.types.rating_reconciliation import (
 from sapphire_flow.types.rating_reference import (
     RatingReferenceProof,
     canonical_content,
+    curve_snapshot,
     measurement_snapshot,
 )
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from sapphire_flow.config.dhm import DhmConfig
     from sapphire_flow.config.provisional_rating import NativeRatingBinding
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ids import ObservationId
+    from sapphire_flow.types.native_capture import NativeCapture
     from sapphire_flow.types.observation import Observation
     from sapphire_flow.types.rating_curve import RatingCurve
-    from sapphire_flow.types.rating_derived import RatingDerivedDischarge
 
 log = structlog.get_logger(__name__)
 
@@ -307,6 +332,7 @@ class PgRatingDerivedStore:
                     "schema_version": 2,
                     "window_start": outcome.start.isoformat(),
                     "window_end": outcome.end.isoformat(),
+                    "explicit_backfill": binding.dated_backfill,
                     "accepted": outcome.accepted,
                     "rejected": outcome.rejected,
                     "inserted": outcome.inserted,
@@ -359,7 +385,14 @@ class PgRatingDerivedStore:
         held: list[RatingHeldSource] = []
         with self._transaction() as conn:
             current = self._current(
-                conn, binding, dhm, start=start, end=end, at=at, held=held
+                conn,
+                binding,
+                dhm,
+                start=start,
+                end=end,
+                at=at,
+                held=held,
+                read_stored=binding.dated_selection,
             )
             source_count = len(current) + len(held)
             fingerprints = [record.fingerprint for record in current]
@@ -397,6 +430,12 @@ class PgRatingDerivedStore:
                 .tuples()
                 .all()
             )
+            if binding.dated_selection:
+                stored = {
+                    key: timestamp
+                    for key, timestamp in stored.items()
+                    if timestamp <= at
+                }
             for record in current:
                 if record.fingerprint in stored:
                     continue
@@ -442,6 +481,7 @@ class PgRatingDerivedStore:
         end: UtcDatetime,
         at: UtcDatetime,
         held: list[RatingHeldSource] | None = None,
+        read_stored: bool = False,
     ) -> tuple[RatingDerivedDischarge, ...]:
         if binding.evidence_mode is RatingEvidenceMode.LEGACY_CUSTODY and (
             binding.custody_start is None
@@ -503,15 +543,50 @@ class PgRatingDerivedStore:
                 RatingHoldReason.SOURCE_IDENTITY_MISMATCH,
                 "native feed requires compatible metre unit and datum",
             )
+        register = PgRatingSelectionStore(conn)
+        baseline = register.baseline(binding.tenant_id, binding.station_id)
+        schedule: tuple[RatingSelection, ...] = ()
+        snapshots: dict[UUID, ApprovedRating] = {}
+        if binding.dated_selection:
+            if baseline is None or baseline["series"] != rating_series(
+                dhm, station.code
+            ):
+                raise RatingEvidenceError(
+                    RatingHoldReason.REFERENCE_UNAVAILABLE,
+                    "dated rating requires a matching pinned delivery baseline",
+                )
+            events = register.events_at(binding.tenant_id, binding.station_id, at)
+            schedule = tuple(
+                RatingSelection(
+                    id=event["id"],
+                    valid_from=ensure_utc(event["valid_from"]),
+                    valid_to=ensure_utc(event["valid_to"])
+                    if event["valid_to"]
+                    else None,
+                    supersedes=event["target_id"],
+                )
+                for event in events
+            )
+            for event in events:
+                try:
+                    if event["series"] == baseline["series"]:
+                        snapshots[event["id"]] = register.snapshot(event, at=at)
+                except ValueError:
+                    # Keep its place on the schedule so a failed proof holds its scope.
+                    continue
+        legacy_files = sa.select(rating_delivery_files).where(
+            rating_delivery_files.c.station_id == binding.station_id,
+            rating_delivery_files.c.tenant_id == binding.tenant_id,
+        )
+        if baseline is not None:
+            legacy_files = legacy_files.where(
+                rating_delivery_files.c.id == baseline["file_id"]
+            )
         selected_candidates = (
             conn.execute(
-                sa.select(rating_delivery_files)
-                .where(
-                    rating_delivery_files.c.station_id == binding.station_id,
-                    rating_delivery_files.c.tenant_id == binding.tenant_id,
-                )
-                .order_by(rating_delivery_files.c.delivered_on.desc())
-                .limit(2)
+                legacy_files.order_by(
+                    rating_delivery_files.c.delivered_on.desc()
+                ).limit(2)
             )
             .mappings()
             .all()
@@ -571,6 +646,15 @@ class PgRatingDerivedStore:
             end,
             source=ObservationSource.MEASURED,
         )
+        if (
+            binding.dated_selection
+            and not read_stored
+            and binding.native_level_step
+            and binding.accepted_source_periods
+        ):
+            rows = _native_discharge_gaps(
+                conn, binding, rows, start=start, end=end, at=at
+            )
         from sapphire_flow.adapters.dhm_files import parse_rating_tables
         from sapphire_flow.adapters.nepal_local_day import nepal_day_start
 
@@ -597,6 +681,27 @@ class PgRatingDerivedStore:
                     reason="native_capture_required",
                 )
         result: list[RatingDerivedDischarge] = []
+        historic_captures = (
+            native_captures_at(
+                conn,
+                binding.tenant_id,
+                binding.station_id,
+                locked_ids,
+                at=at,
+            )
+            if read_stored
+            else {}
+        )
+        historic_conversions = (
+            _dated_conversion_history(
+                conn,
+                binding,
+                historic_captures,
+                at=at,
+            )
+            if historic_captures
+            else {}
+        )
         for observation in rows:
             if observation.id not in locked_ids:
                 continue
@@ -615,31 +720,95 @@ class PgRatingDerivedStore:
                 for block in original.blocks
                 if nepal_day_start(block.from_date) <= observation.timestamp
             ]
-            if not starts:
-                raise RatingEvidenceError(
-                    RatingHoldReason.REFERENCE_UNAVAILABLE,
-                    "selected delivery has no eligible historical block",
+            decision = None
+            approved: ApprovedRating | None = None
+            file = selected
+            proof = reference
+            try:
+                if binding.dated_selection:
+                    selection = resolve_rating_selection(
+                        schedule, observation.timestamp
+                    )
+                    approved = snapshots.get(selection.id)
+                    if approved is None:
+                        raise ValueError("selected rating proof is unavailable")
+                    curve, file, proof = (
+                        approved.curve,
+                        approved.file,
+                        approved.reference,
+                    )
+                    decision = approved.evidence
+                    if decision is None and curve != _legacy_curve(
+                        starts, curves, observation.timestamp
+                    ):
+                        raise ValueError(
+                            "legacy baseline block lacks its exact binding"
+                        )
+                else:
+                    curve = _legacy_curve(starts, curves, observation.timestamp)
+            except ValueError:
+                if not binding.dated_selection or held is None:
+                    raise
+                held.append(
+                    RatingHeldSource(
+                        observation_id=observation.id,
+                        timestamp=observation.timestamp,
+                        source_version_sha256=None,
+                        reason=RatingHoldReason.REFERENCE_UNAVAILABLE,
+                    )
                 )
-            selected_start = max(starts)
-            if starts.count(selected_start) != 1 or not any(
-                c.valid_from == selected_start for c in curves
-            ):
-                raise ValueError(
-                    "selected historical rating block is invalid; no fallback"
-                )
-            curve = select_eligible_rating(curves, observation.timestamp)
+                continue
             feed: NativeFeedCustody | NativeCaptureFeed
             if binding.evidence_mode is RatingEvidenceMode.NATIVE_CAPTURE:
-                legacy = _select_approved_legacy(
-                    conn,
-                    binding,
-                    observation,
-                    curve,
-                    selected,
-                    at=at,
+                legacy = (
+                    _select_approved_legacy(
+                        conn,
+                        binding,
+                        observation,
+                        curve,
+                        file,
+                        at=at,
+                    )
+                    if decision is None
+                    else None
                 )
                 if legacy is not None:
                     result.append(legacy)
+                    continue
+                if read_stored:
+                    capture = historic_captures.get(observation.id)
+                    stored = _find_dated_conversion(
+                        historic_conversions.get(capture.id, [])
+                        if capture is not None
+                        else [],
+                        approved=approved,
+                        capture=capture,
+                        at=at,
+                    )
+                    if stored is not None:
+                        result.append(stored)
+                    elif held is not None:
+                        needs_backfill = (
+                            approved is not None
+                            and capture is not None
+                            and _needs_dated_backfill(conn, capture, approved)
+                        )
+                        held.append(
+                            RatingHeldSource(
+                                observation_id=observation.id,
+                                timestamp=observation.timestamp,
+                                source_version_sha256=capture.source_version.version_sha256
+                                if capture is not None
+                                else None,
+                                reason=(
+                                    RatingHoldReason.MISSING_CAPTURE
+                                    if capture is None
+                                    else RatingHoldReason.BACKFILL_REQUIRED
+                                    if needs_backfill
+                                    else RatingHoldReason.CONVERSION_UNAVAILABLE
+                                ),
+                            )
+                        )
                     continue
                 try:
                     version = CapturedSourceVersion(
@@ -655,10 +824,19 @@ class PgRatingDerivedStore:
                     )
                 except ValueError:
                     version = None
-                captured = resolve_native_captures(conn, (version,)) if version else ()
+                captured = (
+                    resolve_native_captures(
+                        conn,
+                        (version,),
+                        at=at if binding.dated_selection else None,
+                    )
+                    if version
+                    else ()
+                )
                 if not captured:
                     missing = RatingHeldSource(
                         observation_id=observation.id,
+                        timestamp=observation.timestamp,
                         source_version_sha256=version.version_sha256
                         if version
                         else None,
@@ -667,6 +845,37 @@ class PgRatingDerivedStore:
                     if held is None:
                         raise RatingInputsUnavailable((missing,))
                     held.append(missing)
+                    continue
+                if (
+                    approved is not None
+                    and not binding.dated_backfill
+                    and _needs_dated_backfill(conn, captured[0], approved)
+                ):
+                    capture = captured[0]
+                    history = _dated_conversion_history(
+                        conn,
+                        binding,
+                        {observation.id: capture},
+                        at=at,
+                    )
+                    if (
+                        _find_dated_conversion(
+                            history.get(capture.id, []),
+                            approved=approved,
+                            capture=capture,
+                            at=at,
+                        )
+                        is None
+                    ):
+                        pending = RatingHeldSource(
+                            observation_id=observation.id,
+                            timestamp=observation.timestamp,
+                            source_version_sha256=capture.source_version.version_sha256,
+                            reason=RatingHoldReason.BACKFILL_REQUIRED,
+                        )
+                        if held is None:
+                            raise RatingInputsUnavailable((pending,))
+                        held.append(pending)
                     continue
                 feed = NativeCaptureFeed(capture=captured[0])
             else:
@@ -692,12 +901,174 @@ class PgRatingDerivedStore:
                 derive_rating_sample(
                     observation,
                     curve,
-                    file_id=selected["id"],
-                    file_sha256=selected["sha256"],
-                    delivered_on=selected["delivered_on"].isoformat(),
+                    file_id=file["id"],
+                    file_sha256=file["sha256"],
+                    delivered_on=file["delivered_on"].isoformat(),
                     feed=feed,
-                    reference=reference,
+                    reference=proof,
                     at=at,
+                    selection=decision,
                 )
             )
         return tuple(result)
+
+
+def _legacy_curve(
+    starts: list[UtcDatetime],
+    curves: list[RatingCurve],
+    timestamp: UtcDatetime,
+) -> RatingCurve:
+    if not starts:
+        raise RatingEvidenceError(
+            RatingHoldReason.REFERENCE_UNAVAILABLE,
+            "selected delivery has no eligible historical block",
+        )
+    selected_start = max(starts)
+    if starts.count(selected_start) != 1 or not any(
+        c.valid_from == selected_start for c in curves
+    ):
+        raise ValueError("selected historical rating block is invalid; no fallback")
+    return select_eligible_rating(curves, timestamp)
+
+
+def _native_discharge_gaps(
+    conn: sa.Connection,
+    binding: NativeRatingBinding,
+    water_levels: list[Observation],
+    *,
+    start: UtcDatetime,
+    end: UtcDatetime,
+    at: UtcDatetime,
+) -> list[Observation]:
+    from sapphire_flow.services.hindcast_inputs import source_fetch_bounds
+    from sapphire_flow.services.rating_inputs import (
+        accepted_discharge_periods,
+        accepted_rating_labels,
+    )
+    from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
+    from sapphire_flow.types.time_grid import PeriodLabel
+
+    grid = binding.native_level_grid
+    assert grid is not None
+    period = ForecastPeriodDefinition(
+        grid=grid,
+        label=PeriodLabel.START,
+        aggregation=AggregationMethod.MEAN,
+    )
+    lo, hi = source_fetch_bounds(start, end, binding.accepted_source_periods)
+    observations = PgObservationStore(conn).fetch_observations(
+        station_id=binding.station_id,
+        parameter="discharge",
+        start=lo,
+        end=hi,
+        qc_status=QcStatus.QC_PASSED,
+    )
+    accepted = accepted_discharge_periods(
+        observations, binding=binding, period=period, issue=at
+    )
+    covered = accepted_rating_labels(accepted, period=period, issue=at)
+    return [
+        row for row in water_levels if period.grid.floor(row.timestamp) not in covered
+    ]
+
+
+def _dated_conversion_history(
+    conn: sa.Connection,
+    binding: NativeRatingBinding,
+    captures: dict[ObservationId, NativeCapture],
+    *,
+    at: UtcDatetime,
+) -> dict[UUID, list[sa.RowMapping]]:
+    table = rating_derived_discharge
+    stored: dict[UUID, list[sa.RowMapping]] = {}
+    rows = conn.execute(
+        sa.select(table)
+        .where(
+            table.c.tenant_id == binding.tenant_id,
+            table.c.station_id == binding.station_id,
+            table.c.capture_id.in_([capture.id for capture in captures.values()]),
+            table.c.recorded_at <= at,
+        )
+        .order_by(table.c.recorded_at.desc(), table.c.stored_order.desc())
+    ).mappings()
+    for row in rows:
+        stored.setdefault(row["capture_id"], []).append(row)
+    return stored
+
+
+def _needs_dated_backfill(
+    conn: sa.Connection, capture: NativeCapture, approval: ApprovedRating
+) -> bool:
+    if approval.event["kind"] != "approve":
+        return False
+    registered_at = conn.scalar(
+        sa.select(native_measurement_captures.c.registered_at).where(
+            native_measurement_captures.c.id == capture.id,
+        )
+    )
+    return registered_at is None or registered_at < approval.event["recorded_at"]
+
+
+def _find_dated_conversion(
+    rows: list[sa.RowMapping],
+    *,
+    approved: ApprovedRating | None,
+    capture: NativeCapture | None,
+    at: UtcDatetime,
+) -> RatingDerivedDischarge | None:
+    if approved is None or capture is None:
+        return None
+    feed = NativeCaptureFeed(capture=capture)
+    if (
+        feed.endpoint != approved.event["series"]["endpoint"]
+        or feed.api_station_id != approved.event["series"]["api_station_id"]
+        or capture.source_version.level_reference.value
+        != approved.event["series"]["level_reference"]
+    ):
+        return None
+    expected_selection = (
+        approved.evidence or "newest_delivery_then_latest_eligible_start"
+    )
+    for row in rows:
+        if (
+            row["rating_curve_id"] != approved.curve.id
+            or row["file_id"] != approved.file["id"]
+        ):
+            continue
+        data = json.loads(row["content"])
+        if (
+            canonical_content(data["selection"])
+            != canonical_content(expected_selection)
+            or canonical_content(data["reference"])
+            != canonical_content(asdict(approved.reference))
+            or canonical_content(data["curve"])
+            != curve_snapshot(approved.curve).content
+            or canonical_content(data["feed"]) != canonical_content(feed.content)
+            or data["file_sha256"] != approved.file["sha256"]
+        ):
+            continue
+        record = RatingDerivedDischarge(
+            tenant_id=row["tenant_id"],
+            station_id=row["station_id"],
+            observation_id=row["observation_id"],
+            rating_curve_id=row["rating_curve_id"],
+            file_id=row["file_id"],
+            timestamp=ensure_utc(row["timestamp"]),
+            discharge=row["discharge"],
+            rejection=row["rejection"],
+            content=row["content"],
+            warnings=tuple(data["warnings"]),
+            capture_id=capture.id,
+            evidence_version=2,
+            recorded_at=ensure_utc(row["recorded_at"]),
+        )
+        if (
+            record.fingerprint != row["fingerprint"]
+            or record.recorded_at is None
+            or record.recorded_at > at
+        ):
+            raise ValueError(
+                "stored dated conversion disagrees with its fingerprint or cutoff"
+            )
+        return record
+    return None

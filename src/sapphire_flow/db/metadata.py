@@ -737,6 +737,7 @@ rating_curves = sa.Table(
     sa.Column("uploaded_by", UUID(as_uuid=True), nullable=True),
     sa.Column("delivery_id", sa.Text, nullable=True),
     sa.Column("rating_type_label", sa.Text, nullable=True),
+    sa.Column("dated_only", sa.Boolean, nullable=False, server_default=sa.false()),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
@@ -3536,6 +3537,96 @@ rating_delivery_curves = sa.Table(
         ["rating_curve_id", "station_id"],
         ["rating_curves.id", "rating_curves.station_id"],
     ),
+)
+
+# The native series is the pinned canonical endpoint, provider gauge and datum.
+rating_selections = sa.Table(
+    "rating_selections",
+    metadata,
+    sa.Column("id", UUID(as_uuid=True), primary_key=True),
+    sa.Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("station_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("kind", sa.Text, nullable=False),
+    sa.Column("file_id", UUID(as_uuid=True)),
+    sa.Column("curve_id", UUID(as_uuid=True)),
+    sa.Column("reference_id", UUID(as_uuid=True)),
+    sa.Column("target_id", UUID(as_uuid=True)),
+    sa.Column("valid_from", sa.DateTime(timezone=True)),
+    sa.Column("valid_to", sa.DateTime(timezone=True)),
+    sa.Column("series", JSONB, nullable=False),
+    sa.Column("reference_content", sa.Text),
+    sa.Column("preliminary", sa.Boolean, nullable=False),
+    sa.Column("authority", sa.Text, nullable=False),
+    sa.Column("approved_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column(
+        "recorded_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.text("clock_timestamp()"),
+    ),
+    sa.ForeignKeyConstraint(
+        ["station_id", "tenant_id"], ["stations.id", "stations.tenant_id"]
+    ),
+    sa.ForeignKeyConstraint(
+        ["file_id", "station_id"],
+        ["rating_delivery_files.id", "rating_delivery_files.station_id"],
+    ),
+    sa.ForeignKeyConstraint(
+        ["file_id", "curve_id"],
+        ["rating_delivery_curves.file_id", "rating_delivery_curves.rating_curve_id"],
+    ),
+    sa.ForeignKeyConstraint(
+        ["reference_id", "tenant_id", "station_id", "curve_id"],
+        [
+            "rating_reference_proofs.id",
+            "rating_reference_proofs.tenant_id",
+            "rating_reference_proofs.station_id",
+            "rating_reference_proofs.rating_curve_id",
+        ],
+    ),
+    sa.UniqueConstraint(
+        "id", "tenant_id", "station_id", name="uq_rating_selection_scope"
+    ),
+    sa.ForeignKeyConstraint(
+        ["target_id", "tenant_id", "station_id"],
+        [
+            "rating_selections.id",
+            "rating_selections.tenant_id",
+            "rating_selections.station_id",
+        ],
+    ),
+    sa.CheckConstraint(
+        "valid_to IS NULL OR valid_to > valid_from", name="ck_rating_selection_period"
+    ),
+    sa.CheckConstraint(
+        "length(btrim(authority)) > 0 AND target_id IS DISTINCT FROM id",
+        name="ck_rating_selection_authority",
+    ),
+    sa.CheckConstraint(
+        "(kind = 'baseline' AND file_id IS NOT NULL AND curve_id IS NOT NULL "
+        "AND valid_from IS NOT NULL AND reference_content IS NOT NULL "
+        "AND reference_id IS NULL AND target_id IS NULL) OR "
+        "(kind = 'approve' AND file_id IS NOT NULL AND curve_id IS NOT NULL "
+        "AND valid_from IS NOT NULL AND reference_id IS NOT NULL "
+        "AND reference_content IS NOT NULL) OR "
+        "(kind = 'withdraw' AND file_id IS NULL AND curve_id IS NULL "
+        "AND reference_id IS NULL "
+        "AND valid_from IS NULL AND valid_to IS NULL AND reference_content IS NULL "
+        "AND target_id IS NOT NULL AND NOT preliminary)",
+        name="ck_rating_selection_kind",
+    ),
+)
+sa.Index(
+    "uq_rating_selection_baseline",
+    rating_selections.c.station_id,
+    unique=True,
+    postgresql_where=rating_selections.c.kind == "baseline",
+)
+sa.Index(
+    "ix_rating_selection_scope_clock",
+    rating_selections.c.tenant_id,
+    rating_selections.c.station_id,
+    rating_selections.c.approved_at,
 )
 
 

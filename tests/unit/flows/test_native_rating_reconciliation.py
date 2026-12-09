@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from sapphire_flow.config.dhm import DhmBinding, DhmConfig
-from sapphire_flow.config.provisional_rating import ProvisionalRatingConfig
+from sapphire_flow.config.provisional_rating import (
+    NativeRatingBinding,
+    ProvisionalRatingConfig,
+)
 from sapphire_flow.flows import ingest_observations as flow
 from sapphire_flow.services.rating_inputs import NativeRatingInputs
 from sapphire_flow.services.rating_reconciliation import RatingReconciliationState
@@ -19,12 +22,20 @@ from tests.unit.services.test_provisional_discharge import NOW, inputs
 class RecordingWriter:
     def __init__(self, fail_first: bool = False) -> None:
         self.windows: list[tuple[object, object]] = []
+        self.dated_backfill: list[bool] = []
         self.fail_first = fail_first
 
     def reconcile_chunk(
-        self, binding: object, dhm: object, *, start: object, end: object, at: object
+        self,
+        binding: NativeRatingBinding,
+        dhm: object,
+        *,
+        start: object,
+        end: object,
+        at: object,
     ) -> tuple:
         self.windows.append((start, end))
+        self.dated_backfill.append(binding.dated_backfill)
         if self.fail_first and len(self.windows) == 1:
             raise ValueError("held fixture chunk")
         return ()
@@ -132,6 +143,48 @@ class TestNativeReconciliationFlow:
         assert station["state"] == "complete"
         assert station["duration_s"] >= 0
         assert by_event["ingest.rating_reconciliation_complete"]["stations"] == 1
+
+    def test_bounded_reconciliation_requires_explicit_backfill_intent(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from sapphire_flow.exceptions import ConfigurationError
+
+        configured, dhm = config()
+        binding = configured.provisional_ratings[0].model_copy(
+            update={
+                "evidence_mode": "native_capture",
+                "dated_selection": True,
+                "native_level_step_minutes": 60,
+                "custody_start": None,
+                "custody_end": None,
+                "custody_reference": None,
+            }
+        )
+        configured.provisional_ratings = (binding,)
+        monkeypatch.setattr(flow, "_load_adapter_config", lambda: dhm)
+        writer = RecordingWriter()
+        for explicit in (False, True):
+            flow._reconcile_native_ratings_task.fn(
+                writer,
+                configured,
+                NOW,
+                station_ids=[str(binding.station_id)],
+                start=NOW - timedelta(hours=6),
+                end=NOW,
+                explicit_backfill=explicit,
+            )
+        assert writer.dated_backfill == [False, True]
+        with pytest.raises(ConfigurationError, match="scoped past bounds"):
+            flow._reconcile_native_ratings_task.fn(
+                writer,
+                configured,
+                NOW,
+                station_ids=[str(binding.station_id)],
+                start=NOW - timedelta(days=367),
+                end=NOW,
+                explicit_backfill=True,
+            )
 
     def test_missing_native_adapter_is_station_hold(
         self, monkeypatch: pytest.MonkeyPatch

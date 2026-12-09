@@ -376,6 +376,7 @@ BEGIN
                             'rating_reference_proofs', 'provisional_discharges',
                             'forecast_input_stations', 'rating_delivery_files',
                             'rating_delivery_curves', 'rating_derived_discharge',
+                            'rating_selections',
                             'native_measurement_captures', 'native_capture_batches',
                             'native_capture_sightings', 'provisional_evaluation_grants',
                             'provisional_evaluation_active_grants',
@@ -384,6 +385,10 @@ BEGIN
                             'bafu_unit_read_holds', 'bafu_unit_hold_releases',
                        'bafu_unit_write_scopes', 'bafu_unit_event_reconciliation',
                        'bafu_unit_receipt_reconciliation'] LOOP
+        -- Dated rating selection was added after the historical bootstrap fixtures.
+        IF t = 'rating_selections' AND to_regclass('public.' || t) IS NULL THEN
+            CONTINUE;
+        END IF;
         SELECT string_agg(quote_ident(attname), ', ') INTO cols FROM pg_attribute
         WHERE attrelid = to_regclass('public.' || t) AND attnum > 0 AND NOT attisdropped;
         FOREACH r IN ARRAY ARRAY['PUBLIC', 'sapphire_api', 'sapphire_worker',
@@ -562,7 +567,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
                        'rating_reference_proofs', 'provisional_discharges',
                        'forecast_input_stations', 'forecasts', 'rejected_forecasts',
                        'rating_delivery_files', 'rating_delivery_curves',
-                       'rating_derived_discharge',
+                       'rating_derived_discharge', 'rating_selections',
                        'native_measurement_captures', 'native_capture_batches',
                        'native_capture_sightings', 'provisional_evaluation_grants',
                        'provisional_evaluation_active_grants',
@@ -692,6 +697,11 @@ GRANT INSERT ON basin_static_packages TO sapphire_worker;
 GRANT INSERT, UPDATE ON rating_curves TO sapphire_worker;
 -- Native rating provenance is immutable and never part of generic API reads.
 GRANT SELECT, INSERT ON rating_delivery_files, rating_delivery_curves TO sapphire_worker;
+DO $$ BEGIN
+    IF to_regclass('public.rating_selections') IS NOT NULL THEN
+        GRANT SELECT ON public.rating_selections TO sapphire_worker;
+    END IF;
+END $$;
 GRANT SELECT ON rating_derived_discharge TO sapphire_worker;
 GRANT INSERT (fingerprint,tenant_id,station_id,observation_id,rating_curve_id,file_id,
     timestamp,discharge,rejection,content,captured_at,capture_id,evidence_version)

@@ -17,6 +17,14 @@ forecasting. Test default/identity/lifecycle admission, mixed group dispatch,
 missing-input purpose isolation, repeated raw capture and real PostgreSQL
 reconciliation. See `docs/native-provisional-rating.md` for operator handoff.
 
+For dated native rating, follow `services/rating_delivery.py` and
+`store/rating_selection_store.py` through `store/rating_derived_store.py`.
+The default reader must honor a gauge's pin before any candidate admission.
+Keep the archive outside ordinary curve lookup and public table browsing.
+The forecast and hindcast callers share period qualification and gap reads in
+`services/rating_inputs.py`. Check the measurement and recording clocks
+independently and preserve the exact consumed fingerprint in frozen readers.
+
 ### Operational threshold probabilities
 
 `api/routes/api_forecasts.py` enriches detail only after station, publication and

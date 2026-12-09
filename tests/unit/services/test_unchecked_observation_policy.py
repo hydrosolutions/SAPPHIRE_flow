@@ -642,6 +642,8 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
         "(QcStatus.QC_FAILED, QcStatus.QC_SUSPECT, QcStatus.MISSING)",
         "MODEL_INPUT_QC_STATUSES",
         "MODEL_INPUT_QC_STATUSES",
+        # The dated route qualifies accepted discharge on its declared period.
+        "QcStatus.QC_PASSED",
     ),
     # Plan 540 M4a: the readiness lookback counts passed + unchecked days only.
     "src/sapphire_flow/services/station_promotion.py": ("USABLE_STATUSES",),
@@ -656,7 +658,11 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     "src/sapphire_flow/store/provisional_discharge_store.py": ("<unfiltered>",),
     # Isolated native derivation records rejected sources and unassessed flags;
     # it does not write ordinary Q or certify QC.
-    "src/sapphire_flow/store/rating_derived_store.py": ("<unfiltered>",),
+    "src/sapphire_flow/store/rating_derived_store.py": (
+        "<unfiltered>",
+        # Only accepted same-resolution discharge can suppress conversion.
+        "QcStatus.QC_PASSED",
+    ),
 }
 
 

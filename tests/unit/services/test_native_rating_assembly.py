@@ -82,6 +82,11 @@ def test_native_assembler_joins_daily_frame_and_excludes_current_day() -> None:
     windows = []
 
     class Reader:
+        def binding(self, station_id: object, model_id: object) -> object:
+            from types import SimpleNamespace
+
+            return SimpleNamespace(dated_selection=False)
+
         def read_window(
             self,
             station_id: object,

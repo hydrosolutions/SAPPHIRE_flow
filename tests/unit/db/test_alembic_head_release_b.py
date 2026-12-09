@@ -119,7 +119,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0103 stores delivered manual staff-gauge stage (level correction M0).
 # Migration 0104 stores level corrections and two station settings (M1).
 # Migration 0105 stores the CHWRR daily-discharge reference table (M0b).
-_RELEASE_B_HEAD = "0105"
+# Migration 0106 appends the dated native rating selection register.
+_RELEASE_B_HEAD = "0106"
 
 
 def _down_revisions() -> dict[str, str | None]:

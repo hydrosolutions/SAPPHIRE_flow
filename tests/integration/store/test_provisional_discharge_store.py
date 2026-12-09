@@ -30,6 +30,7 @@ from sapphire_flow.types.rating_reference import (
 )
 from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 from tests.conftest import make_station_config
+from tests.integration.legacy_ratings import store_legacy_rating_curve
 from tests.integration.legacy_stations import legacy_station_columns
 from tests.unit.services.test_provisional_discharge import NOW, convert, inputs
 
@@ -85,7 +86,10 @@ def seed(
     proof = replace(proof, tenant_id=station.tenant_id)
     with legacy_station_columns(conn):
         PgStationStore(conn).store_station(station)
-    PgRatingCurveStore(conn).store_rating_curve(curve)
+    if sa.inspect(conn).has_table("rating_selections"):
+        PgRatingCurveStore(conn).store_rating_curve(curve)
+    else:
+        store_legacy_rating_curve(conn, curve)
     PgObservationStore(conn).store_observations([obs])
     seed_reference(conn, measurement_feed_evidence, feed)
     seed_reference(conn, rating_reference_proofs, proof)

@@ -21,7 +21,9 @@ class PgRatingCurveStore:
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
 
-    def store_rating_curve(self, curve: RatingCurve) -> RatingCurveId:
+    def store_rating_curve(
+        self, curve: RatingCurve, *, dated_only: bool = False
+    ) -> RatingCurveId:
         self._conn.execute(
             sa.insert(rating_curves).values(
                 id=curve.id,
@@ -35,16 +37,20 @@ class PgRatingCurveStore:
                 created_at=curve.created_at,
                 delivery_id=curve.delivery_id,
                 rating_type_label=curve.rating_type_label,
+                dated_only=dated_only,
             )
         )
         return curve.id
 
-    def fetch_all_curves_for_station(self, station_id: StationId) -> list[RatingCurve]:
+    def fetch_all_curves_for_station(
+        self, station_id: StationId, *, include_dated: bool = False
+    ) -> list[RatingCurve]:
+        stmt = sa.select(rating_curves).where(rating_curves.c.station_id == station_id)
+        if not include_dated:
+            stmt = stmt.where(rating_curves.c.dated_only.is_(False))
         rows = (
             self._conn.execute(
-                sa.select(rating_curves)
-                .where(rating_curves.c.station_id == station_id)
-                .order_by(rating_curves.c.valid_from, rating_curves.c.version)
+                stmt.order_by(rating_curves.c.valid_from, rating_curves.c.version)
             )
             .mappings()
             .all()
@@ -52,18 +58,18 @@ class PgRatingCurveStore:
         return [_row_to_curve(row) for row in rows]
 
     def fetch_curve_by_id(
-        self, station_id: StationId, curve_id: RatingCurveId
+        self,
+        station_id: StationId,
+        curve_id: RatingCurveId,
+        *,
+        include_dated: bool = False,
     ) -> RatingCurve | None:
-        row = (
-            self._conn.execute(
-                sa.select(rating_curves).where(
-                    rating_curves.c.station_id == station_id,
-                    rating_curves.c.id == curve_id,
-                )
-            )
-            .mappings()
-            .one_or_none()
+        stmt = sa.select(rating_curves).where(
+            rating_curves.c.station_id == station_id, rating_curves.c.id == curve_id
         )
+        if not include_dated:
+            stmt = stmt.where(rating_curves.c.dated_only.is_(False))
+        row = self._conn.execute(stmt).mappings().one_or_none()
         return _row_to_curve(row) if row is not None else None
 
     def fetch_active_curve(self, station_id: StationId) -> RatingCurve | None:
@@ -72,6 +78,7 @@ class PgRatingCurveStore:
                 sa.select(rating_curves).where(
                     sa.and_(
                         rating_curves.c.station_id == station_id,
+                        rating_curves.c.dated_only.is_(False),
                         rating_curves.c.valid_to.is_(None),
                     )
                 )
@@ -90,6 +97,7 @@ class PgRatingCurveStore:
                 .where(
                     sa.and_(
                         rating_curves.c.station_id == station_id,
+                        rating_curves.c.dated_only.is_(False),
                         rating_curves.c.valid_from <= at,
                         sa.or_(
                             rating_curves.c.valid_to.is_(None),
@@ -116,6 +124,7 @@ class PgRatingCurveStore:
             self._conn.execute(
                 sa.select(rating_curves)
                 .where(rating_curves.c.delivery_id == delivery_id)
+                .where(rating_curves.c.dated_only.is_(False))
                 .where(rating_curves.c.station_id.in_(station_ids))
                 .order_by(
                     rating_curves.c.station_id,
@@ -137,6 +146,7 @@ class PgRatingCurveStore:
             result = self._conn.execute(
                 sa.delete(rating_curves)
                 .where(rating_curves.c.delivery_id == delivery_id)
+                .where(rating_curves.c.dated_only.is_(False))
                 .where(rating_curves.c.station_id.in_(station_ids))
             )
         except IntegrityError as exc:
@@ -167,6 +177,7 @@ class PgRatingCurveStore:
                 .where(
                     sa.and_(
                         rating_curves.c.station_id == station_id,
+                        rating_curves.c.dated_only.is_(False),
                         # Half-open overlap of curve [valid_from, valid_to) with
                         # query [start, end): valid_from < end AND valid_to > start
                         # (valid_to NULL = active/unbounded). Repo range convention
@@ -196,6 +207,7 @@ class PgRatingCurveStore:
                 sa.select(rating_curves).where(
                     sa.and_(
                         rating_curves.c.station_id.in_(station_ids),
+                        rating_curves.c.dated_only.is_(False),
                         rating_curves.c.valid_to.is_(None),
                     )
                 )
@@ -217,6 +229,7 @@ class PgRatingCurveStore:
                 .where(
                     sa.and_(
                         rating_curves.c.station_id.in_(station_ids),
+                        rating_curves.c.dated_only.is_(False),
                         # Curve active at `at`: valid_from <= at < valid_to
                         # (valid_to NULL = unbounded). Mirrors fetch_curve_at.
                         rating_curves.c.valid_from <= at,

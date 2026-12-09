@@ -24,6 +24,82 @@ contain 23 files for 21 stations. Their 21 newest blocks validate. Twenty older
 blocks across five October files fail numerical validation; originals remain
 unchanged and validation outcomes are audited. No point repair is applied.
 
+### Dated rating selection
+
+A gauge can opt in with `dated_selection = true` and a documented
+`native_level_step_minutes` in its `provisional_ratings` entry. Set
+`native_level_phase_minutes` to the offset within that interval in UTC when
+readings fall off the on-the-hour grid. For example, hourly readings at
+`:45` use phase `45`. Use the
+station's configured civil timezone for dated deliveries. The inclusive end
+date remains valid until the next local midnight. The opt-in is off by default.
+
+1. Upgrade every process that reads or imports native ratings to a version that
+   supports pinned baselines before admitting candidate files. Use the opted-in
+   overlay for the owner command first. In the scoped DHM import command, run
+   `rating-selection --tenant chwrr --station CODE --event-id UUID --authority NOTE pin`
+   as the database owner. It pins the file currently selected by the legacy
+   path and the exact reference in the station binding. The baseline's
+   historical cutoff uses the evidence timestamps already available for its
+   file, block and binding. Archived blocks without approval are candidates.
+2. Enable the dated reader for the gauge and compare its eligible results and
+   held periods with the pinned legacy reader. The upgraded legacy reader also
+   honors the pin. Repeat this check before admitting files on any running
+   deployment. A pre-upgrade worker still reads the newest original and must
+   keep running only while the original legacy delivery is the latest file.
+3. Run `ratings-only --manifest FILE --tenant chwrr --candidates` after the
+   readback. Candidate admission requires the station pin and validates every
+   supplied delivery. The validation audit records the file UUID and the IDs
+   of its validated blocks. The operator may use `--dry-run` to roll back
+   the command. Admitting either older or newer files leaves both readers
+   pinned until an explicit dated approval. Candidate blocks are outside
+   ordinary rating lookup and threshold selection.
+4. Use `rating-selection` with the same station, a new event ID and the
+   evidence authority, followed by `approve --file-id UUID --reference-id UUID`.
+   The command accepts `--reference FILE` instead of the reference ID to
+   record the exact owner-approved reference JSON in the same transaction.
+   Add `--preliminary` for a provisionally approved block, and
+   `--supersedes UUID` when the successor takes precedence in an overlap.
+   Approvals apply at the actual approval/recording time. Use `withdraw
+   --target-id UUID` to withdraw an approval. The prior approved curve can
+   then apply again. The register retains the original evidence and issued
+   forecast history.
+
+Use `accepted_source_periods` on the gauge binding to describe physically
+compatible sources for operational discharge. The declaration format matches
+the hindcast source periods and identifies the source, method, interval grid,
+label, station and evidence. List the sources in the order to use when more
+than one eligible source supplies a whole period. For replay, pass the exact
+support and the existing recorded or retrospective availability policy in the
+hindcast inputs. A delivered daily value can fill a compatible daily request
+and leaves subdaily requests open. Preliminary daily inputs require usable
+stage-derived support at every point of the declared native sampling grid.
+Hindcast source priority applies after the availability check at each issue.
+When no accepted source covers the day, a day with insufficient support or an
+unresolved rating stays missing and goes to the model's existing input gate.
+The lineage names each consumed frozen sample, including multiple curve
+selections on days that cross a validity boundary. The existing sample-based
+support warning remains even when the declared sampling schedule is complete.
+
+Run a bounded explicit backfill to apply a newly approved selection to
+retained source versions. Before it records the matching conversion, those
+now-selected rating gaps report `backfill_required`. The existing ingest
+backfill parameters select the gauges and the retained time range, up to 366
+days. The six-hour reconciliation audit records the backfill intent and
+chunk range. Ordinary reconciliation can derive
+newly registered source versions within its usual bounded window. Dated reads
+take the last native version known by the cutoff and use only the matching
+conversion that had already been recorded. To roll back after candidate
+admission, use a worker image that supports pinned baselines or withdraw the
+affected approvals. Rolling back to an earlier reader requires restoring a
+pre-candidate database snapshot.
+
+Once a dated-enabled operational assignment has all its inputs from accepted
+ordinary discharge, its persistence forecast or hindcast is stored under the
+ordinary purpose. A run with any consumed preliminary rating evidence keeps
+the provisional purpose. The onboarding evaluation path still requires
+actual preliminary input to publish a forecast.
+
 ## Reference and ingestion
 
 `provisional_ratings` in deployment configuration scopes each explicit opt-in by

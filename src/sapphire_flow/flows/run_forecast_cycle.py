@@ -2628,7 +2628,9 @@ def _run_provisional_persistence_cycle(
     artifacts: ModelArtifactStore,
     rating_inputs: NativeRatingInputs,
     forecasts: ForecastStore,
+    standard_forecasts: object | None,
     rejected_store: RejectedForecastStore | None,
+    standard_rejected_store: RejectedForecastStore | None,
     weather_store: WeatherForecastStore,
     basins: BasinStore,
     baselines: ClimBaselineStore,
@@ -2758,8 +2760,18 @@ def _run_provisional_persistence_cycle(
             )
             continue
         inputs, metadata = assembled
+        expected_purpose = ForecastDataUse.PROVISIONAL_RATING
         if metadata.input_lineage is None:
-            raise ConfigurationError("provisional persistence requires rating lineage")
+            if not bindings[0].dated_selection:
+                raise ConfigurationError(
+                    "provisional persistence requires rating lineage"
+                )
+            if sid in onboarding_ids:
+                errors.append(
+                    f"Station {station.code}: onboarding requires rating input"
+                )
+                continue
+            expected_purpose = ForecastDataUse.STANDARD
         outcome = run_station_forecast(
             station_id=sid,
             inputs=inputs,
@@ -2780,18 +2792,23 @@ def _run_provisional_persistence_cycle(
             model_state_store=states,
         )
         _collect_rejected_forecasts(rejected, attempt_id, outcome.failed_models)
-        if outcome.result is None:
+        if outcome.result is None or not outcome.result.forecasts:
             failure = outcome.failed_models.get(model_id)
             detail = failure.detail if failure else "no forecast"
             errors.append(f"Station {station.code}: {detail}")
             continue
         if any(
-            forecast.data_use is not ForecastDataUse.PROVISIONAL_RATING
+            forecast.data_use is not expected_purpose
             for forecast in outcome.result.forecasts
         ):
             raise ConfigurationError("persistence forecast lost its rating purpose")
         _, stored = _store_station_forecasts(
-            forecasts,
+            _group_output_store(
+                outcome.result.forecasts[0],
+                ForecastDataUse.PROVISIONAL_RATING,
+                forecasts,
+                standard_forecasts,
+            ),
             outcome.result.forecasts,
             station_id=sid,
             active_curves=None,
@@ -2802,7 +2819,7 @@ def _run_provisional_persistence_cycle(
         forecasts_stored += stored
         succeeded += int(stored > 0)
 
-    _capture_rejected_forecasts(rejected_store, rejected)
+    _capture_rejected_forecasts(rejected_store, rejected, standard_rejected_store)
     log.info(
         "forecast_cycle.provisional_persistence",
         attempted=len(roster),
@@ -3390,7 +3407,11 @@ def run_forecast_cycle_flow(
                 artifacts=cast("ModelArtifactStore", artifact_store),
                 rating_inputs=native_rating_inputs,
                 forecasts=cast("ForecastStore", forecast_store),
+                standard_forecasts=standard_forecast_store,
                 rejected_store=rejected_forecast_store,
+                standard_rejected_store=cast(
+                    "RejectedForecastStore | None", standard_rejected_forecast_store
+                ),
                 weather_store=cast("WeatherForecastStore", weather_forecast_store),
                 basins=cast("BasinStore", basin_store),
                 baselines=cast("ClimBaselineStore", baseline_store),

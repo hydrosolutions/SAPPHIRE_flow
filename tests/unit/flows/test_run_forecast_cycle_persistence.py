@@ -21,6 +21,7 @@ from sapphire_flow.models.persistence_daily_grid import (
 )
 from sapphire_flow.services.rating_derived import derive_rating_sample
 from sapphire_flow.services.rating_inputs import NativeRatingInputs
+from sapphire_flow.store.hindcast_period_codec import HistoricalSourcePayload
 from sapphire_flow.types.domain import ForecastQcRuleSet
 from sapphire_flow.types.enums import (
     ForecastDataUse,
@@ -44,6 +45,7 @@ from sapphire_flow.types.station import (
     ModelAssignment,
     StationGroup,
 )
+from tests.conftest import make_observation
 from tests.fakes.fake_stores import (
     FakeBasinStore,
     FakeClimBaselineStore,
@@ -66,8 +68,12 @@ if TYPE_CHECKING:
     from sapphire_flow.types.rating_derived import RatingDerivedDischarge
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> None:
+@pytest.mark.parametrize(
+    ("late", "accepted_only"), [(False, False), (True, False), (False, True)]
+)
+def test_persistence_uses_discharge_known_at_issue(
+    late: bool, accepted_only: bool
+) -> None:
     observation, curve, feed, proof = inputs()
     reference = assumed_reference(proof)
     issue = NOW + timedelta(days=1)
@@ -108,6 +114,38 @@ def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> No
             "station_admission": "operational_only",
         }
     )
+    observations = FakeObservationStore()
+    if accepted_only:
+        measured = replace(
+            make_observation(
+                station_id=station.id,
+                value=44.0,
+                timestamp=NOW - timedelta(hours=6),
+            ),
+            created_at=NOW,
+        )
+        observations.store_observations([measured])
+        source = HistoricalSourcePayload.model_validate(
+            {
+                "station_id": station.id,
+                "source": measured.source.value,
+                "parameter": "discharge",
+                "evidence": "accepted fixture support",
+                "period": {
+                    "step_seconds": 86400,
+                    "origin_seconds": 64800,
+                    "label": "start",
+                    "aggregation": "mean",
+                },
+            }
+        )
+        opt = opt.model_copy(
+            update={
+                "dated_selection": True,
+                "native_level_step_minutes": 60,
+                "accepted_source_periods": (source,),
+            }
+        )
 
     class Reader:
         def read_current(
@@ -119,6 +157,8 @@ def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> No
             end: UtcDatetime,
             at: UtcDatetime,
         ) -> tuple[RatingDerivedDischarge, ...]:
+            if accepted_only:
+                pytest.fail("accepted discharge already covers the requested support")
             return (record,) if start <= record.timestamp < end else ()
 
     stations = FakeStationStore()
@@ -170,13 +210,15 @@ def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> No
         training_provenance=TrainingProvenance.UNKNOWN,
     )
     forecasts = FakeForecastStore(data_use=ForecastDataUse.PROVISIONAL_RATING)
+    standard = FakeForecastStore(data_use=ForecastDataUse.STANDARD)
 
     result = run_forecast_cycle_flow.fn(
         station_store=stations,
         group_store=groups,
         tenant_store=tenants,
-        obs_store=FakeObservationStore(),
+        obs_store=observations,
         forecast_store=forecasts,
+        standard_forecast_store=standard,
         model_state_store=FakeModelStateStore(),
         artifact_store=artifacts,
         baseline_store=FakeClimBaselineStore(),
@@ -203,6 +245,19 @@ def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> No
     assert any(
         "Station 999" in error and "assignment" in error for error in result.errors
     )
+    if accepted_only:
+        assert forecast is None
+        ordinary = standard.fetch_latest_forecast(station.id, model_id=mid)
+        assert ordinary is not None and ordinary.data_use is ForecastDataUse.STANDARD
+        assert ordinary.input_lineage is None
+        assert (
+            ordinary.ensemble.values.filter(pl.col("quantile") == 0.5)[
+                "value"
+            ].to_list()
+            == [44.0] * 10
+        )
+        assert result.forecasts_stored == 1
+        return
     if late:
         assert result.forecasts_stored == 0
         assert any("no eligible prior discharge" in error for error in result.errors)
