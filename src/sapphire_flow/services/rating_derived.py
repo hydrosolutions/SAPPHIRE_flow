@@ -58,6 +58,7 @@ def derive_rating_sample(
     feed: NativeFeedCustody | NativeCaptureFeed,
     reference: RatingReferenceEvidence,
     at: UtcDatetime,
+    selection: dict[str, object] | None = None,
 ) -> RatingDerivedDischarge:
     if observation.timestamp > at or observation.timestamp < curve.valid_from:
         raise ValueError("measurement outside eligible conversion time")
@@ -103,6 +104,8 @@ def derive_rating_sample(
         warnings.append("owner_assumed_same_zero_unverified")
     if curve.valid_to is not None and observation.timestamp >= curve.valid_to:
         warnings.append("rating_expired_at_measurement")
+    if selection is not None and selection["preliminary"]:
+        warnings.append("rating_approved_as_preliminary")
     assessed = (
         observation.qc_status is QcStatus.QC_PASSED
         and bool(observation.qc_rule_version)
@@ -173,7 +176,7 @@ def derive_rating_sample(
             "curve": json.loads(snapshot.content),
             "file_sha256": file_sha256,
             "delivered_on": delivered_on,
-            "selection": "newest_delivery_then_latest_eligible_start",
+            "selection": selection or "newest_delivery_then_latest_eligible_start",
             "feed": feed.content if isinstance(feed, NativeCaptureFeed) else feed,
             "reference": reference,
             "discharge": value,

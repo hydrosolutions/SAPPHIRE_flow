@@ -1724,7 +1724,7 @@ def _assert_seed(
         }
     _same_rows(
         _rows(conn, "rating_curves"),
-        [expected_row(row) for row in oracle["curves"]],
+        [expected_row(row) | {"dated_only": False} for row in oracle["curves"]],
     )
     _same_rows(
         _rows(conn, "rating_reference_proofs"),

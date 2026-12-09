@@ -124,6 +124,36 @@ class TestMergeRatingDays:
 
 
 class TestDeclaredRatingPeriods:
+    def test_dated_native_sample_phase_is_respected_inside_model_day(self) -> None:
+        issue = NOW + timedelta(days=1)
+        sample = replace(samples()[1], recorded_at=issue)
+        period = ForecastPeriodDefinition(
+            grid=TimeGrid(step=timedelta(days=1), phase=timedelta(0)),
+            label=PeriodLabel.START,
+            aggregation=AggregationMethod.MEAN,
+        )
+        native = TimeGrid(step=timedelta(days=1), phase=timedelta(hours=1))
+        frame, lineage, _ = merge_rating_days(
+            pl.DataFrame(),
+            (sample,),
+            issue_time=issue,
+            weather_cycle_time=None,
+            period=period,
+            native_grid=native,
+        )
+        assert frame["timestamp"].to_list() == [NOW]
+        assert frame["discharge"].to_list() == [sample.discharge]
+        assert lineage is not None
+        rejected, missing, _ = merge_rating_days(
+            pl.DataFrame(),
+            (sample,),
+            issue_time=issue,
+            weather_cycle_time=None,
+            period=period,
+            native_grid=period.grid,
+        )
+        assert rejected.is_empty() and missing is None
+
     @pytest.mark.parametrize(
         "phase", [timedelta(0), timedelta(hours=18), timedelta(hours=5, minutes=30)]
     )

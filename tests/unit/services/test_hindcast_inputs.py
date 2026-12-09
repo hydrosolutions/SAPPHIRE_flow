@@ -8,17 +8,19 @@ import pytest
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services.hindcast_inputs import (
     aggregate_historical_periods,
+    prepare_hindcast_inputs,
     source_fetch_bounds,
 )
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import AggregationMethod
+from sapphire_flow.types.enums import AggregationMethod, ObservationSource
 from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
 from sapphire_flow.types.hindcast_inputs import (
     HistoricalAvailabilityPolicy,
     HistoricalSourcePeriod,
 )
-from sapphire_flow.types.ids import StationId
+from sapphire_flow.types.ids import ObservationId, StationId
 from sapphire_flow.types.time_grid import PeriodLabel, TimeGrid
+from tests.conftest import make_observation
 
 _START = ensure_utc(datetime(2026, 1, 1, 18, tzinfo=UTC))
 _DAY = timedelta(days=1)
@@ -58,6 +60,43 @@ def _hourly() -> pl.DataFrame:
             "value": [float(i) for i in range(24)],
         }
     )
+
+
+def test_discharge_source_precedence_is_resolved_at_each_issue() -> None:
+    from sapphire_flow.models.persistence_daily_grid import daily_grid_persistence
+
+    sid = StationId(uuid4())
+    first = make_observation(station_id=sid, value=100.0, timestamp=_START)
+    alternate = replace(
+        first,
+        id=ObservationId(uuid4()),
+        source=ObservationSource.MANUAL_IMPORT,
+        value=30.0,
+    )
+    preferred = replace(
+        _source(), station_id=sid, period=_target(), source=first.source.value
+    )
+    backup = replace(preferred, source=alternate.source.value)
+    early_issue = ensure_utc(_START + _DAY)
+    late_issue = ensure_utc(early_issue + _HOUR)
+    prepared = prepare_hindcast_inputs(
+        station_id=sid,
+        requirements=daily_grid_persistence().data_requirements,
+        source_periods=(backup, preferred),
+        discharge_gap_fill=True,
+        discharge_source_priority=(preferred.source, backup.source),
+        availability_policy=_RECORDED,
+        observations=(alternate, first),
+        forcing=(),
+        observed_availability={first.id: late_issue, alternate.id: early_issue},
+        start=_START,
+        end=late_issue,
+        static=None,
+    )
+    for issue, expected in ((early_issue, 30.0), (late_issue, 100.0)):
+        row = prepared.for_issue(issue, 10).data.past_targets.row(0, named=True)
+        assert row["discharge"] == expected
+        assert row["available_at_us:discharge"] == int(issue.timestamp() * 1_000_000)
 
 
 class TestAggregateHistoricalPeriods:

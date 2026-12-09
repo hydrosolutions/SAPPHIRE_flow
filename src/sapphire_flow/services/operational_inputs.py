@@ -1373,7 +1373,10 @@ def assemble_station_operational_inputs(
     rating_lineage = None
     latest_rating_timestamp = None
     if rating_inputs is not None:
-        from sapphire_flow.services.rating_inputs import merge_rating_days
+        from sapphire_flow.services.rating_inputs import (
+            accepted_discharge_periods,
+            merge_rating_days,
+        )
         from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
 
         if time_step != timedelta(days=1):
@@ -1389,6 +1392,41 @@ def assemble_station_operational_inputs(
             if declared_grid is not None
             else None
         )
+        binding = rating_inputs.binding(station_id, model_id)
+        if binding.dated_selection and rating_period is None:
+            raise ConfigurationError("dated rating input requires a declared period")
+        if (
+            binding.dated_selection
+            and rating_period is not None
+            and binding.accepted_source_periods
+        ):
+            from sapphire_flow.services.hindcast_inputs import source_fetch_bounds
+
+            read_start, read_end = source_fetch_bounds(
+                past_targets_start, past_targets_end, binding.accepted_source_periods
+            )
+            all_observations = obs_store.fetch_observations(
+                station_id=station_id,
+                parameter="discharge",
+                start=read_start,
+                end=read_end,
+                qc_status=QcStatus.QC_PASSED,
+            )
+            observation_qc_coverage = classify_observation_qc_coverage(all_observations)
+            accepted = accepted_discharge_periods(
+                all_observations,
+                binding=binding,
+                period=rating_period,
+                issue=issue_time,
+            )
+            offset = (
+                time_step
+                if declared_grid is not None and declared_grid.label is PeriodLabel.END
+                else timedelta(0)
+            )
+            past_targets = past_targets.select(
+                (pl.col("timestamp") + offset).alias("timestamp")
+            ).join(accepted, on="timestamp", how="left")
         rating_start = (
             rating_inputs.period_start(
                 station_id,
@@ -1402,19 +1440,39 @@ def assemble_station_operational_inputs(
         )
         from sapphire_flow.types.rating_reconciliation import RatingWindowRead
 
-        rating_window = (
-            rating_inputs.read_window(
-                station_id, model_id, start=rating_start, end=past_targets_end, at=now
-            )
-            if rating_start < past_targets_end
-            else RatingWindowRead(
-                start=past_targets_start,
+        if (
+            binding.dated_selection
+            and rating_period is not None
+            and rating_start < past_targets_end
+        ):
+            rating_window = rating_inputs.read_gaps(
+                station_id,
+                model_id,
+                start=rating_start,
                 end=past_targets_end,
-                records=(),
-                held=(),
-                source_count=0,
+                at=issue_time,
+                issue=issue_time,
+                period=rating_period,
+                accepted=past_targets,
             )
-        )
+        else:
+            rating_window = (
+                rating_inputs.read_window(
+                    station_id,
+                    model_id,
+                    start=rating_start,
+                    end=past_targets_end,
+                    at=now,
+                )
+                if rating_start < past_targets_end
+                else RatingWindowRead(
+                    start=past_targets_start,
+                    end=past_targets_end,
+                    records=(),
+                    held=(),
+                    source_count=0,
+                )
+            )
         from sapphire_flow.types.rating_input_lineage import RatingUnreconciledSource
 
         omissions = tuple(
@@ -1435,16 +1493,31 @@ def assemble_station_operational_inputs(
             weather_cycle_time=None if rating_only_persistence else cycle_time,
             unreconciled_sources=omissions,
             period=rating_period,
+            native_grid=binding.native_level_grid if binding.dated_selection else None,
+            held_periods=frozenset(
+                rating_period.grid.floor(source.timestamp)
+                for source in rating_window.held
+                if source.timestamp is not None
+            )
+            if binding.dated_selection and rating_period is not None
+            else frozenset(),
         )
         if rating_lineage is None:
             log.info(
                 "operational_inputs.no_provisional_rating_days",
                 station_id=str(station_id),
             )
-            if rating_only_persistence or not (
-                reqs.required_past_targets == frozenset({"discharge"})
-                and reqs.target_parameters == frozenset({"discharge"})
-                and isinstance(model, GroupInputGate)
+            no_accepted = (
+                "discharge" not in past_targets.columns
+                or past_targets.filter(pl.col("discharge").is_finite()).is_empty()
+            )
+            if (no_accepted or not binding.dated_selection) and (
+                rating_only_persistence
+                or not (
+                    reqs.required_past_targets == frozenset({"discharge"})
+                    and reqs.target_parameters == frozenset({"discharge"})
+                    and isinstance(model, GroupInputGate)
+                )
             ):
                 return None
             # Missing target history is an input to the model's FI tolerance gate,

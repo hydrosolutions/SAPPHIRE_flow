@@ -29,6 +29,7 @@ _PROTECTED_INPUT_TABLES = frozenset(
         "rating_delivery_files",
         "rating_delivery_curves",
         "rating_derived_discharge",
+        "rating_selections",
         "native_measurement_captures",
         "native_capture_batches",
         "native_capture_sightings",
@@ -59,6 +60,8 @@ PAGE_SIZE = 50
 def ordinary_forecast_rows(table: sa.Table) -> sa.ColumnElement[bool]:
     if table.name == "observations":
         return trusted_unit_predicate(table)
+    if table.name == "rating_curves":
+        return table.c.dated_only.is_(False)
     if table.name in {"forecasts", "rejected_forecasts"}:
         return table.c.data_use == ForecastDataUse.STANDARD.value
     if table.name == "hindcast_forecasts":
@@ -114,6 +117,7 @@ def visible_columns(table: sa.Table) -> list[sa.Column[Any]]:
             table.name in {"forecasts", "rejected_forecasts"}
             and column.name == "input_lineage"
         )
+        and not (table.name == "rating_curves" and column.name == "dated_only")
     ]
 
 

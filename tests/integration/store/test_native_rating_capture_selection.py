@@ -131,11 +131,12 @@ def capture(
     level_reference: CapturedLevelReference = CapturedLevelReference.GAUGE_ZERO,
     value: float = 0.2,
     registered_at: UtcDatetime | None = None,
+    timestamp: UtcDatetime = _NOW,
 ) -> None:
     rows = (
         RawObservation(
             station_id=binding.station_id,
-            timestamp=_NOW,
+            timestamp=timestamp,
             parameter="water_level",
             value=value,
             source=ObservationSource.MEASURED,
@@ -147,12 +148,12 @@ def capture(
         provider=CanonicalProviderIdentity.parse(binding.reference.endpoint, 1),
         requested_intervals=(
             CaptureRequestInterval(
-                lower_exclusive=_NOW - timedelta(seconds=1),
-                upper_exclusive=_NOW + timedelta(seconds=1),
+                lower_exclusive=timestamp - timedelta(seconds=1),
+                upper_exclusive=timestamp + timedelta(seconds=1),
             ),
         ),
-        request_started_at=registered_at or _NOW,
-        retrieved_at=registered_at or _NOW,
+        request_started_at=registered_at or timestamp,
+        retrieved_at=registered_at or timestamp,
         outcome=NativeFetchOutcome.COMPLETE,
         request_count=1,
         accepted_bytes=10,
@@ -165,7 +166,7 @@ def capture(
         level_reference=level_reference,
     )
     PgNativeCaptureStore(
-        savepoint_factory(conn), clock=lambda: registered_at or _NOW, id_gen=uuid4
+        savepoint_factory(conn), clock=lambda: registered_at or timestamp, id_gen=uuid4
     ).commit_batch(batch, rows)
 
 

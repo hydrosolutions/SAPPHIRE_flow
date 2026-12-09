@@ -4883,6 +4883,9 @@ def _check_protected(
     assert PgRatingCurveStore(conn).fetch_all_curves_for_station(curve.station_id) == [
         curve
     ]
+    assert _json_value(_rows(conn, "rating_curves")) == [
+        _record_field(oracle, "curve") | {"dated_only": False}
+    ]
     _same_rows(
         [_json_value(row) for row in _rows(conn, "provisional_discharges")],
         _records_field(oracle, "protected_rows"),
@@ -5306,6 +5309,7 @@ def run_qualification_case(
         "rating_delivery_files",
         "rating_delivery_curves",
         "rating_derived_discharge",
+        "rating_selections",
         "native_measurement_captures",
         "native_capture_batches",
         "native_capture_sightings",
@@ -5318,7 +5322,7 @@ def run_qualification_case(
         "reference_discharge_deliveries",
     ]
     names = [*unchanged_tables, "stations"]
-    assert len(names) == len(set(names)) == 78
+    assert len(names) == len(set(names)) == 79
     assert set(names) == set(db.metadata.tables)
     shared = assert_shared_requirements()
     original_assembler = nepal_onboarding.assemble_station_training_data

@@ -11,10 +11,15 @@ import pytest
 import sqlalchemy as sa
 
 from sapphire_flow.cli.import_dhm_delivery import (
+    build_delivery_curves,
     load_station_metadata,
     register_stations,
 )
-from sapphire_flow.db.metadata import rating_delivery_files, rating_derived_discharge
+from sapphire_flow.db.metadata import (
+    rating_delivery_curves,
+    rating_delivery_files,
+    rating_derived_discharge,
+)
 from sapphire_flow.services.rating_delivery import admit_rating_deliveries
 from sapphire_flow.services.rating_derived import derive_rating_sample
 from sapphire_flow.services.rating_inputs import merge_rating_days
@@ -39,6 +44,7 @@ from tests.conftest import make_observation
 from tests.integration.api.test_dashboard_forecasts import _client, app_overrides_clear
 from tests.integration.cli.test_import_dhm_delivery import _CHWRR, _NOW, _ensure_chwrr
 from tests.integration.cli.test_rating_only import FIXTURE, delivery
+from tests.integration.legacy_ratings import store_legacy_rating_curve
 from tests.integration.legacy_stations import legacy_station_columns
 from tests.integration.store.test_forecast_store import (
     _make_forecast,
@@ -63,15 +69,47 @@ def native_pair(conn: sa.Connection) -> tuple[OperationalForecast, OperationalFo
             audit_log_store=PgAuditLogStore(conn),
             now=_NOW,
         )
-    admit_rating_deliveries(
-        conn, tenant_id, (delivery("native-forecast", date(2026, 9, 8)),), now=_NOW
-    )
+    original = delivery("native-forecast", date(2026, 9, 8))
+    if sa.inspect(conn).has_table("rating_selections"):
+        admit_rating_deliveries(conn, tenant_id, (original,), now=_NOW)
+        sid = conn.scalar(sa.select(rating_delivery_files.c.station_id))
+        curves = PgRatingCurveStore(conn).fetch_all_curves_for_station(sid)
+    else:
+        # Migration canaries run this fixture before the current column and
+        # approval register exist. Seed the original columns at that revision.
+        sid = conn.execute(
+            sa.text(
+                "SELECT id FROM stations WHERE tenant_id = :tenant "
+                "AND code = :code AND network = 'dhm'",
+            ),
+            {"tenant": tenant_id, "code": original.station_code},
+        ).scalar_one()
+        file_id = uuid4()
+        conn.execute(
+            sa.insert(rating_delivery_files).values(
+                id=file_id,
+                tenant_id=tenant_id,
+                station_id=sid,
+                delivery_id=original.delivery_id,
+                delivered_on=original.delivered_on,
+                sha256=original.sha256,
+                original=original.original,
+                admitted_at=_NOW,
+            )
+        )
+        curves = build_delivery_curves(
+            sid, original.table, highest_surviving_version=0, now=_NOW
+        )
+        curves = [replace(curve, delivery_id=original.delivery_id) for curve in curves]
+        for curve in curves:
+            store_legacy_rating_curve(conn, curve)
+            conn.execute(
+                sa.insert(rating_delivery_curves).values(
+                    file_id=file_id, station_id=sid, rating_curve_id=curve.id
+                )
+            )
     file = conn.execute(sa.select(rating_delivery_files)).mappings().one()
-    sid = file["station_id"]
-    curve = max(
-        PgRatingCurveStore(conn).fetch_all_curves_for_station(sid),
-        key=lambda c: c.valid_from,
-    )
+    curve = max(curves, key=lambda c: c.valid_from)
     obs = make_observation(
         station_id=sid, parameter="water_level", value=0.2, timestamp=_NOW
     )

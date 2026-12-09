@@ -34,6 +34,7 @@ from sapphire_flow.services.provisional_hindcast import (
     ProvisionalHindcastInputs,
     apply_provisional_inputs,
 )
+from sapphire_flow.services.rating_inputs import matching_discharge_support
 from sapphire_flow.services.static_frames import (
     align_null_static_types as _align_null_static_types,
 )
@@ -107,6 +108,39 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 DEFAULT_HINDCAST_ISSUE_BATCH_SIZE = 7
+
+
+def _hindcast_observations(
+    observations: list[Observation],
+    source_periods: tuple[HistoricalSourcePeriod, ...],
+    provisional: ProvisionalHindcastInputs | None,
+    station_id: StationId,
+    model_id: ModelId,
+    requirements: ModelDataRequirements,
+) -> list[Observation]:
+    if provisional is None:
+        return observations
+    if not provisional.native.binding(station_id, model_id).dated_selection:
+        return []
+    from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
+
+    declared = requirements.time_grid
+    assert declared is not None
+    period = ForecastPeriodDefinition(
+        grid=declared.grid,
+        label=declared.label,
+        aggregation=resolved_aggregation_methods(requirements)["discharge"],
+    )
+    exact = {
+        entry.key
+        for entry in source_periods
+        if matching_discharge_support(entry, period)
+    }
+    return [
+        row
+        for row in observations
+        if (station_id, row.source.value, row.parameter) in exact
+    ]
 
 
 def _validate_declared_output(
@@ -666,18 +700,37 @@ def run_station_hindcast(
         duration_ms=round((time.perf_counter() - t0) * 1000, 1),
     )
 
+    rating_binding = (
+        provisional_inputs.native.binding(station_id, model_id)
+        if provisional_inputs is not None
+        else None
+    )
     prepared = (
         prepare_hindcast_inputs(
             station_id=station_id,
             requirements=model.data_requirements,
             source_periods=station_periods,
             availability_policy=availability_policy,
-            observations=all_observations if provisional_inputs is None else [],
+            observations=_hindcast_observations(
+                all_observations,
+                station_periods,
+                provisional_inputs,
+                station_id,
+                model_id,
+                model.data_requirements,
+            ),
             forcing=all_forcing,
             start=full_start,
             end=full_end,
             static=static_df,
             observed_availability=observed_availability,
+            discharge_gap_fill=rating_binding is not None
+            and rating_binding.dated_selection,
+            discharge_source_priority=tuple(
+                source.source for source in rating_binding.accepted_source_periods
+            )
+            if rating_binding is not None
+            else (),
         )
         if declared is not None
         else None
@@ -985,6 +1038,11 @@ def run_group_hindcast(
     if declared is not None:
         for sid in fetchable_sids:
             try:
+                rating_binding = (
+                    provisional_inputs.native.binding(sid, model_id)
+                    if provisional_inputs is not None
+                    else None
+                )
                 prepared_map[sid] = prepare_hindcast_inputs(
                     station_id=sid,
                     requirements=model.data_requirements,
@@ -992,12 +1050,27 @@ def run_group_hindcast(
                         item for item in source_periods if item.station_id == sid
                     ),
                     availability_policy=availability_policy,
-                    observations=all_obs_map[sid] if provisional_inputs is None else [],
+                    observations=_hindcast_observations(
+                        all_obs_map[sid],
+                        source_periods,
+                        provisional_inputs,
+                        sid,
+                        model_id,
+                        model.data_requirements,
+                    ),
                     forcing=all_forcing_map[sid],
                     start=full_start,
                     end=full_end,
                     static=static_map.get(sid),
                     observed_availability=observed_availability,
+                    discharge_gap_fill=rating_binding is not None
+                    and rating_binding.dated_selection,
+                    discharge_source_priority=tuple(
+                        source.source
+                        for source in rating_binding.accepted_source_periods
+                    )
+                    if rating_binding is not None
+                    else (),
                 )
             except (ConfigurationError, ValueError, pl.exceptions.PolarsError) as exc:
                 preparation_errors[sid] = str(exc)
@@ -1059,7 +1132,8 @@ def run_group_hindcast(
                                 model.data_requirements,
                                 provisional_inputs,
                             )
-                            provisional_evidence[sid, issue_time] = evidence
+                            if evidence is not None:
+                                provisional_evidence[sid, issue_time] = evidence
                         inputs_batch[sid] = inputs
                 except Exception as exc:
                     if is_connection_fatal(exc):
@@ -1220,7 +1294,7 @@ def run_group_hindcast(
                             ensemble=ensemble,
                             created_at=clock(),
                             input_purpose=EvaluationInputPurpose.PROVISIONAL
-                            if provisional_inputs is not None
+                            if issue_evidence.get(sid) is not None
                             else EvaluationInputPurpose.ORDINARY,
                             provisional_evidence=issue_evidence.get(sid),
                         )

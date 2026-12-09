@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING, Literal, Self
 from uuid import UUID  # noqa: TC003
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from sapphire_flow.store.hindcast_period_codec import (
+    HistoricalSourcePayload,
+    parse_source_periods,
+)
 from sapphire_flow.store.rating_reference_store import parse_reference_evidence
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.ids import ModelId, StationId, TenantId
@@ -20,6 +25,7 @@ from sapphire_flow.types.rating_reference import (
     OwnerAssumedZeroReference,
     canonical_content,
 )
+from sapphire_flow.types.time_grid import TimeGrid
 
 
 class RatingStationAdmission(Enum):
@@ -41,6 +47,17 @@ class NativeRatingBinding:
     evidence_mode: RatingEvidenceMode = RatingEvidenceMode.LEGACY_CUSTODY
     legacy_segments: tuple[ApprovedLegacyRatingSegment, ...] = ()
     station_admission: RatingStationAdmission = RatingStationAdmission.OPERATIONAL_ONLY
+    dated_selection: bool = False
+    native_level_step: timedelta | None = None
+    native_level_phase: timedelta = timedelta(0)
+    accepted_source_periods: tuple[HistoricalSourcePeriod, ...] = ()
+    dated_backfill: bool = False
+
+    @property
+    def native_level_grid(self) -> TimeGrid | None:
+        if self.native_level_step is None:
+            return None
+        return TimeGrid(step=self.native_level_step, phase=self.native_level_phase)
 
 
 class _LegacyFeedConfig(BaseModel):
@@ -97,6 +114,10 @@ class ProvisionalRatingConfig(BaseModel):
     custody_reference: str | None = Field(default=None, min_length=1)
     evidence_mode: Literal["legacy_custody", "native_capture"] = "legacy_custody"
     legacy_segments: tuple[ApprovedLegacySegmentConfig, ...] = ()
+    dated_selection: bool = False
+    native_level_step_minutes: int | None = Field(default=None, ge=1, le=1440)
+    native_level_phase_minutes: int = Field(default=0, ge=0, lt=1440)
+    accepted_source_periods: tuple[HistoricalSourcePayload, ...] = ()
     station_admission: Literal["operational_only", "onboarding_evaluation"] = (
         "operational_only"
     )
@@ -114,6 +135,39 @@ class ProvisionalRatingConfig(BaseModel):
         ):
             raise ValueError("rating reference scope differs from configured opt-in")
         mode = RatingEvidenceMode(self.evidence_mode)
+        if self.dated_selection and mode is not RatingEvidenceMode.NATIVE_CAPTURE:
+            raise ValueError("dated rating selection requires native capture")
+        if self.dated_selection and (
+            self.native_level_step_minutes is None
+            or 1440 % self.native_level_step_minutes
+        ):
+            raise ValueError(
+                "dated ratings require a native sampling step that divides one day"
+            )
+        if self.native_level_phase_minutes and (
+            self.native_level_step_minutes is None
+            or self.native_level_phase_minutes >= self.native_level_step_minutes
+        ):
+            raise ValueError(
+                "native rating phase must be shorter than the sampling step"
+            )
+        parsed_periods = parse_source_periods(
+            [item.model_dump() for item in self.accepted_source_periods]
+        )
+        by_key = {item.key: item for item in parsed_periods}
+        source_periods = tuple(
+            by_key[StationId(item.station_id), item.source, item.parameter]
+            for item in self.accepted_source_periods
+        )
+        if any(
+            period.station_id != self.station_id
+            or period.parameter != "discharge"
+            or period.input_support_displacement
+            for period in source_periods
+        ):
+            raise ValueError(
+                "rating gap fill requires scoped discharge periods with exact support"
+            )
         admission = RatingStationAdmission(self.station_admission)
         if admission is RatingStationAdmission.ONBOARDING_EVALUATION and (
             mode is not RatingEvidenceMode.NATIVE_CAPTURE
@@ -171,8 +225,15 @@ class ProvisionalRatingConfig(BaseModel):
             evidence_mode=mode,
             legacy_segments=segments,
             station_admission=admission,
+            dated_selection=self.dated_selection,
+            native_level_step=timedelta(minutes=self.native_level_step_minutes)
+            if self.native_level_step_minutes is not None
+            else None,
+            native_level_phase=timedelta(minutes=self.native_level_phase_minutes),
+            accepted_source_periods=source_periods,
         )
 
 
 if TYPE_CHECKING:
+    from sapphire_flow.types.hindcast_inputs import HistoricalSourcePeriod
     from sapphire_flow.types.rating_reference import RatingReferenceEvidence

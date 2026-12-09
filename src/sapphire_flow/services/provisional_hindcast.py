@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 import polars as pl
+import structlog
 
 from sapphire_flow.exceptions import ConfigurationError, InsufficientDataError
 from sapphire_flow.services.rating_inputs import NativeRatingInputs, merge_rating_days
@@ -22,6 +23,8 @@ from sapphire_flow.types.time_grid import PeriodLabel
 if TYPE_CHECKING:
     from sapphire_flow.types.ids import ModelId, StationId
     from sapphire_flow.types.model import ModelDataRequirements, StationModelInputs
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -43,6 +46,7 @@ class ProvisionalHindcastInputs:
         ):
             raise ConfigurationError("unsupported provisional hindcast knowledge")
 
+    @overload
     def for_issue(
         self,
         station_id: StationId,
@@ -52,7 +56,33 @@ class ProvisionalHindcastInputs:
         issue: UtcDatetime,
         period: ForecastPeriodDefinition,
         end: UtcDatetime | None = None,
-    ) -> tuple[pl.DataFrame, ProvisionalHindcastEvidence]:
+        accepted: None = None,
+    ) -> tuple[pl.DataFrame, ProvisionalHindcastEvidence]: ...
+
+    @overload
+    def for_issue(
+        self,
+        station_id: StationId,
+        model_id: ModelId,
+        *,
+        start: UtcDatetime,
+        issue: UtcDatetime,
+        period: ForecastPeriodDefinition,
+        end: UtcDatetime | None = None,
+        accepted: pl.DataFrame,
+    ) -> tuple[pl.DataFrame, ProvisionalHindcastEvidence | None]: ...
+
+    def for_issue(
+        self,
+        station_id: StationId,
+        model_id: ModelId,
+        *,
+        start: UtcDatetime,
+        issue: UtcDatetime,
+        period: ForecastPeriodDefinition,
+        end: UtcDatetime | None = None,
+        accepted: pl.DataFrame | None = None,
+    ) -> tuple[pl.DataFrame, ProvisionalHindcastEvidence | None]:
         cutoff = (
             min(period.grid.floor(issue), end)
             if end is not None
@@ -65,12 +95,27 @@ class ProvisionalHindcastInputs:
         )
         if knowledge_time < issue:
             raise ConfigurationError("rating reconstruction precedes hindcast issue")
-        window = self.native.read_window(
-            station_id, model_id, start=start, end=cutoff, at=knowledge_time
-        )
+        binding = self.native.binding(station_id, model_id)
+        dated = binding.dated_selection
+        measured = accepted if dated and accepted is not None else pl.DataFrame()
+        if dated:
+            window = self.native.read_gaps(
+                station_id,
+                model_id,
+                start=start,
+                end=cutoff,
+                at=knowledge_time,
+                issue=issue,
+                period=period,
+                accepted=measured,
+            )
+        else:
+            window = self.native.read_window(
+                station_id, model_id, start=start, end=cutoff, at=knowledge_time
+            )
         if any(row.station_id != station_id for row in window.records):
             raise ConfigurationError("provisional samples belong to another station")
-        if window.held:
+        if window.held and not dated:
             raise RatingInputsUnavailable(window.held)
         registered = dict(window.source_availability)
         unqualified = tuple(
@@ -82,12 +127,15 @@ class ProvisionalHindcastInputs:
                 or row.evidence_version != 1
             )
         )
-        if unqualified:
+        if unqualified and not dated:
             raise InsufficientDataError(
                 "native source-version availability is unqualified: "
                 f"count={len(unqualified)}, "
                 f"sample_fingerprints={','.join(unqualified[:10])}"
             )
+        eligible_samples = tuple(
+            row for row in window.records if row.fingerprint not in unqualified
+        )
         availability = {
             row.fingerprint: ensure_utc(
                 period.grid.floor(row.timestamp) + period.grid.step
@@ -95,23 +143,44 @@ class ProvisionalHindcastInputs:
             if self.source_availability
             is HistoricalAvailabilityPolicy.RETROSPECTIVE_CLOSURE
             else registered[row.fingerprint]
-            for row in window.records
+            for row in eligible_samples
         }
         eligible = tuple(
             row
-            for row in window.records
+            for row in eligible_samples
             if availability[row.fingerprint] <= issue
             and row.recorded_at is not None
             and row.recorded_at <= knowledge_time
         )
+        if dated and len(eligible) != len(window.records):
+            log.info(
+                "rating.hindcast_source_availability_held",
+                station_id=str(station_id),
+                model_id=str(model_id),
+                issue_time=issue.isoformat(),
+                knowledge_time=knowledge_time.isoformat(),
+                unqualified=len(unqualified),
+                later_than_cutoff=len(eligible_samples) - len(eligible),
+            )
         frame, lineage, _ = merge_rating_days(
-            pl.DataFrame(),
+            measured,
             eligible,
             issue_time=knowledge_time,
             weather_cycle_time=issue,
             period=period,
+            native_grid=binding.native_level_grid if dated else None,
+            held_periods=frozenset(
+                period.grid.floor(source.timestamp)
+                for source in window.held
+                if source.timestamp is not None
+            )
+            if dated
+            else frozenset(),
+            accepted_cutoff=issue if dated else None,
         )
         if lineage is None or lineage.rating_input is None:
+            if dated and accepted is not None:
+                return frame, None
             raise InsufficientDataError(
                 "no provisional discharge available at hindcast issue"
             )
@@ -155,17 +224,16 @@ class ProvisionalHindcastInputs:
                 )
                 for day in lineage.rating_input.days
             }
-            missing = set(frame["timestamp"].to_list()) - source_times.keys()
-            if missing:
-                raise InsufficientDataError(
-                    "native period availability is missing for aggregate labels"
-                )
             frame = frame.with_columns(
                 pl.Series(
                     "available_at_us:discharge",
                     [
                         (source_times[label] - epoch) // timedelta(microseconds=1)
-                        for label in frame["timestamp"].to_list()
+                        if label in source_times
+                        else available
+                        for label, available in frame.select(
+                            "timestamp", "available_at_us:discharge"
+                        ).iter_rows()
                     ],
                     dtype=pl.Int64,
                 )
@@ -178,7 +246,7 @@ def apply_provisional_inputs(
     model_id: ModelId,
     requirements: ModelDataRequirements,
     provisional: ProvisionalHindcastInputs,
-) -> tuple[StationModelInputs, ProvisionalHindcastEvidence]:
+) -> tuple[StationModelInputs, ProvisionalHindcastEvidence | None]:
     from dataclasses import replace
 
     from sapphire_flow.services.training_data import resolved_aggregation_methods
@@ -202,6 +270,7 @@ def apply_provisional_inputs(
         start=start,
         issue=inputs.issue_time,
         period=period,
+        accepted=inputs.data.past_targets,
     )
     targets = inputs.data.past_targets.select("timestamp").join(
         frame, on="timestamp", how="left"

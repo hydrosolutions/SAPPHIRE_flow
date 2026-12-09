@@ -18,6 +18,8 @@ class RatingHoldReason(Enum):
     SOURCE_IDENTITY_MISMATCH = "source_identity_mismatch"
     REFERENCE_UNAVAILABLE = "reference_unavailable"
     UNRECONCILED = "unreconciled"
+    BACKFILL_REQUIRED = "backfill_required"
+    CONVERSION_UNAVAILABLE = "conversion_unavailable"
     CHUNK_LIMIT = "chunk_limit"
     STORAGE_ERROR = "storage_error"
 

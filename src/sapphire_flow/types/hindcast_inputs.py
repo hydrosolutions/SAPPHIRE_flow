@@ -82,6 +82,7 @@ class PreparedHindcastInputs:
     static: pl.DataFrame | None
     source_periods: tuple[HistoricalSourcePeriod, ...]
     availability_policy: HistoricalAvailabilityPolicy
+    discharge_candidates: pl.DataFrame | None = None
 
     def for_issue(
         self, issue_time: UtcDatetime, forecast_horizon_steps: int
@@ -103,10 +104,33 @@ class PreparedHindcastInputs:
                 & (pl.col("timestamp") < hi + label_offset)
             )
 
+        targets = window(self.targets, start, end)
+        if self.discharge_candidates is not None:
+            issue_us = int(issue_time.timestamp() * 1_000_000)
+            selected = (
+                window(self.discharge_candidates, start, end)
+                .filter(
+                    pl.col("value").is_not_null()
+                    & (pl.col("available_at_us") <= issue_us)
+                )
+                .sort("_source_rank")
+                .unique(subset="timestamp", keep="first")
+                .select(
+                    "timestamp",
+                    pl.col("value").alias("discharge"),
+                    pl.col("available_at_us").alias("available_at_us:discharge"),
+                )
+            )
+            targets = (
+                targets.drop("discharge", "available_at_us:discharge")
+                .join(selected, on="timestamp", how="left")
+                .sort("timestamp")
+            )
+
         return StationModelInputs(
             station_id=self.station_id,
             data=StationInputData(
-                past_targets=window(self.targets, start, end),
+                past_targets=targets,
                 past_dynamic=window(self.forcing, start, end),
                 future_dynamic=window(
                     self.forcing,

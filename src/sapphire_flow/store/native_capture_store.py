@@ -151,7 +151,10 @@ def _commit_content(result: CaptureCommit) -> str:
 
 
 def resolve_native_captures(
-    conn: sa.Connection, versions: tuple[CapturedSourceVersion, ...]
+    conn: sa.Connection,
+    versions: tuple[CapturedSourceVersion, ...],
+    *,
+    at: UtcDatetime | None = None,
 ) -> tuple[NativeCapture, ...]:
     if not versions:
         return ()
@@ -165,12 +168,47 @@ def resolve_native_captures(
         )
         for version in versions
     ]
+    stmt = sa.select(native_measurement_captures).where(sa.or_(*predicates))
+    if at is not None:
+        stmt = stmt.where(native_measurement_captures.c.registered_at <= at)
+    rows = conn.execute(stmt).mappings().all()
+    return tuple(_capture_from_row(row) for row in rows)
+
+
+def native_captures_at(
+    conn: sa.Connection,
+    tenant_id: TenantId,
+    station_id: StationId,
+    observation_ids: set[ObservationId],
+    *,
+    at: UtcDatetime,
+) -> dict[ObservationId, NativeCapture]:
+    capture = native_measurement_captures
+    sighting = native_capture_sightings
+    batch = native_capture_batches
     rows = (
-        conn.execute(sa.select(native_measurement_captures).where(sa.or_(*predicates)))
+        conn.execute(
+            sa.select(capture)
+            .join(sighting, sighting.c.capture_id == capture.c.id)
+            .join(batch, batch.c.id == sighting.c.batch_id)
+            .where(
+                capture.c.tenant_id == tenant_id,
+                capture.c.station_id == station_id,
+                capture.c.observation_id.in_(observation_ids),
+                capture.c.registered_at <= at,
+                batch.c.recorded_at <= at,
+            )
+            .distinct(capture.c.observation_id)
+            .order_by(
+                capture.c.observation_id, batch.c.recorded_at.desc(), batch.c.id.desc()
+            )
+        )
         .mappings()
         .all()
     )
-    return tuple(_capture_from_row(row) for row in rows)
+    return {
+        ObservationId(row["observation_id"]): _capture_from_row(row) for row in rows
+    }
 
 
 class PgNativeCaptureStore:

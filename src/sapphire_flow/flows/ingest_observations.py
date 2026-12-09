@@ -121,6 +121,23 @@ class IngestResult:
 # ---------------------------------------------------------------------------
 
 
+def _validate_dated_backfill_bounds(
+    start: UtcDatetime | None,
+    end: UtcDatetime | None,
+    now: UtcDatetime,
+) -> None:
+    if (
+        start is None
+        or end is None
+        or start >= end
+        or end > now
+        or end - start > timedelta(days=366)
+    ):
+        raise ConfigurationError(
+            "dated rating backfill requires scoped past bounds up to 366 days"
+        )
+
+
 @task(name="reconcile-native-rating", cache_policy=NO_CACHE)
 def _reconcile_native_ratings_task(
     writer: object,
@@ -130,7 +147,9 @@ def _reconcile_native_ratings_task(
     station_ids: list[str] | None = None,
     start: UtcDatetime | None = None,
     end: UtcDatetime | None = None,
+    explicit_backfill: bool = False,
 ) -> tuple[RatingReconciliationResult, ...]:
+    from dataclasses import replace
     from uuid import UUID
 
     from sapphire_flow.config.dhm import DhmConfig
@@ -153,6 +172,10 @@ def _reconcile_native_ratings_task(
             )
     if not bindings:
         return ()
+    if explicit_backfill and any(binding.dated_selection for binding in bindings):
+        if not station_ids:
+            raise ConfigurationError("dated rating backfill requires explicit stations")
+        _validate_dated_backfill_bounds(start, end, now)
     try:
         dhm = _load_adapter_config()
         if not isinstance(dhm, DhmConfig) or writer is None:
@@ -176,6 +199,8 @@ def _reconcile_native_ratings_task(
     midnight = ensure_utc(now.replace(hour=0, minute=0, second=0, microsecond=0))
     for binding in bindings:
         station_started = perf_counter()
+        if binding.dated_selection and explicit_backfill:
+            binding = replace(binding, dated_backfill=True)
         lower = start or ensure_utc(
             midnight - timedelta(days=binding.reconciliation_days)
         )
@@ -1506,17 +1531,19 @@ def ingest_observations_flow(
         )
 
         requested = {UUID(identity) for identity in rating_backfill_station_ids}
-        configured_ids = {
-            item.station_id
+        configured_ratings = {
+            item.station_id: item
             for item in getattr(deployment_config, "provisional_ratings", ())
         }
-        if not requested <= configured_ids:
+        if not requested <= configured_ratings.keys():
             raise ConfigurationError(
                 "rating backfill stations require explicit opt-in bindings"
             )
         backfill_now = cast("Callable[[], UtcDatetime]", clock)()
         backfill_start = ensure_utc(rating_backfill_start)
         backfill_end = ensure_utc(rating_backfill_end)
+        if any(configured_ratings[sid].dated_selection for sid in requested):
+            _validate_dated_backfill_bounds(backfill_start, backfill_end, backfill_now)
         bindings = tuple(
             binding
             for binding in native_capture_bindings(deployment_config)
@@ -1619,6 +1646,7 @@ def ingest_observations_flow(
             station_ids=rating_backfill_station_ids,
             start=backfill_start,
             end=backfill_end,
+            explicit_backfill=True,
         )
         return IngestResult(
             stations_polled=0,

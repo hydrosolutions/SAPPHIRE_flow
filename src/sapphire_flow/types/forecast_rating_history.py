@@ -21,6 +21,7 @@ from sapphire_flow.types.ids import (  # noqa: TC001 — boundary schema annotat
 HistoryWarning = Literal[
     "owner_assumed_same_zero_unverified",
     "rating_expired_at_measurement",
+    "rating_approved_as_preliminary",
     "qc_unassessed",
     "extrapolated_below",
     "extrapolated_above",

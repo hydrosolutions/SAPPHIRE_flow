@@ -17,6 +17,30 @@ TABLES = (*PROVISIONAL_TABLES, "forecast_input_stations")
 
 
 class TestProvisionalDischargeRoleBoundary:
+    def test_dated_rating_register_has_only_the_worker_read_grant(
+        self, role_harness: _RoleBootstrapHarness
+    ) -> None:
+        result = role_harness.run_bootstrap(
+            "api-fixture", "worker-fixture", operator_password="operator-fixture"
+        )
+        assert result.returncode == 0, result.stderr
+        with role_harness.owner_engine.connect() as conn:
+            for role in ("sapphire_api", "sapphire_worker", "sapphire_operator"):
+                assert conn.scalar(
+                    sa.text(
+                        "SELECT has_table_privilege(:role, 'rating_selections', "
+                        "'SELECT')"
+                    ),
+                    {"role": role},
+                ) is (role == "sapphire_worker")
+                assert not conn.scalar(
+                    sa.text(
+                        "SELECT has_table_privilege(:role, 'rating_selections', "
+                        "'INSERT, UPDATE, DELETE, TRUNCATE')"
+                    ),
+                    {"role": role},
+                )
+
     @pytest.mark.parametrize(
         "role", ["sapphire_api", "sapphire_worker", "sapphire_operator"]
     )
@@ -234,6 +258,7 @@ class TestProvisionalDischargeRoleBoundary:
                     "rating_delivery_files",
                     "rating_delivery_curves",
                     "rating_derived_discharge",
+                    "rating_selections",
                     "operational_weather_cache",
                 }
                 assert not relation_grants["operational_weather_cache"]

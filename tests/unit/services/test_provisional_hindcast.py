@@ -15,11 +15,13 @@ from sapphire_flow.types.ids import ModelId, StationId
 from sapphire_flow.types.rating_reconciliation import RatingWindowRead
 from sapphire_flow.types.skill_evaluation import EvaluationKnowledge
 from sapphire_flow.types.time_grid import PeriodLabel, TimeGrid
-from tests.unit.services.test_rating_inputs import NOW, samples
+from tests.unit.services.test_rating_inputs import NOW, inputs, samples
 
 if TYPE_CHECKING:
     import polars as pl
 
+    from sapphire_flow.config.dhm import DhmConfig
+    from sapphire_flow.config.provisional_rating import NativeRatingBinding
     from sapphire_flow.services.rating_inputs import NativeRatingInputs
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ensemble import ForecastEnsemble
@@ -39,6 +41,22 @@ RECONSTRUCTED = NOW + timedelta(days=3)
 class NativeReader:
     rows: tuple[RatingDerivedDischarge, ...]
     available: UtcDatetime | None
+
+    def binding(self, station_id: StationId, model_id: ModelId) -> NativeRatingBinding:
+        from sapphire_flow.config.provisional_rating import NativeRatingBinding
+
+        _, _, _, reference = inputs()
+        return NativeRatingBinding(
+            tenant_id=reference.tenant_id,
+            station_id=station_id,
+            station_code="fixture",
+            model_ids=frozenset({model_id}),
+            reference=reference,
+            custody_start=None,
+            custody_end=None,
+            custody_reference=None,
+            reconciliation_days=3,
+        )
 
     def read_window(
         self,
@@ -204,6 +222,108 @@ def test_real_persistence_retains_provisional_lineage_and_isolation() -> None:
     assert stored[0].provisional_evidence is not None
     assert stored[0].ensemble.forecast_horizon_steps == 10
     assert min(stored[0].ensemble.values["valid_time"]) == ISSUE - timedelta(hours=6)
+
+
+@pytest.mark.parametrize("native_step", [timedelta(days=1), timedelta(hours=12)])
+def test_dated_replay_keeps_accepted_period_and_qualifies_preliminary_gap(
+    native_step: timedelta,
+) -> None:
+    import polars as pl
+
+    from sapphire_flow.config.dhm import DhmConfig
+    from sapphire_flow.services.rating_inputs import NativeRatingInputs
+
+    [sample] = [replace(samples()[0], recorded_at=RECONSTRUCTED)]
+    model = ModelId("fixture")
+    binding = replace(
+        NativeReader((sample,), NOW).binding(sample.station_id, model),
+        dated_selection=True,
+        native_level_step=native_step,
+    )
+    calls: list[tuple[UtcDatetime, UtcDatetime]] = []
+
+    class Reader:
+        def read_current_window(
+            self,
+            binding: NativeRatingBinding,
+            dhm: DhmConfig,
+            *,
+            start: UtcDatetime,
+            end: UtcDatetime,
+            at: UtcDatetime,
+        ) -> RatingWindowRead:
+            calls.append((start, end))
+            records = (sample,) if start <= sample.timestamp < end else ()
+            return RatingWindowRead(
+                start=start,
+                end=end,
+                records=records,
+                held=(),
+                source_count=len(records),
+                source_availability=((sample.fingerprint, NOW),) if records else (),
+            )
+
+        def read_current(
+            self,
+            binding: NativeRatingBinding,
+            dhm: DhmConfig,
+            *,
+            start: UtcDatetime,
+            end: UtcDatetime,
+            at: UtcDatetime,
+        ) -> tuple[RatingDerivedDischarge, ...]:
+            return self.read_current_window(
+                binding, dhm, start=start, end=end, at=at
+            ).records
+
+    provisional = ProvisionalHindcastInputs(
+        native=NativeRatingInputs(
+            reader=Reader(),
+            bindings=(binding,),
+            dhm=DhmConfig(
+                endpoint="https://example.invalid/provider",
+                bindings=(),
+                max_requests_per_batch=1,
+                max_bytes_per_batch=1000,
+                max_batch_seconds=30,
+            ),
+        ),
+        knowledge=EvaluationKnowledge.REVISED_RATING,
+        reconstruction_time=RECONSTRUCTED,
+    )
+    start = NOW - timedelta(days=1)
+    accepted_at = int(NOW.timestamp() * 1_000_000)
+    measured = pl.DataFrame(
+        {
+            "timestamp": [start, NOW],
+            "discharge": [51.0, None],
+            "available_at_us:discharge": [accepted_at, None],
+        }
+    )
+    result, evidence = provisional.for_issue(
+        sample.station_id,
+        model,
+        start=start,
+        issue=ISSUE,
+        period=replace(
+            PERIOD, grid=TimeGrid(step=timedelta(days=1), phase=timedelta(0))
+        ),
+        accepted=measured,
+    )
+    assert calls and all(lo >= NOW for lo, _ in calls)
+    assert result["discharge"][0] == 51.0
+    assert result["available_at_us:discharge"][0] == accepted_at
+    if native_step == timedelta(days=1):
+        assert result["discharge"][1] == sample.discharge
+        assert result["available_at_us:discharge"][1] == int(
+            ISSUE.timestamp() * 1_000_000
+        )
+        assert evidence is not None and {
+            item.fingerprint for item in evidence.samples
+        } == {sample.fingerprint}
+    else:
+        assert result["discharge"][1] is None
+        assert evidence is None
 
 
 def test_native_reference_scores_without_ordinary_discharge() -> None:
@@ -403,8 +523,12 @@ def test_for_issue_rejects_wrong_station() -> None:
         )
 
 
-@pytest.mark.parametrize("missing_output", [False, True])
-def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
+@pytest.mark.parametrize(
+    ("missing_output", "accepted_only"), [(False, False), (True, False), (False, True)]
+)
+def test_group_hindcast_carries_native_evidence(
+    missing_output: bool, accepted_only: bool
+) -> None:
     from random import Random
     from uuid import uuid4
 
@@ -413,6 +537,7 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
         daily_grid_persistence,
     )
     from sapphire_flow.services.hindcast import run_group_hindcast
+    from sapphire_flow.services.rating_inputs import NativeRatingInputs
     from sapphire_flow.types.hindcast_inputs import HistoricalSourcePeriod
     from sapphire_flow.types.ids import ArtifactId, StationGroupId
     from sapphire_flow.types.model import (
@@ -422,7 +547,7 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
     )
     from sapphire_flow.types.skill_evaluation import EvaluationInputPurpose
     from sapphire_flow.types.station import StationGroup
-    from tests.conftest import make_station_config
+    from tests.conftest import make_observation, make_station_config
     from tests.fakes.fake_adapters import FakeWeatherReanalysisSource
     from tests.fakes.fake_models import FakeGroupForecastModel
     from tests.fakes.fake_stores import (
@@ -431,6 +556,7 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
         FakeObservationStore,
         FakeStationStore,
     )
+    from tests.unit.services.test_provisional_station_admission import admission_fixture
 
     provisional = configured(EvaluationKnowledge.REVISED_RATING)
     sid = cast("NativeReader", provisional.native).rows[0].station_id
@@ -462,6 +588,42 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
 
     stations, stored = FakeStationStore(), FakeHindcastStore()
     stations.store_station(make_station_config(station_id=sid))
+    observations = FakeObservationStore()
+    availability = None
+    source_name = "native_rating"
+    if accepted_only:
+        observation = make_observation(
+            station_id=sid, value=44.0, timestamp=NOW - timedelta(hours=6)
+        )
+        observations.store_observations([observation])
+        availability = {observation.id: ISSUE}
+        source_name = observation.source.value
+        binding = replace(
+            provisional.native.binding(sid, ModelId("fixture")),
+            dated_selection=True,
+            native_level_step=timedelta(hours=1),
+        )
+
+        class NoNativeReads:
+            def read_current(
+                self,
+                binding: NativeRatingBinding,
+                dhm: DhmConfig,
+                *,
+                start: UtcDatetime,
+                end: UtcDatetime,
+                at: UtcDatetime,
+            ) -> tuple[RatingDerivedDischarge, ...]:
+                pytest.fail("accepted discharge already covers the requested support")
+
+        provisional = replace(
+            provisional,
+            native=NativeRatingInputs(
+                reader=NoNativeReads(),
+                bindings=(binding,),
+                dhm=admission_fixture()[2],
+            ),
+        )
     result = run_group_hindcast(
         model=GroupPersistence(),
         artifact=DailyPersistenceArtifact(),
@@ -477,7 +639,7 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
         period_end=ISSUE + timedelta(days=1),
         time_step=timedelta(days=1),
         forcing_source=FakeWeatherReanalysisSource(),
-        obs_store=FakeObservationStore(),
+        obs_store=observations,
         hindcast_store=stored,
         station_store=stations,
         basin_store=FakeBasinStore(),
@@ -485,10 +647,11 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
         rng=Random(1),
         hindcast_run_id=uuid4(),
         provisional_inputs=provisional,
+        observed_availability=availability,
         source_periods=(
             HistoricalSourcePeriod(
                 station_id=sid,
-                source="native_rating",
+                source=source_name,
                 parameter="discharge",
                 period=PERIOD,
                 evidence="qualified fixture",
@@ -503,7 +666,14 @@ def test_group_hindcast_carries_native_evidence(missing_output: bool) -> None:
         RECONSTRUCTED,
         input_purpose=EvaluationInputPurpose.PROVISIONAL,
     )
-    assert len(rows) == (0 if missing_output else 1)
+    assert len(rows) == (0 if missing_output or accepted_only else 1)
+    if accepted_only:
+        assert not rows
+        [only] = stored.fetch_hindcasts(sid, ModelId("fixture"), ISSUE, RECONSTRUCTED)
+        assert only.input_purpose is EvaluationInputPurpose.ORDINARY
+        assert only.provisional_evidence is None
+        assert only.ensemble.values["value"].max() > 40.0
+        return
     if rows:
         assert rows[0].provisional_evidence.station_id == sid
 

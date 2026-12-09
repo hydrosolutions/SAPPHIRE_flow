@@ -194,6 +194,8 @@ def prepare_hindcast_inputs(
     end: UtcDatetime,
     static: pl.DataFrame | None,
     observed_availability: Mapping[ObservationId, UtcDatetime] | None = None,
+    discharge_gap_fill: bool = False,
+    discharge_source_priority: tuple[str, ...] = (),
 ) -> PreparedHindcastInputs:
     declared = requirements.time_grid
     if declared is None:
@@ -239,6 +241,12 @@ def prepare_hindcast_inputs(
                 }
             )
     by_parameter: dict[str, list[pl.DataFrame]] = defaultdict(list)
+    discharge_parts: list[pl.DataFrame] = []
+    declared_sources = (
+        item.source for item in source_periods if item.parameter == "discharge"
+    )
+    source_order = dict.fromkeys((*discharge_source_priority, *declared_sources))
+    source_rank = {source: rank for rank, source in enumerate(source_order)}
     for (source_name, parameter), records in rows.items():
         declaration = catalog.get((station_id, source_name, parameter))
         if declaration is None:
@@ -259,15 +267,21 @@ def prepare_hindcast_inputs(
                 "available_at_us": pl.Int64,
             },
         )
-        by_parameter[parameter].append(
-            aggregate_historical_periods(
-                frame,
-                source=declaration,
-                target=target,
-                availability_policy=availability_policy,
-                support_displacement=declaration.input_support_displacement,
-            )
+        reduced = aggregate_historical_periods(
+            frame,
+            source=declaration,
+            target=target,
+            availability_policy=availability_policy,
+            support_displacement=declaration.input_support_displacement,
         )
+        if parameter == "discharge" and discharge_gap_fill and parameter in targets:
+            discharge_parts.append(
+                reduced.with_columns(
+                    pl.lit(source_rank[source_name]).alias("_source_rank")
+                )
+            )
+        else:
+            by_parameter[parameter].append(reduced)
     label_offset = declared.grid.step if declared.label is PeriodLabel.END else _ZERO
     labels = pl.DataFrame(
         {
@@ -324,4 +338,5 @@ def prepare_hindcast_inputs(
             item for item in source_periods if item.station_id == station_id
         ),
         availability_policy=availability_policy,
+        discharge_candidates=pl.concat(discharge_parts) if discharge_parts else None,
     )
