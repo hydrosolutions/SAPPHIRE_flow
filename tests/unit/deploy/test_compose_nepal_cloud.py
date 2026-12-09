@@ -58,6 +58,15 @@ class TestConfigOverlayIsOnEveryConfigReader:
         assert "SAPPHIRE_CONFIG" not in _env(_services(OVERLAY)["init"])
 
 
+class TestSchedules:
+    def test_init_runs_one_forecast_cycle_a_day_and_ingest_every_30_minutes(
+        self,
+    ) -> None:
+        env = _env(_services(OVERLAY)["init"])
+        assert env["SCHEDULE_FORECAST_CYCLE"] == "15 0 * * *"
+        assert env["SCHEDULE_INGEST_OBSERVATIONS"] == "*/30 * * * *"
+
+
 class TestBafuCollectorsAreNotRegistered:
     def test_init_skips_bafu_collectors_and_held_era5(self) -> None:
         skip = _env(_services(OVERLAY)["init"])["SAPPHIRE_SKIP_DEPLOYMENTS"]

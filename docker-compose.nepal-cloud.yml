@@ -42,6 +42,12 @@ services:
       <<: *nepal-overlay-env
       # Plan 511 D4: the Swiss BAFU collectors are not registered on this host.
       SAPPHIRE_SKIP_DEPLOYMENTS: collect-bafu-forecasts,collect-bafu-observations,ingest-operational-era5-history
+      # #760: one daily forecast run at 00:15 UTC (the first run has stored the
+      # day's forecast every day since 2026-11-26, so no retries). A later run would
+      # recompute and supersede a good forecast. Ingest every 30 min matches the
+      # ~12-15 min run time (#501).
+      SCHEDULE_FORECAST_CYCLE: "15 0 * * *"
+      SCHEDULE_INGEST_OBSERVATIONS: "*/30 * * * *"
     volumes:
       - *nepal-overlay-mount
 
