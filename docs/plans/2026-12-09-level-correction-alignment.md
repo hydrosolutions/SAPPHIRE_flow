@@ -26,7 +26,7 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 | Topic | What exists today |
 |---|---|
 | Observation storage | One `observations` table (`db/metadata.py:601`). `source` is `measured`, `manual_import`, `rating_curve_derived` or `component_derived` (`types/enums.py:280`). The unique key includes `source`, so a manual and an automatic `water_level` row at the same timestamp can coexist. Raw values are stored as delivered. |
-| Manual vs automatic series | No explicit series identifier. The DHM delivery import stores only **discharge** as `manual_import` (`services/dhm_discharge_delivery.py:120`) plus rating tables (`cli/import_dhm_delivery.py:307`). Manual **stage** readings are not stored anywhere I could find. Owner: manual station data have no automatic ingest; DHM staff deliver them periodically and they are onboarded by hand. Native automatic level is `measured` `water_level` (`services/rating_derived.py:99`). |
+| Manual vs automatic series | No explicit series identifier. The DHM delivery import stores only **discharge** as `manual_import` (`services/dhm_discharge_delivery.py:120`) plus rating tables (`cli/import_dhm_delivery.py:307`). Manual **stage** readings are not stored anywhere I could find. Stage 1 stores them in their own table, not in `observations`: manual rows there would leak into the source-blind polling cursor, QC grouping, native QC recovery, forecast targets, training, onboarding baselines and consumer routes. Owner: manual station data have no automatic ingest; DHM staff deliver them periodically and they are onboarded by hand. Native automatic level is `measured` `water_level` (`services/rating_derived.py:99`). |
 | Level to discharge | `RatingConverter` (`services/rating_conversion.py`). Forecast path: `services/rating_derived.py::derive_rating_sample` (measured level, plus `reference.offset_m` unless owner-assumed same zero, then `convert_provisional_level`), assembled by `services/rating_inputs.py` and `flows/_native_rating.py`. Offline path: `cli/load_station_observations.py derive-discharge`. |
 | Rating versioning | `rating_curves` has `version`, `valid_from`, `valid_to`, one active curve per station (`db/metadata.py:703-753`). Curves are selected by time (`select_eligible_rating`). |
 | Existing offsets and datums | `stations.water_level_datum_masl` and gauge type: ONE fixed value per station, used for QC and for loading levels (`types/station.py:54`, `services/qc_datum.py`, Plan 403). `RatingReferenceProof.offset_m` (`types/rating_reference.py`): constant per feed/curve binding, evidence-gated, no validity period, no stage pairing. `observations.rating_curve_correction_version` is a nullable column nothing populates (`db/metadata.py:628`); the plan does not use it. |
@@ -61,7 +61,8 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
    hold-at-edge.
 5. Diagnose pairs each manual reading one-to-one with the nearest automatic
    reading inside a window (default plus or minus 30 min; an automatic reading
-   is used at most once; ties go to the earliest). Only `qc_passed` readings.
+   is used at most once; ties go to the earliest). Automatic readings must be
+   `qc_passed`; manual readings must carry no `qc_flag`.
    Fast-change rule: drop a pair when the automatic stage changes by more than
    0.05 m per hour across the window. Median difference for constant;
    Theil-Sen for linear. Minimum support: constant 10 pairs; linear 20 pairs and
@@ -80,10 +81,9 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
    caller that reads a discharge target uses one helper that excludes the
    non-selected of `manual_import` / `rating_curve_derived` and passes
    `measured` and `component_derived` unchanged; no fallback between the two.
-   The same discipline covers `water_level`: native-level readers pass
-   `source=MEASURED` so manual stage rows never leak (`fetch_observations`
-   takes `source` optionally, `store/observation_store.py:503-511`). Stage 1
-   fixes only the `water_level` side (M0).
+   If manual stage ever enters `observations` (for example manual-converted
+   training targets), the reader, cursor and QC items in the Stage 2 checklist
+   apply; Stage 1 avoids them by using its own table.
 9. Stage frame: the rating sees `raw stage + effective offset`; the effective
    offset is 0 for an owner-assumed same-zero reference and the proof's
    `offset_m` otherwise (`services/rating_derived.py:130`,
@@ -121,78 +121,79 @@ Each milestone merges alone, with the full suite and the independent review
 AGENTS.md requires. Version rule: the PR advances the `RELEASE_TARGET` patch at
 most once (docs/standards/cicd.md, temporary development rule). Stage 1 exit:
 M0, M1 and M3 merged, full suite green, independent reviews done, and a
-staging diagnosis for stations 450 and 280 checked by the owner. Stage 2 cannot
-start before Stage 1 is merged and the Stage 2 design is reviewed.
+staging diagnosis for stations 450 and 280 checked by the owner. Stage 2 cannot start
+before Stage 1 is merged and its design is reviewed.
 
-### M0. Manual stage import (operator-run, file-based)
+### M0. Manual stage import into its own table (operator-run, file-based)
 
 Scope: a CLI like `cli/import_dhm_delivery.py`: dry run by default, `--apply`,
-tenant check, one audit row, a tenant lock and a `delivery_id`. It stores
-manual stage as `water_level` rows with `source=MANUAL_IMPORT` (the unique key
-lets them coexist with `measured`), applying no transformation of its own: each
-file declares its stage reference and the importer converts only by that. A
-re-import is a no-op; a differing value for an existing key is refused,
-comparing keys AND values under the tenant lock (the generic upsert at
-`store/observation_store.py:375` overwrites). The discharge importer's
-cross-source refusal is NOT copied (it would defeat coexistence). The GHT-to-
-rating datum is an import gate recorded per station as "assumed same, confirm"
-(owner believes identical). Local times use Kathmandu civil time
-(`adapters/nepal_local_day.py`), not a fixed +05:45. Automation is a non-goal.
+tenant check, one audit row (its `_audit_import` pattern), `lock_tenant`, a
+`delivery_id`. It stores manual stage in a NEW table `manual_stage_readings`
+(station_id, timestamp UTC, `stage_m`, delivery_id and source file, imported_by,
+imported_at, optional `qc_flag`; unique on station, timestamp, delivery_id),
+read only by the diagnose endpoint. It is not in `observations`, so Stage 1
+changes no ingest cursor, QC, reader, training or forecast code. The importer
+applies no stage transformation: each file declares its stage reference. A
+re-import is a no-op. Sanity checks instead of QC: parse errors rejected; stage
+inside a plausible range for the station's rating; duplicate timestamps with
+different values rejected. The GHT-to-rating datum is an import gate recorded per
+station as "assumed same, confirm" (owner believes identical). M0 needs its own
+local-clock-time to UTC conversion: `adapters/nepal_local_day.py` has only
+day-start and date helpers (it uses `Asia/Kathmandu` historical civil time), so
+the importer converts `HH:MM` through the same zone, tested with a historical
+date and a midnight case.
 
-Isolation, all required before importing (exit criteria):
-- Temporal QC: `services/qc.py:445` groups by station and parameter, not source,
-  so manual rows would be judged with the sensor series.
-- Polling cursor: manual rows must not advance the source-blind cursor past
-  uncollected sensor readings (`flows/ingest_observations.py:1771`,
-  `store/observation_store.py:1048`).
-- Readers: `fetch_observations_batch` (`observation_store.py:1060`) and
-  `tools/observation_coverage_summary.py:96` take `source` or filter manual rows.
-- QC status: manual rows get a manual-cadence rule (three readings a day) and
-  must reach `qc_passed`, because M3 pairs only `qc_passed` readings. The rule
-  itself is decided in M0's review; arriving at `raw` only is a failure.
+Access: the table and the diagnosis are restricted DHM data. Only an operator
+command writes it (tenant-checked, audited). Only the diagnose endpoint reads it,
+behind `require_principal` (`api/security.py:169`) for scoped reviewer and admin
+tokens; there is no human login in Stage 1. There is no exposure through
+consumer routes at all: `api_stations.py:399` excludes only listed delivery ids
+from observations, but this table is not in `observations`.
 
-Input structure (sample deliveries; no data values or paths recorded). Manual
-stage: `GHT_<station>.txt`: line 1 "Staff Gauge Readings of Station: <id> in m",
+Input structure (samples; no data values or paths recorded). Manual stage:
+`GHT_<station>.txt`: line 1 "Staff Gauge Readings of Station: <id> in m",
 year lines, rows `dd/Mon/yyyy,HH:MM,stage_m`, three a day (08:00, 12:00, 16:00)
 Nepal local time, about 50,000 lines for a long record. `RT_<id>.txt` rating
-tables are another import; `DFL_<id>.txt` daily flow is NOT imported (see
-Risks and non-goals). Automatic sensor: `10 MIN RLS *.csv`, header
+tables are another import; `DFL_<id>.txt` is NOT imported (see Risks). Automatic sensor: `10 MIN RLS *.csv`, header
 `dateTime (UTC),value (m)`, 5 to 10 minute readings; the date format differs
 between files (`2024-01-01 00:00:00` vs `13/09/2024 7:05`) and rows can be
 unsorted, so the importer takes an explicit date format per file and sorts.
 `Corrected_Gauge_Height_m` in DHM's `hourly_discharge.csv` is DHM's internal
 correction for the manual gauges (method unknown): a separate DHM product,
-never ingested as the automatic series (open question 2). The sample rating
-tables dated 2026-12-01 are not yet loaded; loading them enables M3's discharge
-preview.
+never ingested as the automatic series (open question 2).
 
 Exploratory check (not validated; same-day pairing; NPT = UTC+05:45): 2024-25 at
-stations 450 and 280 gave about 2,000 pairs each, medians within 1 to 3 cm, about
--3 cm above 5 m at 450, manual pairs up to about 11 m; "above checked range" is
-rarer than assumed but still handled (decision 4).
+stations 450 and 280 gave about 2,000 pairs each, medians within 1 to 3 cm,
+manual pairs up to about 11 m; "above checked range" is rarer than assumed.
 
-Tests: manual `water_level` rows do not reach native-level readers, the cursor
-or sensor QC; manual rows reach `qc_passed`; parse errors, Kathmandu time and
-midnight rollover, per-file date format and sorting, idempotent rerun,
-collision on a changed value, dry run writes nothing, tenant isolation.
+Tests: the table is the only place manual stage lands (no `observations` row);
+parse errors, implausible stage, conflicting duplicates, historical-date and
+midnight local-to-UTC conversion, per-file date format and sorting, idempotent rerun,
+dry run writes nothing, tenant isolation, an out-of-scope token cannot read it.
 
 Exit: a representative timestamped delivery with a declared stage reference;
 `GHT_450` and `GHT_280` for 2024 and 2025 imported in dry run and the counts
-compared with the files; the isolation criteria above shown by tests.
+compared with the files; the access rule shown by tests.
 
 ### M1. Storage, pure apply function, developer CLI (HIGH RISK: live-DB migration)
 
 Scope: table `level_corrections` (fields of decision 3; `requested_by` free
 text) via `alembic/versions/0103_level_corrections.py` mirrored in
 `db/metadata.py`; `stations.discharge_source` and `level_correction_active`
-columns (stored, unused in Stage 1). GRANTs follow
-`alembic/versions/0079_native_rating.py:106` (guarded by `pg_roles`; exact
-grants fixed in review). CHECKs: method and basis values, finite numbers,
+columns (stored, unused in Stage 1), and `manual_stage_readings` (M0). The 0079 INSERT-only grant pattern
+(`alembic/versions/0079_native_rating.py:106`) cannot support ENDING a record, so
+the CLI role gets INSERT plus a column-scoped UPDATE (`valid_to` and the end
+fields only), and the API read role (named in the migration) gets SELECT. The
+grants also go in `docker/bootstrap-roles.sh`/`.sql`, which runs after
+migrations on every bootstrap (`docs/standards/cicd.md`); exact grants fixed in
+review. The new `manual_stage_readings` table gets the same treatment. CHECKs: method and basis values, finite numbers,
 `valid_to > valid_from`, range present only for `estimated_from_pairs`, survey
-fields present for `surveyed_datum`, bounds of decision 5. Overlap: a partial
-unique index for one open-ended record per station and series (mirrors
-`uq_rating_curves_station_active`) plus a check for closed periods inside the
-store under a station row lock (the `lock_tenant` pattern); no `btree_gist`.
+fields present for `surveyed_datum`, bounds of decision 5. Overlap: ALL interval overlaps
+(closed against open too) are checked under the station row lock with half-open
+`[valid_from, valid_to)` boundaries, so selection is never ambiguous; a partial
+unique index also keeps one open-ended record per station and series (mirrors
+`uq_rating_curves_station_active`); no `btree_gist`. The migration is 0103 after
+head 0102.
 Frozen dataclass `LevelCorrection`; pure `apply_level_correction` returning the
 value, record id or None and an above/below-range flag; inverse
 `remove_level_correction`; Protocol and `PgLevelCorrectionStore`. A developer
@@ -216,17 +217,23 @@ existing read roles only. Stage block: pairs, pairs dropped and why, median,
 spread, Theil-Sen, the proposed record (decision 5, with the reason when linear
 is not proposed), the share of recent automatic readings above the checked
 range, the pair period. Discharge preview, computed on the fly through the
-rating curve valid at each timestamp (gaps reported, not guessed): discharge
+rating curve valid at each timestamp, with the exact curve and feed binding
+resolved; missing bindings and expired curves are reported as gaps, never
+guessed: discharge
 from the automatic series raw and corrected, and from the manual readings with
 the same rating, plus an effect table at low, median and high stage in m3/s and
-percent. It is a preview: nothing is stored and no forecast changes.
+percent. It is a preview: nothing is stored and no forecast changes. The request is
+bounded: a maximum window and a cap on pairs, and Theil-Sen runs on at most
+2,000 pairs chosen by deterministic subsampling (exact Theil-Sen over 50,000
+pairs is about 1.25e9 slopes).
 
 Tests: one-to-one pairing, fast-change drop, minimum-support rules, median and
 Theil-Sen on synthetic data with a known offset, "too few pairs", 404 out of
-scope, rating valid at each timestamp, gap reporting, effect table on a known
-curve.
+scope, rating valid at each timestamp, gap reporting, window and pair caps,
+subsampling determinism, effect table on a known curve.
 
-Exit: contract test updated; timing measured on the first delivery.
+Prerequisite for the staging check: the 2026-12-01 rating-table import. Exit:
+contract test updated; timing measured on the first delivery.
 
 ## Stage 2 (NOT ready): apply in live paths
 
@@ -304,6 +311,20 @@ Recompute (M5)
   repeated corrections; add the correction id, keep legacy dedup while NULL,
   keep parent rows; ending a record also triggers recompute.
 
+If manual stage ever enters `observations` (needed only then, for example
+manual-converted training targets)
+- Polling cursor is source-blind (`flows/ingest_observations.py:1771`,
+  `store/observation_store.py:1048`); QC groups by station and parameter
+  (`services/qc.py:445`); native QC recovery cap and fingerprint
+  (`observation_store.py:592`); forecast targets and freshness
+  (`operational_inputs.py:1342`); training (`training_data.py:450`); onboarding
+  baselines (`onboarding.py:873`); consumer API routes.
+- Native-level readers pass `source=MEASURED`; fix `fetch_observations_batch`
+  (`observation_store.py:1060`) and `tools/observation_coverage_summary.py:96`;
+  manual rows need a manual-cadence QC rule to reach `qc_passed`.
+- The raw upsert overwrites only on a repeat of the same `delivery_id`, otherwise
+  it silently skips (`observation_store.py:375-420`); compare keys and values.
+
 Grants and roles (M4a)
 - Replace `ck_human_station_grants_permission` (`db/metadata.py:2761`), the CLI
   and the 0062 trigger (`0062_human_identity.py:133`) together; preserve existing
@@ -322,10 +343,9 @@ Grants and roles (M4a)
   optimistic; the record stores its fit period, flagging is a follow-up.
 - DFL reference deferred, pending owner approval: DHM daily flow would help the
   comparison, but the existing DHM import writes `discharge`/`manual_import`,
-  eligible for training (`import_dhm_delivery.py:369`), and the station
-  observations API accepts arbitrary parameter names (`api_stations.py:380`), so
-  it needs a distinct parameter such as `dhm_daily_flow_reference`
-  (`observations.parameter` has no FK, `db/metadata.py`, so no parameters row).
+  eligible for training (`import_dhm_delivery.py:369`); it would go in its own
+  table like manual stage, not `observations` (whose API accepts arbitrary
+  parameter names, `api_stations.py:380`).
 - Non-goals: automating manual data delivery or import, second-person
   confirmation, quadratic or rating-shape fixes, correction in discharge space,
   automatic refitting, drift alarms, skill and hindcast flagging, correcting the
@@ -349,6 +369,5 @@ Grants and roles (M4a)
 
 ## Mockup
 
-The mockup shows the target state, including Stage 2 features (write, activate,
-discharge source, sign-in). Stage 1 delivers only its diagnosis and record view;
-if the two diverge, the plan wins.
+The mockup shows the target state, including Stage 2 features. Stage 1 delivers
+only the manual-stage import, the stored record and the diagnosis.
