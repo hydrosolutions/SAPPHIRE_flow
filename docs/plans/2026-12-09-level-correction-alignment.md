@@ -1,6 +1,8 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: Stage 1 only (M0, M1, M3). Stage 2 (M2, M4a, M5, M6) is NOT READY and must not be implemented.
 created: 2026-12-09
+ready_set: 2026-12-09 by the orchestrator on the owner's instruction after Claude and Codex review rounds; Stage 1 exit still needs independent patch reviews per AGENTS.md.
 ---
 
 # Level correction: align the automatic gauge with the manual series
@@ -14,7 +16,7 @@ automatic stage, before the rating table, in training and in forecasting, and
 (3) record a corrected reference (surveyed datum) when the two gauges do not
 share one. Cases 2 and 3 use one mechanism with a different `basis`.
 
-The plan has two stages. **Stage 1** (READY candidate) gives hydrologists the
+The plan has two stages. **Stage 1** (READY, owner's instruction 2026-12-09) gives hydrologists the
 diagnosis and a stored, audited record, and touches no live forecasting or
 training. **Stage 2** (NOT ready) applies corrections in live paths and needs
 its own design review plus an owner-commissioned high-risk review.
@@ -115,7 +117,7 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 15. Activation (Stage 2): a station's corrections are inert until a lead
     activates it; see the Stage 2 checklist for the cutover conditions.
 
-## Stage 1 (READY candidate): diagnose and record, no live effect
+## Stage 1 (READY): diagnose and record, no live effect
 
 Each milestone merges alone, with the full suite and the independent review
 AGENTS.md requires. Version rule: the PR advances the `RELEASE_TARGET` patch at

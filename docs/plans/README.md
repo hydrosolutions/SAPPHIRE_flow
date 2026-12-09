@@ -10,7 +10,7 @@ Historical workflow citations (including archived plans) can be read in the
 The retired `check_readiness.py` helper and its former command examples are historical,
 not implementation prerequisites; they are available at the same revision.
 
-- **Level correction: align the automatic gauge with the manual series** — [DRAFT](2026-12-09-level-correction-alignment.md). Stage 1 (READY candidate): manual stage import, stored correction records and a read-only stage and discharge diagnosis, with no live effect. Stage 2 (not ready): apply in forecasting, write routes, recompute, training source.
+- **Level correction: align the automatic gauge with the manual series** — [Stage 1 READY, Stage 2 DRAFT](2026-12-09-level-correction-alignment.md). Stage 1: manual stage import, stored correction records and a read-only stage and discharge diagnosis, with no live effect. Stage 2 (not ready): apply in forecasting, write routes, recompute, training source.
 - **Local human sign-in for CHWRR hydrologists** — [DRAFT](2026-12-09-local-human-sign-in.md); own login via a self-hosted OIDC server (recommended Keycloak) feeding the existing named-human verifier. Needs Claude and Codex review plus an owner-commissioned security review before READY.
 - **Nepal Engression registration** — [READY for registration](2026-12-07-engression-registration.md). Adds opt-in discovery and defines a disposable recent-period evaluation using native members.
 - **Deployment-owned AquaCast model configuration** — [READY](2026-12-06-deployment-owned-model-config.md). Adds private model files and public examples, with a verified rollout before packaged YAML is removed.
