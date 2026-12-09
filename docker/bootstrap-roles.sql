@@ -1082,7 +1082,10 @@ GRANT USAGE ON SCHEMA public TO sapphire_operator;
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
 -- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
 -- wrong-role condition is a broken guard).
-SELECT count(*) = 13 AS operator_guard_ok
+-- The three manual_stage_readings guards (migration 0103) are expected only
+-- while that table exists, so a downgrade past 0103 leaves the check meaningful.
+SELECT count(*) = 10 + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
+                            THEN 0 ELSE 3 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1143,9 +1146,13 @@ JOIN pg_catalog.pg_proc p
     GRANT USAGE ON SEQUENCE audit_log_id_seq TO sapphire_operator;
     -- Plan 545 M0: manual staff-gauge stage import. The column UPDATE is the
     -- supersede marker only; stage values and identity columns are immutable.
-    GRANT SELECT, INSERT ON manual_stage_readings TO sapphire_operator;
-    GRANT UPDATE (superseded_at, superseded_by_delivery_id)
-        ON manual_stage_readings TO sapphire_operator;
+    DO $$ BEGIN
+        IF to_regclass('public.manual_stage_readings') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.manual_stage_readings TO sapphire_operator;
+            GRANT UPDATE (superseded_at, superseded_by_delivery_id)
+                ON public.manual_stage_readings TO sapphire_operator;
+        END IF;
+    END $$;
 \else
     DO $$
     BEGIN
@@ -1162,7 +1169,11 @@ JOIN pg_catalog.pg_proc p
 
 -- Plan 545 M0: restricted manual stage is excluded from the blanket SELECT above;
 -- only the API (the M3 diagnose path) reads it. The worker role has no access.
-GRANT SELECT ON manual_stage_readings TO sapphire_api;
+DO $$ BEGIN
+    IF to_regclass('public.manual_stage_readings') IS NOT NULL THEN
+        GRANT SELECT ON public.manual_stage_readings TO sapphire_api;
+    END IF;
+END $$;
 
 -- Minimal invoker guard reads only; no activation or protected-content grants.
 GRANT SELECT (tenant_id, state) ON provisional_discharge_permissions
