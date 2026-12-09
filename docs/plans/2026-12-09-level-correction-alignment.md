@@ -33,7 +33,7 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 | API and roles | `AccessTokenRole` is consumer / reviewer / admin and GET-only (`types/enums.py:366`, Plan 401 D1). Human OIDC principals carry per-station `HumanPermission` REVIEW and PUBLISH (`types/human_auth.py`, `api/human_auth.py`). **No "hydrologist" role exists**, so the MVP write path is an administrator CLI. Existing mutations: alert acknowledge (`api/routes/api_alerts.py:117`), publish/withdraw (`api/routes/forecast_publication.py:208`), plus CLI writers with dry run, `--apply`, tenant check and an audit row (`cli/load_station_observations.py`, `cli/create_station.py`). |
 | Audit and tenancy | `AuditEventType` is additive (`types/enums.py:394`, e.g. `RATING_CURVE_STORED`). `enforce_tenant_isolation` and `resolve_run_principal` guard CLI writes. The DHM delivery import locks the tenant row (`tenants.lock_tenant`, `services/dhm_discharge_delivery.py:109`), checks existing rows and refuses collisions (`DeliveryCollisionError`), and is operator-run and file-based (`cli/import_dhm_delivery.py`). |
 | Migrations | Alembic, hand-written SQL via `op.execute`, mirrored in `db/metadata.py`. Head is `0102` (`alembic/versions/0102_artifact_serving_config.py`). Live-DB migration is HIGH RISK. |
-| Mockup | `docs/design/admin-dashboard-mockup.html` tab `align` ("Rating & offset"). Another agent is editing it; this plan does not touch it. |
+| Mockup | `docs/design/admin-dashboard-mockup.html`, tab `align`, already reflects this plan as of this revision (see Mockup). |
 
 ## Decisions
 
@@ -45,8 +45,9 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 3. Record fields: station, series (automatic `measured` `water_level`), method,
    parameters, checked stage range (min and max of the paired readings; NULL
    for `surveyed_datum`), `valid_from`, `valid_to` (NULL = open), `basis`
-   (`estimated_from_pairs` | `surveyed_datum`), reason, who, when, and an
-   optional `stacks_on_proof_offset` acknowledgement (decision 9).
+   (`estimated_from_pairs` | `surveyed_datum`), reason, who, when, `surveyed_by` and `survey_date` (nullable; required when basis is
+   `surveyed_datum`), and an optional `stacks_on_proof_offset`
+   acknowledgement (decision 9).
 4. For `estimated_from_pairs`, outside the checked range the correction holds
    its value at the nearest edge (no slope extrapolation) and the diagnose view
    flags "above checked range" (flood peaks are rarely covered by three
@@ -68,15 +69,35 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 8. Training source: manual-converted until the overlap is sufficient, then the
    corrected automatic series, chosen per station by a hydrologist and recorded.
    Where a `manual_import` discharge row and a derived row share a timestamp,
-   training uses only the source selected for that station (explicit setting,
-   default manual); rows of the other source are ignored, never mixed.
-9. Stage frame: the rating sees `raw stage + proof offset_m`. Fitting, the
-   checked range and application all use that frame, so a stored record is
-   the residual after the proof offset. Because two shifts then act on one
-   series, `offset_m` stacking is guarded:  if the active rating-reference proof for the station
-   has `offset_m != 0`, saving or applying a correction is refused unless the
-   record carries the explicit `stacks_on_proof_offset` acknowledgement, and
-   the diagnosis is computed in the same frame.
+   readers use only the source selected for that station (explicit setting,
+   default manual); rows of the other source are ignored, never mixed. The
+   setting is stored in M1 (`stations.discharge_source`, `manual_import` |
+   `rating_curve_derived`, default `manual_import`), changed only by an
+   administrator command with an audit row, on a hydrologist's request.
+   One shared helper returns a station's selected discharge source, and every
+   reader of stored discharge that lacks a source filter today uses it:
+   training (`services/training_data.py:450`), hindcast
+   (`services/hindcast.py:654,975`), skill (`flows/compute_skills.py:141`),
+   onboarding (`services/onboarding.py:261,794,873,920`), the observation alert
+   checker (`services/observation_alert_checker.py:53`), track assembly
+   (`services/track_assembly.py:325,381`). Chosen over declaring skill and
+   hindcast out of scope: derived rows already coexist with manual rows at the
+   same timestamp (source is in the unique key; written by
+   `cli/load_station_observations.py:725` and `services/station_rating.py:167`),
+   so unfiltered readers would silently mix sources and skill numbers become
+   unreadable. The cost is one small function and one filter argument per
+   reader, and a test that no reader mixes sources. If a station has only one
+   source present the helper returns it, so current behaviour is unchanged.
+9. Stage frame: the rating sees `raw stage + effective offset`, where the
+   effective offset is 0 for an owner-assumed same-zero reference and the
+   proof's `offset_m` otherwise (`services/rating_derived.py:130`,
+   `services/provisional_discharge.py:125`, `api/forecast_peak_comparison.py:246`;
+   the frozen-history SQL in migration 0095 does the same). Fitting, the
+   checked range and application use that frame, so a stored record is the
+   residual after the effective offset. Stacking guard: if the effective offset
+   is not 0, saving or applying a correction is refused unless the record
+   carries the explicit `stacks_on_proof_offset` acknowledgement; the diagnosis
+   is computed in the same frame.
 10. `surveyed_datum` records do not duplicate Plan 403's
     `stations.water_level_datum_masl`, which stays the absolute gauge zero for
     QC and loaders (not in the conversion path, see table). A `surveyed_datum`
@@ -122,7 +143,12 @@ reference imported on staging in dry run, counts checked by the owner.
 Scope: table `level_corrections` (id, station_id FK, series, method,
 offset_m, slope, pivot_stage_m, checked_min_m, checked_max_m, valid_from,
 valid_to, basis, stacks_on_proof_offset, reason, created_by, created_at).
-CHECKs: method/basis values, finite numbers, `valid_to > valid_from`, range
+Adds `surveyed_by`, `survey_date` and `stations.discharge_source`
+(decision 8). GRANTs for `sapphire_worker` and `sapphire_api` follow
+`alembic/versions/0079_native_rating.py:106` (guarded by `pg_roles`
+existence; write only to the role that runs the admin CLI, read for the
+others; exact grants fixed in M1 review). CHECKs: method/basis values, survey
+fields present for `surveyed_datum`, finite numbers, `valid_to > valid_from`, range
 present for `estimated_from_pairs` and NULL for `surveyed_datum`. Overlap: a
 partial unique index allowing one open-ended record per station and series
 (mirrors `uq_rating_curves_station_active`), plus a check for closed periods
@@ -144,7 +170,7 @@ identity; integration test of constraints against the PostGIS container.
 Exit: suite green; migration up and down on a copy of a staging dump; no
 existing table changed.
 
-### M2. Apply in forecasting and derive-discharge (HIGH RISK: material scientific behaviour)
+### M2. Apply in forecasting and derive-discharge (HIGH RISK: material scientific behaviour, replaces a live SQL function)
 
 Scope: first enumerate every level-to-discharge and discharge-to-level call
 site (`grep` for `RatingConverter`, `.convert(`, `.inverse(`,
@@ -154,8 +180,16 @@ PR as corrected or documented exempt. Known sites, verified above:
 (correct), `services/station_rating.py:148-167` (correct), the inverse in
 `api/forecast_peak_comparison.py:249` (must subtract the correction too),
 `services/rating_delivery.py:144` (exempt, curve-internal),
-`services/station_promotion.py:191` (exempt, reads stored rows). Correction is
-applied after `offset_m` and only on automatic `measured` levels. Rating input
+`services/station_promotion.py:191` (exempt, reads stored rows). Also:
+`services/skill/rated_thresholds.py:88,92` (convert and inverse on threshold
+values; frame decision: thresholds are defined on the manual gauge's
+reference, so they stay uncorrected, exempt, and the module says so);
+`store/rating_derived_store.py:630` (`select_eligible_rating` in reconcile,
+selection by time only, exempt); validation-only sites
+`cli/import_dhm_delivery.py:337`, `store/rated_threshold_codec.py:80`,
+`services/station_rating.py:126,175,180` (curve validity checks, exempt).
+Correction is
+applied after the effective offset and only on automatic `measured` levels. Rating input
 lineage records which correction record fed a forecast. Saving or applying a
 record obeys decision 9. With no record the outputs are identical. Training is
 not touched here (M5).
@@ -163,16 +197,23 @@ not touched here (M5).
 Reconciliation and history (`store/rating_derived_store.py`): live-read
 fingerprints are held until reconciliation persists them into
 `rating_derived_discharge` (around line 209), so the correction must be part
-of what is fingerprinted and persisted. The frozen-history SQL (around line
-400; migration 0095 around line 524, not re-read by me, unverified) checks
-extrapolation from raw stage plus proof offset only; a correction that moves a
-stage across a rating-table endpoint could wrongly reject history. Fix that
-check to use the corrected stage, and add a test with a correction crossing a
+of what is fingerprinted and persisted. The frozen-history SQL
+(`forecast_rating_input_history` in migration 0095, read in full) computes
+`adjusted_level = value + effective offset` and checks extrapolation and curve
+endpoints against it, so a correction that moves a stage across a rating-table
+endpoint could wrongly reject history. A new Alembic revision replaces that
+function (`CREATE OR REPLACE`, re-issuing its REVOKE/GRANT as 0095 does at its
+end) so it adds the stored correction (from the lineage) to the adjusted
+level; add a test with a correction crossing a
 table endpoint through both forecast issuance and history retrieval.
 
 Tests: golden test with no records; with a record, expected shifted discharge;
 the inverse path round-trips; lineage names the record; the refusal when
 `offset_m != 0` without acknowledgement.
+
+Because M4 comes later, M2 ships a documented test-only insert path (a test
+helper and an admin SQL snippet in the PR, not a product command) so staging
+can create one record and see a forecast move.
 
 Exit: suite green; frozen rating-history fixtures unchanged
 (`docs/touchpoint-maps.md`, "Forecast-specific frozen rating history"); the
@@ -192,7 +233,7 @@ Tests: one-to-one pairing, fast-change drop, min-pair and min-span rules,
 median and Theil-Sen on synthetic data with a known offset, "too few pairs"
 status, out-of-scope station gives 404.
 
-Exit: OpenAPI/contract test updated; timing measured on a year of staging pairs.
+Exit: OpenAPI/contract test updated; timing measured on the first real delivery (needs M0 data).
 
 ### M4. Write path: add and end (HIGH RISK: user-visible behaviour, authorization)
 
@@ -231,12 +272,12 @@ ONE curve for the whole window (`cli/load_station_observations.py` around
 window spanning several rating versions, recompute per interval with the curve
 valid at each timestamp (`select_eligible_rating`). Where a correction now
 pushes a stage out of range, the previously derived row is retired (archived
-in `observation_versions` and removed from the usable set), not left stale. Training source selection is the explicit per-station setting below, never
-inferred. Then add the per-station training
-source setting of decision 8 in `services/training_data.py:450-457`, because
-training reads stored rows only.
+in `observation_versions` and removed from the usable set), not left stale. Source selection is the per-station `discharge_source` of decision 8, never
+inferred; M5 adds its audited administrator command and wires the shared
+helper into every reader listed there. This lives in M5 because training reads
+stored rows only (`services/training_data.py:450-457`).
 
-Tests: a past record changes derived rows in the window only; rerun is
+Tests: no reader mixes sources; a past record changes derived rows in the window only; rerun is
 idempotent; old values are archived; issued forecasts unchanged; training with
 the setting on manual and on derived picks exactly one source per timestamp.
 
@@ -274,30 +315,9 @@ Exit: staging dry run on one station, counts reviewed by the owner.
    Recommendation: start with 30 minutes and 0.05 m per hour, and tune on the
    first station.
 5. Swiss stations too, or only Nepal? Recommendation: mechanism is generic;
-   enable per station, start with one Nepal station.
+   enable per station, start with one Nepal station. M0 is Nepal only (Nepal
+   local-time rules); Swiss manual import is a named follow-up.
 
-## Mockup changes needed (tab `align`, "Rating & offset")
+## Mockup
 
-For the mockup agent, so mockup and plan agree:
-
-1. Rename the offset to "level correction" and scope it to water level on the
-   automatic series only; remove the parameter picker (`OPAR`/`f.par`).
-2. Method choice is only "constant" or "linear"; add a read-only "checked
-   stage range" and an "above checked range" flag; no quadratic.
-3. Add a basis field (estimated from pairs | surveyed datum); range is hidden
-   for surveyed datum.
-4. Show validity as from and to (to may be open), with an overlap error.
-5. Replace "edit" with "end" and "end and replace"; no in-place change.
-6. Add a diagnose panel: pairs table and chart, dropped pairs, median,
-   Theil-Sen, proposed record, with the minimum-pairs and minimum-span message.
-7. Show a manual-stage import status or empty state ("no manual readings
-   imported yet"), and no automatic-ingest wording.
-8. Add the stacking acknowledgement when the station's rating reference has a
-   non-zero offset.
-9. Keep the 0.5 m warning and the "raw readings stay stored" and "applied
-   before the rating table" wording.
-10. Mark writes as administrator-only (hand or command line), not hydrologist.
-11. Station overview "Live offset" row reads "Level correction" and links to
-    the active record.
-12. Add a per-station training-source choice (manual-converted | corrected
-    automatic) with the one-source-per-timestamp note.
+`docs/design/admin-dashboard-mockup.html` already reflects this plan as of this revision. If the two diverge, the plan wins and the mockup is updated.
