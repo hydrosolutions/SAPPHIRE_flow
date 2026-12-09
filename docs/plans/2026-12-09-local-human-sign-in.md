@@ -20,8 +20,9 @@ the same spike; if both pass, prefer the lighter one only after its claims, key
 rotation, lockout, audit and config-as-code have been verified the same way.
 
 **Review status.** Independent Claude review 2026-12-09: READY WITH CHANGES
-(four blockers and the should-fix items are folded in below). Codex review and
-the owner-commissioned security review are still open.
+(folded in below). Codex review 2026-12-09: NOT READY (four blockers, five
+should-fix; all folded in "Codex review additions"). A re-review of the folded
+plan and the owner-commissioned security review are still open.
 
 **Review gate.** This plan is DRAFT. Before READY it needs an independent Claude
 review AND an independent Codex review, plus an owner-commissioned security
