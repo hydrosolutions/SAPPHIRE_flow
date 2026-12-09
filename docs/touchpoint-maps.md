@@ -3269,16 +3269,17 @@ only bounded selection admits unassigned evaluation models. Preserve all three
 readers and denied-station tests, natural indexes, atomic generations and downgrade
 refusal. API contract3.18 and operations/nepal-skill-evaluation.md describe usage.
 
-`persistence_daily_grid` is FI-compliant, fifteen daily18:00 START periods. Adapter
+`persistence_daily_grid` is FI-compliant, with ten daily 18:00 START periods. Adapter
 output-horizon configuration supports past-only models without future placeholders.
 Default discovery excludes it. Artifact import, hindcast resolution and the
 explicit Nepal persistence invocation opt in. The latter uses scoped native
 rating inputs and declared-period lineage with a null weather cycle. Keep it
 out of group weather preparation, alerts, combination and automatic onboarding.
 The historical comparison pairs completed issues and freezes one qualified
-reference snapshot before publishing both bounded generations. Test the -6-hour
-straddling period separately from the 14 future bins, source availability,
-artifact portability and default discovery isolation.
+reference snapshot before publishing both bounded generations. It accepts matching
+ten-period and historical fifteen-period pairs. Test the −6-hour straddling period
+separately from the nine future bins, source availability, reuse of v1 artifacts
+and default discovery isolation.
 
 ### Station model priority projection
 

@@ -23,7 +23,7 @@ from sapphire_flow.types.ids import (
 from sapphire_flow.types.time_grid import PeriodLabel, TimeGrid
 
 
-def daily_grid_hindcast() -> HindcastForecast:
+def daily_grid_hindcast(horizon: int = 15) -> HindcastForecast:
     station = StationId(uuid4())
     issue = ensure_utc(datetime(2019, 1, 3, tzinfo=UTC))
     step = timedelta(days=1)
@@ -41,7 +41,7 @@ def daily_grid_hindcast() -> HindcastForecast:
                     "value": 10.0,
                     "quantile": q,
                 }
-                for index in range(15)
+                for index in range(horizon)
                 for q in PERSISTENCE_QUANTILE_LEVELS
             ]
         ),
@@ -65,22 +65,20 @@ def daily_grid_hindcast() -> HindcastForecast:
     )
 
 
-def test_pairs_exact_issues_and_skips_shorter_horizon() -> None:
-    first = daily_grid_hindcast()
-    cmal = replace(first, model_id=ModelId("cmal_nepal_static_encoder_20261123"))
-    [pair] = pair_complete_daily_hindcasts([cmal], [first])
-    assert pair == (cmal, first)
+@pytest.mark.parametrize("horizon", [10, 15])
+def test_pairs_matching_current_and_historical_horizons(horizon: int) -> None:
+    persistence = daily_grid_hindcast(horizon)
+    cmal = replace(persistence, model_id=ModelId("cmal_nepal_static_encoder_20261123"))
+    assert pair_complete_daily_hindcasts([cmal], [persistence]) == [(cmal, persistence)]
 
-    ensemble = first.ensemble
-    shorter = replace(
-        ensemble,
-        forecast_horizon_steps=14,
-        values=ensemble.values.filter(
-            pl.col("valid_time") < ensemble.values["valid_time"].max(),
-        ),
+
+def test_rejects_mismatched_horizons() -> None:
+    cmal = replace(
+        daily_grid_hindcast(15), model_id=ModelId("cmal_nepal_static_encoder_20261123")
     )
+    persistence = daily_grid_hindcast(10)
     with pytest.raises(ConfigurationError, match="no common complete daily"):
-        pair_complete_daily_hindcasts([cmal], [replace(first, ensemble=shorter)])
+        pair_complete_daily_hindcasts([cmal], [persistence])
 
 
 def test_equal_run_sizes_do_not_replace_matching_issue_times() -> None:

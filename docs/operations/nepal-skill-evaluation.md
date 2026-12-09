@@ -14,16 +14,17 @@ station onboarding. Artifact import, hindcast resolution and the explicit Nepal
 persistence cycle include it.
 
 The last complete daily mean must have a known availability time no later than
-issue. The output is fifteen daily START-labelled periods at 18:00 UTC. At a
-midnight issue their signed leads are -6, 18, ..., 330 hours. Compare the fourteen
-complete future periods (18 through330); retain the -6-hour straddling period as a
-separate result. Do not shift its timestamp or count it as a complete future day.
+issue. The output is ten daily START-labelled periods at 18:00 UTC. At a
+midnight issue their signed leads are −6, 18, …, 210 hours. Compare the nine
+complete future periods (18 through 210 hours) and retain the −6-hour straddling
+period separately. Do not shift its timestamp or count it as a complete future day.
 
 P50 is the last complete discharge mean. The seven quantiles retain the existing
 persistence heuristic: `last + abs(last) * spread * (step+1) * (2*q-1)`, default
-spread0.05, constrained to0..1/13.5 to prevent negative discharge across the
-fifteen-day horizon (floating-point undershoot is clamped to zero). This is **uncalibrated uncertainty**, not fitted predictive spread.
-The immutable artifact records spread, grid, schema and configuration hash.
+spread 0.05. The artifact accepts the original spread range, 0 to 1/13.5,
+and the model clamps negative floating-point undershoot to zero. This is
+**uncalibrated uncertainty**. Existing artifacts are reusable because their
+spread, grid, schema and configuration fingerprint stay the same.
 
 ## Nepal staging persistence fallback
 
@@ -105,7 +106,7 @@ No real import has been performed by this implementation.
 Run the existing `run_hindcast_flow` with explicit `model_id`, `artifact_id`,
 `station_id`, `period_start`, `period_end`, `time_step=timedelta(days=1)`, a retained
 `hindcast_run_id`, qualified `source_periods` and `availability_policy`. No model
-object injection is required. The model declares15 outputs and one-day lookback.
+object injection is required. Persistence declares ten outputs and one-day lookback.
 SE-CMAL uses the same flow with its existing model/artifact, group scope where
 applicable,365-day lookback and15 outputs. Start with a short eligible batch;
 inspect failures and measured disk growth before extending dates.
@@ -114,16 +115,17 @@ For a comparison matched to a shorter issued forecast, set
 `forecast_horizon_steps` on the hindcast flow for models whose declared
 contract permits the requested number of periods. Use a distinct run ID from
 any wider replay. The Nepal SE CMAL and Engression 7 December staging issue
-used ten periods starting at leads −6 through 210 hours. For the historical
-comparison at that configuration, use ten periods for both models and
-compare against the same ten leads of daily-grid persistence's fixed output.
+used ten periods starting at leads −6 through 210 hours. Request ten periods
+for SE CMAL and Engression to match newly generated persistence hindcasts.
+For already stored fifteen-period runs, use the same ten leads when presenting
+a comparison against a ten-period model.
 For the shortened Nepal Aquacast replay, set `issue_batch_size=1`. The
 single-issue prediction path passed the ten-period contract on staging, while
 the multi-issue mode failed the stored-output checks.
 Keep the −6-hour straddling period distinct from the complete future periods.
 Use the [threshold run-file preview](rated-threshold-skills.md#run-a-threshold-preview-from-a-run-file)
-for matched event scores. The older paired continuous-skill flow is specific to
-the two-model, fifteen-period comparison.
+for matched event scores. The paired continuous-skill flow accepts matching
+ten-period or matching fifteen-period SE CMAL and persistence runs.
 
 For longer SE-CMAL runs, qualify all four retained weather variables plus the
 entire lookback. Older radiation must be backfilled where absent. Do not advertise
@@ -229,9 +231,9 @@ of the approved native binding. Weather declarations remain independently
 qualified; provisional conversion does not relax weather availability. The
 normal native reader and `merge_rating_days` provide sample-first aggregation.
 Run bounds must fit the configured reconciliation window, and SE-CMAL still needs
-its complete declared lookback. The persistence model uses the same 15-output
-grid, including the separately scored -6-hour straddling period and 14 complete
-future periods at 18 through 330 hours.
+its complete declared lookback. Persistence uses ten output periods on the same
+grid, including the separately scored −6-hour straddling period and nine complete
+future periods at leads 18 through 210 hours.
 
 Source availability and rating knowledge are independent choices. The default
 `recorded_only` uses the exact native capture's original `registered_at`; unknown

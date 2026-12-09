@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from random import Random
 from uuid import uuid4
@@ -28,7 +29,7 @@ def _inputs() -> StationModelInputs:
         station_id=StationId(uuid4()),
         issue_time=issue,
         time_step=timedelta(days=1),
-        forecast_horizon_steps=15,
+        forecast_horizon_steps=10,
         time_grid=model.data_requirements.time_grid,
         data=StationInputData(
             past_targets=pl.DataFrame(
@@ -48,7 +49,7 @@ def _inputs() -> StationModelInputs:
 
 
 class TestDailyGridPersistence:
-    def test_same_fifteen_periods_as_se_cmal(self) -> None:
+    def test_ten_periods_match_nepal_se_cmal_and_engression(self) -> None:
         model = daily_grid_persistence()
         inputs = _inputs()
         outputs, state = model.predict(DailyPersistenceArtifact(), inputs, Random(1))
@@ -57,13 +58,13 @@ class TestDailyGridPersistence:
             (stamp - inputs.issue_time).total_seconds() / 3600
             for stamp in ensemble.values["valid_time"].unique().sort()
         ]
-        assert leads == list(range(-6, 331, 24))
-        assert len([lead for lead in leads if lead >= 0]) == 14
+        assert leads == list(range(-6, 211, 24))
+        assert len([lead for lead in leads if lead >= 0]) == 9
         assert ensemble.period_definition is not None
         assert ensemble.period_definition.grid.phase == timedelta(hours=18)
         assert (
             ensemble.values.filter(pl.col("quantile") == 0.5)["value"].to_list()
-            == [100.0] * 15
+            == [100.0] * 10
         )
         assert state is None
 
@@ -117,6 +118,24 @@ class TestDailyGridPersistence:
         restored = model.deserialize_artifact(model.serialize_artifact(artifact))
         assert restored == artifact
         assert restored.training_grid == artifact.training_grid
+
+    def test_legacy_artifact_produces_ten_periods(self) -> None:
+        legacy_hash = "f87ffbadc1ba053cf77e64c92f9305480aef2a5e7196dabd62853a583463587d"
+        artifact = DailyPersistenceArtifact(spread_pct_per_step=0.03)
+        legacy = json.dumps(
+            {
+                "version": 1,
+                "config_hash": legacy_hash,
+                "spread_pct_per_step": 0.03,
+                "training_grid": artifact.training_grid.model_dump(mode="json"),
+            }
+        ).encode()
+        model = daily_grid_persistence()
+        assert model.serialize_artifact(artifact) == legacy
+        forecasts, _ = model.predict(
+            model.deserialize_artifact(legacy), _inputs(), Random(1)
+        )
+        assert forecasts["discharge"].forecast_horizon_steps == 10
 
     def test_past_only_requires_explicit_execution_horizon(self) -> None:
         with pytest.raises(
@@ -175,20 +194,20 @@ def test_real_hindcast_preparation_delivers_available_last_period(policy: str) -
         observations=[observation],
         forcing=[],
         start=start,
-        end=ensure_utc(issue + timedelta(days=15)),
+        end=ensure_utc(issue + timedelta(days=10)),
         static=None,
         observed_availability={observation.id: ensure_utc(issue - timedelta(hours=5))}
         if policy == "recorded_only"
         else None,
     )
     outputs, _ = model.predict(
-        DailyPersistenceArtifact(), prepared.for_issue(issue, 15), Random(1)
+        DailyPersistenceArtifact(), prepared.for_issue(issue, 10), Random(1)
     )
     ensemble = outputs["discharge"]
-    assert ensemble.forecast_horizon_steps == 15
+    assert ensemble.forecast_horizon_steps == 10
     assert (
         ensemble.values.filter(pl.col("quantile") == 0.5)["value"].to_list()
-        == [100.0] * 15
+        == [100.0] * 10
     )
     assert min(ensemble.values["valid_time"]) == issue - timedelta(hours=6)
 

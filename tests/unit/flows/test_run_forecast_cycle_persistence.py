@@ -213,9 +213,10 @@ def test_persistence_uses_only_rating_discharge_known_at_issue(late: bool) -> No
     assert forecast is not None and forecast.issued_at == issue
     assert forecast.nwp_cycle_source is NwpCycleSource.RUNOFF_ONLY
     assert forecast.nwp_cycle_reference_time is None
+    assert forecast.ensemble.forecast_horizon_steps == 10
     assert (
         forecast.ensemble.values.filter(pl.col("quantile") == 0.5)["value"].to_list()
-        == [record.discharge] * 15
+        == [record.discharge] * 10
     )
     assert forecast.input_lineage is not None
     assert forecast.input_lineage.rating_input is not None
