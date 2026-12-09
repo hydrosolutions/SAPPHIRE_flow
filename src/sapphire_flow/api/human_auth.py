@@ -4,11 +4,13 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlsplit
 
 import jwt
 import sqlalchemy as sa
+import structlog
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from fastapi import Depends, HTTPException, Request
@@ -23,6 +25,9 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ids import StationId
 
 _PREFIX = "SAPPHIRE_HUMAN_OIDC_"
+_MFA_SWITCH = "SAPPHIRE_HUMAN_REQUIRE_MFA"
+_ACCESS_TOKEN_TYP = "Bearer"
+log = structlog.get_logger(__name__)
 _MAX_LIFETIME_SECONDS = 1800
 _CLOCK_SKEW_SECONDS = 60
 _ALGORITHMS = frozenset({"RS256", "ES256"})
@@ -30,6 +35,11 @@ _ALGORITHMS = frozenset({"RS256", "ES256"})
 
 class HumanAuthError(ValueError):
     pass
+
+
+class MfaRequirement(Enum):
+    REQUIRED = "true"
+    DISABLED = "false"
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -40,6 +50,7 @@ class OidcConfig:
     algorithm: str
     mfa_amr_values: frozenset[str]
     mfa_acr_values: frozenset[str]
+    mfa: MfaRequirement = MfaRequirement.REQUIRED
 
     def __post_init__(self) -> None:
         for name, url in (("issuer", self.issuer), ("jwks_url", self.jwks_url)):
@@ -50,7 +61,11 @@ class OidcConfig:
             raise ConfigurationError("human OIDC audience is required")
         if self.algorithm not in _ALGORITHMS:
             raise ConfigurationError("human OIDC algorithm must be RS256 or ES256")
-        if not self.mfa_amr_values and not self.mfa_acr_values:
+        if (
+            self.mfa is MfaRequirement.REQUIRED
+            and not self.mfa_amr_values
+            and not self.mfa_acr_values
+        ):
             raise ConfigurationError("human OIDC MFA assurance values are required")
 
 
@@ -60,11 +75,24 @@ def _csv_env(name: str) -> frozenset[str]:
     )
 
 
+def _load_mfa_requirement() -> MfaRequirement:
+    raw = os.environ.get(_MFA_SWITCH, "")
+    if raw == "":
+        return MfaRequirement.REQUIRED
+    try:
+        return MfaRequirement(raw)
+    except ValueError:
+        raise ConfigurationError(f"{_MFA_SWITCH} must be 'true' or 'false'") from None
+
+
 def load_oidc_config() -> OidcConfig | None:
     names = ("ISSUER", "AUDIENCE", "JWKS_URL", "ALGORITHM", "MFA_AMR", "MFA_ACR")
     values = {name: os.environ.get(f"{_PREFIX}{name}", "").strip() for name in names}
+    mfa = _load_mfa_requirement()
     if not any(values.values()):
         return None
+    if mfa is MfaRequirement.DISABLED:
+        log.warning("human_oidc_mfa_check_disabled", switch=_MFA_SWITCH)
     return OidcConfig(
         issuer=values["ISSUER"],
         audience=values["AUDIENCE"],
@@ -72,6 +100,7 @@ def load_oidc_config() -> OidcConfig | None:
         algorithm=values["ALGORITHM"],
         mfa_amr_values=_csv_env(f"{_PREFIX}MFA_AMR"),
         mfa_acr_values=_csv_env(f"{_PREFIX}MFA_ACR"),
+        mfa=mfa,
     )
 
 
@@ -134,6 +163,8 @@ class HumanTokenVerifier:
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject.strip():
             raise HumanAuthError("OIDC subject is missing")
+        if claims.get("typ") != _ACCESS_TOKEN_TYP:
+            raise HumanAuthError("OIDC token is not an access token")
         times = (claims.get("iat"), claims.get("exp"), claims.get("nbf"))
         if any(type(value) is not int for value in times):
             raise HumanAuthError("OIDC token times must be integer timestamps")
@@ -150,6 +181,8 @@ class HumanTokenVerifier:
             or exp <= now - _CLOCK_SKEW_SECONDS
         ):
             raise HumanAuthError("OIDC token is outside its allowed time window")
+        if self._config.mfa is MfaRequirement.DISABLED:
+            return
         amr = claims.get("amr")
         acr = claims.get("acr")
         valid_amr = False

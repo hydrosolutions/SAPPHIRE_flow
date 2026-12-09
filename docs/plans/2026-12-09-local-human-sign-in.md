@@ -318,6 +318,67 @@ and a new independent security review before any code.
 Tests: an integration test (marked, existing container pattern) for the
 verifier against the real IdP, covering 1, 2 and 6.
 
+#### M1 result and decision record (spike run 2026-12-09, local Docker only)
+
+**Recommendation (PROVISIONAL, pending the security review, staging/Nepal-host memory measurements and a real-browser check): Keycloak 26.4.7. Zitadel v4.4.0 fails criterion 2.** Both
+ran against identical criteria with the unmodified `HumanTokenVerifier` and the
+real `PyJWKClient` over HTTPS (Caddy internal CA, issuer URL equal to the JWKS
+host). Images: `quay.io/keycloak/keycloak:26.4.7` (tag 26.4 digest
+`sha256:9409c59b...`), `ghcr.io/zitadel/zitadel:v4.4.0`
+(`sha256:3e5191e7...`), `postgres:17`, `caddy:2`. Scripts were throwaway and are
+not committed (no spike convention in the repo); the evidence below is the
+record. Staging and the Nepal cloud host were NOT touched.
+
+| # | Criterion | Keycloak | Zitadel |
+|---|---|---|---|
+| 1 | Verifier accepts a real token: RS256, `iss`, `aud`, `iat`, `nbf`, lifetime 300 s | PARTIAL (rests on a static `nbf`): Keycloak emits no `nbf`; a hardcoded-claim mapper `nbf: 0` (config only) satisfies the verifier. It carries no meaning; the `iat`/`exp` window still binds. Security review should accept or reject this | PASS: native `nbf`, `iat`, 300 s; `aud` is a list of project and client ids, so `SAPPHIRE_HUMAN_OIDC_AUDIENCE` would be the numeric project id (cannot be a chosen name) |
+| 2 | `amr`/`acr` present for password+TOTP, absent for password-only (real tokens) | PASS: native `oidc-amr-mapper` + per-step reference config: TOTP token `amr [pwd, otp]`, `acr mfa`; password-only `amr [pwd]`, `acr pwd`. Verifier with `MFA_AMR=otp` (or `MFA_ACR=mfa`) accepts the first and rejects the second. A client asking `acr_values=pwd` gets a token the verifier rejects | FAIL: access token has NO `amr`/`acr` (only the ID token has `amr [pwd, otp, mfa]`, which the API must not accept). Actions v1 `pre access token` sees only org, application, claims, user: not the login methods. A static action claim makes the verifier accept a REAL password-only token (reproduced: user without TOTP under relaxed policy was accepted). Only custom code outside the IdP could fix it: the plan says escalate, not relax |
+| 3 | HTTPS JWKS reachable from a container on the deployment network, `iss` equals config | PASS (container verify ACCEPT; issuer `https://idp.localhost:8443/realms/sapphire`; port is part of `iss`) | PASS (same method, issuer `https://idp.localhost:8444`; needs `h2c` upstream in Caddy and the external port set to match) |
+| 4 | Memory (ceiling 1 GB resident, agreed up front), local only | PARTIAL (local Docker only, ceiling met there): 575 MiB idle, 584 MiB after 108 logins (12 parallel TOTP + 96), cgroup anon 594 -> 607 MB, peak incl. file cache 832 MB at a 1 GiB limit; plus about 80 MiB Postgres share. Start 10 s, upgrade restart-to-ready 16 s. Staging and Nepal-host numbers NOT measured | PASS: 170 MiB idle, 200 MiB after 108 logins (3.4 s for 12 parallel; 25 s for 96). Postgres 118-160 MiB. Not measured on staging or Nepal host |
+| 5 | Config as code, no secrets | PASS: realm JSON imported by `--import-realm` on every fresh stack (flow, clients, mappers, lifetimes, lockout, password policy, events retention, locales); `partial-export` has 0 users, 0 secret keys; no secret in the file | PARTIAL: no declarative export; the same settings were applied by about ten Management API calls (scriptable, a Terraform provider exists but was not tried) |
+| 5a | Reload and mid-edit expiry without third-party cookies | PARTIAL (protocol evidence only, no real browser): refresh-token grant is a plain POST with CORS (no cookie); refresh tokens rotate; reuse of a rotated token returns `invalid_grant` and kills the chain; refreshed token keeps `amr`/`acr`/`sub`; `prompt=none` as a TOP-LEVEL redirect restores a code from the session cookie with MFA claims intact; idle limit enforced (6 s test: refresh after 10 s refused). NOT tested in a real browser with third-party cookies blocked; draft preservation across reload is a dashboard contract item (M4) | refresh rotation works and CORS is allowed, but reuse of an old token does NOT revoke the newest one |
+| 5b | Footprint, Nepali, upgrade/rollback | Login page about 1.78 MB uncompressed first load (patternfly css 1.57 MB), about 182 KB when Caddy adds `encode gzip zstd` (6 s at 256 kbit/s), assets cached 30 days. Nepali is NOT built in (37 locales, no `ne`/`hi`), but realm localisation overrides for `ne` work and render (4 keys proven; a full translation is owed). Upgrade 26.3.5 -> 26.4.7 on a populated DB: ok, same `sub`, old refresh token still valid, 16 s. Rollback = restore the pre-upgrade `pg_dump` (older image on the migrated DB only warns and is unsafe): ok, same `sub`, 29 s | Login page 14 KB. Nepali impossible: `ne` is rejected even for custom login text ("Language is not supported"). Upgrade/rollback NOT tested |
+| 6 | `sub` stable; CLI-created user resolves; disabled gets 401; key rotation; lockout; audit | PASS: `sub` identical across logins (and after upgrade/rollback); `hydrologists create` user resolves through `require_human_principal` against the real migrated DB; password-only token refused with MFA required; after CLI `disable` the same unexpired bearer gets 401. Key rotation: adding a new ACTIVE key at once makes the long-lived API verifier reject new tokens (cooldown 60 s, cache 300 s); the safe order is passive key first, wait more than 300 s, activate, retire the old key later (rehearsed: new token accepted immediately after activation; old token still accepted until the cache refreshes). Lockout: 5 wrong passwords then the correct password+TOTP refused, the response does not reveal the lock, admin unlock works, auto-unlock after the wait works (15 s test; 900 s configured). IdP disable: refresh and login refused. Audit: 51 LOGIN_ERROR / 142 LOGIN events with error codes, USER_DISABLED_BY_TEMPORARY_LOCKOUT, admin events for user/realm/key changes; retention 90 days set in the export. Account linking: an existing user linked by the admin API to a second realm keeps the same `sub`; a brokered login carries NO MFA claim (`amr []`, `acr pwd`), so the verifier rejects it while MFA is required: institutional SSO later needs a post-login TOTP step or the institution's MFA mapped to `otp` | `sub` stable; the container verifier accepts; lockout after 5 attempts works (user state LOCKED, admin unlock 200); event store has password/OTP check events. Key rotation not tested (no manual rotation API used). Real password-only token cannot be rejected (see 2) |
+
+Assurance policy per mode: with `SAPPHIRE_HUMAN_REQUIRE_MFA=true` the realm
+requires TOTP (flow above) and the API demands `amr` containing `otp`. With
+`false` the API ignores `amr`/`acr` (a token without them is accepted); the realm
+may then allow password-only login, but it must still issue an access token with
+`typ: Bearer`, `aud`, `nbf`, `iat` and `exp` within the lifetime limit. The API
+now also refuses any token whose `typ` is not `Bearer` (ID `ID`, refresh
+`Refresh`) in both modes; Keycloak access tokens carry `typ: Bearer`. Zitadel
+access tokens carry no `typ` claim, so choosing Zitadel would need a change to
+that check (a constant today, no config knob).
+
+Settings the M3 realm export must contain (all proven above): browser flow
+"cookie OR (level 1: password) + (level 2: OTP)" via
+`conditional-level-of-authentication`; `acr.loa.map {pwd:1, mfa:2}` and client
+`default.acr.values mfa`; authenticator references `pwd` on the password form
+and `otp` on the OTP form with `oidc-amr-mapper` on the access token;
+audience mapper `sapphire-flow-api` (access token only); static `nbf`
+mapper (see criterion 1); public client, PKCE S256, no direct-access grants,
+exact redirect and web origin; `accessTokenLifespan 300`, SSO idle 1800 /
+max 43200; `revokeRefreshToken true`; brute force 5 failures, 900 s;
+password policy `length(12) and notUsername`, PBKDF2-SHA512 210000 iterations
+(Keycloak's own default; a bundled breach blacklist needs a file on the server and
+was not set); events and admin events on, 90 days; `hostname`
+set to the HTTPS issuer with `proxy-headers xforwarded`.
+
+Findings for later milestones: (1) TOTP codes are replay-protected, so
+two logins in the same 30 s step fail (the M3 test must wait). (2) The login
+cookies are `Secure`, `HttpOnly`, but `SameSite=None`. (3) Token-endpoint
+preflight answered `Access-Control-Allow-Origin` for an unregistered origin
+(Keycloak validates the web origin on the real request); not an API CORS issue.
+(4) Add `encode gzip zstd` to the Caddy route for the IdP, and keep the
+admin console unrouted (not exercised here). (5) A test-only second client
+with `default.acr.values pwd` produced the real password-only token; it must not
+exist in the committed realm.
+
+Not verified: staging and Nepal cloud host memory; third-party-cookie-blocked
+browser behaviour; Zitadel upgrade, rollback and key rotation; a committed
+integration test (the harness needs a running IdP and has no repository
+convention; M3 should add the realm-import-based test); full Nepali strings.
+
 ### M2. Compose service and Caddy route (HIGH RISK: container/compose, network exposure)
 
 First replace the stale in-API session text in `security.md:239-251` (HS256
