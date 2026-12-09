@@ -3277,6 +3277,24 @@ table-browser `_PROTECTED_INPUT_TABLES`, and `test_operator_grant_matrix.py` /
 `tests/integration/db/test_manual_stage_import.py` and the grant-matrix and
 protected-table tests.
 
+### CHWRR daily-discharge reference (level-correction Stage 1, M0b)
+
+`cli/import_reference_discharge.py` (operator role, dry run unless `--apply`) calls
+`services/reference_discharge_import.py`, which writes only `reference_daily_discharge`
+through `store/reference_discharge_store.py` (Protocol `protocols/reference_discharge.py`).
+CHWRR daily discharge is the TRAINING TRUTH; this table is a read-only comparison copy and must
+never be read by training, QC, forecast, polling, onboarding or any worker-role code (the worker
+has no grant; the only reader is the M3 diagnose path as `sapphire_api`). It must never write
+`observations`. The file parser is `adapters/dhm_files.py::parse_daily_flow` (shared with the
+October delivery); the file name must be `DFL_<station>.txt` of its own station; `day` is the
+Nepal civil date. Insert-only: an identical stored day is skipped, a different value is refused
+(no supersede), a delivery id is bound to one file digest. Station-keyed advisory lock, never the
+tenant lock. Migration 0105 operator guard triggers: insert and truncate (18 guards in all). A
+change here must keep the bootstrap exclusion list, `_PROTECTED_INPUT_TABLES`,
+`test_operator_grant_matrix.py`, `test_tables_protected_storage.py` and the isolation oracle
+table count (77) in step. Verify `tests/unit/services/test_reference_discharge_import.py`,
+`tests/integration/db/test_reference_discharge_import.py` and the protected-table tests.
+
 ### Level corrections (level-correction Stage 1, M1)
 
 `cli/level_corrections.py` (operator role, dry run unless `--apply`) calls

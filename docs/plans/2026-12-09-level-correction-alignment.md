@@ -189,6 +189,26 @@ Exit: a representative timestamped delivery with a declared stage reference;
 `GHT_450` and `GHT_280` for 2024 and 2025 imported in dry run and the counts
 compared with the files; the exclusion tests pass.
 
+### M0b. CHWRR daily discharge as a read-only reference table (Stage 1, owner approved 2026-12-09)
+
+Owner decision 2026-12-09: CHWRR daily discharge is the training truth, so the
+`DFL_<station>.txt` files are loaded into their own table
+`reference_daily_discharge` (migration 0105) purely so the M3 diagnose endpoint can
+compare converted-from-stage discharge with it. Part of Stage 1 by owner approval.
+Not `observations`; training, QC, forecast and polling code never read it (no
+worker grant). Protected like `manual_stage_readings`: excluded from the blanket
+SELECT and the table browser, `sapphire_api` named SELECT for the M3 diagnose
+path only, operator `SELECT, INSERT` with a `chwrr` tenant guard trigger.
+Insert-only, one value per station and Nepal civil day; a later delivery that
+disagrees is refused (no supersede in M0b). Import CLI
+`cli/import_reference_discharge.py`: dry run default, `--apply`, station-keyed lock,
+audit row with the file sha256, replay is a no-op, a delivery id is bound to one
+file digest. The format was inspected read-only on the delivered files (CRLF, year
+lines with trailing blank, decimal station codes, daily dates ascending); the existing
+`parse_daily_flow` already parses all 24 delivered DFL files, so it is reused.
+Tests: synthetic fixtures only (service, CLI, parser layout, database grants, guard,
+read exclusions, constraints, dry run, downgrade refusal).
+
 ### M1. Storage, pure apply function, developer CLI (HIGH RISK: live-DB migration)
 
 Scope: table `level_corrections` only (fields of decision 3; `requested_by` free

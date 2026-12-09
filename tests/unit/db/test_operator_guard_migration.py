@@ -79,10 +79,15 @@ class TestBootstrapExpectsExactlyTheMigrationsTriggers:
             for table in ("manual_stage_readings", "level_corrections")
             for event in ("insert", "update", "truncate")
         }
+        # Migration 0105: insert-only reference table, no update guard.
+        created |= {
+            f"trg_reference_daily_discharge_operator_guard_{event}"
+            for event in ("insert", "truncate")
+        }
         sql = _BOOTSTRAP_SQL.read_text()
         named = set(re.findall(r"'(trg_[a-z_]+_operator_guard_[a-z]+)'", sql))
         assert named == created
-        assert len(created) == 16
+        assert len(created) == 18
 
     def test_the_bootstrap_names_the_role_the_guard_watches(self) -> None:
         module = _load()

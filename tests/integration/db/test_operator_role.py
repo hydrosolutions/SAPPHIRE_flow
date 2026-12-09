@@ -933,7 +933,7 @@ class TestBootstrapConvergesToTheSafeStateWhenTheGuardIsBroken:
             db.scalar(
                 "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%operator_guard%'"
             )
-            == 16
+            == 18
         )
 
 
@@ -1793,5 +1793,5 @@ class TestCurrentHeadDowngradeRefusal:
         with pytest.raises(RuntimeError, match="0095 retains.*downgrade refused"):
             _alembic("downgrade", "0066")
         assert snapshot() == before
-        assert _guard_object_counts(db) == (16, 5)
+        assert _guard_object_counts(db) == (18, 6)
         assert _dml_privileges(db)

@@ -1270,6 +1270,18 @@ failing row in PostgreSQL's server error detail (the operator already holds `SEL
 exposure); (b) the dry-run test does not check audit rollback through the CLI argument wiring; (c) the
 changed-stage-reference rejection is tested with the fake store only.
 
+**CHWRR daily-discharge reference (Plan 545 M0b, migration `0105`).** `reference_daily_discharge` holds delivered
+CHWRR daily discharge (restricted DHM data) as a read-only reference for the diagnose comparison. It is the training
+truth's copy, so it must never become an input by accident: it is not in `observations`, it is excluded from the blanket
+runtime `SELECT` and from the admin table browser (`_PROTECTED_INPUT_TABLES`), `sapphire_worker` has no grant (so
+training, QC, forecasting and polling cannot read it), and `sapphire_api` has one named `SELECT` used only by the
+diagnose path. The operator holds `SELECT` and `INSERT` only (inside the `operator_guard_ok` block): no `UPDATE`, no
+`DELETE`, no sequence. Migration `0105` adds `trg_reference_daily_discharge_operator_guard_insert` (function
+`operator_guard_reference_discharge_row`, `SECURITY INVOKER`, `WHEN (session_user = 'sapphire_operator')`, pinned
+`search_path`; refuses a station outside tenant `chwrr`) and the shared `operator_guard_truncate` trigger; the bootstrap
+counts them (18 in all). The import takes the station-keyed advisory lock (`PgReferenceDischargeStore.lock_station`,
+namespace `0x52454644`), never `lock_tenant`. The audit row carries the file digest, never values.
+
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
 `operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers

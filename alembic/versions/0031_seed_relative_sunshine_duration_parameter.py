@@ -48,7 +48,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(
-        sa.text(
-            "DELETE FROM parameters WHERE name = 'relative_sunshine_duration'"
-        )
+        sa.text("DELETE FROM parameters WHERE name = 'relative_sunshine_duration'")
     )

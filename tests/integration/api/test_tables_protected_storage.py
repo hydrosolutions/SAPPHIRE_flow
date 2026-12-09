@@ -34,6 +34,7 @@ TABLES = (
     "bafu_unit_observation_read_state",
     "manual_stage_readings",
     "level_corrections",
+    "reference_daily_discharge",
 )
 
 

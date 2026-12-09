@@ -106,6 +106,28 @@ The delivery id and operator handle must be non-blank, trimmed and at most 128 c
 before any database write so a rejected row (which PostgreSQL would log) is never sent. A replay must repeat
 the original `--stage-reference`.
 
+## CHWRR daily discharge reference (DFL files, Plan 545 M0b)
+
+CHWRR daily discharge is the truth the models train on. To let the diagnose
+endpoint compare it with discharge converted from stage, the same `DFL_<station>.txt`
+files are loaded into the read-only reference table `reference_daily_discharge`.
+It is not `observations`; training, QC and forecasting never read it. Run as the
+operator role, first without `--apply`:
+
+```sh
+uv run python -m sapphire_flow.cli.import_reference_discharge \
+  --config /etc/sapphire/config.toml --file /private/dhm/DFL_450.txt \
+  --tenant chwrr --delivery-id <unique-delivery-id> --operator <handle>
+```
+
+The file name must be `DFL_<station>.txt` of the station in its title; the station
+must exist. One value per station and Nepal civil day. Re-running a file is a no-op;
+a file overlapping an earlier delivery adds only the new days; a file that gives a
+different value for a stored day is refused and nothing is written (the table is
+insert-only; correcting a stored day needs an owner decision). A delivery id is tied
+to one file (its sha256). Days must be in the past and at most 100000 m3/s. The file
+must be outside the checkout; no values are logged.
+
 ## Level-correction records (developer and test CLI, Plan 545 M1)
 
 Stores a time-limited stage correction of the automatic water-level series. In

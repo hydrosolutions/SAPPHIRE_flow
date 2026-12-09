@@ -3911,6 +3911,41 @@ manual_stage_readings = sa.Table(
     ),
 )
 
+# Plan 545 M0b: delivered CHWRR daily discharge, a read-only reference for the M3
+# comparison. Never in `observations`; nothing in training, QC, forecasting or
+# polling reads it. Insert-only; excluded from the blanket runtime SELECT and the
+# table browser.
+reference_daily_discharge = sa.Table(
+    "reference_daily_discharge",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "station_id", UUID(as_uuid=True), sa.ForeignKey("stations.id"), nullable=False
+    ),
+    sa.Column("day", sa.Date, nullable=False),
+    sa.Column("discharge_m3s", sa.Double, nullable=False),
+    sa.Column("delivery_id", sa.Text, nullable=False),
+    sa.Column("source_file", sa.Text, nullable=False),
+    sa.Column("source_sha256", sa.Text, nullable=False),
+    sa.Column("imported_by", sa.Text, nullable=False),
+    sa.Column("imported_at", sa.DateTime(timezone=True), nullable=False),
+    sa.UniqueConstraint("station_id", "day", name="uq_reference_daily_discharge_day"),
+    sa.CheckConstraint(
+        "discharge_m3s >= 0 AND discharge_m3s < 'Infinity'::float8",
+        name="ck_reference_daily_discharge_value",
+    ),
+    sa.CheckConstraint(
+        "length(btrim(delivery_id)) > 0 AND length(btrim(imported_by)) > 0 "
+        "AND source_sha256 ~ '^[0-9a-f]{64}$'",
+        name="ck_reference_daily_discharge_identity",
+    ),
+)
+
 # Plan 545 M1: time-limited stage corrections of the automatic water-level series.
 # Add and end only; half-open [valid_from, valid_to); no overlap per station and
 # series. Nothing reads or applies them in Stage 1.
