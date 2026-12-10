@@ -1326,8 +1326,11 @@ concurrent insert just committed once the advisory lock is granted. Lock order i
 then the row (store and CLI); a direct session that locks the row first can deadlock with them and PostgreSQL
 aborts one transaction (40P01), never producing an overlap. Roles outside the operator (superuser, migrator) are
 guarded only by the partial unique index (one open record per station). `stacks_on_proof_offset` is record-only
-in Stage 1: nothing checks it against the rating-reference offset; enforcement belongs to Stage 2 (M2/M4a,
-decision 9). The table is not
+in the table: nothing checks it at write time. The pure activation check
+(`services/level_correction_apply.py::check_stacks_on_proof_offset`, Stage 2 M6a) exists but no route calls it
+yet (M6b). Migration 0108 lets two protected functions (the derived-evidence insert guard and the SECURITY DEFINER
+frozen rating-history reader) accept an optional `level_correction` evidence key; no grant, role, trigger or table
+changed. The table is not
 restricted DHM data, but it carries free-text reasons and names (`requested_by`, `surveyed_by`), so it follows the
 manual-stage pattern: excluded from the blanket runtime `SELECT` and from the admin table browser
 (`_PROTECTED_INPUT_TABLES`); `sapphire_api` has one named `SELECT` and `sapphire_worker` none (Stage 2 grants a

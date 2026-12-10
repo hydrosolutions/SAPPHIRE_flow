@@ -510,6 +510,21 @@ Acceptance tests.
     parameters and the fingerprint CHANGES; with `correction=None` the evidence
     and fingerprint are byte-identical to before.
 
+*M6a implementation notes (decisions, 2026-12-10).* (1) Migration number: M6a landed as
+`0108_level_correction_evidence`, so the "0108 API write grants" migration of M2-write is renumbered to the next
+free number (0109 or later, at merge). (2) Where the correction lineage lives: in the evidence JSON, not a column.
+The protected provisional row's `content` text is hash-bound by its fingerprint and already carries all other
+lineage, so the key `level_correction` goes there (and in `rating_derived_discharge.content`); no new column,
+table, trigger or grant. (3) The peak inverse in `api/forecast_peak_comparison.py` does NOT read frozen evidence
+today: it reads config bindings and the live reference. M6a adds the seam (`_convert_peak(correction=...)`, taking
+the frozen record) and `frozen_correction_from_content`; M6b must route the frozen record from the issued
+forecast's evidence to it. (4) Acceptance 4 is read as: for a corrected level, `select_rating_for_corrected_level`
+reports an expired curve (selector ignores `valid_to`), a missing curve or a proof bound to another curve as a
+gap, and takes the offset from the proof bound to the chosen curve. The existing uncorrected expired-rating
+provisional paths are unchanged. (5) The 0073 provisional insert trigger ignores the new key and range-checks the
+raw level; left untouched in M6a (stricter, never looser). (6) `check_stacks_on_proof_offset` uses only its
+`acknowledged` argument (the record's own flag is not consulted); M6b decides what it passes.
+
 ### M6b. Apply in live paths behind per-station activation
 The worker role has no SELECT on `level_corrections` (restricted on purpose), so
 the forecast cycle cannot read corrections today. M6b adds a NEW reviewed worker

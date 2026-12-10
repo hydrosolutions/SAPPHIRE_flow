@@ -31,6 +31,11 @@ from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import InterpolationMethod
 from sapphire_flow.types.forecast import OperationalForecast
 from sapphire_flow.types.ids import RatingCurveId, StationId
+from sapphire_flow.types.level_correction import (
+    FrozenLevelCorrection,
+    LevelCorrection,
+    remove_level_correction,
+)
 from sapphire_flow.types.rating_curve import RatingCurve
 from sapphire_flow.types.rating_reference import (
     OwnerAssumedZeroReference,
@@ -211,6 +216,7 @@ def _convert_peak(
     converter: RatingConverter | None,
     reason: ComparisonReason | None,
     as_of: UtcDatetime,
+    correction: LevelCorrection | FrozenLevelCorrection | None = None,
 ) -> PeakWaterLevelResponse:
     validity = _peak_validity(peak, curve) if curve is not None else None
     assumed = isinstance(reference, OwnerAssumedZeroReference)
@@ -246,7 +252,16 @@ def _convert_peak(
             if result.status is not InverseRatingStatus.IN_RANGE:
                 status = result.status.value
             if result.water_level is not None:
-                level = result.water_level - (0.0 if assumed else reference.offset_m)
+                frame_level = result.water_level
+                effective_offset = 0.0 if assumed else reference.offset_m
+                if correction is not None and peak.valid_time is not None:
+                    # The frozen state carries the offset frame it was applied in.
+                    if isinstance(correction, FrozenLevelCorrection):
+                        effective_offset = correction.effective_offset_m
+                    frame_level = remove_level_correction(
+                        frame_level, peak.valid_time, [correction]
+                    )
+                level = frame_level - effective_offset
                 if not math.isfinite(level):
                     level, status = None, "invalid_conversion"
         except (RatingConversionError, OverflowError, ZeroDivisionError):

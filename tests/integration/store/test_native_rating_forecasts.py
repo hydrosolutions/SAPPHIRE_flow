@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import asdict, replace
 from datetime import date, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import polars as pl
@@ -57,7 +58,14 @@ from tests.integration.store.test_rejected_forecast_store import (
 )
 
 
-def native_pair(conn: sa.Connection) -> tuple[OperationalForecast, OperationalForecast]:
+def native_pair(
+    conn: sa.Connection,
+    *,
+    level: float = 0.2,
+    correction: Callable[[StationId], LevelCorrection] | None = None,
+    offset_m: float = 0.0,
+    evidence_hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> tuple[OperationalForecast, OperationalForecast]:
     tenants = PgTenantStore(conn)
     tenant_id = _ensure_chwrr(tenants)
     with legacy_station_columns(conn):
@@ -111,7 +119,7 @@ def native_pair(conn: sa.Connection) -> tuple[OperationalForecast, OperationalFo
     file = conn.execute(sa.select(rating_delivery_files)).mappings().one()
     curve = max(curves, key=lambda c: c.valid_from)
     obs = make_observation(
-        station_id=sid, parameter="water_level", value=0.2, timestamp=_NOW
+        station_id=sid, parameter="water_level", value=level, timestamp=_NOW
     )
     PgObservationStore(conn).store_observations([obs])
     custody = NativeFeedCustody(
@@ -138,7 +146,7 @@ def native_pair(conn: sa.Connection) -> tuple[OperationalForecast, OperationalFo
         curve_unit="m",
         level_reference="gauge_zero",
         curve_reference="gauge_zero",
-        offset_m=0.0,
+        offset_m=offset_m,
     )
     sample = derive_rating_sample(
         obs,
@@ -149,7 +157,13 @@ def native_pair(conn: sa.Connection) -> tuple[OperationalForecast, OperationalFo
         feed=custody,
         reference=reference,
         at=_NOW,
+        correction=None if correction is None else correction(sid),
     )
+    if evidence_hook is not None:
+        sample = replace(
+            sample,
+            content=canonical_content(evidence_hook(json.loads(sample.content))),
+        )
     assert sample.evidence_version == 1 and sample.capture_id is None
     values = asdict(sample)
     values.pop("warnings")
@@ -369,7 +383,11 @@ class TestNativeRatingForecasts:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sapphire_flow.types.forecast import OperationalForecast
+    from sapphire_flow.types.ids import StationId
+    from sapphire_flow.types.level_correction import LevelCorrection
 
 
 def test_invalid_newest_original_block_is_a_barrier(

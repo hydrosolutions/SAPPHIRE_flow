@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, cast
 
+from sapphire_flow.types.level_correction import EVIDENCE_KEY, FrozenLevelCorrection
 from sapphire_flow.types.rating_reference import (
     OwnerAssumedZeroReference,
     RatingReferenceProof,
@@ -78,6 +79,14 @@ class ProvisionalDischarge:
         )
         if set(reference) != {field.name for field in fields(reference_type)}:
             raise ValueError("provisional reference fields disagree with basis")
+        lineage = document.get(EVIDENCE_KEY)
+        if lineage is not None:
+            frozen = FrozenLevelCorrection.from_evidence(lineage)
+            expected = (
+                0.0 if basis == "owner_assumed_same_zero" else reference["offset_m"]
+            )
+            if frozen.effective_offset_m != expected:
+                raise ValueError("provisional correction offset frame disagreement")
         identities = {
             "id": self.feed_evidence_id,
             "tenant_id": self.tenant_id,

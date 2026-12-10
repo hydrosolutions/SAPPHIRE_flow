@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -16,6 +17,7 @@ from sapphire_flow.db.metadata import (
     rating_curves,
     rating_reference_proofs,
 )
+from sapphire_flow.services.provisional_discharge import convert_provisional_discharge
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.provisional_discharge_store import PgProvisionalDischargeStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
@@ -32,6 +34,7 @@ from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 from tests.conftest import make_station_config
 from tests.integration.legacy_ratings import store_legacy_rating_curve
 from tests.integration.legacy_stations import legacy_station_columns
+from tests.unit.services.level_correction_seam_support import fixed_correction
 from tests.unit.services.test_provisional_discharge import NOW, convert, inputs
 
 if TYPE_CHECKING:
@@ -176,6 +179,42 @@ class TestProvisionalDischargeStore:
         )
         assert ordinary == []
         assert db_connection.scalar(sa.select(observations.c.value)) == args[0].value
+
+    def test_correction_lineage_is_stored_and_round_trips(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """M6a: the writer stores the corrected value and the record id; with
+        no correction the stored row is what it always was."""
+        obs, curve, feed, proof = seed(db_connection)
+        permit_fixture(db_connection, feed.tenant_id)
+        record = fixed_correction(curve)
+        corrected = convert_provisional_discharge(
+            observation=obs,
+            curves=[curve],
+            feed_evidence=feed,
+            reference_proof=proof,
+            at=NOW,
+            correction=record,
+        )
+        store = PgProvisionalDischargeStore(db_connection)
+        with pytest.raises(ValueError, match="disagreement"):
+            store.store_provisional_discharge(corrected, captured_at=NOW)
+        fingerprint = store.store_provisional_discharge(
+            corrected, captured_at=NOW, correction=record
+        )
+        stored = store.fetch_provisional_discharge(fingerprint)
+        assert stored == corrected
+        assert stored is not None
+        assert stored.discharge == pytest.approx(10.0 + (1.5 + 0.10 - 1.0) * 10.0)
+        assert json.loads(stored.content)["level_correction"]["record_id"] == str(
+            record.id
+        )
+        plain = convert(obs, curve, feed, proof)
+        assert "level_correction" not in json.loads(plain.content)
+        assert plain.fingerprint != corrected.fingerprint
+        assert store.store_provisional_discharge(plain, captured_at=NOW) == (
+            plain.fingerprint
+        )
 
     @pytest.mark.parametrize(
         "qc_change",

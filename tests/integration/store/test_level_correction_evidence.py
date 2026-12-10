@@ -1,0 +1,277 @@
+"""Plan 545 M6a: frozen level-correction lineage in protected derived evidence.
+
+Covers the capture guard (0080, patched by 0108), both history readers
+(`forecast_rating_input_history` 0095, `station_rating_history` 0085) and the
+protected provisional writer. Nothing here activates a correction."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from sapphire_flow.db.metadata import rating_derived_discharge
+from sapphire_flow.store.forecast_store import PgForecastStore
+from sapphire_flow.types.ids import LevelCorrectionId
+from sapphire_flow.types.level_correction import LevelCorrection
+from sapphire_flow.types.rating_reference import canonical_content, content_digest
+from tests.integration.cli.test_import_dhm_delivery import _NOW
+from tests.integration.store.test_forecast_rating_history import _v2_parent
+from tests.integration.store.test_native_rating_forecasts import native_pair
+from tests.integration.store.test_rejected_forecast_store import savepoint_factory
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sapphire_flow.types.forecast import OperationalForecast
+    from sapphire_flow.types.ids import StationId
+
+# Fixture curve: 0.0 m -> 2 m3/s, 0.1 m -> 3 m3/s (two points, range 0.0-0.1 m).
+RAW_IN_RANGE = 0.05
+OFFSET = 0.2
+
+
+def record_for(station_id: StationId, **overrides: object) -> LevelCorrection:
+    base: dict[str, object] = {
+        "id": LevelCorrectionId(uuid4()),
+        "station_id": station_id,
+        "method": "constant",
+        "offset_m": OFFSET,
+        "slope": 0.0,
+        "pivot_stage_m": None,
+        "range_min_m": 0.0,
+        "range_max_m": 0.1,
+        "valid_from": _NOW - timedelta(days=30),
+        "valid_to": None,
+        "basis": "estimated_from_pairs",
+        "reason": "paired readings",
+        "requested_by": "someone",
+        "created_at": _NOW - timedelta(days=30),
+        "fit_start": _NOW - timedelta(days=60),
+        "fit_end": _NOW - timedelta(days=30),
+    }
+    base.update(overrides)
+    return LevelCorrection(**base)  # type: ignore[arg-type]
+
+
+def store(conn: sa.Connection, parent: OperationalForecast) -> None:
+    PgForecastStore(
+        conn,
+        data_use=parent.data_use,
+        transaction_factory=savepoint_factory(conn),
+    ).store_forecast(parent)
+
+
+def forecast_history(
+    conn: sa.Connection, parent: OperationalForecast
+) -> dict[str, Any]:
+    return conn.scalar(sa.select(sa.func.forecast_rating_input_history(parent.id)))
+
+
+def station_history(conn: sa.Connection) -> dict[str, Any]:
+    row = conn.execute(sa.select(rating_derived_discharge)).mappings().one()
+    return conn.scalar(
+        sa.select(
+            sa.func.station_rating_history(
+                row["tenant_id"],
+                row["station_id"],
+                row["timestamp"],
+                row["timestamp"] + timedelta(hours=1),
+                True,
+            )
+        )
+    )
+
+
+def mutate(**changes: object) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    def hook(data: dict[str, Any]) -> dict[str, Any]:
+        data["level_correction"].update(changes)
+        return data
+
+    return hook
+
+
+class TestHistoryReaders:
+    def test_pre_m6a_row_without_the_key_reads_as_before(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, parent = native_pair(db_connection, level=RAW_IN_RANGE)
+        store(db_connection, parent)
+        sample = forecast_history(db_connection, parent)["samples"][0]
+        assert sample["discharge"] == pytest.approx(2.5)
+        assert sample["warnings"] == ["rating_expired_at_measurement", "qc_unassessed"]
+        assert station_history(db_connection)["samples"][0]["value"] == pytest.approx(
+            2.5
+        )
+
+    def test_correction_crossing_the_table_endpoint_is_read_back(
+        self, db_connection: sa.Connection
+    ) -> None:
+        # Raw 0.05 m is inside the curve; the corrected 0.25 m is above it.
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            correction=lambda sid: record_for(sid),
+        )
+        store(db_connection, parent)
+        sample = forecast_history(db_connection, parent)["samples"][0]
+        assert sample["discharge"] == pytest.approx(2.0 + (RAW_IN_RANGE + OFFSET) * 10)
+        assert "extrapolated_above" in sample["warnings"]
+        history = station_history(db_connection)["samples"][0]
+        assert history["value"] == pytest.approx(sample["discharge"])
+        assert "extrapolated_above" in history["warnings"]
+
+    def test_linear_record_with_reference_offset_is_read_back(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, parent = native_pair(
+            db_connection,
+            level=0.02,
+            offset_m=0.01,
+            correction=lambda sid: record_for(
+                sid,
+                method="linear",
+                offset_m=0.01,
+                slope=0.2,
+                pivot_stage_m=0.05,
+                range_min_m=0.0,
+                range_max_m=0.1,
+            ),
+        )
+        store(db_connection, parent)
+        frame = 0.02 + 0.01
+        corrected = frame + 0.01 + 0.2 * (frame - 0.05)
+        sample = forecast_history(db_connection, parent)["samples"][0]
+        assert sample["discharge"] == pytest.approx(2.0 + corrected * 10)
+
+    def test_row_whose_evidence_dropped_the_key_is_refused_on_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """The reader really uses the key: without it the corrected discharge's
+        extrapolation flag cannot be reproduced."""
+
+        def drop(data: dict[str, Any]) -> dict[str, Any]:
+            del data["level_correction"]
+            return data
+
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            correction=lambda sid: record_for(sid),
+            evidence_hook=drop,
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="rating history extrapolation"):
+            forecast_history(db_connection, parent)
+
+    def test_wrong_offset_frame_in_the_key_is_refused_on_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            correction=lambda sid: record_for(sid),
+            evidence_hook=mutate(effective_offset_m=0.5),
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="rating history reference"):
+            forecast_history(db_connection, parent)
+
+    def test_changed_parameter_changes_the_extrapolation_check(
+        self, db_connection: sa.Connection
+    ) -> None:
+        # Evidence says offset 0.0 although the discharge used 0.2.
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            correction=lambda sid: record_for(sid),
+            evidence_hook=mutate(offset_m=0.0),
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="rating history extrapolation"):
+            forecast_history(db_connection, parent)
+
+
+class TestCaptureGuard:
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"method": "quadratic"},
+            {"offset_m": 1.5},
+            {"slope": 0.5},
+            {"record_id": "not-a-uuid"},
+            {"valid_from": "2099-01-01T00:00:00+00:00"},
+            {"valid_to": "2000-01-01T00:00:00+00:00"},
+            {"valid_from": "2026-01-01T00:00:00"},
+            {"range_min_m": None},
+            {"range_min_m": 0.5, "range_max_m": 0.1},
+            {"pivot_stage_m": 0.05},
+            {"effective_offset_m": "0"},
+        ],
+    )
+    def test_malformed_lineage_is_refused_at_insert(
+        self, db_connection: sa.Connection, changes: dict[str, object]
+    ) -> None:
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            native_pair(
+                db_connection,
+                level=RAW_IN_RANGE,
+                correction=lambda sid: record_for(sid),
+                evidence_hook=mutate(**changes),
+            )
+
+    def test_missing_and_extra_lineage_fields_are_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        def drop(data: dict[str, Any]) -> dict[str, Any]:
+            del data["level_correction"]["slope"]
+            return data
+
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            native_pair(
+                db_connection,
+                level=RAW_IN_RANGE,
+                correction=lambda sid: record_for(sid),
+                evidence_hook=drop,
+            )
+
+    def test_lineage_key_must_be_an_object(self, db_connection: sa.Connection) -> None:
+        def scalar(data: dict[str, Any]) -> dict[str, Any]:
+            data["level_correction"] = "yes"
+            return data
+
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            native_pair(
+                db_connection,
+                level=RAW_IN_RANGE,
+                correction=lambda sid: record_for(sid),
+                evidence_hook=scalar,
+            )
+
+    def test_v2_capture_row_accepts_the_key_and_still_rejects_unknown_source_keys(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, row = _v2_parent(db_connection)
+        template = {k: v for k, v in row.items()}
+        data = json.loads(template["content"])
+        data["level_correction"] = (
+            record_for(template["station_id"]).freeze(0.0).to_evidence()
+        )
+        accepted = {**template, "content": canonical_content(data)}
+        accepted["fingerprint"] = content_digest(accepted["content"])
+        db_connection.execute(sa.insert(rating_derived_discharge).values(**accepted))
+
+        data["source"]["bogus"] = 1
+        rejected = {**template, "content": canonical_content(data)}
+        rejected["fingerprint"] = content_digest(rejected["content"])
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid native capture"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(
+                sa.insert(rating_derived_discharge).values(**rejected)
+            )

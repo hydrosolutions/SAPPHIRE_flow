@@ -9,14 +9,20 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Literal
+from uuid import UUID
+
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.ids import LevelCorrectionId
 
 if TYPE_CHECKING:
-    from datetime import date, datetime
+    from collections.abc import Mapping, Sequence
+    from datetime import date
 
     from sapphire_flow.types.datetime import UtcDatetime
-    from sapphire_flow.types.ids import LevelCorrectionId, StationId
+    from sapphire_flow.types.ids import StationId
 
 CorrectionMethod = Literal["constant", "linear"]
 CorrectionBasis = Literal["estimated_from_pairs", "surveyed_datum"]
@@ -39,6 +45,27 @@ class LevelCorrectionOverlapError(ValueError):
 
 def _finite(*values: float | None) -> bool:
     return all(v is None or math.isfinite(v) for v in values)
+
+
+def _residual(
+    *,
+    offset_m: float,
+    slope: float,
+    pivot_stage_m: float | None,
+    range_min_m: float | None,
+    range_max_m: float | None,
+    stage_m: float,
+) -> tuple[float, RangeFlag]:
+    flag = RangeFlag.WITHIN
+    held = stage_m
+    if range_min_m is not None and range_max_m is not None:
+        if stage_m < range_min_m:
+            held, flag = range_min_m, RangeFlag.BELOW
+        elif stage_m > range_max_m:
+            held, flag = range_max_m, RangeFlag.ABOVE
+    pivot = 0.0 if pivot_stage_m is None else pivot_stage_m
+    residual = offset_m + slope * (held - pivot)
+    return max(-MAX_RESIDUAL_M, min(MAX_RESIDUAL_M, residual)), flag
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -124,16 +151,162 @@ class LevelCorrection:
         return self.valid_from <= at and (self.valid_to is None or at < self.valid_to)
 
     def residual_at(self, stage_m: float) -> tuple[float, RangeFlag]:
-        flag = RangeFlag.WITHIN
-        held = stage_m
-        if self.range_min_m is not None and self.range_max_m is not None:
-            if stage_m < self.range_min_m:
-                held, flag = self.range_min_m, RangeFlag.BELOW
-            elif stage_m > self.range_max_m:
-                held, flag = self.range_max_m, RangeFlag.ABOVE
-        pivot = 0.0 if self.pivot_stage_m is None else self.pivot_stage_m
-        residual = self.offset_m + self.slope * (held - pivot)
-        return max(-MAX_RESIDUAL_M, min(MAX_RESIDUAL_M, residual)), flag
+        return _residual(
+            offset_m=self.offset_m,
+            slope=self.slope,
+            pivot_stage_m=self.pivot_stage_m,
+            range_min_m=self.range_min_m,
+            range_max_m=self.range_max_m,
+            stage_m=stage_m,
+        )
+
+    def freeze(self, effective_offset_m: float) -> FrozenLevelCorrection:
+        return FrozenLevelCorrection(
+            id=self.id,
+            method=self.method,
+            offset_m=self.offset_m,
+            slope=self.slope,
+            pivot_stage_m=self.pivot_stage_m,
+            range_min_m=self.range_min_m,
+            range_max_m=self.range_max_m,
+            valid_from=self.valid_from,
+            valid_to=self.valid_to,
+            effective_offset_m=effective_offset_m,
+        )
+
+
+EVIDENCE_KEY = "level_correction"
+"""Top-level key of frozen derived-discharge evidence (Plan 545 M6a)."""
+
+_EVIDENCE_FIELDS = frozenset(
+    {
+        "record_id",
+        "method",
+        "offset_m",
+        "slope",
+        "pivot_stage_m",
+        "range_min_m",
+        "range_max_m",
+        "valid_from",
+        "valid_to",
+        "effective_offset_m",
+    }
+)
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class FrozenLevelCorrection:
+    """The record as it was when a value was issued: numbers only, no free text.
+
+    Later ending or changing of the live record cannot alter it, so a frozen
+    inverse (peak water level) stays the exact inverse of what was applied."""
+
+    id: LevelCorrectionId
+    method: CorrectionMethod
+    offset_m: float
+    slope: float
+    pivot_stage_m: float | None
+    range_min_m: float | None
+    range_max_m: float | None
+    valid_from: UtcDatetime
+    valid_to: UtcDatetime | None
+    effective_offset_m: float
+
+    def __post_init__(self) -> None:
+        if not _finite(
+            self.offset_m,
+            self.slope,
+            self.pivot_stage_m,
+            self.range_min_m,
+            self.range_max_m,
+            self.effective_offset_m,
+        ):
+            raise ValueError("level correction numbers must be finite")
+        if abs(self.offset_m) > MAX_OFFSET_M:
+            raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
+        if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
+            raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
+        if self.method == "constant":
+            if self.slope != 0.0 or self.pivot_stage_m is not None:
+                raise ValueError("a constant correction has no slope or pivot")
+        elif self.method != "linear" or self.pivot_stage_m is None:
+            raise ValueError("a linear correction needs a pivot stage")
+        if (self.range_min_m is None) != (self.range_max_m is None):
+            raise ValueError("checked range needs both bounds or neither")
+        if (
+            self.range_min_m is not None
+            and self.range_max_m is not None
+            and self.range_min_m > self.range_max_m
+        ):
+            raise ValueError("checked range minimum exceeds its maximum")
+        if self.valid_to is not None and self.valid_to <= self.valid_from:
+            raise ValueError("valid_to must be after valid_from")
+
+    def covers(self, at: datetime) -> bool:
+        return self.valid_from <= at and (self.valid_to is None or at < self.valid_to)
+
+    def residual_at(self, stage_m: float) -> tuple[float, RangeFlag]:
+        return _residual(
+            offset_m=self.offset_m,
+            slope=self.slope,
+            pivot_stage_m=self.pivot_stage_m,
+            range_min_m=self.range_min_m,
+            range_max_m=self.range_max_m,
+            stage_m=stage_m,
+        )
+
+    def to_evidence(self) -> dict[str, object]:
+        return {
+            "record_id": str(self.id),
+            "method": self.method,
+            "offset_m": self.offset_m,
+            "slope": self.slope,
+            "pivot_stage_m": self.pivot_stage_m,
+            "range_min_m": self.range_min_m,
+            "range_max_m": self.range_max_m,
+            "valid_from": self.valid_from.astimezone(UTC).isoformat(),
+            "valid_to": None
+            if self.valid_to is None
+            else self.valid_to.astimezone(UTC).isoformat(),
+            "effective_offset_m": self.effective_offset_m,
+        }
+
+    @classmethod
+    def from_evidence(cls, document: Mapping[str, object]) -> FrozenLevelCorrection:
+        if frozenset(document) != _EVIDENCE_FIELDS:
+            raise ValueError("level correction evidence fields are not as expected")
+        method = document["method"]
+        if method not in ("constant", "linear"):
+            raise ValueError("level correction evidence method is unknown")
+        valid_to = document["valid_to"]
+        return cls(
+            id=LevelCorrectionId(UUID(str(document["record_id"]))),
+            method=method,
+            offset_m=_number(document["offset_m"]),
+            slope=_number(document["slope"]),
+            pivot_stage_m=_optional_number(document["pivot_stage_m"]),
+            range_min_m=_optional_number(document["range_min_m"]),
+            range_max_m=_optional_number(document["range_max_m"]),
+            valid_from=ensure_utc(_parse_time(document["valid_from"])),
+            valid_to=None if valid_to is None else ensure_utc(_parse_time(valid_to)),
+            effective_offset_m=_number(document["effective_offset_m"]),
+        )
+
+
+def _number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("level correction evidence number expected")
+    return float(value)
+
+
+def _optional_number(value: object) -> float | None:
+    return None if value is None else _number(value)
+
+
+def _parse_time(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("level correction evidence time expected")
+    return datetime.fromisoformat(value)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -144,7 +317,9 @@ class AppliedLevelCorrection:
 
 
 def apply_level_correction(
-    stage_m: float, at: datetime, records: list[LevelCorrection]
+    stage_m: float,
+    at: datetime,
+    records: Sequence[LevelCorrection | FrozenLevelCorrection],
 ) -> AppliedLevelCorrection:
     """Correct a frame stage with the record valid at `at`; no record, no change.
 
@@ -165,7 +340,9 @@ def apply_level_correction(
 
 
 def remove_level_correction(
-    corrected_m: float, at: datetime, records: list[LevelCorrection]
+    corrected_m: float,
+    at: datetime,
+    records: Sequence[LevelCorrection | FrozenLevelCorrection],
 ) -> float:
     """Inverse of `apply_level_correction`: the frame stage that maps to
     `corrected_m`. The corrected value is strictly increasing in stage (slope

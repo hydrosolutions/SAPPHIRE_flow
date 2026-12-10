@@ -33,6 +33,7 @@ from sapphire_flow.types.rating_reference import (
 
 if TYPE_CHECKING:
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.level_correction import LevelCorrection
 
 
 class PgProvisionalDischargeStore:
@@ -42,7 +43,11 @@ class PgProvisionalDischargeStore:
         self._conn = conn
 
     def store_provisional_discharge(
-        self, discharge: ProvisionalDischarge, *, captured_at: UtcDatetime
+        self,
+        discharge: ProvisionalDischarge,
+        *,
+        captured_at: UtcDatetime,
+        correction: LevelCorrection | None = None,
     ) -> str:
         isolation = self._conn.execute(
             sa.text("SELECT current_setting('transaction_isolation')")
@@ -92,6 +97,7 @@ class PgProvisionalDischargeStore:
                 discharge.reference_proof_id
             ),
             at=captured_at,
+            correction=correction,
         )
         if checked != discharge:
             raise ValueError("provisional snapshot or fingerprint disagreement")
