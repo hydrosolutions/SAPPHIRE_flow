@@ -6,7 +6,6 @@
   --water-deep: #08335f;
   --abyss: #041b33;
   --sky: #eef3f6;
-  --mist: #d7e6f3;
   --gutter: clamp(2rem, 7vw, 6rem);
   --ink: #0a1f33;
   --secondary: #51606e;
@@ -333,10 +332,6 @@ main.topic > .reference-reader {
 }
 
 .demo-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: clamp(1.5rem, 5vw, 5rem);
-  align-items: center;
   padding-block: clamp(1.5rem, 4vw, 3.75rem) clamp(2.5rem, 6vw, 5.25rem);
 }
 
@@ -353,16 +348,8 @@ main.topic > .reference-reader {
 }
 
 .demo-layout .demo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.7rem 1.25rem;
   max-width: none;
   margin-top: 1.4rem;
-}
-
-.demo-actions a {
-  color: white;
 }
 
 .demo-actions .demo-action {
@@ -372,24 +359,6 @@ main.topic > .reference-reader {
 
 .demo-actions .demo-action:hover {
   background: var(--sky);
-}
-
-.demo-preview {
-  min-width: 0;
-  margin: 0;
-}
-
-.demo-preview img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 0.3rem;
-}
-
-.demo-preview figcaption {
-  margin-top: 0.6rem;
-  color: var(--mist);
-  font-size: 0.9rem;
 }
 
 .landing-docs {
@@ -1013,7 +982,6 @@ code {
 }
 
 @media (max-width: 53rem) {
-  .demo-layout,
   .landing-docs,
   .reference-layout {
     grid-template-columns: minmax(0, 1fr);
