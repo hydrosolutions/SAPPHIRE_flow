@@ -1,5 +1,6 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: M2-read, M4a and M6a only. M2-write, M5, M6b, M6c, M6d are NOT READY (owner answers and the sign-in security review pending).
 created: 2026-12-10
 parent: docs/plans/2026-12-09-level-correction-alignment.md
 related: docs/plans/2026-12-09-local-human-sign-in.md
@@ -7,7 +8,7 @@ related: docs/plans/2026-12-09-local-human-sign-in.md
 
 # Level correction, Stage 2: review, suggest, enter, apply
 
-Design only. Not READY; no agent may implement it. Stage 1 (manual stage table,
+Design. READY scope is limited to M2-read, M4a and M6a (independently reviewed in this exact text, 2026-12-10); no agent may implement any other milestone. M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
 CHWRR reference discharge table, `level_corrections` table with the pure apply
 function, read-only diagnosis endpoint) is merged. Stage 2 makes corrections
 usable by people and, last, effective in the live paths.
