@@ -6,76 +6,49 @@
     <meta name="description" content="How SAPPHIRE Flow turns weather forecasts and station observations into streamflow forecasts.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Overview · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html" aria-current="page">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="overview.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html" aria-current="page">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main class="topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
+          <p class="back-link"><a href="index.html#demo">Demo &amp; overview</a></p>
           <h1>Overview</h1>
         </div>
       </header>
 
       <article class="reference-reader" aria-label="Overview">
         <section aria-labelledby="workflow-heading">
-          <h2 id="workflow-heading">From river observations to forecast review</h2>
-          <p>SAPPHIRE Flow forecasts streamflow, the volume of water passing a location per unit
-            time. River discharge is usually reported in cubic metres per second (m³/s).</p>
-          <ol>
-            <li>Prepare weather forecasts, recent station observations, and the basin attributes
-              required by the assigned model.</li>
-            <li>Generate forecasts for each station and lead time. Probabilistic models show a
-              range of possible flows.</li>
-            <li>Make the forecasts available through an API or, where available, a review
-              dashboard. Forecasters can check observation freshness and compare forecasts
-              with local thresholds.</li>
-          </ol>
+          <h2 id="workflow-heading">What SAPPHIRE Flow helps teams do</h2>
+          <p>SAPPHIRE Flow estimates how much water may pass a river gauge over the coming
+            days. It combines weather forecasts, recent gauge readings, and information
+            about the land that drains to the gauge.</p>
+          <p>Forecasters can see a range of possible flows, check how current the input data
+            are, and decide which stations need closer attention. Hydrological services can
+            connect the forecasts to their own tools through the API.
+            <a href="science-models.html">How the forecasts are made</a>.</p>
         </section>
 
         <section id="project-origins" aria-labelledby="origins-heading">
@@ -106,10 +79,10 @@
           <p>A hydrologist always reviews the forecast and recent model performance before
             deciding whether a warning is warranted. The responsible agency issues warnings
             under its own procedures.</p>
-          <p>We plan to offer a handoff based on the Common Alerting Protocol (CAP). The
-            receiving system and handoff details depend on the deployment.
-            <a href="https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2.html">Common Alerting Protocol standard</a>.</p>
-          <p><a class="action" href="forecaster-manual.html">Practise reviewing a forecast</a></p>
+          <p>A future handoff could send an agency-approved warning to the agency's
+            existing warning system. The receiving system and handoff depend on the
+            deployment. <a href="technical-reference.html#standards">Standards and interfaces</a>.</p>
+          <p><a class="action" href="forecaster-manual.html">See how to read a forecast</a></p>
           <p><a href="forecast-evaluation.html">How forecasts are evaluated</a> ·
             <a href="training.html#partner-readiness">Partner readiness checklist</a></p>
         </section>
@@ -118,8 +91,8 @@
 
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-home" href="index.html">Documentation home</a>
-        <a class="page-next" href="forecaster-manual.html" rel="next">Next<span>Forecaster manual</span></a>
+        <a class="page-home" href="index.html#demo">Demo &amp; overview</a>
+        <a class="page-next" href="forecaster-manual.html" rel="next">Next<span>Reading forecasts</span></a>
       </nav>
     </footer>
   </body>

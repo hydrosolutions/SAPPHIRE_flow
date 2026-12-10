@@ -6,51 +6,28 @@
     <meta name="description" content="Weather and gauge inputs, time alignment, and geospatial preparation for SAPPHIRE Flow forecasts.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Forecast inputs &amp; catchments · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="forecast-inputs.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
@@ -96,23 +73,23 @@
 
           <section id="worked-inputs" aria-labelledby="worked-inputs-heading">
             <h2 id="worked-inputs-heading">Build the inputs for one forecast day</h2>
-            <p>Follow the training forecast issued at 00:00 UTC on 16 November 2026.
-              The example uses the <a href="forecast-models.html#aquacast-cmal">CMAL model card</a>
-              to show what the model would need. The basin, input values, availability times,
-              and forecast quantiles are synthetic.</p>
+            <p>Follow the training forecast issued at local midnight on 16 November 2026
+              at a synthetic station in UTC+03:00.
+              The <a href="forecast-models.html#aquacast-cmal">CMAL model card</a>
+              describes the types of inputs used below. The basin, input values,
+              availability times, and forecast quantiles are synthetic.</p>
             <dl>
               <dt>Weather</dt>
               <dd>Use the 12:00 UTC cycle on 15 November of the 0.25° ECMWF IFS
                 control forecast, assumed available at 19:00 UTC that day in the
                 exercise. The first streamflow day covers weather forecast hours
-                +12 to +36. The input row also needs the mean temperature over those
+                +9 to +33. The input row also needs the mean temperature over those
                 24 hours. <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF product description</a>.</dd>
               <dt>Recent discharge</dt>
-              <dd>Assume all 30 daily discharge values required by this configuration
-                are available and meet the model's input requirements by issue time.
+              <dd>This worked input row assumes the model’s 30 required daily discharge
+                means are available by issue time and meet its input requirements.
                 For example, the mean for 14 November is 23 m³/s and arrives at
-                00:20 UTC on 15 November. A reading received after issue time is
-                unavailable to that run.</dd>
+                00:20 local time on 15 November.</dd>
               <dt>Catchment area</dt>
               <dd>The teaching basin overlaps two grid cells. Its contributing
                 area is 30 km² in cell A and 90 km² in cell B, giving an area
@@ -126,7 +103,8 @@
             <table id="example-precipitation">
               <caption>Synthetic total precipitation (<code>tp</code>) for one weather
                 run, converted from metres to millimetres of water equivalent.
-                Start and end refer to 16 and 17 November at 00:00 UTC.</caption>
+                The window runs from local midnight on 16 November to local midnight on
+                17 November (21:00 UTC on 15 and 16 November, respectively).</caption>
               <thead>
                 <tr>
                   <th scope="col">Grid cell</th>
@@ -154,12 +132,11 @@
             <p>Keep the weather model’s issue time, the streamflow forecast issue time and
               the valid period of each predicted value distinct. Precipitation is generally
               accumulated over a period, while daily mean temperature and discharge are
-              averaged. Use each model’s expected time grid and units when preparing inputs.</p>
-            <p>Consider two daily values labelled 2 July at 00:00 UTC. With an end-of-period
-              label, the value covers 1 July 00:00 to 2 July 00:00. With a start-of-period
-              label, it covers 2 July 00:00 to 3 July 00:00. The identical labels refer to
-              consecutive days. Convert the time conventions before pairing forecasts and
-              observations. <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
+              averaged. Align daily inputs to the model’s time grid and match the station’s
+              local-day boundaries for daily discharge.</p>
+            <p>A daily mean labelled 2 July at 00:00 local time covers 1–2 July if the
+              timestamp marks the end of the period, or 2–3 July if it marks the start.
+              Match the underlying periods when pairing forecasts and observations. <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
           </section>
 
           <section id="nepal-modelling" aria-labelledby="input-design">
@@ -200,8 +177,8 @@
               area of 120 km² and mean annual precipitation of 1,100 mm. The chosen
               outlet determines the area used to compute the summaries, and the reference
               period determines the climate statistic. SAPPHIRE Flow imports the package
-              and supplies the features required by the model.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/docs/requirements/04-basin-static-artifact-contract.md">Basin package contract</a>.</p>
+              and supplies the features required by the model.</p>
+            <p>Basin package specification <span class="status">Coming soon</span></p>
           </section>
         </article>
       </div>
@@ -210,7 +187,7 @@
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
         <a class="page-previous" href="science-models.html" rel="prev">Previous<span>Science &amp; models</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="forecast-models.html" rel="next">Next<span>Machine learning &amp; forecast models</span></a>
       </nav>
     </footer>

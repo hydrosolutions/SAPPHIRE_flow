@@ -3,104 +3,92 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow documentation for forecasters, hydrologists, and technical operators.">
+    <meta name="description" content="Explore SAPPHIRE Flow's streamflow forecasts and technical documentation.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>SAPPHIRE Flow documentation</title>
-    <link rel="stylesheet" href="styles.css">
-    <script src="water-motion.js" defer></script>
+    <title>SAPPHIRE Flow — Demo and technical docs</title>
+    <link rel="stylesheet" href="styles.css?v=2">
+    <script src="water-motion.js?v=2" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="index.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="index-de.html" lang="de" hreflang="de">Deutsch</a></li>
+              <li><a href="index-fr.html" lang="fr" hreflang="fr">Français</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main id="main-content" tabindex="-1">
-      <header class="page-heading home-heading">
-        <div class="water-surface" id="water-surface" aria-hidden="true"></div>
-        <div class="container heading-inner">
-          <h1>SAPPHIRE Flow <span>documentation</span></h1>
-          <p>From weather and gauge readings to streamflow forecasts and their review.</p>
-          <p class="hero-actions"><a class="action hero-action" href="forecaster-manual.html">Read a forecast</a></p>
-          <button class="water-toggle" type="button" aria-controls="water-surface" hidden>Pause water animation</button>
+      <section class="page-heading landing-demo" id="demo" aria-labelledby="demo-heading">
+        <div class="landing-anchor" aria-hidden="true">
+          <span id="overview"></span>
+          <span id="reading-heading"></span>
         </div>
-      </header>
+        <div class="water-stage">
+          <canvas aria-hidden="true"></canvas>
+          <div class="container water-title">
+            <h1 class="water-title-text" id="demo-heading">SAPPHIRE Flow</h1>
+          </div>
+          <div class="water-title-surface" aria-hidden="true" hidden>
+            <div class="container water-title">
+              <span class="water-title-text">SAPPHIRE Flow</span>
+            </div>
+          </div>
+          <button class="water-toggle" type="button" data-pause="Pause water animation"
+            data-play="Play water animation" hidden>Pause water animation</button>
+        </div>
+        <div class="demo-content">
+          <div class="container demo-layout">
+            <div>
+              <p class="demo-lead">Anticipate changes in river flow.</p>
+              <p>SAPPHIRE Flow estimates how much water may pass a river gauge over the
+                coming days, helping hydrological services decide where to pay closer attention.</p>
+              <p class="demo-actions">
+                <a class="action demo-action" href="forecaster-manual.html#review-heading">Explore the forecast demo <span aria-hidden="true">→</span></a>
+                <a href="overview.html">Project overview</a>
+              </p>
+            </div>
+            <figure class="demo-preview">
+              <img src="daily-forecast-quantiles.webp" width="1200" height="690"
+                alt="Three daily streamflow forecast ranges and medians shown against a review threshold.">
+              <figcaption>Synthetic example with dates in the station’s local time. The second day merits a closer
+                look because it has the highest central estimate of river flow.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
 
-      <nav class="cards" aria-label="Documentation topics">
-        <section class="topic-group" aria-labelledby="reading-heading">
-          <h2 id="reading-heading">How do I read a forecast?</h2>
-          <a class="card" id="overview" href="overview.html">
-            <h3>Overview</h3>
-            <p>Forecast testing, planned improvements, and review before warnings.</p>
-          </a>
-          <a class="card manual" id="forecaster-manual" href="forecaster-manual.html">
-            <h3>Forecaster manual</h3>
-            <p>Practise reading forecast times, ranges, and thresholds.</p>
-          </a>
-        </section>
-        <section class="topic-group" aria-labelledby="science-heading">
-          <h2 id="science-heading">How do forecasts work?</h2>
-          <a class="card" id="science-models-standards" href="science-models.html">
-            <h3>Science &amp; models</h3>
-            <p>Machine-learning forecasts, uncertainty, and basin attributes.</p>
-          </a>
-          <a class="card" id="forecast-evaluation" href="forecast-evaluation.html">
-            <h3>Forecast evaluation</h3>
-            <p>Verification methods, event detection, and a worked CRPS example.</p>
-          </a>
-        </section>
-        <section class="topic-group" aria-labelledby="getting-started-heading">
-          <h2 id="getting-started-heading">How do I get started?</h2>
-          <a class="card" id="training" href="training.html">
-            <h3>Training</h3>
-            <p>Draft partner readiness checklist and training exercises.</p>
-          </a>
-          <a class="card" id="technical-reference" href="technical-reference.html">
-            <h3>Technical reference &amp; API</h3>
-            <p>Architecture, configuration, local demo, and the offline API example.</p>
-          </a>
-        </section>
-      </nav>
+      <section class="container landing-docs" id="technical-docs" aria-labelledby="docs-heading">
+        <div class="landing-anchor" aria-hidden="true">
+          <span id="forecaster-manual"></span>
+          <span id="science-heading"></span>
+          <span id="science-models-standards"></span>
+          <span id="forecast-evaluation"></span>
+          <span id="getting-started-heading"></span>
+          <span id="training"></span>
+          <span id="technical-reference"></span>
+        </div>
+        <h2 id="docs-heading">Technical docs</h2>
+        <div>
+          <p>See how forecasts are produced and evaluated, which standards guide
+            the system, and where to find configuration and API documentation.</p>
+          <a class="action" href="reference.html">Open technical docs <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
     </main>
 
   </body>

@@ -3,90 +3,75 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Find the SAPPHIRE Flow modelling, evaluation, and technical reference pages.">
+    <meta name="description" content="SAPPHIRE Flow technical guides, forecast methods, and API reference.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Reference topics · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>Technical docs · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html" aria-current="page">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="reference.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
-    <main class="topic" id="main-content" tabindex="-1">
+    <main class="topic docs-index-page" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
-          <h1>Reference topics</h1>
+          <h1>Technical docs</h1>
         </div>
       </header>
 
-      <nav class="reference-reader" aria-label="Reference topics">
+      <nav class="reference-reader docs-index" aria-label="Technical documentation topics">
+        <section aria-labelledby="forecast-guides-heading">
+          <h2 id="forecast-guides-heading">Manuals</h2>
+          <ul class="references">
+            <li><a href="forecaster-manual.html">Reading forecasts</a></li>
+            <li><a href="training.html">Resources</a></li>
+          </ul>
+        </section>
+
         <section aria-labelledby="science-heading">
           <h2 id="science-heading">Science &amp; models</h2>
           <ul class="references">
-            <li id="nepal-modelling"><a href="forecast-inputs.html#input-design">Spatial and temporal choices for model inputs</a></li>
-            <li id="model-interface"><a href="science-models.html#model-interface">Forecast model interface</a></li>
+            <li><span id="nepal-modelling"></span><span id="model-interface"></span>
+              <a href="science-models.html">How SAPPHIRE Flow makes forecasts</a></li>
           </ul>
         </section>
 
         <section aria-labelledby="evaluation-heading">
           <h2 id="evaluation-heading">Forecast evaluation</h2>
           <ul class="references">
-            <li id="forecast-evaluation"><a href="forecast-evaluation.html#forecast-evaluation">Evaluation methods</a></li>
-            <li id="crps-example"><a href="forecast-evaluation.html#crps-example">Worked CRPS example</a></li>
+            <li id="forecast-evaluation"><span id="crps-example"></span>
+              <a href="forecast-evaluation.html#forecast-evaluation">Evaluation methods</a></li>
           </ul>
         </section>
 
         <section aria-labelledby="technical-heading">
           <h2 id="technical-heading">Technical reference &amp; API</h2>
           <ul class="references">
-            <li id="architecture"><a href="technical-reference.html#architecture">System architecture</a></li>
-            <li id="configuration"><a href="technical-reference.html#configuration">Configuration overview</a></li>
-            <li id="demo-deployment"><a href="technical-reference.html#demo-deployment">Local demo</a></li>
-            <li id="api-guide"><a href="technical-reference.html#api-guide">API guide</a></li>
-            <li id="api-example"><a href="technical-reference.html#api-example">Offline API example</a></li>
+            <li><span id="architecture"></span>
+              <a href="technical-reference.html#standards">Standards and interfaces</a></li>
+            <li id="configuration"><span id="demo-deployment"></span>
+              <a href="technical-reference.html#configuration">Run and configure</a></li>
+            <li id="api-guide"><span id="api-example"></span>
+              <a href="technical-reference.html#api-guide">Connect through the API</a></li>
           </ul>
         </section>
       </nav>

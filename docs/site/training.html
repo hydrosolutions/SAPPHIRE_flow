@@ -3,66 +3,101 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow training resources and a draft readiness checklist for partner agencies.">
+    <meta name="description" content="SAPPHIRE Flow exercises, tutorials, and a draft readiness checklist for partner agencies.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Training · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>Resources · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="training.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html" aria-current="page">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html" aria-current="page">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main class="topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
-          <h1>Training</h1>
+          <p class="back-link"><a href="reference.html">Technical docs</a></p>
+          <h1>Resources</h1>
         </div>
       </header>
 
-      <article class="reference-reader" aria-label="Training">
+      <article class="reference-reader" aria-label="Resources">
+        <section id="python-tutorials" aria-labelledby="python-heading">
+          <h2 id="python-heading">Python tutorials</h2>
+          <ul class="references">
+            <li>
+              <a href="https://mabesa.github.io/python-for-water-modellers/">Python for Water Modellers</a>
+              <p>Introductory Python exercises using hydrological data.</p>
+            </li>
+            <li>
+              <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Deep Learning for Runoff Forecasting</a>
+              <p>Python notebooks for building and evaluating runoff models.</p>
+            </li>
+          </ul>
+          <p><a href="science-references.html">Scientific references for modelling and verification</a>.</p>
+        </section>
+
+        <section aria-labelledby="resources-heading">
+          <h2 id="resources-heading">Forecast review and integration examples</h2>
+          <ul class="references">
+            <li><a href="#issue-time-timeline">Review a forecast when gauge readings arrive late</a></li>
+            <li><a href="#swiss-test-example">Compare daily forecasts and Swiss observations</a></li>
+            <li><a href="technical-reference.html#api-example">Read a forecast detail response</a></li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="gauge-exercise-heading">
+          <h2 id="gauge-exercise-heading">Review a delayed gauge reading</h2>
+          <figure class="worked-figure" id="issue-time-timeline">
+            <figcaption>Weather and gauge availability around forecast issue</figcaption>
+            <p>Synthetic training example. Times are local to the example station (UTC+03:00) in November 2026.</p>
+            <div class="issue-time-columns">
+              <div>
+                <p class="issue-time-date"><strong>15 Nov · Before issue</strong></p>
+                <ol class="issue-time-events" role="list">
+                  <li><time datetime="2026-11-15T15:00:00+03:00">15:00</time> Weather run initialized</li>
+                  <li><time datetime="2026-11-15T22:00:00+03:00">22:00</time> Weather run available</li>
+                  <li><time datetime="2026-11-15T23:00:00+03:00">23:00</time> Gauge reading A taken</li>
+                  <li><time datetime="2026-11-15T23:05:00+03:00">23:05</time> Reading A received</li>
+                  <li><time datetime="2026-11-15T23:45:00+03:00">23:45</time> Gauge reading B taken</li>
+                </ol>
+              </div>
+              <div>
+                <p class="issue-time-date"><strong>At and after issue</strong></p>
+                <ol class="issue-time-events" role="list">
+                  <li class="issue-time-cutoff"><time datetime="2026-11-16T00:00:00+03:00">16 Nov<br>00:00</time>
+                    Forecast issued. First daily window starts.</li>
+                  <li><time datetime="2026-11-16T00:20:00+03:00">16 Nov<br>00:20</time> Reading B received</li>
+                  <li><time datetime="2026-11-17T00:00:00+03:00">17 Nov<br>00:00</time>
+                    First daily window ends</li>
+                </ol>
+              </div>
+            </div>
+          </figure>
+          <p>Reading A was the latest raw reading available at issue time.
+            Reading B arrived 20 minutes after issue. Daily means have their own
+            availability times, which this timeline does not show.
+            <a href="forecaster-manual.html">Synthetic forecast chart</a>.</p>
+        </section>
+
         <section id="partner-readiness" aria-labelledby="readiness-heading">
           <h2 id="readiness-heading">Partner readiness checklist</h2>
           <p><span class="status">Draft</span> Use this checklist to prepare a trial with
@@ -90,56 +125,86 @@
               decision within the exercise.
               <a href="overview.html#warning-review">Forecast review and warning handoff</a>.</dd>
           </dl>
-          <h3>Rehearse a delayed gauge reading</h3>
-          <figure class="worked-figure" id="issue-time-timeline">
-            <figcaption>Weather and gauge availability around forecast issue</figcaption>
-            <p>Synthetic training example. All times are UTC in 2026.</p>
-            <div class="issue-time-columns">
-              <div>
-                <p class="issue-time-date"><strong>15 Nov · Before issue</strong></p>
-                <ol class="issue-time-events" role="list">
-                  <li><time datetime="2026-11-15T12:00:00Z">12:00</time> Weather run initialized</li>
-                  <li><time datetime="2026-11-15T19:00:00Z">19:00</time> Weather run available</li>
-                  <li><time datetime="2026-11-15T23:00:00Z">23:00</time> Gauge reading A taken</li>
-                  <li><time datetime="2026-11-15T23:05:00Z">23:05</time> Reading A received</li>
-                  <li><time datetime="2026-11-15T23:45:00Z">23:45</time> Gauge reading B taken</li>
-                </ol>
-              </div>
-              <div>
-                <p class="issue-time-date"><strong>At and after issue</strong></p>
-                <ol class="issue-time-events" role="list">
-                  <li class="issue-time-cutoff"><time datetime="2026-11-16T00:00:00Z">16 Nov<br>00:00</time>
-                    Forecast issued. First daily window starts.</li>
-                  <li><time datetime="2026-11-16T00:20:00Z">16 Nov<br>00:20</time> Reading B received</li>
-                  <li><time datetime="2026-11-17T00:00:00Z">17 Nov<br>00:00</time>
-                    First daily window ends</li>
-                </ol>
-              </div>
-            </div>
-          </figure>
-          <p>Identify the last raw reading available at issue time. Use the raw readings
-            to check how recently the gauge reported. To assess the model inputs, check
-            which complete daily means were available. Explain what the delay means for
-            your review and what recent model performance the hydrologist would check.
-            <a href="forecaster-manual.html">Synthetic forecast walkthrough</a>.</p>
         </section>
 
-        <section aria-labelledby="resources-heading">
-          <h2 id="resources-heading">Training resources</h2>
-          <ul class="references">
-            <li>
-              <a href="https://mabesa.github.io/python-for-water-modellers">Python for Water Modellers</a>
-              <p>Python exercises with hydrological data.</p>
-            </li>
-            <li>
-              <a href="technical-reference.html#api-example">SAPPHIRE Flow API practice</a>
-              <p>Follow a forecast request using a synthetic API response.</p>
-            </li>
-            <li>
-              <a href="https://hydrosolutions.github.io/dl_runoff_tutorial/">Deep Learning for Runoff Forecasting</a>
-              <p>Hands-on Python notebooks for building and evaluating runoff models.</p>
-            </li>
-          </ul>
+        <section id="swiss-test-example" aria-labelledby="swiss-test-heading">
+          <h2 id="swiss-test-heading">Swiss test example</h2>
+          <p>Our Swiss test deployment uses public observations from the Federal Office
+            for the Environment (FOEN, also known as BAFU). Evaluation of the test
+            forecasts is pending. This walkthrough uses historical FOEN observations
+            and a synthetic forecast made for the exercise.</p>
+          <p>The synthetic forecast is issued at 23:00 UTC on 27 April 2020. Each row
+            covers a 24-hour mean. FOEN timestamps mark the start of each window,
+            and the example forecasts are valid at the end of that same window.</p>
+          <table>
+            <caption>Daily mean discharge in m³/s for Aare at Bern, Schönau (station 2135).
+              All periods are in UTC in 2020.</caption>
+            <thead>
+              <tr>
+                <th scope="col">24-hour period</th>
+                <th scope="col">FOEN observation</th>
+                <th scope="col">Synthetic forecast</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><time datetime="2020-04-27T23:00:00Z">27 Apr 23:00</time> to <time datetime="2020-04-28T23:00:00Z">28 Apr 23:00</time></th>
+                <td>126.676</td>
+                <td>135</td>
+              </tr>
+              <tr>
+                <th scope="row"><time datetime="2020-04-28T23:00:00Z">28 Apr 23:00</time> to <time datetime="2020-04-29T23:00:00Z">29 Apr 23:00</time></th>
+                <td>176.671</td>
+                <td>145</td>
+              </tr>
+              <tr>
+                <th scope="row"><time datetime="2020-04-29T23:00:00Z">29 Apr 23:00</time> to <time datetime="2020-04-30T23:00:00Z">30 Apr 23:00</time></th>
+                <td>150.42</td>
+                <td>150</td>
+              </tr>
+              <tr>
+                <th scope="row"><time datetime="2020-04-30T23:00:00Z">30 Apr 23:00</time> to <time datetime="2020-05-01T23:00:00Z">1 May 23:00</time></th>
+                <td>Omitted for exercise</td>
+                <td>143</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>Try the window ending on 29 April at 23:00 UTC. The synthetic forecast is
+            145 m³/s, and the FOEN daily mean for the same window is 176.671 m³/s.
+            The observed mean is about 31.7 m³/s higher. The final observation is
+            omitted from the table to illustrate a data gap. Leave that comparison
+            unavailable until a matching observation is present.</p>
+          <p>The FOEN API returned release state <code>3</code> (final or replaced)
+            for the observations. Source: FOEN Hydrology Division,
+            <a href="https://data.bafu.admin.ch/en/dataproduct-water-observations">Hydrological observations</a>,
+            station 2135, retrieved 7 December 2026.
+            <a href="https://data.bafu.admin.ch/en/lizenz-und-quelle">Data reuse terms</a>.</p>
+          <details>
+            <summary>FOEN query for the source observations</summary>
+            <p>Paste and run this query in the <a href="https://data.bafu.admin.ch/en/graphiql">FOEN query explorer</a>.
+              Sort the results by timestamp. The source also returns the observation
+              omitted from the example table.</p>
+            <pre><code>{
+water {
+  observations {
+    data_1day_mean(
+      where: {
+        station: {no: {_eq: &quot;2135&quot;}}
+        parameterName: {_eq: &quot;Q&quot;}
+        timestamp: {_gte: &quot;2020-04-27T23:00:00Z&quot;, _lt: &quot;2020-05-01T23:00:00Z&quot;}
+      }
+      limit: 8
+    ) {
+      timestamp
+      value
+      releaseState
+      unitSymbol
+      station { no name }
+    }
+  }
+}
+}</code></pre>
+          </details>
         </section>
       </article>
     </main>
@@ -147,7 +212,7 @@
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
         <a class="page-previous" href="forecast-evaluation.html" rel="prev">Previous<span>Forecast evaluation</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="technical-reference.html" rel="next">Next<span>Technical reference &amp; API</span></a>
       </nav>
     </footer>

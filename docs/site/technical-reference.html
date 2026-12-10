@@ -6,58 +6,35 @@
     <meta name="description" content="SAPPHIRE Flow architecture, configuration, local demo, and API guide.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Technical reference &amp; API · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="technical-reference.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html" aria-current="page">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html" aria-current="page">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
+          <p class="back-link"><a href="reference.html">Technical docs</a></p>
           <h1>Technical reference &amp; API</h1>
         </div>
       </header>
@@ -67,12 +44,9 @@
           <p class="contents-title" aria-hidden="true">On this page</p>
           <ul>
             <li><a href="#architecture">Architecture</a></li>
-            <li><a href="#configuration">Configuration</a></li>
-            <li><a href="#demo-deployment">Local demo</a></li>
-            <li><a href="#swiss-test-example">Swiss test example</a></li>
-            <li><a href="#api-guide">API guide</a></li>
-            <li><a href="#api-example">Offline API example</a></li>
-            <li><a href="#api-freshness">API fields for freshness</a></li>
+            <li><a href="#standards">Standards and interfaces</a></li>
+            <li><a href="#configuration">Run and configure</a></li>
+            <li><a href="#api-guide">Connect through the API</a></li>
           </ul>
         </nav>
 
@@ -82,125 +56,60 @@
             <p>Data adapters bring in weather forecasts and station observations. Scheduled Prefect
               flows prepare those inputs, run hydrological models, and check alert thresholds.
               A PostgreSQL database stores the results, which the REST API exposes to clients.</p>
-            <p>ForecastInterface defines the inputs each model requests and the forecast outputs
-              it returns. <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface developer documentation</a>.</p>
+            <p>Detailed architecture guide <span class="status">Coming soon</span></p>
+          </section>
+
+          <section id="standards" aria-labelledby="standards-heading">
+            <h2 id="standards-heading">Standards and interfaces</h2>
+            <dl>
+              <dt>Observation quality</dt>
+              <dd>Range and rate-of-change checks and observation quality flags follow
+                practices described in the WMO Guide to Hydrological Practices (WMO-No. 168).</dd>
+              <dt>Forecast verification</dt>
+              <dd>WMO-No. 1364 guides the choice of verification measures, including CRPS
+                for member ensembles and interval width by lead.
+                <a href="forecast-evaluation.html">Forecast evaluation methods</a>.</dd>
+              <dt>API and model contracts</dt>
+              <dd>An OpenAPI contract describes the forecast-reading routes used by the map dashboard.
+                ForecastInterface defines how a model declares its inputs and returns forecasts.
+                <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface model contract</a>.</dd>
+              <dt>Planned warning handoff</dt>
+              <dd>The Common Alerting Protocol (CAP 1.2) is the planned message format for
+                a future agency-approved handoff.
+                <a href="https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2.html">CAP 1.2 standard</a>.</dd>
+            </dl>
           </section>
 
           <section id="configuration" aria-labelledby="configuration-heading">
-            <h2 id="configuration-heading">Configuration overview</h2>
+            <h2 id="configuration-heading">Run and configure</h2>
             <p>TOML settings select the weather and observation adapters, define station and model
               settings, and set alert thresholds and data retention.</p>
-            <p><span class="status">Coming soon</span> Field-by-field configuration guide.</p>
-          </section>
-
-          <section id="demo-deployment" aria-labelledby="deployment-heading">
-            <h2 id="deployment-heading">Local demo</h2>
-            <p>Run the system locally with public example data to try data import,
-              forecast runs, and the API.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow#developer-quick-start">Developer quickstart</a>.</p>
+            <p>Configuration reference and deployment guide <span class="status">Coming soon</span></p>
+            <p id="demo-deployment">Local setup walkthrough <span class="status">Coming soon</span></p>
           </section>
 
           <section id="swiss-test-example" aria-labelledby="swiss-test-heading">
             <h2 id="swiss-test-heading">Swiss test example</h2>
-            <p>Our Swiss test deployment uses public observations from the Federal Office
-              for the Environment (FOEN, also known as BAFU). Evaluation of the test
-              forecasts is pending. This walkthrough uses historical FOEN observations
-              and a synthetic forecast made for the exercise.</p>
-            <p>The synthetic forecast is issued at 23:00 UTC on 27 April 2020. Each row
-              covers a 24-hour mean. FOEN timestamps mark the start of each window,
-              and the example forecasts are valid at the end of that same window.</p>
-            <table>
-              <caption>Daily mean discharge in m³/s for Aare at Bern, Schönau (station 2135).
-                All periods are in UTC in 2020.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">24-hour period</th>
-                  <th scope="col">FOEN observation</th>
-                  <th scope="col">Synthetic forecast</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row"><time datetime="2020-04-27T23:00:00Z">27 Apr 23:00</time> to <time datetime="2020-04-28T23:00:00Z">28 Apr 23:00</time></th>
-                  <td>126.676</td>
-                  <td>135</td>
-                </tr>
-                <tr>
-                  <th scope="row"><time datetime="2020-04-28T23:00:00Z">28 Apr 23:00</time> to <time datetime="2020-04-29T23:00:00Z">29 Apr 23:00</time></th>
-                  <td>176.671</td>
-                  <td>145</td>
-                </tr>
-                <tr>
-                  <th scope="row"><time datetime="2020-04-29T23:00:00Z">29 Apr 23:00</time> to <time datetime="2020-04-30T23:00:00Z">30 Apr 23:00</time></th>
-                  <td>150.42</td>
-                  <td>150</td>
-                </tr>
-                <tr>
-                  <th scope="row"><time datetime="2020-04-30T23:00:00Z">30 Apr 23:00</time> to <time datetime="2020-05-01T23:00:00Z">1 May 23:00</time></th>
-                  <td>Omitted for exercise</td>
-                  <td>143</td>
-                </tr>
-              </tbody>
-            </table>
-            <p>Try the window ending on 29 April at 23:00 UTC. The synthetic forecast is
-              145 m³/s, and the FOEN daily mean for the same window is 176.671 m³/s.
-              The observed mean is about 31.7 m³/s higher. The final observation is
-              omitted from the table to illustrate a data gap. Leave that comparison
-              unavailable until a matching observation is present.</p>
-            <p>The FOEN API returned release state <code>3</code> (final or replaced)
-              for the observations. Source: FOEN Hydrology Division,
-              <a href="https://data.bafu.admin.ch/en/dataproduct-water-observations">Hydrological observations</a>,
-              station 2135, retrieved 7 December 2026.
-              <a href="https://data.bafu.admin.ch/en/lizenz-und-quelle">Data reuse terms</a>.</p>
-            <details>
-              <summary>FOEN query for the source observations</summary>
-              <p>Paste and run this query in the <a href="https://data.bafu.admin.ch/en/graphiql">FOEN query explorer</a>.
-                Sort the results by timestamp. The source also returns the observation
-                omitted from the example table.</p>
-              <pre><code>{
-  water {
-    observations {
-      data_1day_mean(
-        where: {
-          station: {no: {_eq: &quot;2135&quot;}}
-          parameterName: {_eq: &quot;Q&quot;}
-          timestamp: {_gte: &quot;2020-04-27T23:00:00Z&quot;, _lt: &quot;2020-05-01T23:00:00Z&quot;}
-        }
-        limit: 8
-      ) {
-        timestamp
-        value
-        releaseState
-        unitSymbol
-        station { no name }
-      }
-    }
-  }
-}</code></pre>
-            </details>
+            <p>Compare a synthetic forecast with historical Swiss gauge readings.
+              <a href="training.html#swiss-test-example">Open the Swiss test example in Resources</a>.</p>
           </section>
 
           <section id="api-guide" aria-labelledby="api-heading">
-            <h2 id="api-heading">API guide</h2>
-            <p>To retrieve a standard forecast, find the station, list its forecasts, and retrieve a
-              forecast using the identifier from that list.</p>
-            <ol>
-              <li><code>GET /api/v1/stations</code></li>
-              <li><code>GET /api/v1/stations/{station_id}/forecasts</code></li>
-              <li><code>GET /api/v1/forecasts/{forecast_id}</code></li>
-            </ol>
-            <p>The paths start at the server origin. If your base URL already includes
-              <code>/api/v1</code>, append the part of the path that follows it.</p>
-            <p>For live requests, ask your deployment operator for a read-only token and send it as a
-              bearer token in the <code>Authorization</code> header.</p>
-            <h3 id="api-example">Offline API example</h3>
-            <p>This excerpt from <code>GET /api/v1/forecasts/{forecast_id}</code>
-              shows the first day and three quantiles of the synthetic
-              <a href="forecaster-manual.html#forecast-range">forecast in the manual</a>.
-              The <a href="forecast-inputs.html#worked-inputs">input example</a>
-              uses the same issue time and weather cycle.</p>
-            <pre><code>{
-  "issued_at": "2026-11-16T00:00:00Z",
+            <h2 id="api-heading">Connect through the API</h2>
+            <p>Clients can read station metadata, observations and forecasts as JSON.
+              Find the station, list its forecasts and retrieve the forecast by ID.
+              The deployment operator supplies the base URL and a key with the required
+              read access.</p>
+            <p>Public API guide, sample requests, and OpenAPI download <span class="status">Coming soon</span></p>
+            <details id="api-example">
+              <summary>Forecast detail example</summary>
+              <p>This excerpt from <code>GET /api/v1/forecasts/{forecast_id}</code>
+                shows the first day and three quantiles of the synthetic
+                <a href="forecaster-manual.html#forecast-range">forecast chart</a>.
+                The <a href="forecast-inputs.html#worked-inputs">input example</a>
+                uses the same issue time and weather cycle.</p>
+              <pre><code>{
+  "issued_at": "2026-11-15T21:00:00Z",
   "nwp_cycle_reference_time": "2026-11-15T12:00:00Z",
   "ensemble": {
     "representation": "quantiles",
@@ -208,11 +117,11 @@
     "units": "m³/s",
     "period_definition": {
       "step_seconds": 86400,
-      "origin_seconds": 0,
+      "origin_seconds": 75600,
       "label": "end",
       "aggregation": "mean"
     },
-    "valid_times": ["2026-11-17T00:00:00Z"],
+    "valid_times": ["2026-11-16T21:00:00Z"],
     "series": {
       "0.1": [15.0],
       "0.5": [25.0],
@@ -220,11 +129,14 @@
     }
   }
 }</code></pre>
-            <p>Each entry in a quantile series corresponds to the valid time at
-              the same position. Here P10, P50, and P90 are 15, 25, and 42 m³/s.
-              The period definition describes a daily mean labelled at the
-              window end. The valid time is 24 hours after <code>issued_at</code>,
-              so the forecast lead is 24 hours.</p>
+              <p>Each entry in a quantile series corresponds to the valid time at
+                the same position. The example station uses UTC+03:00. Its
+                16 November daily mean covers 00:00 on 16 November to 00:00 on
+                17 November in local time. Those boundaries fall at 21:00 UTC
+                on 15 and 16 November. The example’s issue time coincides with the
+                first boundary. The grid origin is 75,600 seconds past UTC midnight.
+                The <code>end</code> label makes the second boundary the valid time.</p>
+            </details>
             <h3 id="api-freshness">API fields for freshness</h3>
             <dl>
               <dt>Forecast issue and status</dt>
@@ -242,14 +154,14 @@
                 recorded no flags.</dd>
               <dt>Station observations</dt>
               <dd><code>GET /api/v1/stations/{station_id}/observations</code>
-                returns the observation time in <code>timestamp</code>, plus
+                takes <code>parameter</code>, <code>start</code> and <code>end</code>.
+                Each reading includes its observation time in <code>timestamp</code>, plus
                 <code>value</code> and <code>qc_status</code>. A null value indicates
                 a missing reading. Use forecast input evidence or check with the
                 operator to establish whether a reading had arrived by issue time.
                 For output quality, check the forecast's <code>qc_status</code>.</dd>
             </dl>
-            <p><a href="forecaster-manual.html#forecast-freshness">How to act on these signals</a>.</p>
-            <p><span class="status">Coming soon</span> Operator walkthroughs and an extended API tutorial.</p>
+            <p><a href="forecaster-manual.html#forecast-freshness">Forecast freshness and status</a>.</p>
           </section>
         </article>
       </div>
@@ -257,8 +169,8 @@
 
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-previous" href="training.html" rel="prev">Previous<span>Training</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-previous" href="training.html" rel="prev">Previous<span>Resources</span></a>
+        <a class="page-home" href="reference.html">Technical docs</a>
       </nav>
     </footer>
   </body>
