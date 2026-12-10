@@ -9,7 +9,9 @@ open_decisions:
   - D7 route for a multi-resolution model: SAP3 delivery (Plan 805), an FI change, or a single-branch model (M0 item 2 recommends; owner confirms)
   - D5 training from scratch needs compute the mini may not have (see M4); owner to choose if the M0 timing says so
   - D6 the sub-daily metric set beyond flood detection, once M3 shows where the models differ
-  - D8 whether the ForecastInterface needs a change at all (M0 item 2 decides; draft only if it does)
+  - D8 ForecastInterface change: none found by M0; reopen only if Plan 805 finds a gap
+  - D9 request the CombiPrecip hourly archive from MeteoSwiss (owner sends the request; draft prepared)
+  - D2r what decides the BAFU comparison while there are no floods (see M1): proposed per-gauge high-flow events
 ---
 
 # BAFU sub-daily model evaluation — vision and milestones
@@ -110,6 +112,20 @@ pre-trained models.
 - ⚠ Global checkpoints were trained on Swiss basins: a zero-shot result is clean only after the
   checkpoint's training end date. Scores with reanalysis forcing are "perfect-forcing" and never enter the
   BAFU comparison.
+
+## M0 results (2026-12-10; measured, not assumed)
+
+| # | Finding | Effect on the plan |
+|---|---|---|
+| 2 | The sub-daily checkpoint declares a **daily branch** (lookback 210 d, forced inputs 4 d ahead) and a **3-hourly branch** (lookback 56 steps = 168 h, forced 24 steps = 72 h ahead), P and T2m, 50 statics, one discharge target (quantiles, mm per *3-hour step*). The FI already expresses this (`InputRequirement.dynamic` is keyed by time step); aquacast already ships and documents the sub-daily FI path. **No FI gap found** (issue hours are our deployment decision, owner-confirmed earlier). | D7 → SAP3 delivery (Plan 805). D8 → no FI issue; reopen only if Plan 805 finds one. |
+| 1 | `weather_forecasts` rows are never pruned (permanent archive), ~0.64 GB/day incl. indexes ⇒ ~400 days of room; raw grids pruned after 3 days. Volume 93% used, 267 GiB free; Docker images 154 GB (109 GB reclaimable). | Plan 801 = staleness alert only. A Docker prune frees space; retention not urgent. |
+| 6 | The odd skill numbers are **explained, not bugs**: persistence repeats the previous day's mean (day-1 NSE 0.38, ~0 by day 5); `cmal_small` is flat because the hindcast uses reanalysis at every lead. Its ~0.55 NSE is optimistic and is **not** comparable with BAFU. | Never quote live hindcast skill against BAFU. |
+| 9 | 165 stations have BAFU thresholds; **40** river gauges (not 41) have BAFU forecasts and all 40 have thresholds. Since 2026-07-03: **1 Moderate event at 1 gauge, 0 above** (dry half-year). | Flood detection at official levels cannot be scored on the live window. See D2 revision below. |
+| 10 | Daily global models: train ends 2016 (`cmal_global`, `cmal_small`) or 2011/2012-2018 (`cmal_pool_PT`, `cmal_2`); tests end 2018/2020. Sub-daily: train 2010–2019, test 2020–2024, no Swiss basins. | **Any Swiss window from 2021 on is clean for every global model.** The 2026 BAFU overlap is clean. 2016–2020 hindcasts are not. |
+| 3 | BAFU API hourly and 10-min Q start **1974-01-01** for most forecast gauges (not 1863); full years complete (8,760 h). Newest values lag 1–2 h. 420 stations have Q. **Bulk files are far easier**: monthly `.csv.gz`, no credentials, `https://data.bafu.admin.ch/download/water/observations/live/data/<yyyy>/water_observations_<yyyy>_data_1hour_mean_<yyyymm>.csv.gz`; hourly record ≈ 1.4 GB total, 10-min ≈ 6.8 GB. Timestamps are UTC, **interval start**. | M2a is a bulk-file backfill script, not an API crawl. The observation adapter keeps LINDAS for the live feed (instantaneous points); API/bulk values are interval-start means: record the difference. |
+| 5, 11 | Google GRRR reforecast: `gs://flood-forecasting/hydrologic_predictions/distributed_model_2026_11/reforecast/streamflow.zarr`, **issue dates 2016-01-01 to 2025-12-31, daily, lead 0–10 days daily**; 591 outlets in the Swiss box; nearest outlet within 1 km for 8 of 41 gauges, within 3 km for 18, 4–9 km for the rest. Matching is **low-to-medium confidence** (needs drainage-area check). Recalibrated 2026-11-30. | Google GRRR **ends 2025-12-31; the BAFU archive starts 2026-07-10: they never overlap.** Google vs BAFU is only possible through the operational API (waitlist) going forward. Google vs observations vs our models is possible over 2016–2025 (daily only). |
+| 4 | **No open hourly gridded archive** of Swiss precipitation or temperature. CombiPrecip hourly: rolling 14 days online; archive "on request via contact form" (2005 on a search snippet, unconfirmed). Gridded analyses are daily only. SwissMetNet stations: open archive, hourly and 10-min, 1980s on, points only. ERA5-Land: owner excluded. | New decision D9 (request CombiPrecip). M2b fallback = SwissMetNet interpolation. |
+| 7, 8 | Epoch timing and the non-daily audit of reused code are **not done**. SAP3 operational input assembly has several daily-only paths (`time_step != timedelta(days=1)`). | Epoch timing moves to the M3/M4 boundary (needs hourly data). The audit becomes the first task of Plan 805. |
 
 ## What we reuse (verify each in M0; do not rebuild)
 
@@ -225,6 +241,10 @@ code (see reuse table), not a parallel implementation.
 
 A sub-daily alignment (issue hour and lead hour) over the BAFU archive is new code; the daily alignment
 in forecast-lab is not reused. Observations used as truth are the same series for every source.
+**Event definition (D2r, owner to confirm):** the live window has no floods. Until D2r is decided the
+comparison uses per-gauge **high-flow events** (discharge above the gauge's 95th percentile of its own
+record), scored by hit rate, false alarms, peak timing and peak size, with official BAFU danger-level
+scores added whenever such events occur (M6 spans spring and summer 2027).
 **Exit gate:** reproduces a BAFU-vs-persistence-vs-`cmal_small` table on the overlap window since
 2026-07-10 for the gauges they share, with sample sizes shown, reviewed by one independent reader.
 **Minimum event count (set from M0 item 9):** if the window holds too few events for POD/FAR/CSI, the
@@ -232,14 +252,19 @@ BAFU comparison is reported as descriptive, or lower thresholds are used and lab
 
 ### M2a — Hourly discharge history
 
-One-off backfill from the BAFU API or bulk files into the store (or a parquet archive if a DB write
-needs onboarding). Plan a separate change to move the observation adapter from LINDAS to the BAFU API
-(10-min and hourly, history, rate limits 500 requests/5 min/IP, 10,000 rows/query).
+One-off backfill script (Plan 802) from the **bulk monthly files** (hourly: ≈ 1.4 GB for all stations
+1970–2026; 10-min ≈ 6.8 GB, only if needed) into a parquet archive on the mini (or the store if a DB
+write needs onboarding). Hourly Q starts 1974 at most forecast gauges. The live observation feed stays
+on LINDAS; note that bulk and API values are interval-start means while LINDAS gives instantaneous
+points, and store which is which.
 **Exit gate:** ≥ 5 years hourly Q (or full coverage if shorter) for the BAFU forecast gauges, QC'd by the existing rules, counts reported.
 
 ### M2b — Hourly forcing for the past
 
-Basin-mean hourly P and T2m for the training and fine-tuning period, from the product chosen in M0.
+Basin-mean hourly P and T2m for the training and fine-tuning period. M0 found no open hourly gridded
+archive. Primary: the CombiPrecip hourly archive requested from MeteoSwiss (D9) plus SwissMetNet
+hourly temperature. Fallback that works today: SwissMetNet hourly stations interpolated to the basins
+(biased in high catchments). A new reader (HDF5 for CombiPrecip, CSV for SwissMetNet) is needed either way.
 **Exit gate:** forcing aligned to the model's 3-hourly grid, checked against ICON lead-0 on an
 overlap period.
 
@@ -251,8 +276,8 @@ What is left:
 - Radiation (shortwave, longwave) only if a candidate model needs it: a `PARAM_GROUPS` row.
 - A staleness alert on the archive if none exists.
 - CH1-EPS (33 h, 1 km, 3-hourly) only if M3 shows the short horizon matters.
-- Google forward collector only if the operational API gives access later; GRRR history is enough
-  otherwise.
+- Google forward collector only if the operational API gives access later. GRRR cannot be compared with
+  BAFU forecasts (no overlap), so the operational API is the only route to Google-vs-BAFU.
 **Exit gate:** archive growth per day measured, retention rule in place, a missing cycle raises an alert.
 
 ### M3 — Offline first answer (no SAP3 integration)
