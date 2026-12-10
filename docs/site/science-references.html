@@ -6,51 +6,28 @@
     <meta name="description" content="Papers, datasets, verification guidance, and implementation sources for SAPPHIRE Flow.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Scientific references · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="science-references.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
@@ -92,6 +69,10 @@
                 <p>Studies distinct daily and subdaily prediction timescales in an LSTM
                   rainfall–runoff framework.</p>
               </li>
+              <li>
+                <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10954541/">Nearing et al. (2024), Global prediction of extreme floods in ungauged watersheds</a>
+                <p>A separate large-scale study of data-driven flood forecasting in ungauged basins.</p>
+              </li>
             </ul>
           </section>
 
@@ -99,17 +80,21 @@
             <h2 id="datasets-heading">Catchment datasets</h2>
             <ul class="references">
               <li>
-                <a href="https://doi.org/10.1029/2019WR024873">Yamazaki et al. (2019), MERIT Hydro</a>
+                <a href="https://research-information.bris.ac.uk/ws/files/200828921/Yamazaki_et_al_2019_Water_Resources_Research.pdf">Yamazaki et al. (2019), MERIT Hydro (PDF)</a>
                 <p>Flow direction and drainage data used to delineate contributing areas.</p>
               </li>
               <li>
-                <a href="https://doi.org/10.1038/s41597-019-0300-6">Linke et al. (2019), HydroATLAS</a>
+                <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC6901482/">Linke et al. (2019), HydroATLAS</a>
                 <p>Hydro-environmental characteristics used in extracting basin attributes.</p>
               </li>
               <li>
                 <a href="https://doi.org/10.5194/essd-13-4349-2021">Muñoz-Sabater et al. (2021), ERA5-Land</a>
                 <p>Land surface reanalysis that can be used to derive long-term climate
                   indices.</p>
+              </li>
+              <li>
+                <a href="https://research.google/pubs/caravan-a-global-community-dataset-for-large-sample-hydrology/">Kratzert et al. (2023), Caravan</a>
+                <p>Harmonizes weather inputs, streamflow and basin attributes for large-sample hydrology.</p>
               </li>
             </ul>
           </section>
@@ -133,16 +118,15 @@
             <h2 id="implementation-heading">Public implementation</h2>
             <ul class="references">
               <li>
-                <a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card and example configuration</a>
-                <p>The public configuration used in the example, with its inputs, forecast
-                  horizon and reported quantiles.</p>
+                <a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card</a>
+                <p>The example model’s inputs, forecast horizon and reported quantiles.</p>
               </li>
               <li>
                 <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface</a>
                 <p>The public contract between the system and integrated forecast models.</p>
               </li>
               <li>
-                <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/main/docs/operations/quantile-skill-recomputation.md">SAPPHIRE Flow verification procedure</a>
+                <a href="forecast-evaluation.html">SAPPHIRE Flow evaluation methods</a>
                 <p>How SAPPHIRE Flow compares stored quantiles with persistence and
                   calculates threshold detection scores.</p>
               </li>
@@ -155,7 +139,7 @@
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
         <a class="page-previous" href="forecast-models.html" rel="prev">Previous<span>Machine learning &amp; forecast models</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="forecast-evaluation.html" rel="next">Next<span>Forecast evaluation</span></a>
       </nav>
     </footer>

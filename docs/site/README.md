@@ -7,16 +7,27 @@ From the repository root, start the local preview and open
 uv run --no-project python -m http.server 8765 --bind 127.0.0.1 --directory docs/site
 ```
 
-Edit the homepage tiles in `index.html`, the content in each topic's HTML file,
-and the shared layout in `styles.css`. The preview serves this directory over
+The landing page in `index.html` introduces the forecast demo and links to the
+technical docs index in `reference.html`. Add guide links to that index and
+keep each guide in its topic's HTML file. The shared layout lives in
+`styles.css`. Update the German and French landing pages and indexes when
+their English counterparts change. Their index links lead to the English
+guides. The landing page water animation lives in `water-motion.js`.
+The preview serves this directory over
 loopback, with no build step or API connection. Keep reader-facing documentation
 in the site and mark unfinished guides **Coming soon**. Use the repository
 sources below when updating summaries.
 
-Resize the window to check the tiles and topic pages at desktop and mobile
-widths. Open each tile and use **Documentation home** to return. The
-`reference.html` index also preserves the links shared before the topics were
-split. List standards alignment only where there is evidence of full alignment
+Link to material reviewed for use on the public site. Check that public
+tutorials, papers and standards lead to the intended source without a
+project login. For a repository guide, configuration file or schema
+awaiting review, show its name as plain text with a **Coming soon** label.
+
+Resize the window to check the landing page, index, and guides at desktop and
+mobile widths. Follow the demo and technical docs links from the landing page.
+Check that each guide offers a route back to the index. Preserve existing
+topic URLs and anchors in `reference.html`. List standards alignment only
+where there is evidence of full alignment
 with the named standard.
 
 ## Science documentation

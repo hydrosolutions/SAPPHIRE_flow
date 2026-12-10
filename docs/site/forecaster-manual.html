@@ -3,149 +3,77 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="A synthetic forecast walkthrough for reading issue and valid times, discharge ranges, and thresholds.">
+    <meta name="description" content="How SAPPHIRE Flow labels forecast periods, quantiles, thresholds, and input status.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-    <title>Forecaster manual · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>Reading forecasts · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html" aria-current="page">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="forecaster-manual.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html" aria-current="page">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main class="topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
-          <h1>Forecaster manual</h1>
+          <p class="back-link"><a href="reference.html">Technical docs</a></p>
+          <h1>Reading forecasts</h1>
         </div>
       </header>
 
-      <article class="reference-reader" aria-label="Forecaster manual">
+      <article class="reference-reader">
         <section aria-labelledby="review-heading">
-          <h2 id="review-heading">Read a one-day forecast</h2>
-          <p>This worked example uses made-up values. The forecast estimates the
-            <strong>average river flow over the next 24 hours</strong>, measured in
-            cubic metres per second (m³/s).
-            <a href="forecast-inputs.html#worked-inputs">See the inputs available at issue time</a>.</p>
+          <h2 id="review-heading">Issue time and forecast period</h2>
+          <p id="daily-mean-example">SAPPHIRE Flow measures lead time from the river forecast’s issue time.
+            The daily forecasts shown here average discharge over the station’s
+            local day. The chart labels each period by its local start date. The
+            <a href="technical-reference.html#api-example">matching API example</a>
+            gives the first period’s end time in UTC. The API period definition,
+            when supplied, describes the duration, alignment, aggregation, and label convention.</p>
+
           <figure class="worked-figure" id="forecast-window">
-            <figcaption>The 24 hours covered by the forecast</figcaption>
+            <figcaption>First forecast period in station-local time (UTC+03:00 in this example)</figcaption>
             <div class="forecast-window">
-              <div><strong>Forecast issued</strong><span>16 Nov, 00:00 UTC</span></div>
+              <div><strong>Forecast issued · Period starts</strong><time datetime="2026-11-16T00:00:00+03:00">16 Nov 2026, 00:00</time></div>
               <div class="window-length">24-hour averaging window</div>
-              <div><strong>Period ends</strong><span>17 Nov, 00:00 UTC</span></div>
+              <div><strong>Period ends</strong><time datetime="2026-11-17T00:00:00+03:00">17 Nov 2026, 00:00</time></div>
             </div>
-            <p>In this example, the forecast’s valid time labels the end of the
-              averaging window. That gives a lead time of 24 hours.</p>
           </figure>
+        </section>
 
-          <figure class="worked-figure" id="daily-mean-example">
-            <figcaption>How shorter periods combine into a daily mean</figcaption>
-            <p>Suppose observations give these average flows over four equal
-              six-hour periods on 16 November.</p>
-            <ol class="daily-mean-blocks">
-              <li><span>00:00–06:00 UTC</span><strong>12 m³/s</strong></li>
-              <li><span>06:00–12:00 UTC</span><strong>20 m³/s</strong></li>
-              <li><span>12:00–18:00 UTC</span><strong>52 m³/s</strong></li>
-              <li><span>18:00–00:00 UTC</span><strong>32 m³/s</strong></li>
-            </ol>
-            <p class="example-result">Daily mean = (12 + 20 + 52 + 32) ÷ 4 =
-              <strong>29&nbsp;m³/s</strong></p>
-            <p>The short period of higher flow raises the daily mean. To compare
-              the forecast with observations, use the observed mean for the same
-              24 hours.</p>
-          </figure>
-
-          <h3 id="read-forecast-range">Read the forecast range</h3>
-          <p>At issue time the model gives a range for the 24-hour mean. In this
-            example, the middle 80% of the forecast probability lies between 15
-            and 42 m³/s. Half lies below the median of 25 m³/s.
-            <a href="forecast-models.html#machine-learning">How forecast quantiles work</a>.</p>
-          <figure class="worked-figure" id="forecast-range">
-            <figcaption>Forecast of 24-hour mean discharge (m³/s)</figcaption>
-            <p class="interval-band-key">Central 80% forecast interval</p>
-            <p class="plot-key">Example daily-mean threshold <strong>40 m³/s</strong></p>
-            <div class="interval-plot" role="img" aria-label="On a scale of 0 to 50 cubic metres per second, the forecast interval spans 15 to 42, with a median of 25. A dashed line at 40 marks the example daily-mean threshold.">
-              <div class="plot-rail"></div>
-              <span class="interval-band"></span>
-              <span class="interval-threshold"></span>
-              <span class="interval-marker interval-low">15</span>
-              <span class="interval-marker interval-median">25</span>
-              <span class="interval-marker interval-high">42</span>
-              <div class="plot-scale"><span>0</span><span>50</span></div>
-            </div>
-            <dl class="interval-key">
-              <div><dt>Lower end (P10)</dt><dd>15 m³/s</dd></div>
-              <div><dt>Median (P50)</dt><dd>25 m³/s</dd></div>
-              <div><dt>Upper end (P90)</dt><dd>42 m³/s</dd></div>
-            </dl>
-          </figure>
-          <p>The dashed line applies to the <strong>whole day’s mean</strong>. Some
-            forecast probability lies above 40 m³/s, so an exceedance is possible.
-            When available, read the reported exceedance probability to see how
-            likely it is. If the earlier readings were observed, their daily mean of
-            29 m³/s would fall within the forecast interval and below the threshold.
-            <a href="technical-reference.html#api-example">Read the same quantiles in the API response</a>.</p>
-
+        <section id="forecast-range" aria-labelledby="read-forecast-range">
+          <h2 id="read-forecast-range">Quantiles and thresholds</h2>
           <figure class="worked-figure" id="forecast-days">
-            <figcaption>Compare the first three days from one forecast issue</figcaption>
-            <p>Synthetic forecast issued at 00:00 UTC on 16 November 2026. The chart
-              labels each daily mean by the date its window starts. The API valid
-              time labels the window end at 00:00 UTC the following day.</p>
+            <figcaption>Synthetic daily mean discharge by local date</figcaption>
             <img src="daily-forecast-quantiles.webp" width="1200" height="690" loading="lazy"
-              alt="Daily forecast intervals plotted against a 40 m³/s threshold. The 17 November forecast has the highest median and upper quantile.">
-            <p>Each dot marks the median. The capped line spans P10 to P90.
-              The 17 November window has the highest median, 34 m³/s, and its
-              upper quantile reaches 49 m³/s. Check the reported exceedance
-              probability for that daily window when it is available.</p>
+              alt="Daily forecast intervals plotted against a 40 m³/s threshold. The period starting on 17 November has the highest median and upper quantile.">
+            <p>Dots mark the median (P50) and capped lines span P10–P90. The dashed line
+              marks an illustrative daily-mean threshold of 40 m³/s.</p>
             <details>
               <summary>Values shown in the chart</summary>
               <table>
                 <caption>Synthetic daily mean discharge in m³/s</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Day begins (UTC)</th>
+                    <th scope="col">Local date</th>
                     <th scope="col">P10</th>
                     <th scope="col">P50</th>
                     <th scope="col">P90</th>
@@ -159,71 +87,27 @@
               </table>
             </details>
           </figure>
-
-          <h3>What to check</h3>
-          <ol>
-            <li><strong>Timing.</strong> Check the issue time and the period the forecast covers.</li>
-            <li><strong>Observations.</strong> Check when the gauge last reported and look for
-              gaps or quality flags. Note whether recent flow is rising or falling.</li>
-            <li><strong>Thresholds.</strong> Compare the same quantity, units, and averaging period.
-              A daily mean should be compared with a threshold for daily mean discharge.
-              In this example, a hypothetical threshold of 40 m³/s falls within the forecast
-              interval. Check the reported exceedance probability if it is available.</li>
-            <li><strong>Recent model performance.</strong> Review how recent forecasts at
-              the relevant lead compared with observations. Look for missed events, false
-              alarms, and errors in the timing or magnitude of rises. Note gaps in the
-              record and whether recent cases include similar high flows.</li>
-          </ol>
-          <p>In this exercise, record the possible exceedance and the evidence the
-            hydrologist would use to decide whether a warning is warranted. During
-            testing, the review ends with that record. The responsible agency’s
-            procedures govern any future warning.
-            <a href="overview.html#warning-review">Warning review and handoff</a> ·
-            <a href="forecast-evaluation.html">Forecast evaluation methods</a> ·
-            <a href="technical-reference.html#swiss-test-example">Practise with public Swiss observations</a>.</p>
+          <p>An exceedance probability, when supplied, is for one forecast period.
+            Here it would represent the chance of a local-day mean above 40 m³/s.</p>
         </section>
 
         <section id="forecast-freshness" aria-labelledby="freshness-heading">
-          <h2 id="freshness-heading">When data or forecasts are late</h2>
-          <p>Check the station, forecast model, and issue time against the expected
-            reporting and forecast schedule for your deployment. A forecast can
-            still cover the period you need even if its issue is older than expected.</p>
-          <table>
-            <caption>Signals to check before relying on a forecast.</caption>
-            <thead>
-              <tr><th scope="col">What you see</th><th scope="col">What to check</th></tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Gauge reading overdue</th>
-                <td>Check the last observation time and the observation QC status.
-                  Check which readings were available at the forecast issue time and
-                  review any recorded observation-age or input-quality flags.</td>
-              </tr>
-              <tr>
-                <th scope="row">Weather run older than expected</th>
-                <td>Compare the weather-run time used for the river forecast with the
-                  expected weather cycle. Check any recorded forcing quality flags.
-                  Ask the operator to confirm the weather inputs if the run is unknown.</td>
-              </tr>
-              <tr>
-                <th scope="row">Expected forecast absent</th>
-                <td>Check the station, variable, model, and time filters. If the
-                  expected issue is absent, ask the operator whether the run is
-                  late, failed, or unavailable to your account.</td>
-              </tr>
-              <tr>
-                <th scope="row">Earlier forecast still available</th>
-                <td>Check its issue time, status, and valid period. Record its age
-                  and ask whether a newer forecast is expected before using it for
-                  the current review.</td>
-              </tr>
-            </tbody>
-          </table>
-          <p>Record any unresolved freshness or quality concerns in the review and
-            follow the local reporting and escalation procedures.
-            <a href="technical-reference.html#api-freshness">API fields for these checks</a> ·
-            <a href="training.html#issue-time-timeline">Practise with the issue-time timeline</a>.</p>
+          <h2 id="freshness-heading">Freshness and status</h2>
+          <dl>
+            <dt>Gauge observation time</dt>
+            <dd>Time of measurement. The forecast can also report the observation
+              age assessed for that run.</dd>
+            <dt>Weather run time</dt>
+            <dd>Reference time of the weather run used to produce the river forecast.
+              It can differ from the river forecast issue time.</dd>
+            <dt>Quality flags</dt>
+            <dd>Input quality flags describe the inputs used by the model.
+              An empty list records an assessment with no flags. A null value
+              means no assessment is recorded. Forecast QC describes the output.</dd>
+            <dt>Superseded</dt>
+            <dd>A newer version replaced this forecast for the same issue.</dd>
+          </dl>
+          <p><a href="technical-reference.html#api-freshness">API fields for freshness and status</a>.</p>
         </section>
       </article>
     </main>
@@ -231,7 +115,7 @@
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
         <a class="page-previous" href="overview.html" rel="prev">Previous<span>Overview</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="science-models.html" rel="next">Next<span>Science &amp; models</span></a>
       </nav>
     </footer>

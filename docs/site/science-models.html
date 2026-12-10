@@ -6,58 +6,35 @@
     <meta name="description" content="How SAPPHIRE Flow turns weather forecasts and gauge observations into streamflow forecasts, and how to evaluate them.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Science &amp; models · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="science-models.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html" aria-current="page">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html" aria-current="page">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
     <main class="topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html">Documentation home</a></p>
+          <p class="back-link"><a href="reference.html">Technical docs</a></p>
           <h1>Science &amp; models</h1>
         </div>
       </header>
@@ -135,7 +112,7 @@
               whether the station was expected to report and whether collection was paused.
               Consider how any gaps affect the model’s view of current flow.
               <a href="forecast-inputs.html#at-issue">Inputs available at issue time</a> ·
-              <a href="forecaster-manual.html#forecast-freshness">What to check when data or forecasts are late</a>.</dd>
+              <a href="forecaster-manual.html#forecast-freshness">Forecast freshness and status</a>.</dd>
             <dt>Rapid rises within a forecast period</dt>
             <dd>A daily mean can smooth a short flood peak. Check the averaging period before
               comparing a forecast with a threshold or using it to assess the timing of a rise.
@@ -163,8 +140,8 @@
 
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-previous" href="forecaster-manual.html" rel="prev">Previous<span>Forecaster manual</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-previous" href="forecaster-manual.html" rel="prev">Previous<span>Reading forecasts</span></a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="forecast-inputs.html" rel="next">Next<span>Forecast inputs &amp; catchments</span></a>
       </nav>
     </footer>
