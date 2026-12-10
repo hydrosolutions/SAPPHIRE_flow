@@ -499,13 +499,18 @@ def _flat_wiggle(n: int, step: timedelta) -> list[RawObservation]:
 
 
 class TestBulkLoad:
-    def test_twenty_thousand_readings_are_checked_in_seconds(self) -> None:
+    def test_cost_grows_linearly_with_the_number_of_readings(self) -> None:
         # The cohort-size check once re-counted the whole cohort for every
-        # reading (quadratic): ~100k readings never finished.
-        started = time.monotonic()
-        report, _ = _mine(_flat_wiggle(20_000, timedelta(minutes=10)), datum=0.0)
-        assert report.counts["passed"] == 20_000
-        assert time.monotonic() - started < 20
+        # reading (quadratic). A 4x larger load costs ~4x when linear and ~16x
+        # when quadratic; the ratio does not depend on the machine's speed.
+        def seconds(n: int) -> float:
+            started = time.monotonic()
+            report, _ = _mine(_flat_wiggle(n, timedelta(minutes=10)), datum=0.0)
+            assert report.counts["passed"] == n
+            return time.monotonic() - started
+
+        small, large = seconds(4_000), seconds(16_000)
+        assert large / max(small, 0.05) < 9
 
 
 class TestUndeclaredCadence:

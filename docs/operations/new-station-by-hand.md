@@ -716,9 +716,9 @@ hourly and daily series. A 5-minute (or any other) series gets no rule, so every
 `--allow-unchecked` the rows are saved unchecked, not passed. To have them checked, declare
 `[[qc_rules.rules]]` rows for that step (same `parameter`, `time_step_seconds = 300`, thresholds
 chosen for that cadence, not copied blindly from the 10-minute rows) in the deployment config, then load again. One call may
-carry the whole file (about 100,000 rows took roughly a minute on a laptop database after
-migration 0107); there is no need to split it by month. Before 0107 a fresh bulk load planned
-a quadratic join and a single call over about 100,000 rows did not finish.
+carry the whole file: 97,000 rows took about 68 s in one call on a development machine after
+migration 0107; before it, the same load did not finish in 15 minutes. There is no need to split
+it by month.
 
 `discharge` (measured discharge, for a station that has it) takes the same flags except
 `--value-kind`. The command prints one worked example (`example: reading 2 m -> stored 1482 m
