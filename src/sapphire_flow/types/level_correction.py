@@ -15,14 +15,13 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.ids import LevelCorrectionId
+from sapphire_flow.types.ids import LevelCorrectionId, StationId
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import date
 
     from sapphire_flow.types.datetime import UtcDatetime
-    from sapphire_flow.types.ids import StationId
 
 CorrectionMethod = Literal["constant", "linear"]
 CorrectionBasis = Literal["estimated_from_pairs", "surveyed_datum"]
@@ -163,6 +162,7 @@ class LevelCorrection:
     def freeze(self, effective_offset_m: float) -> FrozenLevelCorrection:
         return FrozenLevelCorrection(
             id=self.id,
+            station_id=self.station_id,
             method=self.method,
             offset_m=self.offset_m,
             slope=self.slope,
@@ -181,6 +181,7 @@ EVIDENCE_KEY = "level_correction"
 _EVIDENCE_FIELDS = frozenset(
     {
         "record_id",
+        "station_id",
         "method",
         "offset_m",
         "slope",
@@ -202,6 +203,7 @@ class FrozenLevelCorrection:
     inverse (peak water level) stays the exact inverse of what was applied."""
 
     id: LevelCorrectionId
+    station_id: StationId
     method: CorrectionMethod
     offset_m: float
     slope: float
@@ -231,6 +233,8 @@ class FrozenLevelCorrection:
                 raise ValueError("a constant correction has no slope or pivot")
         elif self.method != "linear" or self.pivot_stage_m is None:
             raise ValueError("a linear correction needs a pivot stage")
+        elif self.range_min_m is None:
+            raise ValueError("a linear correction needs a checked range")
         if (self.range_min_m is None) != (self.range_max_m is None):
             raise ValueError("checked range needs both bounds or neither")
         if (
@@ -258,6 +262,7 @@ class FrozenLevelCorrection:
     def to_evidence(self) -> dict[str, object]:
         return {
             "record_id": str(self.id),
+            "station_id": str(self.station_id),
             "method": self.method,
             "offset_m": self.offset_m,
             "slope": self.slope,
@@ -281,6 +286,7 @@ class FrozenLevelCorrection:
         valid_to = document["valid_to"]
         return cls(
             id=LevelCorrectionId(UUID(str(document["record_id"]))),
+            station_id=StationId(UUID(str(document["station_id"]))),
             method=method,
             offset_m=_number(document["offset_m"]),
             slope=_number(document["slope"]),

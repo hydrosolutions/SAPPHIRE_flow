@@ -15,8 +15,11 @@ from sapphire_flow.services.forecast_peaks import (
     PeakQuantile,
 )
 from sapphire_flow.services.level_correction_apply import (
+    CORRECTION_GAP_REJECTION,
+    RatingGapError,
     StacksOnProofOffsetError,
     check_stacks_on_proof_offset,
+    correct_frame_level,
     frozen_correction_from_content,
 )
 from sapphire_flow.services.provisional_discharge import convert_reference_discharge
@@ -28,7 +31,7 @@ from sapphire_flow.services.rating_derived import (
     select_rating_for_corrected_level,
 )
 from sapphire_flow.services.station_rating import derive_discharge
-from sapphire_flow.types.ids import RatingCurveId
+from sapphire_flow.types.ids import RatingCurveId, StationId
 from sapphire_flow.types.level_correction import (
     FrozenLevelCorrection,
     LevelCorrection,
@@ -37,6 +40,7 @@ from sapphire_flow.types.level_correction import (
 )
 from sapphire_flow.types.provisional_discharge import ProvisionalDischarge
 from tests.unit.services.level_correction_seam_support import (
+    BEFORE_EXPIRY,
     NOW,
     custody,
     feed_evidence,
@@ -77,7 +81,7 @@ def derive(reference, curve, obs, **extra):
         file_id=UUID(int=7),
         file_sha256="a" * 64,
         delivered_on="2026-09-08",
-        feed=custody(curve),
+        feed=custody(curve, obs.timestamp),
         reference=reference,
         at=NOW,
         **extra,
@@ -102,6 +106,13 @@ def curve():
 
 @pytest.fixture
 def obs(curve):
+    """Measured while the curve was still valid: a correction can apply."""
+    return fixed_observation(curve, at=BEFORE_EXPIRY)
+
+
+@pytest.fixture
+def golden_obs(curve):
+    """The pre-seam golden measurement, taken after the curve expired."""
     return fixed_observation(curve)
 
 
@@ -113,24 +124,30 @@ def proof(curve):
 class TestGoldenWithoutRecord:
     """Acceptance 1 and 11: no record, byte-identical to the pre-seam code."""
 
-    def test_derived_sample_matches_pre_seam_fingerprint(self, curve, obs) -> None:
+    def test_derived_sample_matches_pre_seam_fingerprint(
+        self, curve, golden_obs
+    ) -> None:
         verified = verified_proof(curve, offset_m=0.25)
         assumed = assumed_reference(verified)
-        assert derive(verified, curve, obs).fingerprint == GOLDEN["derive_verified"]
-        assert derive(assumed, curve, obs).fingerprint == GOLDEN["derive_assumed"]
+        assert (
+            derive(verified, curve, golden_obs).fingerprint == GOLDEN["derive_verified"]
+        )
+        assert (
+            derive(assumed, curve, golden_obs).fingerprint == GOLDEN["derive_assumed"]
+        )
 
     def test_explicit_none_equals_omitted(self, curve, obs, proof) -> None:
         assert derive(proof, curve, obs, correction=None) == derive(proof, curve, obs)
 
-    def test_provisional_matches_pre_seam_fingerprint(self, curve, obs) -> None:
+    def test_provisional_matches_pre_seam_fingerprint(self, curve, golden_obs) -> None:
         verified = verified_proof(curve, offset_m=0.25)
         assumed = assumed_reference(verified)
         assert (
-            provisional(verified, curve, obs).fingerprint
+            provisional(verified, curve, golden_obs).fingerprint
             == GOLDEN["provisional_verified"]
         )
         assert (
-            provisional(assumed, curve, obs).fingerprint
+            provisional(assumed, curve, golden_obs).fingerprint
             == GOLDEN["provisional_assumed"]
         )
 
@@ -435,3 +452,115 @@ class TestExpiredCurveGap:
         assert select_rating_for_corrected_level(
             [curve], curve.valid_from - timedelta(days=1), proof
         ) == RatingGap(reason="no_eligible_curve")
+
+
+class TestGapInsideTheSeam:
+    """A corrected level on an expired rating is a gap at every conversion site;
+    without a record the expired-rating behaviour is unchanged."""
+
+    def test_native_derive_records_a_gap_not_a_stale_conversion(
+        self, curve, golden_obs, proof
+    ) -> None:
+        record = fixed_correction(curve)
+        result = derive(proof, curve, golden_obs, correction=record)
+        assert result.discharge is None
+        assert result.rejection == CORRECTION_GAP_REJECTION
+        assert "level_correction" not in json.loads(result.content)
+        stale = derive(proof, curve, golden_obs)
+        assert stale.discharge is not None
+        assert "rating_expired_at_measurement" in stale.warnings
+
+    def test_provisional_conversion_refuses_a_gap(
+        self, curve, golden_obs, proof
+    ) -> None:
+        with pytest.raises(RatingGapError, match="curve_expired"):
+            provisional(proof, curve, golden_obs, correction=fixed_correction(curve))
+        assert provisional(proof, curve, golden_obs).discharge is not None
+
+    def test_offline_derive_counts_the_gap(self, curve, golden_obs, proof) -> None:
+        derived = derive_discharge(
+            [golden_obs], curve, correction=fixed_correction(curve)
+        )
+        assert derived.rows == [] and derived.skipped_gap == 1
+
+    def test_measurement_before_the_curve_started_is_a_gap(self, curve) -> None:
+        early = fixed_observation(curve, at=curve.valid_from - timedelta(days=1))
+        record = fixed_correction(curve, valid_from=early.timestamp - timedelta(days=1))
+        derived = derive_discharge([early], curve, correction=record)
+        assert derived.skipped_gap == 1
+
+    def test_non_covering_record_is_not_a_gap(self, curve, golden_obs, proof) -> None:
+        later = fixed_correction(curve, valid_from=NOW + timedelta(days=1))
+        assert derive(proof, curve, golden_obs, correction=later) == derive(
+            proof, curve, golden_obs
+        )
+
+
+class TestStationBinding:
+    def foreign(self, curve):
+        return replace(fixed_correction(curve), station_id=StationId(uuid4()))
+
+    def test_native_derive_refuses_another_stations_record(
+        self, curve, obs, proof
+    ) -> None:
+        with pytest.raises(ValueError, match="different station"):
+            derive(proof, curve, obs, correction=self.foreign(curve))
+
+    def test_provisional_conversion_refuses_another_stations_record(
+        self, curve, obs, proof
+    ) -> None:
+        with pytest.raises(ValueError, match="different station"):
+            provisional(proof, curve, obs, correction=self.foreign(curve))
+
+    def test_offline_derive_refuses_another_stations_record(self, curve, obs) -> None:
+        with pytest.raises(ValueError, match="different station"):
+            derive_discharge([obs], curve, correction=self.foreign(curve))
+
+    def test_evidence_freezes_the_station(self, curve, obs, proof) -> None:
+        result = derive(proof, curve, obs, correction=fixed_correction(curve))
+        lineage = json.loads(result.content)["level_correction"]
+        assert lineage["station_id"] == str(curve.station_id)
+
+    def test_peak_inverse_refuses_another_stations_frozen_record(
+        self, curve, proof
+    ) -> None:
+        frozen = replace(
+            fixed_correction(curve).freeze(0.25), station_id=StationId(uuid4())
+        )
+        assert peak_level(curve, proof, frozen, 18.5) is None
+
+
+class TestFrozenFrame:
+    def test_frozen_record_in_another_offset_frame_is_refused(
+        self, curve, obs, proof
+    ) -> None:
+        frozen = fixed_correction(curve).freeze(0.0)  # applied with offset 0.0
+        with pytest.raises(ValueError, match="offset frame"):
+            correct_frame_level(
+                1.75,
+                obs.timestamp,
+                frozen,
+                effective_offset_m=0.25,
+                station_id=curve.station_id,
+                curve=curve,
+            )
+
+    def test_non_covering_frozen_record_keeps_the_reference_offset(
+        self, curve, proof
+    ) -> None:
+        ended = replace(fixed_correction(curve).freeze(0.9), valid_to=NOW)
+        assert peak_level(curve, proof, ended, 17.5) == pytest.approx(1.5)
+
+    def test_linear_without_a_range_is_not_a_valid_frozen_record(self, curve) -> None:
+        document = fixed_linear(curve).freeze(0.0).to_evidence()
+        document["range_min_m"] = document["range_max_m"] = None
+        with pytest.raises(ValueError, match="checked range"):
+            FrozenLevelCorrection.from_evidence(document)
+
+    def test_non_finite_feed_offset_is_refused_even_when_acknowledged(
+        self, curve
+    ) -> None:
+        with pytest.raises(StacksOnProofOffsetError, match="unresolved"):
+            check_stacks_on_proof_offset(
+                fixed_correction(curve), float("nan"), acknowledged=True
+            )

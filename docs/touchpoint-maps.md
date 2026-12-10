@@ -3379,11 +3379,16 @@ cannot change it. Migration 0108 teaches two protected functions the key and not
 `station_rating_history(...)` (0085) needs no change and is tested against corrected rows. 0108 patches the stored
 function bodies in place (like 0106), so SECURITY DEFINER, `search_path`, `TimeZone`, owner and grants are
 untouched; its downgrade restores the exact bodies and refuses while any evidence carries the key. Open for M6b:
-the 0073 provisional insert trigger ignores the key and range-checks the RAW level (stricter than needed, never
-looser), and the live peak reader reads config bindings, not frozen evidence, so M6b must route the frozen record
-to `_convert_peak`. `services/rating_derived.py::select_rating_for_corrected_level` reports an expired or
-unbound curve as a gap for corrected levels; `services/level_correction_apply.py::check_stacks_on_proof_offset`
-is the pure activation check M6b calls. Verify `tests/integration/store/test_level_correction_evidence.py`,
+the live peak reader reads config bindings, not frozen evidence, so M6b must route the frozen record to
+`_convert_peak` and call the expiry gate. Inside the seam, a record that covers the instant on an expired or not
+yet started rating is a gap at every site (`RatingGapError`; native derive stores the rejection
+`correction_rating_gap`; offline derive counts `skipped_gap`), a record of another station is refused, and a frozen
+record is applied only in the offset frame it was frozen in. The key has 11 fields (it includes `station_id`);
+0108 also changes the 0073 provisional trigger (corrected-level range check through the pure
+`level_correction_apply(float8, jsonb)`, key station / offset frame / pre-expiry) and refuses to upgrade over rows
+that already carry a `level_correction` key. `services/rating_derived.py::select_rating_for_corrected_level` and
+`services/level_correction_apply.py::check_stacks_on_proof_offset` (pure activation check, finite offset) are for
+M6b. Verify `tests/integration/store/test_level_correction_evidence.py`,
 `tests/integration/db/test_migration_0108_level_correction_evidence.py`, the role-bootstrap and
 forecast-rating-history role tests.
 

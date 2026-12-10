@@ -116,6 +116,7 @@ class TestHistoryReaders:
             db_connection,
             level=RAW_IN_RANGE,
             correction=lambda sid: record_for(sid),
+            open_curve=True,
         )
         store(db_connection, parent)
         sample = forecast_history(db_connection, parent)["samples"][0]
@@ -132,6 +133,7 @@ class TestHistoryReaders:
             db_connection,
             level=0.02,
             offset_m=0.01,
+            open_curve=True,
             correction=lambda sid: record_for(
                 sid,
                 method="linear",
@@ -162,23 +164,11 @@ class TestHistoryReaders:
             db_connection,
             level=RAW_IN_RANGE,
             correction=lambda sid: record_for(sid),
+            open_curve=True,
             evidence_hook=drop,
         )
         store(db_connection, parent)
         with pytest.raises(sa.exc.DBAPIError, match="rating history extrapolation"):
-            forecast_history(db_connection, parent)
-
-    def test_wrong_offset_frame_in_the_key_is_refused_on_read(
-        self, db_connection: sa.Connection
-    ) -> None:
-        _, parent = native_pair(
-            db_connection,
-            level=RAW_IN_RANGE,
-            correction=lambda sid: record_for(sid),
-            evidence_hook=mutate(effective_offset_m=0.5),
-        )
-        store(db_connection, parent)
-        with pytest.raises(sa.exc.DBAPIError, match="rating history reference"):
             forecast_history(db_connection, parent)
 
     def test_changed_parameter_changes_the_extrapolation_check(
@@ -189,11 +179,74 @@ class TestHistoryReaders:
             db_connection,
             level=RAW_IN_RANGE,
             correction=lambda sid: record_for(sid),
+            open_curve=True,
             evidence_hook=mutate(offset_m=0.0),
         )
         store(db_connection, parent)
         with pytest.raises(sa.exc.DBAPIError, match="rating history extrapolation"):
             forecast_history(db_connection, parent)
+
+
+class TestCaptureGuardText:
+    """Variants that only exist as raw JSON text (the dict hook cannot write them)."""
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ('"effective_offset_m":0.0', '"effective_offset_m":1e400'),
+            ('"pivot_stage_m":null', '"pivot_stage_m":1e400'),
+            ('"range_max_m":0.1', '"range_max_m":1e999'),
+            ('"slope":0.0', '"slope":0.0,"slope":0.0'),
+            ('"level_correction":{', '"level_correction":{"station_id":"x",'),
+        ],
+        ids=[
+            "offset-overflow",
+            "pivot-overflow",
+            "range-overflow",
+            "duplicate",
+            "dup2",
+        ],
+    )
+    def test_raw_text_variants_are_refused(
+        self, db_connection: sa.Connection, old: str, new: str
+    ) -> None:
+        _, row = _v2_parent(db_connection)
+        data = json.loads(row["content"])
+        data["level_correction"] = (
+            record_for(row["station_id"]).freeze(0.0).to_evidence()
+        )
+        text = canonical_content(data)
+        assert old in text
+        text = text.replace(old, new, 1)
+        variant = {**row, "content": text, "fingerprint": content_digest(text)}
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(sa.insert(rating_derived_discharge).values(**variant))
+
+    def test_linear_pivot_overflow_is_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, row = _v2_parent(db_connection)
+        data = json.loads(row["content"])
+        linear = record_for(
+            row["station_id"],
+            method="linear",
+            offset_m=0.01,
+            slope=0.1,
+            pivot_stage_m=0.05,
+        )
+        data["level_correction"] = linear.freeze(0.0).to_evidence()
+        text = canonical_content(data).replace(
+            '"pivot_stage_m":0.05', '"pivot_stage_m":1e400', 1
+        )
+        variant = {**row, "content": text, "fingerprint": content_digest(text)}
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(sa.insert(rating_derived_discharge).values(**variant))
 
 
 class TestCaptureGuard:
@@ -211,6 +264,15 @@ class TestCaptureGuard:
             {"range_min_m": 0.5, "range_max_m": 0.1},
             {"pivot_stage_m": 0.05},
             {"effective_offset_m": "0"},
+            {"effective_offset_m": 0.5},
+            {"station_id": "00000000-0000-4000-8000-000000000000"},
+            {
+                "method": "linear",
+                "slope": 0.1,
+                "pivot_stage_m": 0.05,
+                "range_min_m": None,
+                "range_max_m": None,
+            },
         ],
     )
     def test_malformed_lineage_is_refused_at_insert(
@@ -221,6 +283,7 @@ class TestCaptureGuard:
                 db_connection,
                 level=RAW_IN_RANGE,
                 correction=lambda sid: record_for(sid),
+                open_curve=True,
                 evidence_hook=mutate(**changes),
             )
 
@@ -236,6 +299,7 @@ class TestCaptureGuard:
                 db_connection,
                 level=RAW_IN_RANGE,
                 correction=lambda sid: record_for(sid),
+                open_curve=True,
                 evidence_hook=drop,
             )
 
@@ -249,6 +313,7 @@ class TestCaptureGuard:
                 db_connection,
                 level=RAW_IN_RANGE,
                 correction=lambda sid: record_for(sid),
+                open_curve=True,
                 evidence_hook=scalar,
             )
 

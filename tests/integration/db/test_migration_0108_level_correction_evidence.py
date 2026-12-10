@@ -35,6 +35,7 @@ def properties(conn: sa.Connection) -> dict[str, dict[str, Any]]:
         FROM pg_proc p
         WHERE p.oid = ANY(ARRAY[
             'public.native_rating_capture_guard()'::regprocedure,
+            'public.provisional_discharge_insert()'::regprocedure,
             'public.forecast_rating_input_history(uuid)'::regprocedure,
             'public.station_rating_history(uuid,uuid,timestamptz,timestamptz,boolean)'
                 ::regprocedure])
@@ -77,7 +78,11 @@ def check_round_trip(url: str) -> None:
     finally:
         engine.dispose()
     assert before == after
-    for name in ("native_rating_capture_guard", "forecast_rating_input_history"):
+    for name in (
+        "native_rating_capture_guard",
+        "forecast_rating_input_history",
+        "provisional_discharge_insert",
+    ):
         assert "level_correction" in during[name]["body"]
         assert "level_correction" not in before[name]["body"]
         assert without_body(during[name]) == without_body(before[name])
@@ -115,7 +120,7 @@ def test_up_and_down_on_a_restored_dump_copy(
     )
     for line in commands:
         code, output = wrapped.exec_run(["sh", "-c", line])
-        assert code in (0, 1) and b"FATAL" not in output, output
+        assert code == 0, (line, output)
     copy_url = url.rsplit("/", 1)[0] + "/m6a_copy"
     monkeypatch.setenv("DATABASE_URL", copy_url)
     engine = sa.create_engine(copy_url)
@@ -154,7 +159,12 @@ def test_downgrade_refuses_while_correction_lineage_is_retained(
     engine = sa.create_engine(url)
     try:
         with engine.begin() as conn:
-            native_pair(conn, level=0.05, correction=lambda sid: record_for(sid))
+            native_pair(
+                conn,
+                level=0.05,
+                open_curve=True,
+                correction=lambda sid: record_for(sid),
+            )
             content = conn.scalar(
                 sa.text("SELECT content FROM rating_derived_discharge")
             )
@@ -168,6 +178,55 @@ def test_downgrade_refuses_while_correction_lineage_is_retained(
             )
     finally:
         engine.dispose()
+
+
+def test_helper_function_is_dropped_by_downgrade_and_upgrade_is_repeatable(
+    container: tuple[PostgresContainer, str],
+) -> None:
+    _, url = container
+    config = Config("alembic.ini")
+    command.upgrade(config, "0108")
+    engine = sa.create_engine(url)
+    probe = sa.text(
+        "SELECT to_regprocedure('public.level_correction_apply(float8,jsonb)')"
+    )
+    try:
+        with engine.connect() as conn:
+            assert conn.scalar(probe) is not None
+        command.downgrade(config, "0107")
+        with engine.connect() as conn:
+            assert conn.scalar(probe) is None
+        command.upgrade(config, "0108")
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_refuses_rows_that_already_carry_the_key(
+    container: tuple[PostgresContainer, str],
+) -> None:
+    _, url = container
+    config = Config("alembic.ini")
+    command.upgrade(config, "0107")
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as conn:
+            native_pair(conn)
+            conn.execute(
+                sa.text("ALTER TABLE rating_derived_discharge DISABLE TRIGGER USER")
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE rating_derived_discharge t SET content = x.c, "
+                    "fingerprint = encode(sha256(convert_to(x.c, 'UTF8')), 'hex') "
+                    "FROM (SELECT fingerprint AS f, (content::jsonb || "
+                    "'{\"level_correction\": {}}')::text AS c "
+                    "FROM rating_derived_discharge) x WHERE t.fingerprint = x.f"
+                )
+            )
+    finally:
+        engine.dispose()
+    with pytest.raises(sa.exc.DBAPIError, match="upgrade refused"):
+        command.upgrade(config, "0108")
 
 
 def test_downgrade_succeeds_with_only_uncorrected_evidence(

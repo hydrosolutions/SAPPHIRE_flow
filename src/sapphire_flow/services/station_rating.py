@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sapphire_flow.exceptions import ConfigurationError
-from sapphire_flow.services.level_correction_apply import correct_frame_level
+from sapphire_flow.services.level_correction_apply import (
+    RatingGapError,
+    correct_frame_level,
+)
 from sapphire_flow.services.rating_conversion import (
     RatingConversionError,
     RatingConverter,
@@ -143,6 +146,8 @@ class DerivedDischarge:
     rows: list[RawObservation]
     skipped_below: int
     skipped_above: int
+    skipped_gap: int = 0
+    """Corrected levels with no valid rating at their instant (expired curve)."""
 
 
 def derive_discharge(
@@ -159,16 +164,22 @@ def derive_discharge(
     no correction the result is what it always was."""
     converter = RatingConverter.from_curve(curve)
     rows: list[RawObservation] = []
-    below = above = 0
+    below = above = gap = 0
     for obs in levels:
         if obs.value is None:
             continue
-        level, _ = correct_frame_level(
-            obs.value + effective_offset_m,
-            obs.timestamp,
-            correction,
-            effective_offset_m=effective_offset_m,
-        )
+        try:
+            level, _ = correct_frame_level(
+                obs.value + effective_offset_m,
+                obs.timestamp,
+                correction,
+                effective_offset_m=effective_offset_m,
+                station_id=obs.station_id,
+                curve=curve,
+            )
+        except RatingGapError:
+            gap += 1
+            continue
         result = converter.convert(level)
         match result.range_flag:
             case RatingRange.BELOW:
@@ -186,7 +197,9 @@ def derive_discharge(
                         rating_curve_id=curve.id,
                     )
                 )
-    return DerivedDischarge(rows=rows, skipped_below=below, skipped_above=above)
+    return DerivedDischarge(
+        rows=rows, skipped_below=below, skipped_above=above, skipped_gap=gap
+    )
 
 
 def stage_range(curve: RatingCurve) -> tuple[float, float]:

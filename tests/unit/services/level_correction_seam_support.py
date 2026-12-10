@@ -37,6 +37,9 @@ if TYPE_CHECKING:
 
 NOW = ensure_utc(datetime(2026, 10, 1, tzinfo=UTC))
 EXPIRY = ensure_utc(datetime(2025, 6, 1, tzinfo=UTC))
+BEFORE_EXPIRY = ensure_utc(datetime(2025, 5, 1, tzinfo=UTC))
+"""A measurement the fixture curve is still valid for (a correction needs that)."""
+RECORD_START = ensure_utc(datetime(2025, 1, 1, tzinfo=UTC))
 
 
 def uid(name: str) -> UUID:
@@ -87,14 +90,14 @@ def fixed_correction(curve: RatingCurve, **overrides: object) -> LevelCorrection
         "pivot_stage_m": None,
         "range_min_m": 1.0,
         "range_max_m": 3.0,
-        "valid_from": NOW - timedelta(days=30),
+        "valid_from": RECORD_START,
         "valid_to": None,
         "basis": "estimated_from_pairs",
         "reason": "paired readings",
         "requested_by": "someone",
-        "created_at": NOW - timedelta(days=30),
-        "fit_start": NOW - timedelta(days=60),
-        "fit_end": NOW - timedelta(days=30),
+        "created_at": RECORD_START,
+        "fit_start": RECORD_START - timedelta(days=30),
+        "fit_end": RECORD_START,
     }
     base.update(overrides)
     return LevelCorrection(**base)  # type: ignore[arg-type]
@@ -113,15 +116,15 @@ def fixed_linear(curve: RatingCurve, **overrides: object) -> LevelCorrection:
     return fixed_correction(curve, **values)
 
 
-def custody(curve: RatingCurve) -> NativeFeedCustody:
+def custody(curve: RatingCurve, at: datetime = NOW) -> NativeFeedCustody:
     return NativeFeedCustody(
         tenant_id=TenantId(uid("tenant")),
         station_id=curve.station_id,
         endpoint="https://example.invalid/levels/",
         api_station_id=1,
         evidence_reference="fixture native custody",
-        start=NOW - timedelta(days=1),
-        end=NOW + timedelta(days=2),
+        start=at - timedelta(days=1),
+        end=at + timedelta(days=2),
     )
 
 

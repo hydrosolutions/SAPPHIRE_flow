@@ -134,6 +134,8 @@ def convert_reference_discharge(
         observation.timestamp,
         correction,
         effective_offset_m=effective_offset,
+        station_id=observation.station_id,
+        curve=curve,
     )
     try:
         result = RatingConverter.from_curve(curve).convert(level)

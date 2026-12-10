@@ -5,6 +5,7 @@ level correction. Keyed by (file, enclosing function), not by line."""
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +15,7 @@ SRC = Path(__file__).resolve().parents[2] / "src"
 
 Kind = Literal["corrected", "exempt", "preview_only"]
 
-ATTRIBUTES = frozenset({"convert", "stages", "from_curve"})
+ATTRIBUTES = frozenset({"convert", "inverse", "stages", "from_curve"})
 CALLS = frozenset({"convert_provisional_level", "convert_level_to_discharge"})
 
 SITES: dict[tuple[str, str], tuple[Kind, str]] = {
@@ -119,48 +120,113 @@ SITES: dict[tuple[str, str], tuple[Kind, str]] = {
 }
 
 
-def scan_source(source: str) -> set[tuple[str, str]]:
-    """(enclosing function, token) for every conversion-site use in `source`."""
-    found: set[tuple[str, str]] = set()
+"""Number of conversion-site uses pinned per function: a new use inside a listed
+function needs a conscious change here, next to its classification."""
+PINNED_USES: dict[tuple[str, str], int] = {
+    ("adapters/recap_gateway.py", "RecapGatewayForecastAdapter._accumulate_member"): 1,
+    ("adapters/recap_gateway.py", "RecapGatewayForecastAdapter._accumulate_snow"): 1,
+    (
+        "adapters/recap_gateway.py",
+        "RecapGatewayReanalysisAdapter._rows_for_variable",
+    ): 1,
+    (
+        "adapters/recap_gateway.py",
+        "RecapGatewayReanalysisAdapter._snow_reanalysis_rows_for_variable",
+    ): 1,
+    ("adapters/recap_operational.py", "parse_operational_samples"): 1,
+    ("api/forecast_peak_comparison.py", "ForecastPeakReader.read"): 5,
+    ("api/forecast_peak_comparison.py", "_convert_peak"): 2,
+    ("api/rated_threshold_skills.py", "evaluation_response"): 2,
+    ("cli/import_dhm_delivery.py", "build_delivery_curves"): 1,
+    ("services/level_correction_diagnosis.py", "compare_with_reference"): 2,
+    ("services/level_correction_diagnosis.py", "effect_table"): 3,
+    ("services/provisional_discharge.py", "convert_reference_discharge"): 2,
+    ("services/rating_conversion.py", "RatingConverter.convert"): 1,
+    ("services/rating_conversion.py", "RatingConverter.inverse"): 3,
+    ("services/rating_conversion.py", "convert_level_to_discharge"): 2,
+    ("services/rating_conversion.py", "convert_provisional_level"): 3,
+    ("services/rating_delivery.py", "admit_rating_deliveries"): 1,
+    ("services/rating_derived.py", "derive_rating_sample"): 1,
+    ("services/skill/rated_thresholds.py", "prepare_ratings"): 2,
+    ("services/skill/rated_thresholds.py", "resolve_rated_crossing"): 2,
+    ("services/station_rating.py", "derive_discharge"): 2,
+    ("services/station_rating.py", "parse_rating_csv"): 1,
+    ("services/station_rating.py", "point_count"): 2,
+    ("services/station_rating.py", "stage_range"): 2,
+    ("store/rated_threshold_codec.py", "curve_from_snapshot"): 1,
+}
+
+
+def scan_source(source: str) -> Counter[str]:
+    """Conversion-site uses per enclosing function in `source`.
+
+    Import aliases are resolved (`import x as y`), so renaming a converter or a
+    wrapper does not hide a use; `.convert`, `.inverse`, `.stages` and
+    `.from_curve` count on any expression; `RatingConverter` annotations count on
+    every parameter kind (including `*args` and `**kwargs`)."""
+    tree = ast.parse(source)
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            for name in node.names:
+                aliases[name.asname or name.name.split(".")[0]] = name.name
+    found: Counter[str] = Counter()
+
+    def original(name: str) -> str:
+        return aliases.get(name, name)
+
+    def annotated(annotation: ast.expr | None) -> bool:
+        return annotation is not None and any(
+            isinstance(n, ast.Name)
+            and original(n.id) == "RatingConverter"
+            or isinstance(n, ast.Constant)
+            and isinstance(n.value, str)
+            and "RatingConverter" in n.value
+            for n in ast.walk(annotation)
+        )
 
     def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             scope = (*scope, node.name)
             args = node.args
-            for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
-                if arg.annotation is not None and "RatingConverter" in ast.unparse(
-                    arg.annotation
-                ):
-                    found.add((".".join(scope), "RatingConverter parameter"))
+            every = (
+                *args.posonlyargs,
+                *args.args,
+                *args.kwonlyargs,
+                *([args.vararg] if args.vararg else []),
+                *([args.kwarg] if args.kwarg else []),
+            )
+            found.update(".".join(scope) for arg in every if annotated(arg.annotation))
         elif isinstance(node, ast.ClassDef):
             scope = (*scope, node.name)
+        here = ".".join(scope) or "<module>"
         if isinstance(node, ast.Attribute) and node.attr in ATTRIBUTES:
-            found.add((".".join(scope) or "<module>", "." + node.attr))
+            found[here] += 1
         if isinstance(node, ast.Call):
             func = node.func
             name = (
-                func.id
+                original(func.id)
                 if isinstance(func, ast.Name)
                 else func.attr
                 if isinstance(func, ast.Attribute)
                 else None
             )
             if name in CALLS:
-                found.add((".".join(scope) or "<module>", name))
+                found[here] += 1
         for child in ast.iter_child_nodes(node):
             visit(child, scope)
 
-    visit(ast.parse(source), ())
+    visit(tree, ())
     return found
 
 
-def scanned_sites() -> set[tuple[str, str]]:
+def scanned_sites() -> Counter[tuple[str, str]]:
     root = SRC / "sapphire_flow"
-    return {
-        (path.relative_to(root).as_posix(), function)
-        for path in sorted(root.rglob("*.py"))
-        for function, _ in scan_source(path.read_text())
-    }
+    found: Counter[tuple[str, str]] = Counter()
+    for path in sorted(root.rglob("*.py")):
+        for function, count in scan_source(path.read_text()).items():
+            found[(path.relative_to(root).as_posix(), function)] = count
+    return found
 
 
 def function_parameters(file: str, qualified: str) -> set[str]:
@@ -180,9 +246,12 @@ def function_parameters(file: str, qualified: str) -> set[str]:
 class TestConversionSiteClassifier:
     def test_every_site_is_classified_and_none_has_vanished(self) -> None:
         scanned = scanned_sites()
-        listed = set(SITES)
-        assert scanned - listed == set(), "unclassified conversion site"
-        assert listed - scanned == set(), "listed conversion site no longer exists"
+        assert set(scanned) - set(SITES) == set(), "unclassified conversion site"
+        assert set(SITES) - set(scanned) == set(), "listed site no longer exists"
+
+    def test_number_of_uses_per_function_is_pinned(self) -> None:
+        assert set(PINNED_USES) == set(SITES)
+        assert dict(scanned_sites()) == PINNED_USES
 
     def test_corrected_sites_take_an_explicit_correction(self) -> None:
         corrected = [key for key, (kind, _) in SITES.items() if kind == "corrected"]
@@ -200,18 +269,30 @@ class TestConversionSiteClassifier:
             "def chained(curve, level):\n"
             "    return RatingConverter.from_curve(curve).convert(level)\n",
             "def reads(converter):\n    return converter.stages[0]\n",
+            "def back(converter, q):\n    return converter.inverse(q)\n",
             "def wrapper(level, curve):\n"
             "    return convert_provisional_level(level, curve)\n",
+            "from m import convert_provisional_level as rate\n"
+            "def renamed(level, curve):\n    return rate(level, curve)\n",
             "def takes(converter: RatingConverter) -> None:\n    return None\n",
+            "from m import RatingConverter as RC\n"
+            "def aliased(converter: RC) -> None:\n    return None\n",
+            "def star(*converters: RatingConverter) -> None:\n    return None\n",
+            'def quoted(c: "RatingConverter") -> None:\n    return None\n',
+            "def kw(**converters: RatingConverter) -> None:\n    return None\n",
         ],
     )
     def test_scanner_flags_injected_unlisted_site(self, source: str) -> None:
         injected = {
-            ("services/injected.py", function) for function, _ in scan_source(source)
+            ("services/injected.py", function) for function in scan_source(source)
         }
         assert injected
-        assert (scanned_sites() | injected) - set(SITES) == injected
+        assert (set(scanned_sites()) | injected) - set(SITES) == injected
+
+    def test_scanner_counts_every_use_in_a_function(self) -> None:
+        source = "def two(c, d):\n    return c.convert(1), d.convert(2)\n"
+        assert scan_source(source) == Counter({"two": 2})
 
     def test_scanner_flags_a_method_site_by_qualified_name(self) -> None:
         source = "class A:\n    def m(self, c):\n        return c.convert(1)\n"
-        assert {f for f, _ in scan_source(source)} == {"A.m"}
+        assert set(scan_source(source)) == {"A.m"}

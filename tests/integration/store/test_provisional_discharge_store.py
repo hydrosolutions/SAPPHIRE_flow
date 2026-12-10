@@ -17,12 +17,14 @@ from sapphire_flow.db.metadata import (
     rating_curves,
     rating_reference_proofs,
 )
+from sapphire_flow.services.level_correction_apply import RatingGapError
 from sapphire_flow.services.provisional_discharge import convert_provisional_discharge
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.provisional_discharge_store import PgProvisionalDischargeStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.store.rating_reference_store import PgRatingReferenceStore
 from sapphire_flow.store.station_store import PgStationStore
+from sapphire_flow.types.ids import StationId
 from sapphire_flow.types.rating_reference import (
     MeasurementFeedEvidence,
     RatingReferenceProof,
@@ -34,10 +36,14 @@ from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 from tests.conftest import make_station_config
 from tests.integration.legacy_ratings import store_legacy_rating_curve
 from tests.integration.legacy_stations import legacy_station_columns
-from tests.unit.services.level_correction_seam_support import fixed_correction
+from tests.unit.services.level_correction_seam_support import (
+    BEFORE_EXPIRY,
+    fixed_correction,
+)
 from tests.unit.services.test_provisional_discharge import NOW, convert, inputs
 
 if TYPE_CHECKING:
+    from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ids import TenantId
     from sapphire_flow.types.observation import Observation
     from sapphire_flow.types.provisional_discharge import ProvisionalDischarge
@@ -74,9 +80,15 @@ def seed(
     conn: sa.Connection,
     *,
     tenant_id: TenantId = DEFAULT_TENANT_ID,
+    observed_at: UtcDatetime | None = None,
+    value: float | None = None,
 ) -> tuple[Observation, RatingCurve, MeasurementFeedEvidence, RatingReferenceProof]:
     obs, curve, feed, proof = inputs()
     obs = replace(obs, id=uuid4())
+    if observed_at is not None:
+        obs = replace(obs, timestamp=observed_at)
+    if value is not None:
+        obs = replace(obs, value=value)
     station = make_station_config(
         station_id=obs.station_id, code=str(uuid4()), tenant_id=tenant_id
     )
@@ -185,7 +197,7 @@ class TestProvisionalDischargeStore:
     ) -> None:
         """M6a: the writer stores the corrected value and the record id; with
         no correction the stored row is what it always was."""
-        obs, curve, feed, proof = seed(db_connection)
+        obs, curve, feed, proof = seed(db_connection, observed_at=BEFORE_EXPIRY)
         permit_fixture(db_connection, feed.tenant_id)
         record = fixed_correction(curve)
         corrected = convert_provisional_discharge(
@@ -214,6 +226,99 @@ class TestProvisionalDischargeStore:
         assert plain.fingerprint != corrected.fingerprint
         assert store.store_provisional_discharge(plain, captured_at=NOW) == (
             plain.fingerprint
+        )
+
+    def test_writer_refuses_gap_and_foreign_station_records(
+        self, db_connection: sa.Connection
+    ) -> None:
+        obs, curve, feed, proof = seed(db_connection, observed_at=BEFORE_EXPIRY)
+        permit_fixture(db_connection, feed.tenant_id)
+        store = PgProvisionalDischargeStore(db_connection)
+        foreign = replace(fixed_correction(curve), station_id=StationId(uuid4()))
+        corrected = convert_provisional_discharge(
+            observation=obs,
+            curves=[curve],
+            feed_evidence=feed,
+            reference_proof=proof,
+            at=NOW,
+            correction=fixed_correction(curve),
+        )
+        with pytest.raises(ValueError, match="different station"):
+            store.store_provisional_discharge(
+                corrected, captured_at=NOW, correction=foreign
+            )
+
+    def test_writer_refuses_a_correction_on_a_measurement_after_expiry(
+        self, db_connection: sa.Connection
+    ) -> None:
+        late, curve, feed, proof = seed(db_connection)  # measured after expiry
+        permit_fixture(db_connection, feed.tenant_id)
+        with pytest.raises(RatingGapError, match="curve_expired"):
+            PgProvisionalDischargeStore(db_connection).store_provisional_discharge(
+                convert(late, curve, feed, proof),
+                captured_at=NOW,
+                correction=fixed_correction(curve),
+            )
+
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"station_id": "00000000-0000-4000-8000-000000000000"}, "disagreement"),
+            ({"effective_offset_m": 0.5}, "disagreement"),
+        ],
+    )
+    def test_trigger_refuses_foreign_or_misframed_lineage(
+        self,
+        db_connection: sa.Connection,
+        change: dict[str, object],
+        message: str,
+    ) -> None:
+        obs, curve, feed, proof = seed(db_connection, observed_at=BEFORE_EXPIRY)
+        permit_fixture(db_connection, feed.tenant_id)
+        corrected = convert_provisional_discharge(
+            observation=obs,
+            curves=[curve],
+            feed_evidence=feed,
+            reference_proof=proof,
+            at=NOW,
+            correction=fixed_correction(curve),
+        )
+        document = json.loads(corrected.content)
+        document["level_correction"].update(change)
+        content = canonical_content(document)
+        values = raw_values(corrected) | {
+            "content": content,
+            "fingerprint": content_digest(content),
+        }
+        with (
+            pytest.raises(sa.exc.DBAPIError, match=message),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(
+                sa.insert(provisional_discharges).values(**values, captured_at=NOW)
+            )
+
+    def test_trigger_range_checks_the_corrected_level(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """Raw frame level below the curve (0.95 m), corrected into it (1.05 m):
+        valid for the seam, and no longer rejected by the trigger."""
+        obs, curve, feed, proof = seed(
+            db_connection, observed_at=BEFORE_EXPIRY, value=0.95
+        )
+        permit_fixture(db_connection, feed.tenant_id)
+        record = fixed_correction(curve, offset_m=0.10, range_min_m=0.0)
+        corrected = convert_provisional_discharge(
+            observation=obs,
+            curves=[curve],
+            feed_evidence=feed,
+            reference_proof=proof,
+            at=NOW,
+            correction=record,
+        )
+        assert corrected.discharge == pytest.approx(10.5)
+        PgProvisionalDischargeStore(db_connection).store_provisional_discharge(
+            corrected, captured_at=NOW, correction=record
         )
 
     @pytest.mark.parametrize(

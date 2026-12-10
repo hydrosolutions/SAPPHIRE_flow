@@ -518,12 +518,27 @@ lineage, so the key `level_correction` goes there (and in `rating_derived_discha
 table, trigger or grant. (3) The peak inverse in `api/forecast_peak_comparison.py` does NOT read frozen evidence
 today: it reads config bindings and the live reference. M6a adds the seam (`_convert_peak(correction=...)`, taking
 the frozen record) and `frozen_correction_from_content`; M6b must route the frozen record from the issued
-forecast's evidence to it. (4) Acceptance 4 is read as: for a corrected level, `select_rating_for_corrected_level`
-reports an expired curve (selector ignores `valid_to`), a missing curve or a proof bound to another curve as a
-gap, and takes the offset from the proof bound to the chosen curve. The existing uncorrected expired-rating
-provisional paths are unchanged. (5) The 0073 provisional insert trigger ignores the new key and range-checks the
-raw level; left untouched in M6a (stricter, never looser). (6) `check_stacks_on_proof_offset` uses only its
-`acknowledged` argument (the record's own flag is not consulted); M6b decides what it passes.
+forecast's evidence to it. (4) Acceptance 4 is enforced inside the seam: with a record that covers the measurement instant, a rating
+that is expired or not yet started at that instant is a gap at every site (`correct_frame_level` raises
+`RatingGapError`; the native derive records the rejection `correction_rating_gap`, the offline derive counts
+`skipped_gap`, the provisional conversion and its writer refuse). The standalone
+`select_rating_for_corrected_level` also reports a missing curve or a proof bound to another curve as a gap and
+takes the offset from the proof bound to the chosen curve. Without a record, expired-rating conversion is
+unchanged. (5) The 0073 provisional insert trigger now range-checks the CORRECTED level, requires the key's
+station, offset frame and a measurement before expiry (migration 0108), so the Python writer and the trigger agree.
+(6) `check_stacks_on_proof_offset` uses only its `acknowledged` argument (the record's own flag is not consulted)
+and requires a finite offset; M6b decides what it passes. (7) Correction: the 0095 reader recomputes no
+fingerprint. The binding between the key and the stored row is the content hash (`fingerprint` = SHA-256 of the
+whole content text, checked by the reader and by a table CHECK). Acceptance 9's wording "includes it in the
+fingerprint it recomputes" means exactly that. (8) The key carries the record's `station_id` and a record for
+another station is refused at every site and by the guard, reader and trigger. (9) `station_rating_history` (0085)
+is not patched: it never reads the level; shape is enforced at insert and by the 0095 reader.
+
+**M6b must (scope note from M6a):** route the frozen record from the issued forecast's evidence into
+`api/forecast_peak_comparison.py::_convert_peak` (today the live reader reads config bindings only); call the
+expiry gate (`correct_frame_level` / `select_rating_for_corrected_level`) wherever it selects a curve for a
+corrected level; pass an explicit `acknowledged` and the resolved offset to `check_stacks_on_proof_offset`; and
+treat `correction_rating_gap` samples as gaps in the daily means.
 
 ### M6b. Apply in live paths behind per-station activation
 The worker role has no SELECT on `level_corrections` (restricted on purpose), so

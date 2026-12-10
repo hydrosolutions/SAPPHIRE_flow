@@ -64,6 +64,7 @@ def native_pair(
     level: float = 0.2,
     correction: Callable[[StationId], LevelCorrection] | None = None,
     offset_m: float = 0.0,
+    open_curve: bool = False,
     evidence_hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> tuple[OperationalForecast, OperationalForecast]:
     tenants = PgTenantStore(conn)
@@ -118,6 +119,9 @@ def native_pair(
             )
     file = conn.execute(sa.select(rating_delivery_files)).mappings().one()
     curve = max(curves, key=lambda c: c.valid_from)
+    if open_curve:
+        # A rating still valid at the measurement (a correction needs one).
+        curve = replace(curve, valid_to=None)
     obs = make_observation(
         station_id=sid, parameter="water_level", value=level, timestamp=_NOW
     )

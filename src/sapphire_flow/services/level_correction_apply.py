@@ -7,7 +7,8 @@ evidence is produced, so stored rows stay byte-identical to the pre-seam ones.""
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, cast
+import math
+from typing import TYPE_CHECKING, Literal, cast
 
 from sapphire_flow.types.level_correction import (
     EVIDENCE_KEY,
@@ -19,9 +20,33 @@ from sapphire_flow.types.level_correction import (
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from sapphire_flow.types.ids import StationId
+    from sapphire_flow.types.rating_curve import RatingCurve
+
 
 class StacksOnProofOffsetError(ValueError):
     """A correction cannot be switched on over an unacknowledged proof offset."""
+
+
+GapReason = Literal["no_eligible_curve", "curve_expired", "proof_not_bound_to_curve"]
+CORRECTION_GAP_REJECTION = "correction_rating_gap"
+"""Stored rejection code of a derived sample whose correction met a rating gap."""
+
+
+class RatingGapError(ValueError):
+    """A corrected level has no valid rating at its instant: a gap, never a guess."""
+
+    def __init__(self, reason: GapReason) -> None:
+        super().__init__(f"corrected level has no valid rating: {reason}")
+        self.reason: GapReason = reason
+
+
+def rating_gap_at(curve: RatingCurve, at: datetime) -> GapReason | None:
+    if at < curve.valid_from:
+        return "no_eligible_curve"
+    if curve.valid_to is not None and at >= curve.valid_to:
+        return "curve_expired"
+    return None
 
 
 def correct_frame_level(
@@ -30,12 +55,28 @@ def correct_frame_level(
     correction: LevelCorrection | FrozenLevelCorrection | None,
     *,
     effective_offset_m: float,
+    station_id: StationId,
+    curve: RatingCurve,
 ) -> tuple[float, FrozenLevelCorrection | None]:
     """Return the corrected frame stage and the frozen state that was applied.
 
-    `at` is the measurement instant (a record applies where it covers it)."""
+    `at` is the measurement instant (a record applies where it covers it). With
+    no record, or one that does not cover `at`, nothing changes. An applied
+    record must belong to the station, and its rating must be valid at `at`
+    (expired or not yet started is a gap); a frozen record must have been
+    applied in the same offset frame."""
     if correction is None or not correction.covers(at):
         return frame_level_m, None
+    if correction.station_id != station_id:
+        raise ValueError("level correction belongs to a different station")
+    if (
+        isinstance(correction, FrozenLevelCorrection)
+        and correction.effective_offset_m != effective_offset_m
+    ):
+        raise ValueError("frozen level correction was applied in another offset frame")
+    reason = rating_gap_at(curve, at)
+    if reason is not None:
+        raise RatingGapError(reason)
     applied = apply_level_correction(frame_level_m, at, [correction])
     frozen = (
         correction
@@ -60,7 +101,7 @@ def check_stacks_on_proof_offset(
 ) -> None:
     """Refuse activation when the feed offset is unknown, or non-zero and not
     explicitly acknowledged. Pure; M6b's activation route calls it."""
-    if effective_offset_m is None:
+    if effective_offset_m is None or not math.isfinite(effective_offset_m):
         raise StacksOnProofOffsetError(
             f"feed offset of level correction {record.id} is unresolved"
         )
