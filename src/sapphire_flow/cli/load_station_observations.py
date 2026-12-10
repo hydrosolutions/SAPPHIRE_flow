@@ -407,9 +407,10 @@ def _print_qc(report: Stage1QcReport, usable: int, args: argparse.Namespace) -> 
         return EXIT_REFUSED
     problems = [
         f"group {group.parameter}: no quality rule applies "
-        f"({group.reason}, time step {group.inferred_time_step_seconds} s); too few "
-        "readings per day for any rule to run; check the file's time step and "
-        "time zone"
+        f"({group.reason}, time step {group.inferred_time_step_seconds} s); "
+        "rules are matched on the exact time step, so declare "
+        "[[qc_rules.rules]] for this step in the deployment config, or check the "
+        "file's time step and time zone"
         for group in report.zero_rule_groups
     ]
     if report.rule_version.endswith(DATUM_SKIP_VERSION_SUFFIX):
