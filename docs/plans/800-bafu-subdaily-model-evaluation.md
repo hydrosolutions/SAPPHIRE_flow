@@ -1,0 +1,334 @@
+---
+status: READY   # set by the orchestrator 2026-12-10 after two independent reviews (owner condition met); only M0, M2a, M2c may start; later milestones need their own numbered plans
+created: 2026-12-10
+plan: 800
+title: Sub-daily Swiss discharge models that match or beat the BAFU forecast
+scope: Build one scoreboard that compares our live models, Sandro's global pre-trained models, the BAFU operational forecast and Google's forecasts on Swiss gauges. Then bring the best sub-daily candidate (zero-shot, fine-tuned, or trained from scratch) to staging as a shadow model. Not Nepal. Not production.
+depends_on: []
+open_decisions:
+  - D7 route for a multi-resolution model: SAP3 delivery (Plan 805), an FI change, or a single-branch model (M0 item 2 recommends; owner confirms)
+  - D5 training from scratch needs compute the mini may not have (see M4); owner to choose if the M0 timing says so
+  - D6 the sub-daily metric set beyond flood detection, once M3 shows where the models differ
+  - D8 whether the ForecastInterface needs a change at all (M0 item 2 decides; draft only if it does)
+---
+
+# BAFU sub-daily model evaluation — vision and milestones
+
+**READY (2026-12-10).** Set by the orchestrator after two independent reviews of the final text, the
+owner's condition (2026-12-10). Only M0, M2a and M2c may start now; every later milestone needs its own
+numbered plan (below) and review before implementation.
+
+**Plan numbers (granted by the owner, 800+):** 800 this umbrella · 801 ICON archive gaps (M2c) ·
+802 BAFU API history and adapter (M2a) · 803 hourly forcing backfill (M2b) · 804 scoreboard (M1) ·
+805 sub-daily onboarding (M5a) · 806 fine-tuning (M4) · 807 shadow model (M5). Each is written when its
+milestone starts; M0 and M3 are work inside 800.
+
+## Vision
+
+By the end of this work we know, with numbers, whether a deep-learning sub-daily model
+(Sandro's `aquacast` family, forced by MeteoSwiss data) can forecast Swiss river discharge
+as well as or better than the BAFU operational forecast, and we have the winner running as
+a shadow model on the staging mini. "Known" means a repeatable scoreboard, not a one-off notebook.
+
+**Reference to beat:** the BAFU forecast shown on the dashboard (quantiles min/p25/median/p75/max,
+54 gauges: 41 river, 13 lake; collected hourly on the mini since 2026-07-10).
+**Also scored:** Google GRRR reforecasts (public archive), live SAPPHIRE models, the global
+pre-trained models.
+
+## Measured starting point (2026-12-10, mini read-only)
+
+- Live: `cmal_small` on one 173-station group; regression models on 149 stations; persistence and
+  climatology fallbacks. **Everything live is daily.** `cmal_pool_pt` registered, not assigned.
+- `cmal_small` hindcast (reanalysis forcing, 2016–2020, 172 stations): median NSE ≈ 0.55.
+  ⚠ Flat across lead times and persistence day-1 NSE 0.38 look wrong; **unverified, M0 checks them.**
+- Measured discharge on the mini is ~10-minute, 172 stations (since at least 2026-10-11).
+- **ICON archive already exists (measured on the mini, 2026-12-10):** `weather_forecasts` holds
+  `icon_ch2_eps` precipitation and temperature as basin averages per station, 21 members, 121 hourly
+  valid times per cycle (120 h), since 2026-07-03. Radiation is not collected. M2c shrinks to retention,
+  radiation (optional) and monitoring.
+- **Mini storage is tight: 262 GiB free on a 3.6 TiB volume (93% used).** Any new archive needs a size
+  estimate and retention rule first. Hardware: **Apple M4 Pro, 64 GB RAM, arm64.** PyTorch can use the
+  Apple GPU (MPS) when run natively, **not** inside the Docker image (CPU-only torch). Whether aquacast
+  runs on MPS is unverified (M0 item 7).
+- **BAFU API works (probed 2026-12-10, no key):** hourly discharge for station 2009 returned for 2015;
+  the station's coverage starts in 1863. The hourly depth per station is still to be measured.
+- MeteoSwiss reanalysis we hold is **daily** (RhiresD, TabsD, …). No hourly gridded history.
+- ICON-CH1/CH2-EPS are served for **24 h only**: no past archive exists anywhere. Only our own
+  collection preserves forecasts.
+- Sub-daily candidate: `cmal_global_subdaily_PT` (multi-timescale LSTM, 168 h lookback,
+  72 h horizon, 3 h steps, issue 00/06/12/18, P and T2m only). Trained on 2.1k basins,
+  **0 Swiss**; CAMELS-H test NSE median 0.95 at step 1, 0.74 at step 5.
+- Swiss gauges (129–165) are inside every global model's training set ⇒ **leakage risk**.
+- Google GRRR reforecasts are public Zarr on Google Cloud Storage, no key needed (the Nepal
+  fetch used `streamflow/c/<chunk>`, gauge ids `subhybas_*`, issue-date and lead-time coordinates).
+  It is a *reforecast*, not an archive of what Google issued operationally.
+
+## Decisions already taken (owner, 2026-12-10)
+
+- **D1 (closed):** the mac mini trains and fine-tunes. If it cannot (no GPU), we look for another
+  solution; that is D5, decided only after M0 measures how slow it is.
+- **D2 (closed for now):** judge on **flood detection** first (POD/FAR/CSI at BAFU danger thresholds,
+  peak timing). Other metrics are reported, not decisive.
+- **D3 (closed):** rivers only. No lake-level gauges in this work (41 of the 54 BAFU forecast gauges).
+- **D4 (closed):** a "better than BAFU" result may leave the team.
+- **Reuse first; robust MVP where we must build.** No new framework; extend what exists.
+- **Operational tasks are Prefect flows; history is one-off operator scripts.**
+- **Results reach people through the existing API and the forecast-review dashboard**, which reads
+  the mini over the API. We do not build a second dashboard.
+- **The mini's storage is usable** for archives, artifacts and scoring outputs (it has no backup
+  drive: anything irreplaceable must be copied off by us).
+
+- MeteoSwiss forcing only; forecast ICON first, reanalysis where no forecast exists.
+- Train from scratch is allowed if fine-tuning is not enough.
+- Sub-daily is the main goal; daily is secondary and follows. Go step by step.
+- Target: as close as possible to BAFU, ideally better.
+- Compare all sources we can evaluate.
+- Continuous Prefect flows only for forward-only sources; history is backfilled by operator scripts.
+
+## Review findings folded in (independent review 2026-12-10; blockers verified in code)
+
+- 🔴 **The sub-daily checkpoint cannot be onboarded today.** `adapters/forecast_interface.py`
+  (`_assert_single_deliverable_dynamic_branch`) raises `UnsupportedModelRequirementError` for any
+  requirement with more than one `time_step` branch, "until multi-resolution delivery (Plan 153)".
+  `cmal_global_subdaily_PT` has a daily and an hourly branch. M3 (offline) is unaffected.
+  **Where the gap is (checked in ForecastInterface 2026-12-10):** the FI itself already expresses several
+  resolutions: `InputRequirement.dynamic` and `StationInputs.dynamic` are both dicts keyed by time step.
+  The limit is on the SAP3 delivery side (ours). Under AGENTS.md that is path 1: fix SAP3, not an FI issue.
+  An FI issue is justified only for something the FI truly cannot say; candidates to check in M0 item 2:
+  `ModelInputs.grid` is one `GridDeclaration` (one step) for a two-branch model; no way to declare
+  allowed issue hours (00/06/12/18); a per-branch forecast horizon. **The owner wants an FI issue draft
+  prepared if M0 confirms a real gap (D8); Sandro may already hold the model-side view.** Fallback if SAP3
+  delivery proves too large: a single-branch hourly model from Sandro.
+- 🔴 **The aquacast shim refuses non-daily steps** (`models/aquacast/_shim.py`: mm/day relabelled over a
+  non-daily step is wrong, Plan 181 D1). Sub-daily unit translation must be built and tested with a real
+  checkpoint. That is M5a.
+- 🔴 **Forecast-lab is daily-aligned** (`services/forecast_lab/snapshot.py` day-start truncation, 22-hour
+  completeness rule). The reuse covers the BAFU archive reader and the snapshot contract idea, not the
+  alignment. The sub-daily scoreboard and its dashboard view are new work.
+- 🔴 **The evaluation window may hold too few floods.** About 5 months, mostly summer. Flood detection is
+  decisive only with enough events; M1 sets a minimum event count.
+- ⚠ Global checkpoints were trained on Swiss basins: a zero-shot result is clean only after the
+  checkpoint's training end date. Scores with reanalysis forcing are "perfect-forcing" and never enter the
+  BAFU comparison.
+
+## What we reuse (verify each in M0; do not rebuild)
+
+| Need | Existing code |
+|---|---|
+| BAFU forecast archive and reader | `adapters/bafu_forecast.py`, `flows/collect_bafu_forecasts.py`, `services/forecast_lab/bafu_archive.py` |
+| BAFU vs SAPPHIRE side by side, served to the dashboard | `services/forecast_lab/` (`bafu_archive.py`, `db_sources.py`, snapshot contract), `cli/export_forecast_lab.py`, `api/forecast_lab_schemas.py`. **Daily only today**; the sub-daily alignment is new |
+| BAFU observation collector and QC | `adapters/bafu_observation.py`, `flows/collect_bafu_observations.py`, existing QC rules |
+| Skill metrics, danger-threshold contingency, peak timing | `services/skill/service.py` (POD/FAR/CSI per danger level, from probabilities), `forecast_peaks.py`, `adapters/bafu_thresholds.py`, `skill_scores` (has `lead_time_hours`). Hourly-lead and peak-timing-in-hours support unproven |
+| Hindcast runs | `flows/run_hindcast.py`, `services/hindcast*.py` |
+| Fine-tuning a model artifact, evidence, promotion | Plan 399/405: `services/fine_tuning.py`, `fine_tuning_evidence.py`, `fine_tuning_review.py`, `model_artifact_warm_start`; `scripts/create_station_group.py` |
+| Onboarding a model artifact | `flows/onboard_model.py`, `flows/import_model_artifact.py`, `models/aquacast/` shim, deployment-owned config (Plan 2026-12-06) |
+| NWP fetch and station aggregation | `adapters/meteoswiss_nwp.py`, `weather_forecasts` table, `flows/run_forecast_cycle.py` |
+| Past forcing backfill | `scripts/backfill_meteoswiss_history.py`, `adapters/meteoswiss_open_data_reanalysis.py`, `historical_forcing` table |
+
+Build new only where this table has a hole: the sub-daily time grid in the forecast cycle (if missing),
+the BAFU API client, the Google GRRR reader, and the scoreboard's cross-source join.
+
+## Operational surface (what runs unattended, and where results show up)
+
+**Prefect flows (operational, scheduled, with heartbeat and staleness alert like the BAFU collectors):**
+- ICON hourly archive: **already collected by the forecast cycle**; only retention and a staleness alert
+  are added (Plan 801). The adapter's allowlist is precipitation and 2 m temperature only, so radiation needs a PARAM_GROUPS row.
+- BAFU observation collector (existing; later reads the BAFU API).
+- The sub-daily forecast cycle for the shadow model, at 00/06/12/18 UTC.
+- Skill/scoreboard recompute, weekly.
+
+**One-off operator scripts (run by hand, logged, idempotent):** BAFU hourly history backfill,
+hourly MeteoSwiss forcing backfill, Google GRRR extract, fine-tuning runs, offline zero-shot runs.
+
+**Dashboard path:** the shadow model's forecasts are stored by the normal forecast cycle, appear
+through the existing `/api/v1` forecast and forecast-lab endpoints, and the dashboard reads them from
+the mini. The scoreboard's summary (per-source skill, flood detection) is exported through the same
+forecast-lab snapshot contract, not a new endpoint, unless M0 shows the contract cannot carry it.
+
+**Mini storage:** archives (ICON, BAFU forecasts, Google extracts), training data, artifacts and
+scoreboard outputs live under named volumes the stack already mounts. M0 measures free space and the
+growth rate of the ICON archive; a retention rule is part of M2c.
+
+## Principles
+
+1. **Scoreboard before models.** No model is called "better" until M1 exists.
+2. **Time-based holdout.** Swiss basins are in the training sets; split by time, never only by basin.
+3. **Same gauges, same issue times, same leads** for every source, with the same observations.
+4. **FI contract:** any model that enters SAP3 conforms to ForecastInterface; anticipated failure is
+   *returned* as `ModelFailure`. Gaps get an FI issue, not a SAP3 workaround.
+5. **Time conventions:** sub-daily = UTC, daily = local per basin (modeller-confirmed).
+6. **Evaluation-only data stays quarantined** (BAFU forecasts, Google): never a training input.
+7. **MVP:** no hardening beyond what protects a gate.
+
+## Milestones
+
+```json
+{
+  "M0": [],
+  "M1": ["M0"],
+  "M2a": ["M0"],
+  "M2b": ["M0"],
+  "M2c": ["M0"],
+  "M3": ["M1", "M2a", "M2b"],
+  "M4": ["M3"],
+  "M5a": ["M0"],
+  "M5": ["M4", "M5a"],
+  "M6": ["M5"],
+  "M7": ["M6"]
+}
+```
+
+M2a, M2b, M2c and M5a run in parallel with M1. M2c is no longer time-critical (the archive exists) but
+the disk is tight (262 GiB free), so its retention rule comes first.
+
+### M0 — Measure before building (read-only, ~2 days)
+
+M0 item 2 goes first (the epoch timing in item 7 needs the checkpoint to load). Item 1 and the retention
+rule for the ICON archive (M2c) do not wait for the rest.
+
+Answer these with evidence, each as a short note in the plan:
+1. ~~What `weather_forecasts` holds~~ **Measured:** hourly, 21 members, precipitation and temperature.
+   Still to measure: retention rule, growth per day, the raw grid store and the known prune bug.
+2. Load `cmal_global_subdaily_PT` locally and read its real `InputRequirement`. Expected: the FI adapter
+   guard and the shim's daily-only units reject it (see review findings). Decide with evidence: (a) SAP3
+   multi-resolution delivery (Plan 805), (b) an FI issue for any gap the FI cannot express (draft saved
+   under `docs/fi-issues/`, filed only with the owner's go-ahead), (c) the single-branch fallback.
+   Ask Sandro what he has already raised on the model side.
+3. BAFU API: history depth per station at 10-min and hourly; compare with the LINDAS archive; bulk
+   `.csv.gz` size.
+4. Hourly MeteoSwiss gridded products for the past (precipitation, T2m): what exists, resolution, licence.
+5. Google GRRR Zarr: which Swiss gauges are in `gauge_id`, issue-date range, lead times, time step.
+6. Re-check the suspicious live skill numbers (flat `cmal_small`, persistence day-1 NSE 0.38).
+7. Mini compute: wall-clock of one fine-tuning epoch of `cmal_global_subdaily_PT` on ~30 gauges, on CPU
+   and, if aquacast supports it, on MPS run natively outside Docker. This decides D5. (Hardware and free
+   disk are already measured, see above.)
+8. Which of the reuse-table components already handle a non-daily time grid, and which do not.
+9. BAFU danger thresholds present for how many of the 41 river forecast gauges; flood events (above
+   danger level 2 and 3) observed in the overlap window since 2026-07-10.
+10. Training end date of every global checkpoint (for leakage). Retention and growth of the NWP tables and
+    grids on the mini (a grid prune bug is known).
+11. Gauge mapping between Google `subhybas_*` ids and BAFU stations; units.
+
+**Exit gate:** each item has a measured answer; the plan's later milestones are corrected where an answer
+changes them.
+
+### M1 — The scoreboard
+
+A repeatable scoring script (operator script, not a flow) that, for a gauge set, issue times and leads,
+reads: observations, BAFU forecast parquet archive, SAPPHIRE live forecasts, Google GRRR, and offline
+model outputs, and writes one tidy table.
+
+Decisive metrics (D2): flood detection: POD/FAR/CSI at BAFU danger thresholds and peak timing error.
+Reported alongside: pinball at q25/q50/q75 (the only quantiles BAFU publishes), MAE, NSE, KGE, skill vs
+persistence. No ensemble CRPS for BAFU. Rivers only (D3). Built on the existing skill and forecast-lab
+code (see reuse table), not a parallel implementation.
+
+A sub-daily alignment (issue hour and lead hour) over the BAFU archive is new code; the daily alignment
+in forecast-lab is not reused. Observations used as truth are the same series for every source.
+**Exit gate:** reproduces a BAFU-vs-persistence-vs-`cmal_small` table on the overlap window since
+2026-07-10 for the gauges they share, with sample sizes shown, reviewed by one independent reader.
+**Minimum event count (set from M0 item 9):** if the window holds too few events for POD/FAR/CSI, the
+BAFU comparison is reported as descriptive, or lower thresholds are used and labelled as such.
+
+### M2a — Hourly discharge history
+
+One-off backfill from the BAFU API or bulk files into the store (or a parquet archive if a DB write
+needs onboarding). Plan a separate change to move the observation adapter from LINDAS to the BAFU API
+(10-min and hourly, history, rate limits 500 requests/5 min/IP, 10,000 rows/query).
+**Exit gate:** ≥ 5 years hourly Q (or full coverage if shorter) for the BAFU forecast gauges, QC'd by the existing rules, counts reported.
+
+### M2b — Hourly forcing for the past
+
+Basin-mean hourly P and T2m for the training and fine-tuning period, from the product chosen in M0.
+**Exit gate:** forcing aligned to the model's 3-hourly grid, checked against ICON lead-0 on an
+overlap period.
+
+### M2c — Forward collectors (Plan 801)
+
+The ICON-CH2-EPS archive already runs inside the forecast cycle (hourly, 21 members, P and T2m).
+What is left:
+- A retention rule and a size estimate, because the mini has 262 GiB free.
+- Radiation (shortwave, longwave) only if a candidate model needs it: a `PARAM_GROUPS` row.
+- A staleness alert on the archive if none exists.
+- CH1-EPS (33 h, 1 km, 3-hourly) only if M3 shows the short horizon matters.
+- Google forward collector only if the operational API gives access later; GRRR history is enough
+  otherwise.
+**Exit gate:** archive growth per day measured, retention rule in place, a missing cycle raises an alert.
+
+### M3 — Offline first answer (no SAP3 integration)
+
+Run, outside SAP3, on the M1 scoreboard: `cmal_global_subdaily_PT` zero-shot on a first set of ~20–30
+Swiss gauges; `daily/cmal_global`, `cmal_pool_PT`, `cmal_2` as daily comparators; live `cmal_small`.
+Use ICON where we archived it, reanalysis elsewhere.
+Clean-comparison rule: score only issue times after each checkpoint's training end date; scores using
+reanalysis forcing are labelled perfect-forcing and excluded from the BAFU comparison.
+**Exit gate (decision):** a table, and the owner decides: zero-shot good enough to onboard, fine-tune,
+or train from scratch. The numeric bar (for example flood POD at least BAFU's at equal FAR) is written
+down before the first run.
+
+### M4 — Fine-tune (and from scratch if needed)
+
+Fine-tune the best candidate on hourly BAFU discharge and MeteoSwiss forcing with a strict time
+holdout (last N months never trained on). Train from scratch only if fine-tuning plateaus below the
+target. Runs on the mini (D1). Fine-tuning goes through the existing warm-start path (Plan 399/405) where the
+model fits it. From-scratch training on CPU is probably not practical: if M0 item 7 says so, the owner
+decides D5 (external compute) before this milestone starts; nothing else waits on it.
+**Exit gate:** holdout scores on the M1 scoreboard, leakage check recorded.
+
+### M5a — Make a sub-daily model onboardable (new plan; on the critical path)
+
+Per D7 (route chosen after M0 item 2): the shim's sub-daily unit translation, SAP3 multi-resolution
+delivery (which would replace the fail-loud guard of archived Plan 156; "Plan 153" in the code comment
+has no plan file) or the single-branch fallback, a
+sub-daily forecast cycle that issues four times a day, sub-daily skill and evidence storage, and the
+failure path (short 168 h lookbacks with gaps in 10-minute data return `ModelFailure`, never raise).
+Starts as soon as M0 settles D7; may run in parallel with M3 and M4.
+**Exit gate:** a synthetic sub-daily model passes onboarding, one issued forecast per issue hour is
+stored and read back through the API.
+
+### M5 — Onboard the winner as a shadow model
+
+Package as an FI-compliant `aquacast` model on a sub-daily time grid (UTC), import the artifact, assign
+it to a Swiss group on the mini as non-published. Sub-daily forecast cycle, skill computation and
+forecast evidence already exist for daily; whatever sub-daily support is missing becomes its own plan.
+**Exit gate:** a forecast row (not just a green cycle) at every issue hour for a week; a late or missing
+ICON cycle is recorded as a failure, not skipped silently; model failures are returned, not raised.
+
+### M6 — Live shadow evaluation
+
+Score forward against BAFU (and Google where it covers) on M1 weekly.
+**Exit gate:** ≥ 4 weeks of overlap, median metrics and flood-event metrics reported with confidence
+intervals.
+
+### M7 — Decision and daily follow-on
+
+Owner decides: promote, iterate, or stop. If promoted, run the same loop for the daily track.
+
+## Risks and traps
+
+- **Leakage.** Swiss basins are in every global model's training set. Mitigation: time holdout and
+  report both seen-basin and unseen-time results.
+- **ICON has no past.** Any model trained on reanalysis and run on ICON has a train/serve forcing gap
+  (the same substitution problem Plan 183 documented). Measure it, do not assume it away.
+- **Multi-resolution FI fit.** Confirmed blocker (see review findings). If FI cannot express it, file an
+  FI issue; do not patch around it.
+- **Fair comparison with BAFU.** BAFU gives five quantiles only; we compare quantile scores, not CRPS.
+  BAFU's own issue times and lead grid must be matched.
+- **Google GRRR is a reforecast, not operational history.** Its error is not what users saw. Label it.
+- **Framing.** The owner allows results to leave the team (D4). A "we beat BAFU" claim could still
+  affect the relationship with the office that is our only observation source; word it as a
+  comparison, attribute the source, and the BAFU letter (Plan 111 G1) is an explicit gate before any external claim.
+- **Licence.** BAFU and MeteoSwiss data are open with attribution; Google GRRR CC BY 4.0. BAFU forecast
+  JSON licence request (Plan 111 G1) is still unsent; the archive is evaluation-only.
+- **Few floods in the window.** See M1 minimum event count.
+- **Mini is a staging host** with no separate backups; do not treat it as the record for results.
+  Keep scoreboard inputs and outputs reproducible from archives.
+
+## Owner decisions still needed
+
+- **D7** — after M0 item 2: which route makes a multi-resolution model onboardable (SAP3 delivery,
+  FI change, or single-branch model). I recommend SAP3 delivery plus asking Sandro; the owner confirms.
+- **D5** — only if M0 shows the mini cannot train from scratch (the M4 Pro may suffice natively): which
+  external compute to use.
+- **D8** — only if M0 confirms a real ForecastInterface gap: the owner approves filing the drafted issue.
+- **D6** — after M3: which metrics besides flood detection should count.
