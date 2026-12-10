@@ -416,8 +416,7 @@ main.topic > .reference-reader {
   overflow-wrap: anywhere;
 }
 
-.references li:target,
-.science-topics > div:target {
+.references li:target {
   outline: 0.125rem solid var(--brand-blue);
   outline-offset: 0.2rem;
 }
@@ -845,48 +844,6 @@ main > .reference-reader {
 .member-near-high { --position: 60%; }
 .member-high { --position: 100%; }
 
-.forecast-chain {
-  margin: 1.25rem 0 0;
-}
-
-.forecast-chain ol {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin: 0;
-  padding: 0;
-}
-
-.forecast-chain li {
-  padding: 0.9rem 1rem 0.9rem 2.1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.65rem;
-  background: var(--wash);
-  list-style-position: inside;
-  text-indent: -1.2rem;
-}
-
-.forecast-chain li::marker,
-.forecast-chain a {
-  color: var(--brand-blue);
-  font-weight: 650;
-}
-
-.forecast-chain li p {
-  margin-top: 0.35rem;
-  text-indent: 0;
-}
-
-.forecast-chain figcaption {
-  margin-top: 0.55rem;
-  color: var(--secondary);
-  font-size: 0.9375rem;
-}
-
-.science-topics > div {
-  scroll-margin-top: 1rem;
-}
-
 .formula {
   max-width: 100%;
   margin-block: 0.85rem;
@@ -1030,10 +987,6 @@ code {
   .docs-index {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 1rem;
-  }
-
-  .forecast-chain ol {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .page-links {
