@@ -9,14 +9,14 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import rating_derived_discharge
 from sapphire_flow.store.forecast_store import PgForecastStore
-from sapphire_flow.types.ids import LevelCorrectionId
+from sapphire_flow.types.ids import LevelCorrectionId, StationId
 from sapphire_flow.types.level_correction import LevelCorrection
 from sapphire_flow.types.rating_reference import canonical_content, content_digest
 from tests.integration.cli.test_import_dhm_delivery import _NOW
@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from sapphire_flow.types.forecast import OperationalForecast
-    from sapphire_flow.types.ids import StationId
 
 # Fixture curve: 0.0 m -> 2 m3/s, 0.1 m -> 3 m3/s (two points, range 0.0-0.1 m).
 RAW_IN_RANGE = 0.05
@@ -73,14 +72,16 @@ def forecast_history(
 
 
 def station_history(conn: sa.Connection) -> dict[str, Any]:
-    row = conn.execute(sa.select(rating_derived_discharge)).mappings().one()
+    rows = conn.execute(sa.select(rating_derived_discharge)).mappings().all()
+    first = min(rows, key=lambda r: r["timestamp"])
+    last = max(rows, key=lambda r: r["timestamp"])
     return conn.scalar(
         sa.select(
             sa.func.station_rating_history(
-                row["tenant_id"],
-                row["station_id"],
-                row["timestamp"],
-                row["timestamp"] + timedelta(hours=1),
+                first["tenant_id"],
+                first["station_id"],
+                first["timestamp"],
+                last["timestamp"] + timedelta(hours=1),
                 True,
             )
         )
@@ -187,6 +188,165 @@ class TestHistoryReaders:
             forecast_history(db_connection, parent)
 
 
+def frozen_for(data: dict[str, Any], **overrides: object) -> dict[str, Any]:
+    """A valid frozen key for the station of evidence `data`, then `overrides`."""
+    record = record_for(StationId(UUID(data["station_id"])))
+    return {**record.freeze(0.0).to_evidence(), **overrides}
+
+
+class TestReaderChecksTheSameShape:
+    """Rows the capture guard would refuse (written with triggers off) are refused
+    by both readers too: one validation, three callers."""
+
+    def test_gap_rejection_is_readable_through_both_readers(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            gap_correction=lambda sid: record_for(sid),
+        )
+        store(db_connection, parent)
+        samples = forecast_history(db_connection, parent)["samples"]
+        gap = next(s for s in samples if s["discharge"] is None)
+        assert gap["rejection"] == "conversion_rejected"
+        projected = station_history(db_connection)["samples"]
+        assert sorted(x["reason"] for x in projected if x["reason"]) == [
+            "conversion_rejected"
+        ]
+
+    def test_key_on_an_expired_rating_is_refused_on_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            bypass_guard=True,
+            evidence_hook=lambda d: {**d, "level_correction": frozen_for(d)},
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            forecast_history(db_connection, parent)
+
+    def test_key_on_a_rating_not_yet_started_is_refused_on_read(
+        self, db_connection: sa.Connection
+    ) -> None:
+        def hook(d: dict[str, Any]) -> dict[str, Any]:
+            d["curve"]["valid_from"] = "2099-01-01T00:00:00+00:00"
+            d["curve"]["valid_to"] = None
+            return {**d, "level_correction": frozen_for(d)}
+
+        _, parent = native_pair(
+            db_connection, level=RAW_IN_RANGE, bypass_guard=True, evidence_hook=hook
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            forecast_history(db_connection, parent)
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"method": "bogus"},
+            {"slope": 0.1},
+            {"effective_offset_m": 0.5},
+            {"station_id": "00000000-0000-4000-8000-000000000000"},
+        ],
+    )
+    def test_malformed_key_on_a_rejected_sample_is_refused_on_read(
+        self, db_connection: sa.Connection, changes: dict[str, object]
+    ) -> None:
+        # The null-discharge row was never reached by the old reader checks.
+        _, parent = native_pair(
+            db_connection,
+            level=RAW_IN_RANGE,
+            gap_correction=lambda sid: record_for(sid),
+            gap_hook=lambda d: {**d, "level_correction": frozen_for(d, **changes)},
+            bypass_guard=True,
+        )
+        store(db_connection, parent)
+        with pytest.raises(sa.exc.DBAPIError, match="invalid level correction"):
+            forecast_history(db_connection, parent)
+
+
+class TestApplyFunction:
+    """`level_correction_apply` is NULL-safe and agrees with the Python seam."""
+
+    @staticmethod
+    def sql(conn: sa.Connection, level: float, key: dict[str, Any] | None) -> Any:
+        return conn.scalar(
+            sa.text("SELECT public.level_correction_apply(:level, CAST(:lc AS jsonb))"),
+            {"level": level, "lc": None if key is None else json.dumps(key)},
+        )
+
+    @pytest.mark.parametrize(
+        "missing", ["offset_m", "slope", "pivot_stage_m", "range_min_m", "range_max_m"]
+    )
+    def test_missing_numeric_field_gives_null_not_a_clamp(
+        self, db_connection: sa.Connection, missing: str
+    ) -> None:
+        key = frozen_for({"station_id": str(uuid4())})
+        key.pop(missing)
+        assert self.sql(db_connection, 0.5, key) is None
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"offset_m": "0.2"},
+            {"slope": None},
+            {"range_max_m": None},
+            {"pivot_stage_m": None, "slope": 0.1},
+        ],
+    )
+    def test_mistyped_or_half_set_fields_give_null(
+        self, db_connection: sa.Connection, changes: dict[str, object]
+    ) -> None:
+        key = {**frozen_for({"station_id": str(uuid4())}), **changes}
+        assert self.sql(db_connection, 0.5, key) is None
+
+    def test_absent_key_is_the_identity(self, db_connection: sa.Connection) -> None:
+        assert self.sql(db_connection, 0.5, None) == 0.5
+
+    @pytest.mark.parametrize("level", [-1e300, -1.0, 0.0, 5e-324, 1e-13, 0.5, 1e300])
+    @pytest.mark.parametrize(
+        "parameters",
+        [
+            {"offset_m": 5e-324},
+            {"offset_m": -1.0},
+            {
+                "method": "linear",
+                "offset_m": 0.0,
+                "slope": 1e-12,
+                "pivot_stage_m": 0.0,
+                "range_min_m": -1e300,
+                "range_max_m": 1e300,
+            },
+            {
+                "method": "linear",
+                "offset_m": 0.3,
+                "slope": -0.2,
+                "pivot_stage_m": 1e-13,
+                "range_min_m": -1e300,
+                "range_max_m": 1e300,
+            },
+            {
+                "method": "linear",
+                "offset_m": 0.0,
+                "slope": 0.2,
+                "pivot_stage_m": 0.5,
+                "range_min_m": 0.4,
+                "range_max_m": 0.6,
+            },
+        ],
+    )
+    def test_matches_the_python_seam_on_extreme_finite_values(
+        self, db_connection: sa.Connection, level: float, parameters: dict[str, Any]
+    ) -> None:
+        record = record_for(StationId(uuid4()), **parameters)
+        expected = level + record.residual_at(level)[0]
+        got = self.sql(db_connection, level, record.freeze(0.0).to_evidence())
+        assert got == pytest.approx(expected, rel=1e-12, abs=1e-300)
+
+
 class TestCaptureGuardText:
     """Variants that only exist as raw JSON text (the dict hook cannot write them)."""
 
@@ -210,7 +370,7 @@ class TestCaptureGuardText:
     def test_raw_text_variants_are_refused(
         self, db_connection: sa.Connection, old: str, new: str
     ) -> None:
-        _, row = _v2_parent(db_connection)
+        _, row = _v2_parent(db_connection, open_curve=True)
         data = json.loads(row["content"])
         data["level_correction"] = (
             record_for(row["station_id"]).freeze(0.0).to_evidence()
@@ -228,7 +388,7 @@ class TestCaptureGuardText:
     def test_linear_pivot_overflow_is_refused(
         self, db_connection: sa.Connection
     ) -> None:
-        _, row = _v2_parent(db_connection)
+        _, row = _v2_parent(db_connection, open_curve=True)
         data = json.loads(row["content"])
         linear = record_for(
             row["station_id"],
@@ -320,7 +480,7 @@ class TestCaptureGuard:
     def test_v2_capture_row_accepts_the_key_and_still_rejects_unknown_source_keys(
         self, db_connection: sa.Connection
     ) -> None:
-        _, row = _v2_parent(db_connection)
+        _, row = _v2_parent(db_connection, open_curve=True)
         template = {k: v for k, v in row.items()}
         data = json.loads(template["content"])
         data["level_correction"] = (

@@ -163,22 +163,33 @@ def scan_source(source: str) -> Counter[str]:
     Import aliases are resolved (`import x as y`), so renaming a converter or a
     wrapper does not hide a use; `.convert`, `.inverse`, `.stages` and
     `.from_curve` count on any expression; `RatingConverter` annotations count on
-    every parameter kind (including `*args` and `**kwargs`)."""
+    every parameter kind (including `*args` and `**kwargs`). A name imported under
+    several originals (in different functions) matches if ANY of them is a
+    conversion name.
+
+    This is a heuristic tripwire, not a proof. It does not follow values: a
+    converter handed in untyped, `getattr(c, "convert")`, `functools.partial`,
+    re-exports through another module's namespace (`mod.convert_provisional_level`
+    is caught, `from mod import *` is not) and anything built with `exec` escape
+    it. Review catches those; this test catches the common drift (a new direct use)
+    and pins how many uses each classified function has."""
     tree = ast.parse(source)
-    aliases: dict[str, str] = {}
+    aliases: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom | ast.Import):
             for name in node.names:
-                aliases[name.asname or name.name.split(".")[0]] = name.name
+                aliases.setdefault(name.asname or name.name.split(".")[0], set()).add(
+                    name.name
+                )
     found: Counter[str] = Counter()
 
-    def original(name: str) -> str:
-        return aliases.get(name, name)
+    def originals(name: str) -> set[str]:
+        return aliases.get(name, set()) | {name}
 
     def annotated(annotation: ast.expr | None) -> bool:
         return annotation is not None and any(
             isinstance(n, ast.Name)
-            and original(n.id) == "RatingConverter"
+            and "RatingConverter" in originals(n.id)
             or isinstance(n, ast.Constant)
             and isinstance(n.value, str)
             and "RatingConverter" in n.value
@@ -204,14 +215,14 @@ def scan_source(source: str) -> Counter[str]:
             found[here] += 1
         if isinstance(node, ast.Call):
             func = node.func
-            name = (
-                original(func.id)
+            names = (
+                originals(func.id)
                 if isinstance(func, ast.Name)
-                else func.attr
+                else {func.attr}
                 if isinstance(func, ast.Attribute)
-                else None
+                else set()
             )
-            if name in CALLS:
+            if names & CALLS:
                 found[here] += 1
         for child in ast.iter_child_nodes(node):
             visit(child, scope)
@@ -288,6 +299,19 @@ class TestConversionSiteClassifier:
         }
         assert injected
         assert (set(scanned_sites()) | injected) - set(SITES) == injected
+
+    def test_a_local_alias_overwritten_by_another_functions_import_is_still_caught(
+        self,
+    ) -> None:
+        source = (
+            "def first(level, curve):\n"
+            "    from m import convert_provisional_level as rate\n"
+            "    return rate(level, curve)\n"
+            "def second(x):\n"
+            "    from n import str as rate\n"
+            "    return rate(x)\n"
+        )
+        assert scan_source(source)["first"] == 1
 
     def test_scanner_counts_every_use_in_a_function(self) -> None:
         source = "def two(c, d):\n    return c.convert(1), d.convert(2)\n"

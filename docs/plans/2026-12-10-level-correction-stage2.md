@@ -533,6 +533,27 @@ whole content text, checked by the reader and by a table CHECK). Acceptance 9's 
 fingerprint it recomputes" means exactly that. (8) The key carries the record's `station_id` and a record for
 another station is refused at every site and by the guard, reader and trigger. (9) `station_rating_history` (0085)
 is not patched: it never reads the level; shape is enforced at insert and by the 0095 reader.
+(10) ONE stored-row validation, `public.level_correction_validate(...)` (0108), is called by the capture guard, the
+0095 reader (every sample, rejected or not) and the 0073 provisional trigger, so the three cannot disagree. It
+refuses: other than exactly the 11 fields (also in the raw text: duplicate keys), numbers outside float8 or their
+bounds, a non-zero slope below 1e-12, a linear record without pivot or checked range, validity not covering the
+measurement instant, an embedded rating that is expired or not yet started at that instant (a gap), another
+station, and an effective offset that is not the bound reference's frame. `level_correction_apply(float8, jsonb)` is
+NULL-safe (any missing or mistyped numeric field gives NULL, never a clamp) and uses the same rule as Python for a
+stage distance below 1e-12 (zero), because Postgres raises when a product underflows to zero; Python rejects the
+non-zero slopes below 1e-12. (11) The helpers have no PUBLIC EXECUTE; the worker (the role that runs the guard) has
+it; `docker/bootstrap-roles.sql` re-narrows them after a restore. (12) The upgrade locks both evidence tables
+(SHARE ROW EXCLUSIVE) before scanning them for pre-existing keys, so an in-flight insert cannot slip past; the
+downgrade locks them ACCESS EXCLUSIVE. Both tables exist since 0068/0079, so no `to_regclass` guard is needed.
+(13) The peak INVERSE is not under the discharge-direction gap rule: a forecast peak is converted with the rating
+in force, and an expired or not-yet-started rating there keeps its own reporting (`rating_expired_at_peak`,
+`begins_before_validity`) with or without a record. M6b decides whether a corrected equivalent on an expired rating
+should instead be withheld (that adds an API status value, so it is not an M6a change). (14) A record or curve of
+another station passed to a conversion is a programming error: `ValueError` (not a gap, not a stored rejection), also
+for a record that does not cover the instant. `derive_discharge` checks the curve's station only when a record is
+supplied (without one its behaviour is unchanged). (15) `tests/unit/test_level_correction_conversion_sites.py` is a
+heuristic tripwire (aliases resolved, uses counted per function); it cannot follow values, `getattr`, `partial` or
+star-imports, and review remains the control for those.
 
 **M6b must (scope note from M6a):** route the frozen record from the issued forecast's evidence into
 `api/forecast_peak_comparison.py::_convert_peak` (today the live reader reads config bindings only); call the

@@ -64,11 +64,18 @@ def correct_frame_level(
     no record, or one that does not cover `at`, nothing changes. An applied
     record must belong to the station, and its rating must be valid at `at`
     (expired or not yet started is a gap); a frozen record must have been
-    applied in the same offset frame."""
-    if correction is None or not correction.covers(at):
+    applied in the same offset frame. A mismatched station (record or curve) raises
+    ValueError: it is a caller error, not a data gap."""
+    if correction is None:
         return frame_level_m, None
+    # A record, or a curve, of another station is a programming error (ValueError,
+    # not a gap), even when the record happens not to cover `at`.
     if correction.station_id != station_id:
         raise ValueError("level correction belongs to a different station")
+    if curve.station_id != station_id:
+        raise ValueError("rating curve belongs to a different station")
+    if not correction.covers(at):
+        return frame_level_m, None
     if (
         isinstance(correction, FrozenLevelCorrection)
         and correction.effective_offset_m != effective_offset_m

@@ -163,6 +163,18 @@ class TestInvariants:
         with pytest.raises(ValueError, match="slope"):
             linear(slope=-1.0)
 
+    def test_a_tiny_nonzero_slope_is_refused_because_postgres_cannot_multiply_it(
+        self,
+    ) -> None:
+        with pytest.raises(ValueError, match="at least"):
+            linear(slope=5e-324)
+        assert linear(slope=1e-12).slope == 1e-12
+
+    def test_a_stage_distance_below_the_minimum_counts_as_zero(self) -> None:
+        rec = linear(offset_m=0.1, slope=0.2, pivot_stage_m=2.0)
+        assert rec.residual_at(2.0 + 1e-13)[0] == rec.residual_at(2.0)[0]
+        assert rec.residual_at(2.0 + 1e-6)[0] > rec.residual_at(2.0)[0]
+
     def test_an_estimated_record_forbids_survey_fields(self) -> None:
         with pytest.raises(ValueError, match="surveyed datum only"):
             record(surveyed_by="someone")

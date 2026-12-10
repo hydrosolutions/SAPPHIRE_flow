@@ -65,6 +65,9 @@ def native_pair(
     correction: Callable[[StationId], LevelCorrection] | None = None,
     offset_m: float = 0.0,
     open_curve: bool = False,
+    bypass_guard: bool = False,
+    gap_correction: Callable[[StationId], LevelCorrection] | None = None,
+    gap_hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     evidence_hook: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> tuple[OperationalForecast, OperationalForecast]:
     tenants = PgTenantStore(conn)
@@ -169,20 +172,56 @@ def native_pair(
             content=canonical_content(evidence_hook(json.loads(sample.content))),
         )
     assert sample.evidence_version == 1 and sample.capture_id is None
-    values = asdict(sample)
-    values.pop("warnings")
-    values.pop("recorded_at")
-    # Keep this v1 fixture usable by the historical 0079 migration test.
-    values.pop("capture_id")
-    values.pop("evidence_version")
-    conn.execute(
-        sa.insert(rating_derived_discharge).values(
-            **values, fingerprint=sample.fingerprint, captured_at=_NOW
+    samples = [sample]
+    if gap_correction is not None:
+        # A second measurement the same day that a record covers on an expired
+        # rating: stored as a gap rejection (no discharge, no lineage key).
+        later = replace(
+            make_observation(
+                station_id=sid,
+                parameter="water_level",
+                value=level,
+                timestamp=_NOW + timedelta(hours=1),
+            ),
+            id=uuid4(),
         )
-    )
+        PgObservationStore(conn).store_observations([later])
+        gap = derive_rating_sample(
+            later,
+            curve,
+            file_id=file["id"],
+            file_sha256=file["sha256"],
+            delivered_on="2026-09-08",
+            feed=custody,
+            reference=reference,
+            at=_NOW + timedelta(hours=1),
+            correction=gap_correction(sid),
+        )
+        if gap_hook is not None:
+            gap = replace(
+                gap, content=canonical_content(gap_hook(json.loads(gap.content)))
+            )
+        samples.append(gap)
+    if bypass_guard:
+        # Reader-side checks are tested on rows the capture guard would refuse.
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+    for stored in samples:
+        values = asdict(stored)
+        values.pop("warnings")
+        values.pop("recorded_at")
+        # Keep this v1 fixture usable by the historical 0079 migration test.
+        values.pop("capture_id")
+        values.pop("evidence_version")
+        conn.execute(
+            sa.insert(rating_derived_discharge).values(
+                **values, fingerprint=stored.fingerprint, captured_at=_NOW
+            )
+        )
+    if bypass_guard:
+        conn.execute(sa.text("SET LOCAL session_replication_role = origin"))
     issue = _NOW + timedelta(days=1)
     _, lineage, _ = merge_rating_days(
-        pl.DataFrame(), (sample,), issue_time=issue, weather_cycle_time=_NOW
+        pl.DataFrame(), tuple(samples), issue_time=issue, weather_cycle_time=_NOW
     )
     assert lineage is not None and lineage.rating_input is not None
     mid = _seed_model(conn, "native-fixture-" + uuid4().hex)

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, replace
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
@@ -261,21 +262,88 @@ class TestProvisionalDischargeStore:
             )
 
     @pytest.mark.parametrize(
-        ("change", "message"),
+        "change",
         [
-            ({"station_id": "00000000-0000-4000-8000-000000000000"}, "disagreement"),
-            ({"effective_offset_m": 0.5}, "disagreement"),
+            {"station_id": "00000000-0000-4000-8000-000000000000"},
+            {"effective_offset_m": 0.5},
+            {"slope": None},
+            {"offset_m": None},
+            {"method": "linear", "slope": 0.1, "pivot_stage_m": None},
+            {
+                "method": "linear",
+                "slope": 0.1,
+                "pivot_stage_m": 1.0,
+                "range_min_m": None,
+                "range_max_m": None,
+            },
+            {
+                "method": "linear",
+                "slope": 5e-324,
+                "pivot_stage_m": 1.0,
+                "range_min_m": 0.0,
+                "range_max_m": 1.0,
+            },
+            {"valid_to": "2025-01-02T00:00:00+00:00"},
+            {"extra": 1},
         ],
+        ids=lambda c: "-".join(c),
     )
-    def test_trigger_refuses_foreign_or_misframed_lineage(
-        self,
-        db_connection: sa.Connection,
-        change: dict[str, object],
-        message: str,
+    def test_trigger_refuses_every_malformed_key(
+        self, db_connection: sa.Connection, change: dict[str, object]
     ) -> None:
-        obs, curve, feed, proof = seed(db_connection, observed_at=BEFORE_EXPIRY)
+        """The trigger runs the capture guard's validation: a missing field would
+        make LEAST/GREATEST ignore a NULL, so none may reach the corrected-level
+        range check."""
+        document = self.corrected_document(db_connection)
+        for name, value in change.items():
+            if value is None and name in {"slope", "offset_m"}:
+                del document["level_correction"][name]
+            else:
+                document["level_correction"][name] = value
+        self.insert_refused(db_connection, canonical_content(document))
+
+    @pytest.mark.parametrize("variant", ["overflow", "duplicate-key"])
+    def test_trigger_refuses_raw_text_variants(
+        self, db_connection: sa.Connection, variant: str
+    ) -> None:
+        text = canonical_content(self.corrected_document(db_connection))
+        field = "effective_offset_m" if variant == "overflow" else "slope"
+        found = re.search(rf'"{field}":[^,}}]+', text)
+        assert found is not None
+        replacement = (
+            f'"{field}":1e400'
+            if variant == "overflow"
+            else f"{found.group(0)},{found.group(0)}"
+        )
+        self.insert_refused(db_connection, text.replace(found.group(0), replacement, 1))
+
+    def test_trigger_refuses_a_key_on_a_measurement_after_the_rating_expired(
+        self, db_connection: sa.Connection
+    ) -> None:
+        obs, curve, feed, proof = seed(db_connection)  # measured after expiry
         permit_fixture(db_connection, feed.tenant_id)
-        corrected = convert_provisional_discharge(
+        plain = convert(obs, curve, feed, proof)
+        document = json.loads(plain.content)
+        document["level_correction"] = (
+            fixed_correction(curve).freeze(proof.offset_m).to_evidence()
+        )
+        content = canonical_content(document)
+        values = raw_values(plain) | {
+            "content": content,
+            "fingerprint": content_digest(content),
+        }
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(
+                sa.insert(provisional_discharges).values(**values, captured_at=NOW)
+            )
+
+    def corrected_document(self, conn: sa.Connection) -> dict[str, Any]:
+        obs, curve, feed, proof = seed(conn, observed_at=BEFORE_EXPIRY)
+        permit_fixture(conn, feed.tenant_id)
+        self.corrected = convert_provisional_discharge(
             observation=obs,
             curves=[curve],
             feed_evidence=feed,
@@ -283,18 +351,18 @@ class TestProvisionalDischargeStore:
             at=NOW,
             correction=fixed_correction(curve),
         )
-        document = json.loads(corrected.content)
-        document["level_correction"].update(change)
-        content = canonical_content(document)
-        values = raw_values(corrected) | {
+        return json.loads(self.corrected.content)
+
+    def insert_refused(self, conn: sa.Connection, content: str) -> None:
+        values = raw_values(self.corrected) | {
             "content": content,
             "fingerprint": content_digest(content),
         }
         with (
-            pytest.raises(sa.exc.DBAPIError, match=message),
-            db_connection.begin_nested(),
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            conn.begin_nested(),
         ):
-            db_connection.execute(
+            conn.execute(
                 sa.insert(provisional_discharges).values(**values, captured_at=NOW)
             )
 

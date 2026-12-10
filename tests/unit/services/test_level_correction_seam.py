@@ -496,6 +496,37 @@ class TestGapInsideTheSeam:
         )
 
 
+class TestPeakInverseIsNotUnderTheGapRule:
+    """Documented decision (plan, M6a notes): the gap rule is for converting a
+    MEASURED level to discharge. The forecast-peak inverse keeps its own expiry
+    reporting (`rating_expired_at_peak`); it neither refuses nor hides a corrected
+    equivalent. M6b decides whether to change that."""
+
+    def test_corrected_equivalent_after_expiry_is_reported_with_the_warning(
+        self, curve, proof
+    ) -> None:
+        peak = ForecastPeak(
+            quantile=PeakQuantile.MEDIAN,
+            method="stored_quantile",
+            discharge=17.5,
+            valid_time=NOW,
+            support_start=NOW,
+            support_end=NOW + timedelta(days=1),
+            member_count=1,
+        )
+        response = _convert_peak(
+            peak,
+            curve=curve,
+            reference=proof,
+            converter=RatingConverter.from_curve(curve),
+            reason=None,
+            as_of=NOW,
+            correction=fixed_correction(curve).freeze(0.25),
+        )
+        assert response.water_level_equivalent is not None
+        assert "rating_expired_at_peak" in response.warnings
+
+
 class TestStationBinding:
     def foreign(self, curve):
         return replace(fixed_correction(curve), station_id=StationId(uuid4()))
@@ -515,6 +546,23 @@ class TestStationBinding:
     def test_offline_derive_refuses_another_stations_record(self, curve, obs) -> None:
         with pytest.raises(ValueError, match="different station"):
             derive_discharge([obs], curve, correction=self.foreign(curve))
+
+    def test_a_curve_of_another_station_is_refused_only_with_a_record(
+        self, curve, obs
+    ) -> None:
+        foreign = replace(curve, station_id=StationId(uuid4()))
+        with pytest.raises(ValueError, match="rating curve belongs"):
+            derive_discharge([obs], foreign, correction=fixed_correction(curve))
+        # Without a record the offline derive is exactly what it was.
+        assert derive_discharge([obs], foreign).rows
+
+    def test_a_curve_of_another_station_is_refused_even_by_a_non_covering_record(
+        self, curve, obs
+    ) -> None:
+        foreign = replace(curve, station_id=StationId(uuid4()))
+        later = fixed_correction(curve, valid_from=NOW + timedelta(days=1))
+        with pytest.raises(ValueError, match="rating curve belongs"):
+            derive_discharge([obs], foreign, correction=later)
 
     def test_evidence_freezes_the_station(self, curve, obs, proof) -> None:
         result = derive(proof, curve, obs, correction=fixed_correction(curve))

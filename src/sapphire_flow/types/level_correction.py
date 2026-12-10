@@ -30,6 +30,10 @@ MAX_OFFSET_M = 1.0
 MAX_SLOPE = 0.2
 MAX_RESIDUAL_M = 1.0
 """The correction (residual) never exceeds this, whatever the slope gives."""
+MIN_NONZERO = 1e-12
+"""A non-zero slope, and a stage distance from the pivot, is at least this large;
+smaller values are zero. The stored-row checks in the database (0108) apply the same
+rule, because Postgres raises on a product that underflows to zero."""
 
 
 class RangeFlag(Enum):
@@ -63,7 +67,8 @@ def _residual(
         elif stage_m > range_max_m:
             held, flag = range_max_m, RangeFlag.ABOVE
     pivot = 0.0 if pivot_stage_m is None else pivot_stage_m
-    residual = offset_m + slope * (held - pivot)
+    distance = held - pivot
+    residual = offset_m + slope * (0.0 if abs(distance) < MIN_NONZERO else distance)
     return max(-MAX_RESIDUAL_M, min(MAX_RESIDUAL_M, residual)), flag
 
 
@@ -108,6 +113,8 @@ class LevelCorrection:
             raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
         if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
+        if self.slope != 0.0 and abs(self.slope) < MIN_NONZERO:
+            raise ValueError(f"a non-zero |slope| must be at least {MIN_NONZERO}")
         if self.method == "constant":
             if self.slope != 0.0 or self.pivot_stage_m is not None:
                 raise ValueError("a constant correction has no slope or pivot")
@@ -228,6 +235,8 @@ class FrozenLevelCorrection:
             raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
         if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
+        if self.slope != 0.0 and abs(self.slope) < MIN_NONZERO:
+            raise ValueError(f"a non-zero |slope| must be at least {MIN_NONZERO}")
         if self.method == "constant":
             if self.slope != 0.0 or self.pivot_stage_m is not None:
                 raise ValueError("a constant correction has no slope or pivot")

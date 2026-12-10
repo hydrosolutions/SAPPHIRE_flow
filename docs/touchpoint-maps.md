@@ -3373,20 +3373,26 @@ provisional row's `content` (both bound by the content digest/fingerprint): reco
 parameters, validity, and `effective_offset_m`. It carries no free text or names
 (`types/level_correction.py::FrozenLevelCorrection`). The frozen state is what the peak inverse must read
 (`services/level_correction_apply.py::frozen_correction_from_content`); ending or changing the live record later
-cannot change it. Migration 0108 teaches two protected functions the key and nothing else: the insert guard
-`native_rating_capture_guard()` (shape + record covered the instant) and the SECURITY DEFINER reader
-`forecast_rating_input_history(uuid)` (shape + recomputes the corrected level for its extrapolation check).
-`station_rating_history(...)` (0085) needs no change and is tested against corrected rows. 0108 patches the stored
-function bodies in place (like 0106), so SECURITY DEFINER, `search_path`, `TimeZone`, owner and grants are
-untouched; its downgrade restores the exact bodies and refuses while any evidence carries the key. Open for M6b:
+cannot change it. Migration 0108 teaches three protected functions the key, all through ONE stored-row validation,
+`public.level_correction_validate(...)` (exactly the 11 fields, also in the raw text; float8 and bounds; slope 0 or at
+least 1e-12; linear needs pivot and range; validity and the embedded rating both cover the measurement instant; station;
+effective offset equal to the bound reference): the insert guard `native_rating_capture_guard()`, the SECURITY DEFINER
+reader `forecast_rating_input_history(uuid)` (every sample, also rejected ones; then recomputes the corrected level
+through `level_correction_apply(float8, jsonb)`; vocabulary gains `correction_rating_gap`) and the 0073 provisional
+trigger `provisional_discharge_insert()` (same validation, and the corrected level is range-checked). The two helpers
+have no PUBLIC EXECUTE (worker only; `docker/bootstrap-roles.sql` re-narrows after a restore). `station_rating_history(...)`
+(0085) is NOT patched: it never reads the level and projects `correction_rating_gap` as `conversion_rejected`; shape is
+enforced at insert and by the 0095 reader. 0108 patches stored function bodies in place (like 0106), so SECURITY DEFINER,
+`search_path`, `TimeZone`, owner and grants are untouched; the upgrade locks both evidence tables and refuses over
+rows that already carry the key; the downgrade locks them, restores the exact bodies, drops the helpers and refuses
+while any evidence carries the key. Open for M6b:
 the live peak reader reads config bindings, not frozen evidence, so M6b must route the frozen record to
 `_convert_peak` and call the expiry gate. Inside the seam, a record that covers the instant on an expired or not
 yet started rating is a gap at every site (`RatingGapError`; native derive stores the rejection
-`correction_rating_gap`; offline derive counts `skipped_gap`), a record of another station is refused, and a frozen
-record is applied only in the offset frame it was frozen in. The key has 11 fields (it includes `station_id`);
-0108 also changes the 0073 provisional trigger (corrected-level range check through the pure
-`level_correction_apply(float8, jsonb)`, key station / offset frame / pre-expiry) and refuses to upgrade over rows
-that already carry a `level_correction` key. `services/rating_derived.py::select_rating_for_corrected_level` and
+`correction_rating_gap`; offline derive counts `skipped_gap`), a record or curve of another station is a `ValueError`,
+and a frozen record is applied only in the offset frame it was frozen in. The peak INVERSE is not under the gap rule
+(it keeps `rating_expired_at_peak`; M6b decides). The key has 11 fields (it includes `station_id`).
+`services/rating_derived.py::select_rating_for_corrected_level` and
 `services/level_correction_apply.py::check_stacks_on_proof_offset` (pure activation check, finite offset) are for
 M6b. Verify `tests/integration/store/test_level_correction_evidence.py`,
 `tests/integration/db/test_migration_0108_level_correction_evidence.py`, the role-bootstrap and

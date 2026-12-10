@@ -1328,9 +1328,12 @@ aborts one transaction (40P01), never producing an overlap. Roles outside the op
 guarded only by the partial unique index (one open record per station). `stacks_on_proof_offset` is record-only
 in the table: nothing checks it at write time. The pure activation check
 (`services/level_correction_apply.py::check_stacks_on_proof_offset`, Stage 2 M6a) exists but no route calls it
-yet (M6b). Migration 0108 lets two protected functions (the derived-evidence insert guard and the SECURITY DEFINER
-frozen rating-history reader) accept an optional `level_correction` evidence key; no grant, role, trigger or table
-changed. The table is not
+yet (M6b). Migration 0108 lets three protected functions (the derived-evidence insert guard, the SECURITY DEFINER
+frozen rating-history reader and the 0073 provisional insert trigger) accept an optional `level_correction` evidence
+key through one shared validation function; they are patched in place, so SECURITY DEFINER, `search_path`, owner and
+existing grants are untouched. It adds two helper functions (`level_correction_validate`, `level_correction_apply`)
+with no PUBLIC EXECUTE, granted to `sapphire_worker` only (the guard runs as the inserting role);
+`docker/bootstrap-roles.sql` re-narrows them after a restore. No table, column or trigger changed. The table is not
 restricted DHM data, but it carries free-text reasons and names (`requested_by`, `surveyed_by`), so it follows the
 manual-stage pattern: excluded from the blanket runtime `SELECT` and from the admin table browser
 (`_PROTECTED_INPUT_TABLES`); `sapphire_api` has one named `SELECT` and `sapphire_worker` none (Stage 2 grants a
