@@ -266,8 +266,10 @@ class DiagnosisReader:
 
     def overlap(self, station_id: StationId) -> tuple[UtcDatetime, UtcDatetime] | None:
         """The span both the manual and the automatic series cover, as a half-open
-        window, or None. Four indexed edge lookups (first and last row of each
-        series), so the cost does not grow with the number of readings."""
+        window, or None. Four edge lookups (first and last row of each
+        series) that walk the station/timestamp index and filter per row, so a
+        series with few acceptable rows scans more. Bounded by the route's
+        statement timeout; not measured at production size."""
         o, m = observations, manual_stage_readings
         automatic_filter = (
             o.c.station_id == station_id,

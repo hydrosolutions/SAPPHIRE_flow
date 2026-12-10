@@ -3322,7 +3322,7 @@ Stage 2 M2-read adds, on the same router and REVIEW class, `GET .../level-correc
 `PgLevelCorrectionStore` reads; open and ended records, free-text reasons visible to every
 reviewer-class caller of the station; a record of another station is 404). With neither `from` nor
 `to`, the diagnosis uses the overlap of the manual and automatic series (`DiagnosisReader.overlap`,
-four indexed edge lookups; no overlap or an overlap over 400 days is 422, a statement timeout is an
+four edge lookups that walk the station/timestamp index and filter per row (bounded by the 20 s statement timeout, not measured at production size); no overlap or an overlap over 400 days is 422, a statement timeout is an
 explicit 503, never an empty window; the reading caps stay 422 with a narrow-the-window message).
 The new gap code `unchecked_inputs` appears when RAW or QC_UNCHECKED readings are read. The contract
 `docs/api/level-correction-openapi.json` is `app.openapi()` filtered to the level-correction prefix

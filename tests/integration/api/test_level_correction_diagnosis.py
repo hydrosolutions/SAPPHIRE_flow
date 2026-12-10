@@ -610,10 +610,14 @@ class TestOverlapDefault:
     ) -> None:
         monkeypatch.setattr(routes_module, "STATEMENT_TIMEOUT", "50ms")
 
-        def slow(self: object, station_id: StationId) -> None:
-            db_connection.execute(sa.text("SELECT pg_sleep(2)"))
-
-        monkeypatch.setattr(diagnosis_module.DiagnosisReader, "overlap", slow)
+        # Slow the REAL bounds query down per scanned row, so the real statement
+        # timeout cancels the real edge lookups.
+        real = diagnosis_module.unit_read_predicate
+        monkeypatch.setattr(
+            diagnosis_module,
+            "unit_read_predicate",
+            lambda table: sa.and_(real(table), sa.func.pg_sleep(0.05).is_not(None)),
+        )
         response = client.get(
             URL.format(sid=seeded), headers=_token(db_connection, seeded)
         )

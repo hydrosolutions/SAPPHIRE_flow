@@ -24,6 +24,7 @@ from sapphire_flow.api.level_correction_records import (
     LevelCorrectionRecordList,
     to_record,
 )
+from sapphire_flow.api.schemas import ErrorResponse
 from sapphire_flow.api.security import (
     Principal,
     ensure_station_in_scope,
@@ -39,6 +40,17 @@ from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.ids import LevelCorrectionId, StationId
 
 router = APIRouter(prefix="/api/v1", tags=["api-level-correction"])
+
+_ERROR = {"model": ErrorResponse}
+_COMMON: Final[dict[int | str, dict[str, object]]] = {
+    400: {**_ERROR, "description": "Malformed station or record id."},
+    401: {**_ERROR, "description": "Missing or invalid access token."},
+    403: {**_ERROR, "description": "Reviewer or admin token required."},
+    404: {
+        **_ERROR,
+        "description": "Unknown, out-of-scope or other-tenant station; unknown record.",
+    },
+}
 
 
 def _aware(value: datetime | None, label: str) -> datetime | None:
@@ -102,6 +114,7 @@ def _overlap_window(
 @router.get(
     "/stations/{station_id}/level-correction/records",
     response_model=LevelCorrectionRecordList,
+    responses=_COMMON,
 )
 def level_correction_records(
     station_id: str,
@@ -120,6 +133,7 @@ def level_correction_records(
 @router.get(
     "/stations/{station_id}/level-correction/records/{record_id}",
     response_model=LevelCorrectionRecord,
+    responses=_COMMON,
 )
 def level_correction_record(
     station_id: str,
@@ -143,6 +157,18 @@ def level_correction_record(
 @router.get(
     "/stations/{station_id}/level-correction/diagnosis",
     response_model=LevelCorrectionDiagnosis,
+    responses=_COMMON
+    | {
+        422: {
+            **_ERROR,
+            "description": "Window invalid or too large, reading cap exceeded, "
+            "or no overlap between the manual and automatic series.",
+        },
+        503: {
+            **_ERROR,
+            "description": "The overlap default could not be determined in time.",
+        },
+    },
 )
 def level_correction_diagnosis(
     station_id: str,
