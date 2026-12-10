@@ -19,8 +19,8 @@ things. This plan uses the owner's new labels; mapping:
 |---|---|
 | M2 reviewer screen and API (view, add, end) | M4a write routes |
 | M4a automatic suggestions | new |
-| M5 manual-gauge reading entry and single-reading corrections | M6 |
-| M6 link into rating, training, forecast | M2 apply + M5 recompute |
+| M5 manual-gauge reading entry (single-reading correction deferred) | M6 |
+| M6 link into rating, training, forecast (split M6a-M6d below) | M2 apply + M5 recompute |
 
 ## Decisions carried in (not reopened)
 
@@ -38,254 +38,336 @@ things. This plan uses the owner's new labels; mapping:
 
 ## What real-data dry runs taught us (drives the design)
 
-1. The offset suggestion is unstable across windows (station 280: 0.019 to
-   0.041 m; station 450: 0.004 to 0.008 m, small against sensor noise). So a
-   suggestion must show its spread across sub-windows and must be able to say
-   "no correction justified".
+1. The offset suggestion is unstable across windows (station 280: sub-window
+   offsets 0.019 to 0.041 m, range 0.022 m, all the same sign; station 450:
+   0.004 to 0.008 m, small against sensor noise). So a suggestion shows its
+   spread across sub-windows and can say "no correction justified".
 2. The diagnosis default window is relative to now, so it is empty for
-   historical data. The screen and API need an explicit period, defaulting to
-   the span where both series overlap.
-3. All results are PROVISIONAL because the feed offset is assumed 0. The screen
-   carries that banner until the feed-to-curve binding is proven for the station.
-4. Residual clamp is +-1 m. Linear is recommended only when its residual spread
-   is below 0.8 times the constant's. Both stay as shipped.
+   historical data. The API needs an explicit period or an overlap default.
+3. Results are PROVISIONAL because the feed offset is assumed 0; the banner stays
+   until the feed-to-curve binding is proven for the station.
+4. Residual clamp +-1 m; linear recommended only when its residual spread is
+   below 0.8x the constant's. Both stay as shipped.
 5. 5-minute automatic readings are not checked by QC yet (owner threshold
-   decision pending). Suggestions on them are labelled "unchecked inputs".
+   decision pending); suggestions on them are labelled "unchecked inputs".
+
+## Facts checked against origin/main (b85bd0f5c, 2026-12-10)
+
+- `sapphire_api` has SELECT only on `level_corrections`, `manual_stage_readings`,
+  `reference_daily_discharge` and its delivery ledger
+  (`docker/bootstrap-roles.sql` ~1228-1252). INSERT/UPDATE on them belong to
+  `sapphire_operator` only, and the 0103/0104/0105 guard triggers fire only
+  `WHEN session_user = 'sapphire_operator'` (0104 line 103). So an API write
+  today would be rejected by grants and, if granted, would bypass the overlap,
+  tenant and end-only guards.
+- `manual_stage_readings` (0103): `delivery_id`, `source_file`, `stage_reference`
+  (CHECK `assumed_same_as_rating` or `confirmed_same_as_rating`), `imported_by`,
+  `imported_at` all NOT NULL; `superseded_at`/`superseded_by_delivery_id`; unique
+  current row per station and timestamp; operator-only guards.
+- `stations.discharge_source` CHECK is `IN ('manual_converted',
+  'corrected_automatic')`, default `manual_converted` (0104 lines 182-185).
+- Training (`services/training_data.py` ~line 449) reads `fetch_observations` for
+  the target parameter, `qc_passed`, with no source filter. What it reads today
+  for a Nepal station is therefore whatever `qc_passed` discharge rows exist,
+  most likely the DHM import's `manual_import` rows
+  (`cli/import_dhm_delivery.py`, `source=MANUAL_IMPORT`); unverified per station.
+- Conversion sites re-checked (lines moved since the parent plan): live
+  `rating_derived.py:135`, `provisional_discharge.py:127`,
+  `station_rating.py:148-154`, inverse `forecast_peak_comparison.py` (converter
+  built at 310); also `import_dhm_delivery.py:339`, `rating_delivery.py:187`
+  (the parent plan cited 144; re-check), `rated_threshold_codec.py:80`,
+  `skill/rated_thresholds.py:88`, `level_correction_diagnosis.py:554-660`
+  (preview only).
+- `docs/workflow.md` does NOT exist on origin/main and no file named workflow,
+  orchestration or review-protocol of that kind exists at another docs path
+  (`docs/standards/orchestration.md` is about Prefect flows;
+  `docs/publication/paper-0/review-protocol.md` is unrelated). AGENTS.md still
+  points at it, so the pointer is stale. Not fixed here; flagged for the owner.
 
 ## Dependencies and what can be built now
 
-| Piece | Needs sign-in M2-M5 (NOT READY, awaiting security review)? | Buildable now against existing token auth? |
+| Piece | Needs sign-in M2-M5 (NOT READY, security review pending)? | Buildable now on existing token auth? |
 |---|---|---|
-| M2 read side (view corrections, diagnosis, discharge preview) | No | Yes (reviewer and admin tokens, as the diagnosis endpoint) |
-| M2 write routes with named person | Yes for "who" to be a verified person and for browser use | Build and test with a test principal (an injected `HumanPrincipal`); wire-up waits |
-| M4a suggestions (pure computation, read-only) | No | Yes |
-| M4a auto-apply | Yes, plus M6 | Not before M6 and the owner decision below |
-| M5 entry of readings | Yes for person attribution and browser entry | Backend and tests now with test principal; operator CLI path is the interim |
-| M6 apply in live paths | No (it reads stored records) | Yes, but gated by the high-risk review and by an activation switch |
+| M2 read side | No | Yes (reviewer/admin tokens, like the diagnosis route) |
+| M2 write routes | Yes for verified-person attribution and browser use | Backend and tests with an injected test principal; wired up later; OFF by default |
+| M4a suggestions (on demand, no table) | No | Yes |
+| M5 entry | Yes for attribution | Backend with test principal; operator CLI is the interim path |
+| M6a evidence and function changes, no activation | No | Yes |
+| M6b apply behind activation | Activation and source routes need the same principal as any lead write | Code yes; switching on waits for sign-in and review |
+| M6c training source | No (but needs owner answers) | Yes after gate |
+| M6d recompute | No | Yes |
 
-Ordering: M2 read side and M4a (parallel) -> M2 write (test principal) -> M6
-(behind activation, per station) -> M5 -> sign-in wire-up as it clears. M5 is
-independent of M6 for entry, but a reading correction only has an effect once
-M6 reads it.
+**Migrations.** Migration `0108` ("API write grants and guards") is the FIRST
+Stage 2 migration (0107 is head). Later ones, numbered at merge: M5 (entry table
+or columns), M6b/M6c (discharge_source CHECK, only if the owner says yes to new
+values), M6d (archive key per correction id), and the 0095 function replacement
+in M6a. M2 read, M4a: none.
 
-Nothing in this plan edits the sign-in plan. The capability bundles and the
-`HumanPermission`/CHECK rewrite (parent plan, "Grants and roles") belong to M2
-write and are not needed by the read side.
+Ordering: M2 read and M4a in parallel; 0108 + M2 write (test principal, off by
+default); M5 entry; M6a -> M6b; M6c only after its gate; M6d; sign-in wire-up as
+it clears. The single-reading correction layer (old M5b) is deferred until M2 and
+M4a show that corrections are wanted; M6's reading-correction use then becomes a
+later increment.
 
 ## M2. Reviewer screen and API: view, preview, add, end
 
-Scope. Extend `api/routes/api_level_correction.py`.
+**Read side (no migration).** Extend `api/routes/api_level_correction.py`: list
+records (open and ended), one record, diagnosis with explicit `from`/`to`
+(default: the overlap of manual and automatic series) and the discharge preview
+against CHWRR. The diagnosis route is NOT in the map OpenAPI contract (Plan 402
+covers map routes only), so this plan adds a separate committed contract file
+`docs/api/level-correction-openapi.json` and a test that the app matches it.
+Cost: the overlap default needs a bounds query over automatic readings; it must
+use the existing station/timestamp index and a bounded scan, and fit inside the
+20 s statement timeout the diagnosis already runs under (the token-stamp row
+lock lasts the request). Test: bounds query on a 500k-row synthetic series stays
+well under the timeout and falls back to the 90-day default if it would not.
 
-- Read: list a station's records (open and ended, with who, why, basis, fit
-  period, range); one record; diagnosis with an explicit `from`/`to` (default:
-  the overlap of manual and automatic series, not now-relative) and the existing
-  discharge preview against CHWRR. Hydrologist capability (View + Review).
-- Write (Correct data capability, per-station grant): `POST` a candidate to
-  preview (nothing stored, returns the effect table and the warnings: linear,
-  surveyed datum, offset above 0.5 m, PROVISIONAL, unchecked inputs); `POST`
-  to add, `POST` to end. Add and end are one transaction, tenant-checked,
-  audited per person, via the Stage 1 store; no edit, no delete. The add call
-  must quote the preview's digest so a lead cannot save something different from
-  what was previewed. Closes the Stage 1 note (c): define an end in the past as
-  rejected unless it lies after `valid_from` and after any recompute boundary.
-- Enforce `stacks_on_proof_offset` against the station's effective feed offset
-  (Stage 1 note d).
-- Screen: station picker, period, stage chart (manual, automatic raw, automatic
-  corrected), discharge chart with CHWRR, effect table, record history. Lives in
-  the dashboard repository; this plan defines only the API contract (committed
-  OpenAPI file, like Plan 402).
+**Write side (migration 0108, HIGH RISK: authorization and live-DB grants).**
+- Writer role: a new database role `sapphire_correction_writer` (NOLOGIN, used
+  by the API through a second connection or `SET ROLE`; recommendation: separate
+  pool) holding INSERT, column-scoped UPDATE (`valid_to` and end fields only) and
+  SELECT on `level_corrections`. `sapphire_api` itself stays read-only.
+- Guards: the overlap, tenant and end-only triggers are re-created to fire for
+  `sapphire_operator` OR `sapphire_correction_writer` (not only `session_user =
+  'sapphire_operator'`). Bootstrap's `operator_guard_ok` block and
+  `tests/integration/db/test_operator_grant_matrix.py` are extended.
+- Down migration restores the 0104 triggers and revokes the grants; checked up
+  and down on a dump copy, like 0104.
+- Capability code: replace `ck_human_station_grants_permission`, the grant CLI
+  and the 0062 trigger together; extend `HumanPermission` and
+  `HumanPrincipal.allows` to the capabilities; keep existing grants; do not map
+  existing publishers to Lead. This is real work and part of 0108, not a note.
+- Default-off setting `level_correction_writes_enabled` (default false). When off,
+  all write routes return 404 and the writer pool is not opened.
+- Preview digest: SHA-256 over canonical JSON of (station, method, parameters,
+  checked range, valid_from/valid_to, fit window, the ids and versions of every
+  rating curve used, and the digests of the manual/automatic input sets: row
+  count plus max `imported_at`/ingest timestamp). The add call must carry it and
+  the server recomputes it; a mismatch is refused. Short-lived signing is not
+  needed.
+- `stacks_on_proof_offset`: the API role cannot read the feed offset (restricted
+  evidence tables). In M2 a write is refused with "offset unknown" unless the
+  station is recorded as same-zero (offset 0) or the lead states the offset is 0
+  by explicit acknowledgement; real enforcement moves to M6a.
+- "End in the past": before M6 a correction has no effect, so M2 accepts only an
+  end after `valid_from`; the boundary rule against recompute and issued
+  forecasts is defined in M6d.
 
 Acceptance tests.
-1. Hydrologist token or principal can read but gets 403 on every write.
-2. Lead with grant on station A cannot write on station B or another tenant.
-3. Add with a stale or mismatched preview digest is refused; with a matching one
-   it stores exactly the previewed parameters.
-4. Overlapping add is refused by the database; change = end plus add is atomic
-   (forced failure leaves the old record open).
-5. Every write produces an audit row naming the verified person (test principal)
-   and the reason; the reason is required.
-6. Diagnosis with no `from`/`to` on a historical-only station returns the overlap
-   window, not an empty result.
-7. Discharge preview shows CHWRR, manual-converted, automatic raw and corrected,
-   and reports the PROVISIONAL and binding gaps.
-8. Contract test: the committed OpenAPI file matches the app.
+1. Hydrologist can read, gets 403 on writes. Writes are 404 when the setting is off.
+2. A lead with a grant on station A cannot write on station B or another
+   tenant; this is enforced at the database too: the trigger fires for the
+   writer role (test as that role on PostGIS, not only through the route).
+3. Add with a stale or mismatched digest is refused, including when the
+   parameters are identical but the inputs changed (new manual readings or
+   curve version).
+4. Overlapping add is refused by the database for the writer role; change =
+   end plus add is atomic (forced failure leaves the old record open); end is
+   the only update the writer can do (a direct UPDATE of parameters fails).
+5. Each write has an audit row naming the verified test principal and a
+   mandatory reason.
+6. Diagnosis without `from`/`to` on historical-only data returns the overlap.
+7. Discharge preview shows CHWRR, manual-converted, automatic raw and corrected
+   and asserts the existing gap names `PROVISIONAL` and `unchecked inputs`
+   and `binding_not_read` where they apply.
+8. Contract test against the committed file; migration up/down on a dump copy;
+   existing human grants survive the CHECK rewrite.
 
-Risk: the write routes are authorization code (high risk: needs the review). Until
-sign-in clears, writes stay disabled by configuration in any shared deployment;
-the operator CLI remains the only write path there.
+## M4a. Automatic suggestions (on demand, no table, advisory)
 
-## M4a. Automatic suggestions
+A request recomputes the diagnosis on the pooled window and on N non-overlapping
+sub-windows (default 4) and returns one of `constant`, `linear`,
+`no_correction_justified`, `consistent_sign_unstable_size`, `insufficient_data`.
+Nothing is stored. A lead can still add any correction by hand through M2; the
+rule only informs.
 
-Scope. Suggestions only, no silent effect. A scheduled or on-demand job per
-station recomputes the diagnosis on rolling sub-windows (for example four
-non-overlapping and one pooled) and stores nothing but a suggestion summary row
-(or computes on demand; recommendation: on demand, no table, per MVP). A suggestion
-is one of: `no_correction_justified`, `constant`, `linear`, `insufficient_data`.
+Rule (thresholds PROVISIONAL, owner-tunable): per sub-window, the offset with
+its standard error (MAD/sqrt(n) from the pair count). Propose a correction only
+if every sub-window offset is within 2 standard errors of the pooled offset and
+the pooled offset exceeds 2 pooled standard errors. If the signs agree but sizes
+are not consistent, report `consistent_sign_unstable_size` separately, with the
+range (this is station 280: all windows the same sign, range 0.022 m on a pooled
+median of about 0.03 m); if the pooled offset is within noise, report
+`no_correction_justified` (station 450: 0.004-0.008 m). Whether the
+dry-run numbers actually land in those buckets must be computed offline on the
+pilot files (local-only fixtures) before the thresholds are fixed; the acceptance
+tests below use synthetic data only. Auto-apply is out of scope.
 
-Stability rule (new, from the dry runs): propose a correction only when (a) the
-sub-window medians all have the same sign, (b) their range is below a fraction
-(default 0.5) of the pooled offset or below the stated noise floor, whichever
-is larger, and (c) the pooled offset exceeds the noise floor (default 0.01 m,
-configurable). Otherwise report `no_correction_justified` with the numbers. By
-this rule station 450 (0.004 to 0.008 m) would yield no correction and station
-280 (0.019 to 0.041 m) would not pass (b) either; both are shown as "not stable
-enough", which is the honest outcome.
-
-Auto-apply: NOT part of this milestone. A suggestion becomes a record only when
-a lead accepts it through M2. Automatic application without a person is a
-separate owner decision (question 2) and is excluded here.
-
-Acceptance tests (synthetic data with known offsets).
-1. Stable known offset across windows -> `constant` with that value.
-2. Windows with drifting or sign-flipping offsets -> `no_correction_justified`.
-3. Offset below the noise floor -> `no_correction_justified`.
+Acceptance tests (synthetic, known offsets).
+1. Stable offset across windows -> `constant` with that value.
+2. Same sign, magnitude varying beyond the error band ->
+   `consistent_sign_unstable_size` (not `no_correction_justified`).
+3. Offset within noise -> `no_correction_justified`; standard error scales with
+   pair count (more pairs, smaller band).
 4. Too few pairs -> `insufficient_data` with the missing count.
-5. Linear suggested only when residual spread < 0.8x constant and support is met
-   (existing rule); never above the bounds.
-6. Output carries the PROVISIONAL and "unchecked inputs" flags when they hold.
-7. No write happens (database unchanged after a request).
+5. Linear only if residual spread < 0.8x constant and support is met; never past
+   the bounds.
+6. PROVISIONAL and unchecked-inputs flags carried through.
+7. Database unchanged after a request.
+8. A hand-added correction that the rule would not suggest is accepted by M2.
 
-## M5. Manual-gauge reading entry and single-reading corrections
+## M5. Manual-gauge reading entry (single-reading correction layer deferred)
 
-Scope. Two things, separate layers, both add-only.
+Entry only. Decision needed: `manual_stage_readings` requires `delivery_id`,
+`source_file`, `stage_reference` (two import values), and operator-only guards.
+Recommendation: a SEPARATE table `manual_stage_entries` (new migration) holding
+person-entered readings (station, timestamp UTC, `stage_m`, entered_by person,
+entered_at, `stage_reference`, optional note, `ended_at` and `ended_by`), with
+the same protection class (excluded from blanket SELECT and the table browser,
+named API grants, writer-role guards and tenant trigger). The diagnosis and
+M2 read the UNION of imported current rows and entries. Altering the 0103 table
+would force fake delivery ids and mix two guard regimes.
 
-(a) Entry. A named person records a manual stage reading (station, local time as
-read, stage in m) from the browser or API, replacing the operator-run file
-import as the routine path. Writes `manual_stage_readings` (Stage 1 table) with
-`entered_by`, `entered_at`, source `entry`. Same Nepal-local-time to UTC
-conversion and plausibility checks as the importer. A conflicting value for an
-existing timestamp is a correction, not an overwrite (below). Manual readings
-stay out of `observations` (reasons in the parent plan).
+"Raw never modified" for entries: an entry is never edited. A wrong entry is
+ended (`ended_at`) and a new entry added; the diagnosis uses only non-ended
+entries. This is the same add/end-only rule as records; it is not the importer's
+`--supersede`, which stays operator-only on imported rows. A conflicting entry on
+an existing imported timestamp is refused (the operator supersedes imports).
 
-(b) Single-reading correction. A new table `manual_reading_corrections`:
-reading reference, corrected value, reason, who, when, `ended_at`. The raw
-reading is never changed; readers use a view that returns the effective value
-and flag it as corrected. Capability: Correct data (leads, during testing).
-Corrections end by an end record, never an edit. Same layer idea for automatic
-single readings is a non-goal here (QC flags already cover that).
+Capability: no locked bundle contains "enter readings" (Hydrologist = View +
+Review; Lead = Hydrologist + Correct data + Publish + Manage). Recommendation
+for the MVP: entry is restricted to Leads under Correct data; the bundles stay
+unchanged. Owner question below.
 
-Hydrologists must see discharge: entering a reading shows the converted
-discharge and the CHWRR value for that day when present.
-
-Dependency: browser entry needs sign-in (person attribution); backend and tests
-use a test principal now. Needs a migration (new table; high risk: live
-database) and a protected-table treatment like `manual_stage_readings` (excluded
-from blanket SELECT and the table browser, named grants, tenant guard trigger).
+Hydrologists see discharge: the entry form shows converted discharge and the
+CHWRR value for that day if present (read side only).
 
 Acceptance tests.
-1. Entry converts local time to UTC correctly (historical date, midnight).
-2. Entry on an existing timestamp with another value is refused; a correction
-   record is the only way; the raw row is unchanged.
-3. Effective-value view returns the correction and the flag; ended correction
-   returns raw again.
-4. A hydrologist cannot enter or correct; a lead outside the station grant
-   cannot; cross-tenant refused by trigger.
-5. Worker role and table browser cannot read the new table.
-6. Diagnosis uses effective manual values and reports how many readings were
-   corrected in the window.
-7. Audit row per entry and per correction with the verified person.
+1. Local time to UTC conversion (historical date, midnight).
+2. Lead can enter; Hydrologist cannot (403); out-of-grant station and
+   cross-tenant refused (trigger, writer role).
+3. Conflicting entry on an imported timestamp refused; imported rows unchanged.
+4. Ending an entry removes it from the diagnosis; the entry row remains.
+5. Worker role and table browser cannot read the table.
+6. Audit per entry and per end with the verified person.
+7. Diagnosis counts entries and imported readings separately.
 
-## M6. Link corrected stage into rating, training, forecast (HIGH RISK)
+## M6. Link into rating, training, forecast (HIGH RISK), split in four
 
-Scope. The scientific and operational change. Stage 1's no-record-means-no-change
-rule holds; activation is per station and explicit. Carry the call-site lists,
-the frozen-evidence, the capture-guard, the 0095 function replacement and the
-cutover items of the parent plan's "Must be resolved in the Stage 2 design"
-section as acceptance criteria; they are not repeated here. Added constraints
-from the owner decisions:
+### M6a. Evidence, guards, function changes, golden tests. No activation.
+The parent plan's "Must be resolved in the Stage 2 design" list carries over as
+criteria: capture guard (`0080:285`, `0085:210`), replace
+`forecast_rating_input_history` (0095) keeping SECURITY DEFINER, `search_path`,
+REVOKE/GRANT, frozen fingerprinted evidence, protected provisional writer,
+expired-curve gap handling, and the `stacks_on_proof_offset` enforcement against
+the effective feed offset (this is where it moves from M2). Every conversion site
+gets a classification (corrected / exempt with reason).
+Mechanism for "new conversion site must be classified": a test greps `src/` for
+`RatingConverter`, `.convert(` on converters and `convert_provisional_level` and
+compares the (file, call) list to a committed allowlist; an unlisted site fails.
+Start list (lines re-checked on main 2026-12-10): corrected `rating_derived.py:135`,
+`provisional_discharge.py:127`, `station_rating.py:148-154`,
+`forecast_peak_comparison.py:310`(inverse); exempt `station_rating.py:126,175,180`,
+`rated_threshold_codec.py:80`, `skill/rated_thresholds.py:88`,
+`import_dhm_delivery.py:339`, `rating_delivery.py:187`; preview-only
+`level_correction_diagnosis.py`. Re-verify each at implementation.
+Tests: golden (no record => identical output at every site), pre-M6a frozen rows
+still readable, guard trigger insert test, history readers, a correction
+crossing a rating-table endpoint.
 
-1. **Training truth.** The training reader for a discharge target reads CHWRR
-   discharge where it exists. Converted-from-stage discharge (corrected
-   automatic or manual stage through the rating) enters training only for days
-   with no CHWRR value, carries a distinct `source`/lineage, and is never
-   preferred over CHWRR. `discharge_source` records which series a model was
-   trained on; the setting values become `chwrr`, `chwrr_with_converted_gap_fill`
-   (default for stations with a reference table) and the existing two for
-   stations without one. CHWRR daily values must first be exposed to training
-   through a controlled reader; today they are deliberately unreadable by
-   training and the worker (Stage 1 M0b). Lifting that is an explicit,
-   reviewed grant change, tested so no other reader sees it.
-2. **Forecast input.** Live forecast level -> discharge conversion applies the
-   active correction in stage space, then the rating, using the same effective
-   offset frame (decision 9 of the parent plan). Inverse (discharge to level for
-   peak comparison) applies the inverse of the same record, with the clamped
-   residual inverted explicitly. Records frozen into fingerprinted evidence at
-   issuance; issued forecasts are never rewritten.
-3. **Rating conversion and reading corrections.** Where M5 corrected a manual
-   reading, conversion and the diagnosis use the effective value; the raw is
-   reported alongside.
-4. **Recompute.** A change to a record past period triggers a derived-history
-   recompute with one curve per interval and archive keyed by correction id
-   (parent plan, Recompute). Ending a record also recomputes. A discharge-source
-   switch is refused until a recompute completed.
-5. **Activation.** `level_correction_active` is set by a lead after
-   candidate preview, only when corrected evidence is persisted and verified;
-   otherwise refused. Deactivation returns exactly to pre-activation behaviour.
+### M6b. Apply in live paths behind per-station activation
+Forecast, derive, provisional and inverse apply the active record in stage space
+then the rating, same effective-offset frame; the inverse inverts the clamped
+residual explicitly; evidence frozen at issuance; issued forecasts never
+rewritten. Activation (`level_correction_active`) is set by a lead via a route
+that needs the same principal as any lead write, is refused unless corrected
+evidence is persisted and verified, and deactivation restores exact old
+behaviour. Tests: active constant/linear equal manual apply-then-rate at every
+classified site; apply/inverse round trip including the clamp and above the
+checked range; activation refused without evidence; deactivation restores golden
+output; routes 403/404 when writes are off.
 
-Acceptance tests (in addition to the parent plan's list).
-1. Station with no active record: byte-identical outputs to before for forecast,
-   derive, provisional and inverse paths (golden test).
-2. Active constant and linear records: corrected conversion equals manual
-   composition of apply then rating on a known curve, in every enumerated site;
-   a test fails if a new conversion site is added without being classified.
-3. Round trip: apply then inverse returns the original stage within tolerance,
-   including at the +-1 m clamp and above the checked range (hold at edge).
-4. Training with CHWRR and converted values for the same day uses CHWRR; for a
-   day with none uses converted, marked as such; no reader mixes sources.
-5. A model's recorded `discharge_source` matches the data it was trained on.
-6. Activation refused when evidence is not persisted; deactivation restores
-   golden output.
-7. Recompute after a past-period change updates stored derived rows and archives
-   the old values; repeated corrections do not collide on the archive key.
-8. A frozen pre-M6 evidence row still reads correctly.
+### M6c. Training source (gate first)
+Gate (before any code): identify what training reads today per station (likely
+`manual_import` discharge from the DHM import, `qc_passed`, no source filter) and
+whether loading the CHWRR reference table into training would create a second
+truth next to it (the DHM delivery's daily discharge and the DFL files may be the
+same numbers). The default stays what each station reads now; nothing changes
+silently. Only if the owner says yes to gap-filling (question 3) do we add a
+CHECK migration for new `discharge_source` values (for example
+`chwrr_with_converted_gap_fill`) and a controlled training reader for the
+reference table, with an explicit reviewed grant change (the API role has
+explicit SELECT on it for diagnosis; the worker/training role has none, on
+purpose). CHWRR always wins; converted days carry distinct lineage; a model
+records which series it trained on. Tests: existing stations unchanged
+(golden); CHWRR beats converted for the same day; converted only on gap days and
+marked; no reader mixes sources; the reference table stays unreadable to every
+other worker path.
+
+### M6d. Recompute and archive-key migration
+Derived-history recompute with one curve per interval; archive keyed by
+correction id (`uq_observation_versions_obs_curve` collision fix, legacy dedup
+kept); ending or changing a past period triggers recompute; the "end in the
+past" boundary rule is defined here; switching source is refused until a
+recompute completed. Tests: past-period change updates derived rows and archives
+old values; repeated corrections do not collide; ending a record recomputes.
 
 ## Risks
 
-- Wrong correction silently shifts every forecast. Mitigation: per-station
-  activation, preview with effect table, lead only, and the stability rule that
-  makes "no correction" the common outcome.
-- Small offsets (4 to 40 mm) sit inside sensor noise; applying them adds
-  complexity for no gain. The design favours doing nothing until stable.
-- CHWRR and converted discharge disagree on some days at station 450 (3 to 10 %
-  high on about a fifth of days). Gap-filling with converted values can step at
-  the boundary; mark and report it, do not blend.
-- Provisional feed offset: results stay labelled until bindings are proven.
-- 5-minute readings unchecked by QC: suggestions on them are labelled until the
-  QC thresholds are decided.
-- Sign-in security review is open: write routes remain disabled in shared
-  deployments until it clears. Test-principal tests do not prove real sign-in.
-- Migrations touch a live database (M5 table, M6 function and grant changes).
-  Both need dump-copy up and down checks.
-- Hindsight leakage (correction fitted and scored on one overlap) remains a
-  named follow-up.
+- A wrong correction silently shifts every forecast: per-station activation,
+  preview with effect table, lead only, and advisory suggestions that often say
+  "no".
+- Offsets of 4 to 40 mm sit inside sensor noise; applying them may add
+  complexity for no gain.
+- Station 450 vs CHWRR: 3-10 % high on about a fifth of days; gap-filling steps
+  at the boundary. Mark and report, do not blend.
+- Provisional feed offset until bindings are proven.
+- 5-minute readings unchecked by QC.
+- Sign-in security review open: writes stay off in shared deployments; test
+  principal tests do not prove real sign-in.
+- Live-database migrations: 0108, M5, M6a, M6d (and M6c if approved). Each needs
+  dump-copy up and down.
+- Hindsight leakage remains a named follow-up.
+- `docs/workflow.md` referenced by AGENTS.md is missing on main.
 
 ## Non-goals
 
 Auto-apply without a person; second-person approval; correction in discharge
-space; quadratic methods; drift alarms; skill flagging; correcting automatic
-single readings; changing rating tables; production deployment.
+space; quadratic methods; drift alarms; skill flagging; automatic single-reading
+correction; changing rating tables; production deployment; the single-reading
+correction layer until the owner asks for it.
 
 ## Questions for the owner
 
-1. **Do we apply corrections at all for the two pilot stations?** The measured
-   offsets are a few millimetres to four centimetres and move between periods.
-   Recommendation: build the review screen and the "stable enough" check first,
-   and switch live use on only for a station where the check passes.
-2. **Should the system ever apply a correction on its own?** Recommendation: no.
-   It suggests, a lead accepts. Revisit after a few months of suggestions.
-3. **When CHWRR has no daily value, may training use discharge converted from
-   level?** Recommendation: yes, only for those gaps, clearly marked, and never
-   replacing a CHWRR value. This needs CHWRR daily data to become readable by
-   training, which is currently blocked on purpose.
-4. **What QC limits should apply to the 5-minute readings?** Until you decide,
-   suggestions on them are labelled unchecked. Recommendation: reuse the 10-minute
-   limits scaled by the shorter interval.
-5. **May leads correct a single manual reading during testing, and who may
-   enter readings?** Recommendation: leads correct, any hydrologist with a
-   station grant enters, every change is recorded and visible.
-6. **Is it acceptable that screen writes stay off in shared deployments until
-   the sign-in security review is done?** Recommendation: yes; the operator
-   command stays the only way to write meanwhile.
-7. **Is the offset between the automatic sensor and the rating's zero known
-   for the pilot stations?** Until it is proven, all results stay marked
-   provisional. Recommendation: ask DHM, as already planned.
+1. **Do we apply corrections at all for the two pilot stations?** Measured
+   differences are a few millimetres to four centimetres and move between
+   periods. Recommendation: build the screen and the "is it stable" check first;
+   switch live use on only where the check passes.
+2. **Should the system ever apply a correction by itself?** Recommendation: no;
+   it suggests, a lead accepts.
+3. **May a model learn from a discharge we calculated from water level on days
+   when CHWRR has no value?** Recommendation: yes, only on those gap days,
+   clearly marked, never replacing a CHWRR value.
+4. **What do models train on today, and would using the CHWRR daily values create
+   a second source of truth?** We believe training reads the delivered manual
+   discharge. Recommendation: confirm that first and keep each station on what
+   it reads now.
+5. **Does the 3-10 % disagreement at station 450 matter for gap-filling?** On
+   about a fifth of days the calculated discharge runs higher than CHWRR.
+   Recommendation: accept it for gap days only, show it in the preview, and
+   revisit if gaps are long.
+6. **Who may enter manual gauge readings?** No role has this today.
+   Recommendation: leads only for the MVP.
+7. **Is the stability check acceptable?** It says "no correction justified" for
+   small noisy offsets and "same direction, unstable size" for station 280's
+   case; the thresholds are provisional. Recommendation: accept as advice only;
+   a lead can still add a correction by hand. What should happen when every
+   window agrees on direction but not on size? Recommendation: show it, suggest
+   nothing, let the lead decide.
+8. **Do we want a way to fix a single wrong manual reading now?**
+   Recommendation: not yet; end the wrong entry and add a new one. Revisit after
+   corrections have been used.
+9. **What limits apply to the 5-minute readings?** Until decided, suggestions on
+   them are labelled unchecked. Recommendation: reuse the 10-minute limits scaled
+   to the shorter interval.
+10. **Do we accept that screen writes stay off in shared deployments until the
+    sign-in security review is done?** Recommendation: yes; the operator command
+    is the only way to write meanwhile.
+11. **Do we declare the automatic sensor's zero offset against the rating for
+    each pilot station (including "assume same")?** Until it is recorded, every
+    result is labelled provisional. Recommendation: decide per station now,
+    recording "assumed same" where you believe it, and correct it when DHM
+    confirms.
+12. **AGENTS.md points to a workflow document that no longer exists. Who restores
+    or removes the pointer?**
