@@ -1,19 +1,28 @@
-"""Read-only level-correction diagnosis (Plan 545 M3), reviewer and admin tokens."""
+"""Read-only level-correction routes (Plan 545 M3, Stage 2 M2-read): records and
+diagnosis, reviewer and admin tokens."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Final
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import OperationalError
 
 from sapphire_flow.api.deps import get_connection, get_observation_clock
 from sapphire_flow.api.level_correction_diagnosis import (
     DEFAULT_WINDOW_DAYS,
+    MAX_WINDOW,
     DiagnosisReader,
     LevelCorrectionDiagnosis,
     build_diagnosis,
+)
+from sapphire_flow.api.level_correction_records import (
+    LevelCorrectionRecord,
+    LevelCorrectionRecordList,
+    to_record,
 )
 from sapphire_flow.api.security import (
     Principal,
@@ -24,9 +33,10 @@ from sapphire_flow.services.level_correction_diagnosis import (
     DEFAULT_WINDOW,
     DiagnosisLimitError,
 )
+from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
 from sapphire_flow.store.station_store import PgStationStore
-from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.ids import StationId
+from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
+from sapphire_flow.types.ids import LevelCorrectionId, StationId
 
 router = APIRouter(prefix="/api/v1", tags=["api-level-correction"])
 
@@ -37,6 +47,97 @@ def _aware(value: datetime | None, label: str) -> datetime | None:
             status_code=422, detail=f"`{label}` needs a timezone offset"
         )
     return value
+
+
+STATEMENT_TIMEOUT: Final = "20s"
+_QUERY_CANCELED = "57014"
+
+
+def _scoped_station(
+    station_id: str, principal: Principal, conn: sa.Connection
+) -> StationId:
+    try:
+        sid = StationId(UUID(station_id))
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid station_id: {station_id}"
+        ) from None
+    ensure_station_in_scope(principal, sid)
+    station = PgStationStore(conn).fetch_station(sid)
+    if station is None or (
+        principal.tenant_id is not None and station.tenant_id != principal.tenant_id
+    ):
+        raise HTTPException(status_code=404, detail="Station not found")
+    return sid
+
+
+def _overlap_window(
+    reader: DiagnosisReader, station_id: StationId
+) -> tuple[UtcDatetime, UtcDatetime]:
+    try:
+        overlap = reader.overlap(station_id)
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail="The overlap could not be determined in time; pass `from` and `to`.",
+        ) from None
+    if overlap is None:
+        raise HTTPException(
+            status_code=422,
+            detail="The manual and automatic series do not overlap; "
+            "pass `from` and `to`.",
+        )
+    start, end = overlap
+    if end - start > MAX_WINDOW:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The overlap is longer than {MAX_WINDOW.days} days; "
+            "pass `from` and `to`.",
+        )
+    return start, end
+
+
+@router.get(
+    "/stations/{station_id}/level-correction/records",
+    response_model=LevelCorrectionRecordList,
+)
+def level_correction_records(
+    station_id: str,
+    principal: Principal = Depends(require_reviewer),
+    conn: sa.Connection = Depends(get_connection),
+) -> LevelCorrectionRecordList:
+    sid = _scoped_station(station_id, principal, conn)
+    return LevelCorrectionRecordList(
+        station_id=str(sid),
+        records=[
+            to_record(r) for r in PgLevelCorrectionStore(conn).fetch_for_station(sid)
+        ],
+    )
+
+
+@router.get(
+    "/stations/{station_id}/level-correction/records/{record_id}",
+    response_model=LevelCorrectionRecord,
+)
+def level_correction_record(
+    station_id: str,
+    record_id: str,
+    principal: Principal = Depends(require_reviewer),
+    conn: sa.Connection = Depends(get_connection),
+) -> LevelCorrectionRecord:
+    sid = _scoped_station(station_id, principal, conn)
+    try:
+        rid = LevelCorrectionId(UUID(record_id))
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid record_id: {record_id}"
+        ) from None
+    record = PgLevelCorrectionStore(conn).fetch(rid)
+    if record is None or record.station_id != sid:
+        raise HTTPException(status_code=404, detail="Record not found")
+    return to_record(record)
 
 
 @router.get(
@@ -52,28 +153,21 @@ def level_correction_diagnosis(
     conn: sa.Connection = Depends(get_connection),
     now: datetime = Depends(get_observation_clock),
 ) -> LevelCorrectionDiagnosis:
-    try:
-        sid = StationId(UUID(station_id))
-    except ValueError:
-        raise HTTPException(
-            status_code=400, detail=f"Invalid station_id: {station_id}"
-        ) from None
-    ensure_station_in_scope(principal, sid)
-    station = PgStationStore(conn).fetch_station(sid)
-    if station is None or (
-        principal.tenant_id is not None and station.tenant_id != principal.tenant_id
-    ):
-        raise HTTPException(status_code=404, detail="Station not found")
+    sid = _scoped_station(station_id, principal, conn)
     # The token stamp from authentication keeps its row lock until this request
     # ends, so bound the analysis (and with it the lock) in time.
-    conn.execute(sa.text("SET LOCAL statement_timeout = '20s'"))
-    end = ensure_utc(_aware(to, "to") or now.astimezone(UTC))
-    start = ensure_utc(
-        _aware(from_, "from") or end - timedelta(days=DEFAULT_WINDOW_DAYS)
-    )
+    conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
+    reader = DiagnosisReader(conn)
+    if from_ is None and to is None:
+        start, end = _overlap_window(reader, sid)
+    else:
+        end = ensure_utc(_aware(to, "to") or now.astimezone(UTC))
+        start = ensure_utc(
+            _aware(from_, "from") or end - timedelta(days=DEFAULT_WINDOW_DAYS)
+        )
     try:
         return build_diagnosis(
-            DiagnosisReader(conn),
+            reader,
             sid,
             start=start,
             end=end,
