@@ -130,6 +130,11 @@ tenant isolation like the diagnosis route:
 - The existing diagnosis route gains an optional overlap default: with no
   `from`/`to` it uses the overlap of manual and automatic series.
 
+The discharge preview is NOT a separate route: it is the `discharge` block of
+the diagnosis response (`discharge.reference` = `chwrr_daily_discharge`,
+`discharge.series` with series `manual`, `automatic_raw`, `automatic_corrected`,
+and `discharge.effect`).
+
 *What the response already carries (use these exact names).* Provisional status
 is the `provisional: bool` field on the stage, section and effect objects;
 unchecked automatic inputs are visible as the counts in
@@ -137,9 +142,13 @@ unchecked automatic inputs are visible as the counts in
 gap code `binding_not_read`; other gaps include `non_finite_readings_excluded`.
 There is NO gap code named "unchecked inputs" today. If the screen needs one, a
 new gap code `unchecked_inputs` (emitted when `automatic_by_qc_status` holds
-statuses other than `qc_passed`) is NEW code in M2-read, with its own test.
+`RAW` or `QC_UNCHECKED` readings; main reads `QC_PASSED`, `RAW` and
+`QC_UNCHECKED`) is NEW code in M2-read, with its own test.
 
-*Large windows.* An overlap above `MAX_AUTOMATIC_READINGS` (200_000) raises
+*Large windows.* The diagnosis already enforces `MAX_WINDOW` = 400 days. An
+overlap default longer than 400 days returns 422 telling the caller to pass
+`from`/`to` (it does NOT clamp, so the default never silently shrinks). An overlap
+above `MAX_AUTOMATIC_READINGS` (200_000) raises
 `DiagnosisLimitError`, which the route returns as 422 telling the caller to
 narrow `from`/`to`. The overlap default must not silently shrink the window: if
 the overlap exceeds the cap the default itself returns that 422 (it does not pick
@@ -164,12 +173,14 @@ Acceptance tests (M2-read).
 2. List and one-record routes return the schema above, ended records included;
    an unknown record id is 404.
 3. Diagnosis without `from`/`to` on historical-only data returns the overlap
-   window; over the cap returns 422 with a narrow-the-window message; forced
+   window; an overlap longer than 400 days returns 422; over the reading cap
+   returns 422 with a narrow-the-window message; forced
    bounds timeout returns the explicit error.
-4. Discharge preview shows CHWRR, manual-converted, automatic raw and corrected;
-   the response has `provisional: true`, `automatic_by_qc_status` counts, and the
-   `binding_not_read` gap; the new `unchecked_inputs` gap appears when RAW
-   readings are present and not otherwise.
+4. `discharge.reference == chwrr_daily_discharge` and `discharge.series` holds
+   `manual`, `automatic_raw` and `automatic_corrected`; the response has
+   `provisional: true` on the automatic series, `automatic_by_qc_status` counts
+   and the `binding_not_read` gap; the new `unchecked_inputs` gap appears when
+   `RAW` or `QC_UNCHECKED` readings are present and not otherwise.
 5. Contract test, both directions; read-only route-matrix pin; database
    unchanged after any request apart from the token stamp.
 
@@ -296,13 +307,16 @@ default. Route: `GET /api/v1/stations/{id}/level-correction/suggestion?from=&to=
 reuses the M2-read overlap default, including its 422 over the cap. Response:
 `bucket` (below), `pooled` (offset, standard error, pair count), `windows` (list
 with each offset, standard error, pair count, period), the proposed record fields
-when a bucket proposes one, `reason` text, and the same `provisional` and
+when a bucket proposes one, `pairs_missing` (how many more pairs are needed when short), `reason` text, and
+the same `provisional` and
 gap fields as the diagnosis (including `unchecked_inputs`, new in M2-read).
 Nothing is stored. A lead can still add any correction by hand (M2-write); the
 rule only informs.
 
-Sub-windows: N = `SUBWINDOW_COUNT` windows of EQUAL TIME across the period (so
-seasons are not mixed); a sub-window with fewer than `MIN_PAIRS_PER_WINDOW`
+Sub-windows: N = `SUBWINDOW_COUNT` windows of EQUAL TIME across the period, where
+the period is the requested (or defaulted) `from`/`to`, not first-to-last pair
+(so seasons are not mixed and the windows are predictable); a pair belongs to the
+sub-window containing its MANUAL reading's timestamp; a sub-window with fewer than `MIN_PAIRS_PER_WINDOW`
 pairs is reported as `insufficient` and excluded from the agreement check (if
 fewer than 2 remain the bucket is `insufficient_data`). The offset is the
 median difference per window (constant method); the linear candidate is
@@ -310,7 +324,7 @@ computed on the pooled window only, not per sub-window (too few pairs per
 window), and uses the existing recommendation rule.
 
 Named constants in one module (provisional, owner-tunable):
-`SUBWINDOW_COUNT = 4`, `MIN_PAIRS_PER_WINDOW = 10` (the constant method's
+`SUBWINDOW_COUNT = 4`, `MIN_OFFSET_M = 0.001`, `MIN_PAIRS_PER_WINDOW = 10` (the constant method's
 existing minimum), `AGREEMENT_SE_FACTOR = 2.0`, `NOISE_SE_FACTOR = 2.0`.
 Standard error = 1.4826 * MAD / sqrt(n) with MAD from the repository `_mad`
 (unscaled median absolute deviation, hence the 1.4826). The SE is optimistic:
@@ -319,11 +333,16 @@ than the pair count; that is why the factors are 2, are advisory, and the
 numbers are shown to the lead.
 
 Bucket precedence (first match wins): `insufficient_data`;
-`no_correction_justified` (pooled offset not above `NOISE_SE_FACTOR` pooled
-standard errors); `consistent_sign_unstable_size` (all window offsets share the
+`no_correction_justified` (absolute pooled offset not above `NOISE_SE_FACTOR`
+times the pooled standard error; if the standard error is 0 because MAD is 0,
+the offset is compared against a floor of `MIN_OFFSET_M = 0.001` m instead); `consistent_sign_unstable_size` (all window offsets share the
 pooled sign but at least one lies beyond `AGREEMENT_SE_FACTOR` standard errors
 of the pooled offset); `constant` (all within); `linear` only when `constant`
 holds and the pooled linear candidate beats it under the existing 0.8x rule.
+Only `constant` and `linear` propose record fields; `consistent_sign_unstable_size`,
+`no_correction_justified` and `insufficient_data` propose none (a lead can still
+add one by hand). Linear is evaluated only when `constant` holds, intentionally:
+an unstable constant offset is not made believable by adding a slope.
 Which bucket stations 280 and 450 land in is computed offline on the pilot files
 (local-only) before the constants are fixed; nothing here claims it. Auto-apply
 is out of scope.
@@ -332,7 +351,7 @@ Acceptance tests (synthetic; each bucket hit by construction).
 1. Stable offset -> `constant` with that value.
 2. Same sign, magnitude varying beyond the band -> `consistent_sign_unstable_size`.
 3. Offset within noise -> `no_correction_justified`; the band shrinks with more pairs.
-4. Too few pairs -> `insufficient_data` with the missing count; a sparse
+4. Too few pairs -> `insufficient_data` with `pairs_missing` equal to the shortfall; a sparse
    sub-window is excluded, not zero-filled.
 5. Linear only if the 0.8x rule and support hold; never past the bounds.
 6. Response carries `provisional: true`, `automatic_by_qc_status` and the
@@ -340,6 +359,8 @@ Acceptance tests (synthetic; each bucket hit by construction).
 7. Database unchanged after a request; consumer and out-of-scope tokens get
    nothing; over-cap overlap returns 422.
 8. Changing a named constant moves the bucket as expected.
+8b. MAD = 0 (all pair differences equal): uses the `MIN_OFFSET_M` floor, no
+   division by zero; a fixed offset above the floor gives `constant`.
 9. Precedence: a case matching both `no_correction_justified` and a wide window
    spread resolves to `no_correction_justified`.
 (The "hand-added correction accepted" check belongs to M2-write acceptance, not
@@ -433,7 +454,8 @@ use of `.convert(` or `.stages` on any expression (variable, attribute, or the
 chain `RatingConverter.from_curve(curve).convert(level)`, as in
 `provisional_discharge.py:127`), plus `RatingConverter.from_curve` and
 `convert_provisional_level` calls, plus functions that take a
-`RatingConverter` parameter (`api/forecast_peak_comparison.py:211`). Simplest
+`RatingConverter` parameter (`api/forecast_peak_comparison.py:211`); the name set
+includes `convert_level_to_discharge` (`rating_conversion.py:195`). Simplest
 rule: key on the attribute names `convert` and `stages`; false positives are
 allowlisted with a reason. Entries are keyed by (file, enclosing function),
 not line, and recorded as corrected / exempt (reason) / preview-only. An
@@ -456,21 +478,36 @@ Acceptance tests.
 4. Expired curve: a level at a time after the curve's `valid_to` yields a
    reported gap, not a conversion with the stale curve; which curve-bound proof
    supplies the offset is asserted.
-5. Protected provisional writer (`provisional_discharge_store.py:87`): either
-   applies the correction (tested) or its documented exemption is asserted by a
-   test that the row is marked uncorrected.
-6. Frozen inverse state: issuance freezes the record id and parameters (including
-   at the peak-time validity boundary); re-reading after the record is ended gives
-   the same inverse; clamped residual inverted explicitly (round trip at +-1 m).
+5. Protected provisional writer (`provisional_discharge_store.py:87`): DECIDED, it
+   is corrected, like `provisional_discharge.py` (no exemption): the writer stores
+   the corrected value and the correction lineage. Test: with a record the stored
+   provisional row equals apply-then-rate and carries the record id; with
+   `correction=None` the stored row is byte-identical to before.
+6. Frozen inverse state: issuance freezes the record id and parameters in the
+   capture evidence JSON under a new top-level key `level_correction`
+   (`record_id`, `method`, parameters, `effective_offset_m`); no new table. This
+   needs the M6a migration (first of M6a, number at merge) that updates the
+   capture guard to accept that key (`0080:285`, `0085:210`) and the 0095 function
+   to read it. Test: re-reading after the record is ended returns the same
+   inverse, including at the peak-time validity boundary; the clamped residual is
+   inverted explicitly (round trip at +-1 m).
 7. Offline conversion (`station_rating.py` derive path) uses the same effective
    offset frame as the live path: same level in, same discharge out, test pair.
 8. Capture guard: trigger insert accepts the new top-level lineage key and still
    rejects unknown keys under `source`.
-9. 0095 replacement: pre-M6a frozen row, both history readers, a correction
+9. 0095 replacement. What CHANGES: the function additionally reads the optional
+   `level_correction` key from frozen evidence (absent = no correction, as 0)
+   and includes it in the fingerprint it recomputes; what is PRESERVED: SECURITY
+   DEFINER, `search_path`, REVOKE/GRANT. Tests: pre-M6a frozen row, both history readers, a correction
    crossing a table endpoint; downgrade restores the old function (and its
    SECURITY DEFINER/search_path/grants); up and down run on a dump copy.
-10. `stacks_on_proof_offset` activation check: refused when the offset is
-    non-zero without acknowledgement or cannot be resolved.
+10. `check_stacks_on_proof_offset(record, effective_offset_m | None,
+    acknowledged) -> None` is a pure function (M6a has no activation route; M6b
+    calls it): raises when the offset is non-zero and not acknowledged, or when it
+    is `None` (unresolvable). Tested over those cases.
+11. Evidence: with a record, frozen evidence carries the correction id and
+    parameters and the fingerprint CHANGES; with `correction=None` the evidence
+    and fingerprint are byte-identical to before.
 
 ### M6b. Apply in live paths behind per-station activation
 The worker role has no SELECT on `level_corrections` (restricted on purpose), so
