@@ -719,6 +719,19 @@ DO $$ BEGIN
         GRANT EXECUTE ON FUNCTION public.forecast_rating_input_history(uuid) TO sapphire_api;
     END IF;
 END $$;
+-- Plan 545 M6a (migration 0108): the level-correction helpers run inside the capture
+-- guard as the inserting role, so only the worker needs EXECUTE. A restore with
+-- --no-acl resets them to the default PUBLIC EXECUTE; this re-narrows them.
+DO $$ BEGIN
+    IF to_regprocedure('public.level_correction_apply(float8,jsonb)') IS NOT NULL THEN
+        REVOKE ALL ON FUNCTION public.level_correction_apply(float8,jsonb),
+            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)
+            FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.level_correction_apply(float8,jsonb),
+            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)
+            TO sapphire_worker;
+    END IF;
+END $$;
 GRANT INSERT ON historical_forcing TO sapphire_worker;
 GRANT INSERT, UPDATE, DELETE ON clim_baselines TO sapphire_worker;
 GRANT INSERT ON flow_regime_configs TO sapphire_worker;

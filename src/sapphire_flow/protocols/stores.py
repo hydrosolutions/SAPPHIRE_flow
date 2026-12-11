@@ -91,6 +91,7 @@ if TYPE_CHECKING:
         StationId,
         TenantId,
     )
+    from sapphire_flow.types.level_correction import LevelCorrection
     from sapphire_flow.types.model import (
         ModelArtifactRecord,
         ModelRecord,
@@ -1407,7 +1408,11 @@ class RatingReferenceStore(Protocol):
 
 class ProvisionalDischargeStore(Protocol):
     def store_provisional_discharge(
-        self, discharge: ProvisionalDischarge, *, captured_at: UtcDatetime
+        self,
+        discharge: ProvisionalDischarge,
+        *,
+        captured_at: UtcDatetime,
+        correction: LevelCorrection | None = None,
     ) -> str: ...
 
     def fetch_provisional_discharge(

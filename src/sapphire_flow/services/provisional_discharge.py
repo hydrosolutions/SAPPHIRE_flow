@@ -5,12 +5,14 @@ import math
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
+from sapphire_flow.services.level_correction_apply import correct_frame_level
 from sapphire_flow.services.rating_conversion import (
     RatingConversionError,
     RatingConverter,
     RatingRange,
 )
 from sapphire_flow.types.enums import QcStatus
+from sapphire_flow.types.level_correction import EVIDENCE_KEY
 from sapphire_flow.types.provisional_discharge import (
     ASSUMED_CONVERSION_VERSION,
     CONVERSION_VERSION,
@@ -27,6 +29,7 @@ from sapphire_flow.types.rating_reference import (
 
 if TYPE_CHECKING:
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.level_correction import LevelCorrection
     from sapphire_flow.types.observation import Observation
     from sapphire_flow.types.rating_curve import RatingCurve
     from sapphire_flow.types.rating_reference import (
@@ -43,6 +46,7 @@ def convert_provisional_discharge(
     feed_evidence: MeasurementFeedEvidence | None,
     reference_proof: RatingReferenceProof | None,
     at: UtcDatetime,
+    correction: LevelCorrection | None = None,
 ) -> ProvisionalDischarge:
     if isinstance(reference_proof, OwnerAssumedZeroReference):
         raise ValueError("verified conversion refuses assumed references")
@@ -52,6 +56,7 @@ def convert_provisional_discharge(
         feed_evidence=feed_evidence,
         reference_evidence=reference_proof,
         at=at,
+        correction=correction,
     )
 
 
@@ -62,6 +67,7 @@ def convert_reference_discharge(
     feed_evidence: MeasurementFeedEvidence | None,
     reference_evidence: RatingReferenceEvidence | None,
     at: UtcDatetime,
+    correction: LevelCorrection | None = None,
 ) -> ProvisionalDischarge:
     """Pure conversion; persistence must recheck locked source rows."""
     reference_proof = reference_evidence
@@ -122,7 +128,15 @@ def convert_reference_discharge(
     if not matches:
         raise ValueError("curve differs from reference proof")
     assert observation.value is not None  # measurement_snapshot checked this
-    level = observation.value + (0.0 if assumed else reference_proof.offset_m)
+    effective_offset = 0.0 if assumed else reference_proof.offset_m
+    level, frozen_correction = correct_frame_level(
+        observation.value + effective_offset,
+        observation.timestamp,
+        correction,
+        effective_offset_m=effective_offset,
+        station_id=observation.station_id,
+        curve=curve,
+    )
     try:
         result = RatingConverter.from_curve(curve).convert(level)
     except (RatingConversionError, OverflowError):
@@ -149,6 +163,11 @@ def convert_reference_discharge(
                 ASSUMED_CONVERSION_VERSION if assumed else CONVERSION_VERSION
             ),
             "discharge": result.discharge,
+            **(
+                {EVIDENCE_KEY: frozen_correction.to_evidence()}
+                if frozen_correction is not None
+                else {}
+            ),
         }
     )
     return ProvisionalDischarge(

@@ -86,7 +86,9 @@ class TestFrozenProjection:
             )
 
 
-def _v2_parent(conn: sa.Connection) -> tuple[OperationalForecast, dict[str, Any]]:
+def _v2_parent(
+    conn: sa.Connection, *, open_curve: bool = False
+) -> tuple[OperationalForecast, dict[str, Any]]:
     from dataclasses import replace
     from uuid import uuid4
 
@@ -96,7 +98,7 @@ def _v2_parent(conn: sa.Connection) -> tuple[OperationalForecast, dict[str, Any]
     )
     from tests.integration.store.test_native_rating_forecasts import native_pair
 
-    _, parent = native_pair(conn)
+    _, parent = native_pair(conn, open_curve=open_curve)
     row = dict(conn.execute(sa.select(rating_derived_discharge)).mappings().one())
     data = json.loads(row["content"])
     measurement = {

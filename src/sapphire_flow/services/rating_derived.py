@@ -2,15 +2,23 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, cast
 
+from sapphire_flow.services.level_correction_apply import (
+    CORRECTION_GAP_REJECTION,
+    GapReason,
+    RatingGapError,
+    correct_frame_level,
+    rating_gap_at,
+)
 from sapphire_flow.services.rating_conversion import (
     RatingConversionError,
     RatingRange,
     convert_provisional_level,
 )
 from sapphire_flow.types.enums import QcStatus
+from sapphire_flow.types.level_correction import EVIDENCE_KEY
 from sapphire_flow.types.rating_derived import (
     CAPTURE_POLICY,
     POLICY,
@@ -30,6 +38,10 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.level_correction import (
+        FrozenLevelCorrection,
+        LevelCorrection,
+    )
     from sapphire_flow.types.observation import Observation
     from sapphire_flow.types.rating_curve import RatingCurve
     from sapphire_flow.types.rating_reference import (
@@ -48,6 +60,44 @@ def select_eligible_rating(curves: list[RatingCurve], at: UtcDatetime) -> Rating
     return matches[0]
 
 
+@dataclass(frozen=True, kw_only=True, slots=True)
+class RatingGap:
+    """A level that has no rating to be converted with: reported, never guessed."""
+
+    reason: GapReason
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class CorrectedLevelRating:
+    curve: RatingCurve
+    effective_offset_m: float
+    """From the reference proof bound to `curve` (0 for an assumed same zero)."""
+
+
+def select_rating_for_corrected_level(
+    curves: list[RatingCurve], at: UtcDatetime, reference: RatingReferenceEvidence
+) -> CorrectedLevelRating | RatingGap:
+    """Curve and offset frame for a corrected level at `at`.
+
+    `select_eligible_rating` ignores `valid_to`, so the newest curve can be long
+    expired. For a corrected level that is a gap (a correction fitted on a valid
+    curve must not ride on a stale one), and the offset must come from the proof
+    bound to the chosen curve, not from any proof of the station."""
+    try:
+        curve = select_eligible_rating(curves, at)
+    except ValueError:
+        return RatingGap(reason="no_eligible_curve")
+    reason = rating_gap_at(curve, at)
+    if reason is not None:
+        return RatingGap(reason=reason)
+    if reference.rating_curve_id != curve.id:
+        return RatingGap(reason="proof_not_bound_to_curve")
+    assumed = isinstance(reference, OwnerAssumedZeroReference)
+    return CorrectedLevelRating(
+        curve=curve, effective_offset_m=0.0 if assumed else reference.offset_m
+    )
+
+
 def derive_rating_sample(
     observation: Observation,
     curve: RatingCurve,
@@ -59,6 +109,7 @@ def derive_rating_sample(
     reference: RatingReferenceEvidence,
     at: UtcDatetime,
     selection: dict[str, object] | None = None,
+    correction: LevelCorrection | None = None,
 ) -> RatingDerivedDischarge:
     if observation.timestamp > at or observation.timestamp < curve.valid_from:
         raise ValueError("measurement outside eligible conversion time")
@@ -124,14 +175,23 @@ def derive_rating_sample(
     value = None
     rejection = "source_qc_rejected" if rejected else None
     endpoints = None
+    frozen_correction: FrozenLevelCorrection | None = None
     if rejection is None:
         if observation.value is None:
             rejection = "missing_source_value"
         elif not math.isfinite(observation.value):
             rejection = "nonfinite_source_value"
     if rejection is None and observation.value is not None:
-        level = observation.value + (0.0 if assumed else reference.offset_m)
+        effective_offset = 0.0 if assumed else reference.offset_m
         try:
+            level, frozen_correction = correct_frame_level(
+                observation.value + effective_offset,
+                observation.timestamp,
+                correction,
+                effective_offset_m=effective_offset,
+                station_id=observation.station_id,
+                curve=curve,
+            )
             result = convert_provisional_level(level, curve)
             value = result.discharge
             if result.range_flag is not RatingRange.IN_RANGE:
@@ -145,6 +205,11 @@ def derive_rating_sample(
                     if result.range_flag is RatingRange.BELOW
                     else points[-2:]
                 )
+        except RatingGapError:
+            rejection = CORRECTION_GAP_REJECTION
+            value = None
+            endpoints = None
+            frozen_correction = None
         except (RatingConversionError, OverflowError) as exc:
             rejection = str(exc)
     identity = dict(
@@ -185,6 +250,11 @@ def derive_rating_sample(
             "endpoints": endpoints,
             "level_unit": "m",
             "discharge_unit": "m3/s",
+            **(
+                {EVIDENCE_KEY: frozen_correction.to_evidence()}
+                if frozen_correction is not None
+                else {}
+            ),
         },
         dataclass_values=True,
     )

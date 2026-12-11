@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.level_correction_apply import (
+    RatingGapError,
+    correct_frame_level,
+)
 from sapphire_flow.services.rating_conversion import (
     RatingConversionError,
     RatingConverter,
@@ -28,6 +32,7 @@ if TYPE_CHECKING:
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.enums import InterpolationMethod
     from sapphire_flow.types.ids import RatingCurveId
+    from sapphire_flow.types.level_correction import LevelCorrection
     from sapphire_flow.types.observation import Observation
     from sapphire_flow.types.station import StationConfig
 
@@ -141,17 +146,41 @@ class DerivedDischarge:
     rows: list[RawObservation]
     skipped_below: int
     skipped_above: int
+    skipped_gap: int = 0
+    """Corrected levels with no valid rating at their instant (expired curve)."""
 
 
-def derive_discharge(levels: list[Observation], curve: RatingCurve) -> DerivedDischarge:
-    """Out-of-range levels are skipped and counted, never stored clamped."""
+def derive_discharge(
+    levels: list[Observation],
+    curve: RatingCurve,
+    *,
+    correction: LevelCorrection | None = None,
+    effective_offset_m: float = 0.0,
+) -> DerivedDischarge:
+    """Out-of-range levels are skipped and counted, never stored clamped.
+
+    `effective_offset_m` is the live path's frame offset (0 for an owner-assumed
+    same-zero reference, the proof's `offset_m` otherwise); with the default 0 and
+    no correction the result is what it always was."""
     converter = RatingConverter.from_curve(curve)
     rows: list[RawObservation] = []
-    below = above = 0
+    below = above = gap = 0
     for obs in levels:
         if obs.value is None:
             continue
-        result = converter.convert(obs.value)
+        try:
+            level, _ = correct_frame_level(
+                obs.value + effective_offset_m,
+                obs.timestamp,
+                correction,
+                effective_offset_m=effective_offset_m,
+                station_id=obs.station_id,
+                curve=curve,
+            )
+        except RatingGapError:
+            gap += 1
+            continue
+        result = converter.convert(level)
         match result.range_flag:
             case RatingRange.BELOW:
                 below += 1
@@ -168,7 +197,9 @@ def derive_discharge(levels: list[Observation], curve: RatingCurve) -> DerivedDi
                         rating_curve_id=curve.id,
                     )
                 )
-    return DerivedDischarge(rows=rows, skipped_below=below, skipped_above=above)
+    return DerivedDischarge(
+        rows=rows, skipped_below=below, skipped_above=above, skipped_gap=gap
+    )
 
 
 def stage_range(curve: RatingCurve) -> tuple[float, float]:
