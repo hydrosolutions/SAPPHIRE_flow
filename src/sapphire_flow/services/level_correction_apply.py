@@ -84,12 +84,14 @@ def correct_frame_level(
     reason = rating_gap_at(curve, at)
     if reason is not None:
         raise RatingGapError(reason)
-    applied = apply_level_correction(frame_level_m, at, [correction])
+    # Freeze first: a record outside the conversion limits (tiny slope, huge pivot)
+    # is refused with ValueError before any value is computed from it.
     frozen = (
         correction
         if isinstance(correction, FrozenLevelCorrection)
         else correction.freeze(effective_offset_m)
     )
+    applied = apply_level_correction(frame_level_m, at, [correction])
     return applied.value_m, frozen
 
 

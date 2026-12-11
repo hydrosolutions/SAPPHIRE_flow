@@ -16,9 +16,11 @@ validation, `level_correction_validate(...)`, so they cannot disagree:
 
 Validation includes: exactly the 11 fields (also in the raw text, so a duplicate
 key cannot collapse), float8 and bounds, a non-zero slope of at least 1e-12 (Postgres
-raises on a product that underflows to zero), method rules, validity and the embedded
+raises on a product that underflows to zero), pivot and range within 1e6 m (a
+difference could overflow), method rules, validity and the embedded
 rating both covering the measurement instant (a rating expired or not yet started is
-a gap), the station, and the effective offset equal to the bound reference's frame.
+a gap), at insert the embedded validity equal to the stored curve's, the station, and
+the effective offset equal to the bound reference's frame.
 
 `station_rating_history()` (0085) is deliberately not patched: it never reads the
 level, and the key's shape is enforced at insert and by the 0095 reader.
@@ -62,13 +64,24 @@ _TIME = (
 # station, and an effective offset that is not the bound reference's frame.
 _VALIDATE_FUNCTION = f"""
 CREATE FUNCTION public.level_correction_validate(
-    d jsonb, raw text, station uuid, at timestamptz, ref jsonb) RETURNS void
+    d jsonb, raw text, station uuid, at timestamptz, ref jsonb, curve_id uuid)
+RETURNS void
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $fn$
-DECLARE lc jsonb; cv jsonb;
+DECLARE lc jsonb; cv jsonb; stored public.rating_curves%ROWTYPE;
 BEGIN
  IF (d ? 'level_correction') IS NOT TRUE THEN RETURN; END IF;
  lc:=d->'level_correction'; cv:=d->'curve';
  BEGIN
+  IF curve_id IS NOT NULL THEN
+   -- Bind the embedded validity to the STORED curve (an insert-time check; the
+   -- history reader passes NULL: stored evidence must not depend on a table that
+   -- can later close a curve).
+   SELECT * INTO stored FROM public.rating_curves WHERE id=curve_id;
+   IF NOT FOUND
+    OR stored.valid_from IS DISTINCT FROM (cv->>'valid_from')::timestamptz
+    OR stored.valid_to IS DISTINCT FROM (cv->>'valid_to')::timestamptz
+   THEN RAISE EXCEPTION 'invalid level correction evidence'; END IF;
+  END IF;
   PERFORM (lc->>'effective_offset_m')::float8,(lc->>'pivot_stage_m')::float8,
    (lc->>'range_min_m')::float8,(lc->>'range_max_m')::float8;
   IF jsonb_typeof(lc) IS DISTINCT FROM 'object'
@@ -91,6 +104,9 @@ BEGIN
    OR NOT ((lc->>'offset_m')::float8 BETWEEN -1 AND 1
     AND (lc->>'slope')::float8 BETWEEN -0.2 AND 0.2
     AND ((lc->>'slope')::float8=0 OR abs((lc->>'slope')::float8)>=1e-12)) IS TRUE
+   OR NOT (coalesce(abs((lc->>'pivot_stage_m')::float8),0)<=1e6
+    AND coalesce(abs((lc->>'range_min_m')::float8),0)<=1e6
+    AND coalesce(abs((lc->>'range_max_m')::float8),0)<=1e6) IS TRUE
    OR NOT (CASE lc->>'method'
     WHEN 'constant' THEN (lc->>'slope')::float8=0
      AND lc->'pivot_stage_m'='null'::jsonb
@@ -155,12 +171,13 @@ $$;
 
 _GRANTS = """
 REVOKE ALL ON FUNCTION public.level_correction_apply(float8, jsonb),
-    public.level_correction_validate(jsonb, text, uuid, timestamptz, jsonb)
-    FROM PUBLIC;
+    public.level_correction_validate(
+        jsonb, text, uuid, timestamptz, jsonb, uuid) FROM PUBLIC;
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sapphire_worker') THEN
         GRANT EXECUTE ON FUNCTION public.level_correction_apply(float8, jsonb),
-            public.level_correction_validate(jsonb, text, uuid, timestamptz, jsonb)
+            public.level_correction_validate(
+                jsonb, text, uuid, timestamptz, jsonb, uuid)
             TO sapphire_worker;
     END IF;
 END $$;
@@ -169,12 +186,13 @@ END $$;
 _GUARD_ANCHOR = "d:=NEW.content::jsonb;"
 _GUARD_CALL = (
     "\n PERFORM public.level_correction_validate(d,NEW.content,NEW.station_id,"
-    "NEW.timestamp,d->'reference');"
+    "NEW.timestamp,d->'reference',NEW.rating_curve_id);"
 )
 
 _HISTORY_EARLY = "ref := d->'reference';"
 _HISTORY_CALL = (
-    "\n   PERFORM public.level_correction_validate(d,raw,r.station_id,r.timestamp,ref);"
+    "\n   PERFORM public.level_correction_validate("
+    "d,raw,r.station_id,r.timestamp,ref,NULL);"
 )
 _HISTORY_ANCHOR = "THEN 0 ELSE (ref->>'offset_m')::float8 END;"
 _HISTORY_CODE = "WHEN 'level must be finite' THEN 'conversion_rejected'"
@@ -186,7 +204,7 @@ _TRIGGER_GATE = (
 )
 _TRIGGER_CALL = (
     "    PERFORM public.level_correction_validate(d, NEW.content, NEW.station_id,\n"
-    "        o.timestamp, proof);\n"
+    "        o.timestamp, proof, NEW.rating_curve_id);\n"
 )
 
 
@@ -288,6 +306,6 @@ END $$;
     _patch(upgrade=False)
     op.execute(
         "DROP FUNCTION public.level_correction_validate"
-        "(jsonb, text, uuid, timestamptz, jsonb)"
+        "(jsonb, text, uuid, timestamptz, jsonb, uuid)"
     )
     op.execute("DROP FUNCTION public.level_correction_apply(float8, jsonb)")

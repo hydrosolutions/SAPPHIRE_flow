@@ -70,7 +70,7 @@ def test_level_correction_helpers_are_callable_by_the_worker_only(
     assert result.returncode == 0, result.stderr
     helpers = (
         "public.level_correction_apply(float8,jsonb)",
-        "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb)",
+        "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)",
     )
     with role_harness.owner_engine.connect() as conn, conn.begin():
         native_pair(
@@ -127,7 +127,8 @@ def test_level_correction_helpers_are_callable_by_the_worker_only(
         conn.execute(
             sa.text(
                 "REVOKE EXECUTE ON FUNCTION "
-                "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb) "
+                "public.level_correction_validate("
+                "jsonb,text,uuid,timestamptz,jsonb,uuid) "
                 "FROM sapphire_worker"
             )
         )

@@ -3375,7 +3375,7 @@ parameters, validity, and `effective_offset_m`. It carries no free text or names
 (`services/level_correction_apply.py::frozen_correction_from_content`); ending or changing the live record later
 cannot change it. Migration 0108 teaches three protected functions the key, all through ONE stored-row validation,
 `public.level_correction_validate(...)` (exactly the 11 fields, also in the raw text; float8 and bounds; slope 0 or at
-least 1e-12; linear needs pivot and range; validity and the embedded rating both cover the measurement instant; station;
+least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; validity and the embedded rating both cover the measurement instant; station;
 effective offset equal to the bound reference): the insert guard `native_rating_capture_guard()`, the SECURITY DEFINER
 reader `forecast_rating_input_history(uuid)` (every sample, also rejected ones; then recomputes the corrected level
 through `level_correction_apply(float8, jsonb)`; vocabulary gains `correction_rating_gap`) and the 0073 provisional

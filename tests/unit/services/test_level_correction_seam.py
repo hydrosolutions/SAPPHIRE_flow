@@ -527,6 +527,24 @@ class TestPeakInverseIsNotUnderTheGapRule:
         assert "rating_expired_at_peak" in response.warnings
 
 
+class TestConversionLimits:
+    def test_a_record_below_the_slope_floor_is_refused_at_the_seam(
+        self, curve, obs, proof
+    ) -> None:
+        tiny = fixed_linear(curve, slope=5e-324)
+        with pytest.raises(ValueError, match="at least"):
+            derive(proof, curve, obs, correction=tiny)
+        with pytest.raises(ValueError, match="at least"):
+            derive_discharge([obs], curve, correction=tiny)
+
+    def test_a_pivot_beyond_the_cap_is_refused_at_the_seam(
+        self, curve, obs, proof
+    ) -> None:
+        huge = fixed_linear(curve, pivot_stage_m=-1e308)
+        with pytest.raises(ValueError, match="within"):
+            derive(proof, curve, obs, correction=huge)
+
+
 class TestStationBinding:
     def foreign(self, curve):
         return replace(fixed_correction(curve), station_id=StationId(uuid4()))

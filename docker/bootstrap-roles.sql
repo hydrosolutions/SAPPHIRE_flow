@@ -725,10 +725,10 @@ END $$;
 DO $$ BEGIN
     IF to_regprocedure('public.level_correction_apply(float8,jsonb)') IS NOT NULL THEN
         REVOKE ALL ON FUNCTION public.level_correction_apply(float8,jsonb),
-            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb)
+            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)
             FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION public.level_correction_apply(float8,jsonb),
-            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb)
+            public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)
             TO sapphire_worker;
     END IF;
 END $$;

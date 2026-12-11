@@ -31,9 +31,15 @@ MAX_SLOPE = 0.2
 MAX_RESIDUAL_M = 1.0
 """The correction (residual) never exceeds this, whatever the slope gives."""
 MIN_NONZERO = 1e-12
-"""A non-zero slope, and a stage distance from the pivot, is at least this large;
-smaller values are zero. The stored-row checks in the database (0108) apply the same
-rule, because Postgres raises on a product that underflows to zero."""
+MAX_STAGE_M = 1e6
+"""Conversion and evidence limits, enforced when a record is FROZEN (applied), not
+when a stored row is loaded: migration 0104 permits any finite pivot/range and any
+|slope| <= 0.2, and listing records must keep working for every such row.
+
+A non-zero slope is at least MIN_NONZERO, and a stage distance from the pivot below
+it is zero; pivot and range are within MAX_STAGE_M. The stored-row checks in the
+database (0108) apply the same rules, because Postgres raises when a product
+underflows to zero or a difference overflows."""
 
 
 class RangeFlag(Enum):
@@ -113,8 +119,6 @@ class LevelCorrection:
             raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
         if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
-        if self.slope != 0.0 and abs(self.slope) < MIN_NONZERO:
-            raise ValueError(f"a non-zero |slope| must be at least {MIN_NONZERO}")
         if self.method == "constant":
             if self.slope != 0.0 or self.pivot_stage_m is not None:
                 raise ValueError("a constant correction has no slope or pivot")
@@ -237,6 +241,11 @@ class FrozenLevelCorrection:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
         if self.slope != 0.0 and abs(self.slope) < MIN_NONZERO:
             raise ValueError(f"a non-zero |slope| must be at least {MIN_NONZERO}")
+        if any(
+            v is not None and abs(v) > MAX_STAGE_M
+            for v in (self.pivot_stage_m, self.range_min_m, self.range_max_m)
+        ):
+            raise ValueError(f"pivot and range must be within {MAX_STAGE_M} m")
         if self.method == "constant":
             if self.slope != 0.0 or self.pivot_stage_m is not None:
                 raise ValueError("a constant correction has no slope or pivot")

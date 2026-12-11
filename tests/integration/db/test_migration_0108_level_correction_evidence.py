@@ -200,7 +200,7 @@ def test_downgrade_refuses_while_correction_lineage_is_retained(
 
 HELPERS = (
     "level_correction_apply(float8,jsonb)",
-    "level_correction_validate(jsonb,text,uuid,timestamptz,jsonb)",
+    "level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)",
 )
 
 

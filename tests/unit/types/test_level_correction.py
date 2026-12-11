@@ -163,12 +163,33 @@ class TestInvariants:
         with pytest.raises(ValueError, match="slope"):
             linear(slope=-1.0)
 
-    def test_a_tiny_nonzero_slope_is_refused_because_postgres_cannot_multiply_it(
-        self,
-    ) -> None:
+    def test_a_tiny_slope_loads_but_cannot_be_applied(self) -> None:
+        """Migration 0104 permits it, so a stored row must still load; Postgres cannot
+        multiply it, so freezing (applying) it is refused."""
+        tiny = linear(slope=5e-324)
+        assert tiny.slope == 5e-324
         with pytest.raises(ValueError, match="at least"):
-            linear(slope=5e-324)
-        assert linear(slope=1e-12).slope == 1e-12
+            tiny.freeze(0.0)
+        assert linear(slope=1e-12).freeze(0.0).slope == 1e-12
+        assert linear(slope=1e-13).slope == 1e-13
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"pivot_stage_m": 1e6 + 1},
+            {"pivot_stage_m": -1e308},
+            {"range_min_m": -1e6 - 1},
+            {"range_max_m": 1e308},
+        ],
+    )
+    def test_pivot_and_range_beyond_the_cap_load_but_cannot_be_applied(
+        self, overrides: dict[str, float]
+    ) -> None:
+        rec = linear(**{"range_min_m": 0.0, "range_max_m": 1.0, **overrides})
+        with pytest.raises(ValueError, match="within"):
+            rec.freeze(0.0)
+        within = linear(pivot_stage_m=1e6, range_min_m=-1e6, range_max_m=1e6)
+        assert within.freeze(0.0).pivot_stage_m == 1e6
 
     def test_a_stage_distance_below_the_minimum_counts_as_zero(self) -> None:
         rec = linear(offset_m=0.1, slope=0.2, pivot_stage_m=2.0)

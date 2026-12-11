@@ -536,12 +536,15 @@ is not patched: it never reads the level; shape is enforced at insert and by the
 (10) ONE stored-row validation, `public.level_correction_validate(...)` (0108), is called by the capture guard, the
 0095 reader (every sample, rejected or not) and the 0073 provisional trigger, so the three cannot disagree. It
 refuses: other than exactly the 11 fields (also in the raw text: duplicate keys), numbers outside float8 or their
-bounds, a non-zero slope below 1e-12, a linear record without pivot or checked range, validity not covering the
+bounds, a non-zero slope below 1e-12, a pivot or range beyond 1e6 m, a linear record without pivot or checked range, validity not covering the
 measurement instant, an embedded rating that is expired or not yet started at that instant (a gap), another
 station, and an effective offset that is not the bound reference's frame. `level_correction_apply(float8, jsonb)` is
 NULL-safe (any missing or mistyped numeric field gives NULL, never a clamp) and uses the same rule as Python for a
-stage distance below 1e-12 (zero), because Postgres raises when a product underflows to zero; Python rejects the
-non-zero slopes below 1e-12. (11) The helpers have no PUBLIC EXECUTE; the worker (the role that runs the guard) has
+stage distance below 1e-12 (zero), because Postgres raises when a product underflows to zero or a difference
+overflows. Python enforces the slope floor and the 1e6 m pivot/range cap when a record is FROZEN (applied), not
+when a stored row is loaded: migration 0104 permits any |slope| <= 0.2 and any finite pivot/range, and listing
+corrections must keep working for every such row (a test loads a persisted 1e-13 slope with a 1e300 pivot). Such a
+record raises `ValueError` when applied; M6b's activation must refuse it up front. (11) The helpers have no PUBLIC EXECUTE; the worker (the role that runs the guard) has
 it; `docker/bootstrap-roles.sql` re-narrows them after a restore. (12) The upgrade locks both evidence tables
 (SHARE ROW EXCLUSIVE) before scanning them for pre-existing keys, so an in-flight insert cannot slip past; the
 downgrade locks them ACCESS EXCLUSIVE. Both tables exist since 0068/0079, so no `to_regclass` guard is needed.
@@ -554,6 +557,21 @@ for a record that does not cover the instant. `derive_discharge` checks the curv
 supplied (without one its behaviour is unchanged). (15) `tests/unit/test_level_correction_conversion_sites.py` is a
 heuristic tripwire (aliases resolved, uses counted per function); it cannot follow values, `getattr`, `partial` or
 star-imports, and review remains the control for those.
+
+(16) Validity bound to the STORED curve: the capture guard and the provisional trigger compare the embedded
+curve's `valid_from`/`valid_to` with the stored `rating_curves` row (the trigger already compared the whole
+curve; the guard now does via `level_correction_validate(..., curve_id)`). The 0095 reader passes NULL and checks
+the embedded copy only, on purpose: it reads immutable evidence and must not depend on a table that can later
+close a curve (that would make old evidence unreadable). The insert-time binding plus the content hash and
+the immutability triggers make the embedded copy equal to the stored one at capture. The test fixture
+`open_curve=True` now opens the persisted curve (owner seed, triggers off) and no longer mutates an in-memory copy.
+
+**M6a follow-ups (recorded, not done):** (a) Tiny-stage inverse ambiguity: two frame stages closer than about 1e-12 m
+to the pivot map to one corrected value (the flush), so the peak inverse is not unique there; harmless for real
+stages, to be bounded or documented in M6b. (b) Lock order: 0108 locks `rating_derived_discharge` then
+`provisional_discharges`; a REPEATABLE READ session, or a provisional-first lock order elsewhere, can deadlock or
+see the preflight scan on an older snapshot. The upgrade runs read committed under an owner; check this before a
+production run, and decide a single lock order.
 
 **M6b must (scope note from M6a):** route the frozen record from the issued forecast's evidence into
 `api/forecast_peak_comparison.py::_convert_peak` (today the live reader reads config bindings only); call the

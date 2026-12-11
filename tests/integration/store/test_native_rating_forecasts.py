@@ -123,7 +123,15 @@ def native_pair(
     file = conn.execute(sa.select(rating_delivery_files)).mappings().one()
     curve = max(curves, key=lambda c: c.valid_from)
     if open_curve:
-        # A rating still valid at the measurement (a correction needs one).
+        # A rating still valid at the measurement (a correction needs one): open the
+        # PERSISTED curve (owner fixture seed, triggers off), then use that stored
+        # state, so the evidence can be bound to the stored row.
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(
+            sa.text("UPDATE rating_curves SET valid_to = NULL WHERE id = :id"),
+            {"id": curve.id},
+        )
+        conn.execute(sa.text("SET LOCAL session_replication_role = origin"))
         curve = replace(curve, valid_to=None)
     obs = make_observation(
         station_id=sid, parameter="water_level", value=level, timestamp=_NOW

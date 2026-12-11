@@ -16,6 +16,7 @@ import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import rating_derived_discharge
 from sapphire_flow.store.forecast_store import PgForecastStore
+from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
 from sapphire_flow.types.ids import LevelCorrectionId, StationId
 from sapphire_flow.types.level_correction import LevelCorrection
 from sapphire_flow.types.rating_reference import canonical_content, content_digest
@@ -268,6 +269,35 @@ class TestReaderChecksTheSameShape:
             forecast_history(db_connection, parent)
 
 
+class TestStoredRowsStillLoad:
+    """Migration 0104 permits any finite pivot/range and any |slope| <= 0.2. The
+    conversion limits (slope floor, pivot/range cap) apply when a record is applied,
+    never when it is listed."""
+
+    def test_a_persisted_row_below_the_conversion_limits_loads_but_cannot_be_applied(
+        self, db_connection: sa.Connection
+    ) -> None:
+        native_pair(db_connection, open_curve=True)
+        station = db_connection.scalar(sa.text("SELECT id FROM stations LIMIT 1"))
+        db_connection.execute(
+            sa.text(
+                "INSERT INTO level_corrections (station_id, method, offset_m, slope, "
+                "pivot_stage_m, range_min_m, range_max_m, valid_from, basis, reason, "
+                "requested_by, created_at, fit_start, fit_end) VALUES (:s, 'linear', "
+                "0.1, 1e-13, 1e300, -1e300, 1e300, '2026-01-01', "
+                "'estimated_from_pairs', 'r', 'someone', now(), '2025-01-01', "
+                "'2025-06-01')"
+            ),
+            {"s": station},
+        )
+        (record,) = PgLevelCorrectionStore(db_connection).fetch_for_station(
+            StationId(station)
+        )
+        assert record.slope == 1e-13
+        with pytest.raises(ValueError, match="at least"):
+            record.freeze(0.0)
+
+
 class TestApplyFunction:
     """`level_correction_apply` is NULL-safe and agrees with the Python seam."""
 
@@ -306,6 +336,48 @@ class TestApplyFunction:
     def test_absent_key_is_the_identity(self, db_connection: sa.Connection) -> None:
         assert self.sql(db_connection, 0.5, None) == 0.5
 
+    @pytest.mark.parametrize(
+        ("pivot", "low", "high"),
+        [
+            (1e6 + 1, 0.0, 1.0),
+            (0.5, -1e6 - 1, 1.0),
+            (0.5, 0.0, 1e6 + 1),
+            (-1e308, 0, 1),
+        ],
+    )
+    def test_pivot_and_range_cap_is_the_same_in_python_and_sql(
+        self, db_connection: sa.Connection, pivot: float, low: float, high: float
+    ) -> None:
+        """Python refuses to freeze such a record; so does the stored-row check
+        (stage 1e308 with pivot -1e308 would overflow Postgres, not Python)."""
+        record = record_for(
+            StationId(uuid4()),
+            method="linear",
+            slope=0.1,
+            pivot_stage_m=pivot,
+            range_min_m=low,
+            range_max_m=high,
+        )
+        with pytest.raises(ValueError, match="within"):
+            record.freeze(0.0)
+        _, row = _v2_parent(db_connection, open_curve=True)
+        data = json.loads(row["content"])
+        data["level_correction"] = frozen_for(
+            data,
+            method="linear",
+            slope=0.1,
+            pivot_stage_m=pivot,
+            range_min_m=low,
+            range_max_m=high,
+        )
+        text = canonical_content(data)
+        variant = {**row, "content": text, "fingerprint": content_digest(text)}
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(sa.insert(rating_derived_discharge).values(**variant))
+
     @pytest.mark.parametrize("level", [-1e300, -1.0, 0.0, 5e-324, 1e-13, 0.5, 1e300])
     @pytest.mark.parametrize(
         "parameters",
@@ -317,16 +389,16 @@ class TestApplyFunction:
                 "offset_m": 0.0,
                 "slope": 1e-12,
                 "pivot_stage_m": 0.0,
-                "range_min_m": -1e300,
-                "range_max_m": 1e300,
+                "range_min_m": -1e6,
+                "range_max_m": 1e6,
             },
             {
                 "method": "linear",
                 "offset_m": 0.3,
                 "slope": -0.2,
                 "pivot_stage_m": 1e-13,
-                "range_min_m": -1e300,
-                "range_max_m": 1e300,
+                "range_min_m": -1e6,
+                "range_max_m": 1e6,
             },
             {
                 "method": "linear",
@@ -345,6 +417,35 @@ class TestApplyFunction:
         expected = level + record.residual_at(level)[0]
         got = self.sql(db_connection, level, record.freeze(0.0).to_evidence())
         assert got == pytest.approx(expected, rel=1e-12, abs=1e-300)
+
+
+class TestEmbeddedCurveIsBoundToTheStoredCurve:
+    def test_an_embedded_copy_that_hides_the_expiry_is_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """The stored curve expired; evidence that embeds an open copy of it (to
+        make the key look valid) does not agree with the stored row."""
+        _, row = _v2_parent(db_connection)  # stored curve is expired
+        data = json.loads(row["content"])
+        data["curve"]["valid_to"] = None
+        data["level_correction"] = frozen_for(data)
+        text = canonical_content(data)
+        variant = {**row, "content": text, "fingerprint": content_digest(text)}
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="invalid level correction"),
+            db_connection.begin_nested(),
+        ):
+            db_connection.execute(sa.insert(rating_derived_discharge).values(**variant))
+
+    def test_a_matching_open_stored_curve_is_accepted(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, row = _v2_parent(db_connection, open_curve=True)
+        data = json.loads(row["content"])
+        data["level_correction"] = frozen_for(data)
+        text = canonical_content(data)
+        variant = {**row, "content": text, "fingerprint": content_digest(text)}
+        db_connection.execute(sa.insert(rating_derived_discharge).values(**variant))
 
 
 class TestCaptureGuardText:
