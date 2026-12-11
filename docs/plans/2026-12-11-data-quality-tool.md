@@ -1,13 +1,14 @@
 ---
-status: DRAFT
-reviewed: 2026-12-11 two independent Claude reviews (both NEEDS CHANGES, small edits, all applied); third check optional
+status: READY
+ready_scope: Level 1 (read-only status board) and the boundary decision only. Levels 2-3, the consistent-series view, gauge link/zero-point tables and dataset transparency are NOT ready (separate plans; sign-in security review pending).
+reviewed: 2026-12-11 two independent Claude reviews (both NEEDS CHANGES, small edits, all applied) plus a measurement and read-through check; READY set by orchestrator with owner go-ahead 2026-12-11
 created: 2026-12-11
 related: docs/plans/2026-12-10-level-correction-stage2.md
 ---
 
 # Data-quality tool (operational hydrology data assistant), minimal and separate
 
-Design only. DRAFT: needs one independent review before READY. Owner decisions from the 2026-12-11 planning session.
+Design only. READY scope: level 1 only. Owner decisions from the 2026-12-11 planning session.
 
 ## Why
 CHWRR has no operational data manager that is useful for them (to be confirmed by their answer). The forecast tool must receive only a consistent runoff series; data-quality work happens before it, in a separate minimal tool.
@@ -47,7 +48,10 @@ Level 1 spec (proposals, adjust in implementation review):
 - Network id: the deployment's configured network (one setting).
 - Query: `view=summary`; only `data_use` and `view` parameters are allowed; `provisional_rating` needs the reviewer token (`:66-67`). Use ETag/304 for repeat loads.
 - Stack: own folder, FastAPI service rendering one server-side page, no new framework.
-- Risk: the endpoint sets a 2 s statement timeout (`network_overview.py:209`) and missed a 1 s target at 160/200 stations; measure at full network size before READY for implementation and fall back to paging by station group if it times out.
+- Speed (measured 2026-12-11, local PostGIS, in-process, `view=summary`, 8 repeats): 21 stations median 0.34 s; 100 stations 1.44 s; 200 stations 2.89 s (worst 3.13 s); about 15 ms per station. The 2 s statement timeout is per SQL statement and nothing timed out at 200. Accepted for a once-a-morning board: no paging in level 1 (the endpoint has no station or group filter; adding one is a separate change), use ETag/304 for repeat loads and show a loading state. Real hosts and stations without recent data may be slower: re-measure on the deployment host after first deploy.
+- Failed QC with no eligible reading: `latest.sample` is null and `newer_failed` is null, not false; read `latest_failed_at` directly and treat sample = null as "no data" unless `latest_failed_at` is set (then "failed QC").
+- Thresholds are per parameter and unit: match each threshold to its own parameter before comparing.
+- Reviewer-token check for `provisional_rating` is at about `:68-69` of the route file.
 
 ## Consistent series view (a level 2 deliverable, not level 1)
 Until levels 2-3 exist the forecast reads what it reads today; level 1 adds no view. When built: columns station, timestamp, value, source (CHWRR or calculated), correction id, rating version, marked flag; same unit and time-grid conventions as observations. The forecast switches to the view behind a flag (default off) with a parity test (view equals today's series when nothing is marked). "Marked" and "calculated" stay distinct states, so calculated discharge on days without a CHWRR value (Stage 2 answer 3) is unaffected by marks.
