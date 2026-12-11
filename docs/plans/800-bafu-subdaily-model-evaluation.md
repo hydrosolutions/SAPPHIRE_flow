@@ -183,7 +183,7 @@ growth rate of the ICON archive; a retention rule is part of M2c.
   "M2a": ["M0"],
   "M2b": ["M0"],
   "M2c": ["M0"],
-  "M3": ["M1"],
+  "M3": ["M1", "M2a-levels"],
   "M4": ["M3"],
   "M5a": ["M0"],
   "M5": ["M4", "M5a"],
@@ -229,11 +229,11 @@ changes them.
 ### M1 — The scoreboard
 
 A repeatable scoring script (operator script, not a flow) that, for a gauge set, issue times and leads,
-reads: observations, BAFU forecast parquet archive, SAPPHIRE live forecasts, Google GRRR, and offline
+reads: observations, BAFU forecast parquet archive, SAPPHIRE live forecasts, and offline
 model outputs, and writes one tidy table.
 
-Decisive metrics (D2): flood detection: POD/FAR/CSI at BAFU danger thresholds and peak timing error.
-Reported alongside: pinball at q25/q50/q75 (the only quantiles BAFU publishes), MAE, NSE, KGE, skill vs
+Decisive metrics (D2, D2r): flood detection: POD/FAR/CSI for per-gauge high-flow events and peak timing and
+size error (details in Plan 804; official danger levels only where events occur). Reported alongside: pinball at q25/q50/q75 (the only quantiles BAFU publishes), MAE, NSE, skill vs
 persistence. No ensemble CRPS for BAFU. Rivers only (D3). Built on the existing skill and forecast-lab
 code (see reuse table), not a parallel implementation.
 
@@ -284,8 +284,8 @@ What is left:
 Run, outside SAP3, on the M1 scoreboard: `cmal_global_subdaily_PT` zero-shot on a first set of ~20–30
 Swiss gauges; `daily/cmal_global`, `cmal_pool_PT`, `cmal_2` as daily comparators; live `cmal_small`.
 Window and forcing (owner 2026-12-11, M3 first): the window is the overlap of the ICON archive and the
-BAFU forecast archive (since 2026-07-10), forced with archived ICON hourly P and T2m. No hourly history
-(M2a, M2b) is needed for M3. M2b becomes conditional: built only if M3 shows fine-tuning is worth it.
+BAFU forecast archive (since 2026-07-10), forced with archived ICON hourly P and T2m. No hourly weather history (M2b) is needed for M3; the only history it needs is
+the per-gauge event levels from the Plan 802 discharge history (called M2a-levels in the dependency list). M2b becomes conditional: built only if M3 shows fine-tuning is worth it.
 Clean-comparison rule: score only issue times after each checkpoint's training end date; scores using
 reanalysis forcing are labelled perfect-forcing and excluded from the BAFU comparison.
 **Exit gate (decision):** a table, and the owner decides: zero-shot good enough to onboard, fine-tune,

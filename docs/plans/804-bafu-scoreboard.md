@@ -4,7 +4,7 @@ created: 2026-12-11
 plan: 804
 title: Scoreboard that scores BAFU, our live models and offline model runs on the same gauges and hours
 scope: One repeatable operator tool that reads measured discharge, the BAFU forecast archive, SAP3's stored forecasts and offline model outputs, aligns them on issue time and lead hour, and writes one table of flood-event and error scores. Sub-daily from the start. Not the model runs (M3), not Google (no overlap with BAFU, see Plan 800 M0), not a Prefect flow, not a dashboard page, not ensemble scores.
-depends_on: []   # T1–T5 need nothing; T6 needs the Plan 802 hourly history for event levels
+depends_on: [802]   # only the small per-gauge event-level table from the Plan 802 history (or the 10-minute record if T1 shows it long enough); T1–T5 can start now
 blocks: [800 M3]
 related: [800, 111, 198]
 open_decisions: []   # decided 2026-12-11 by the orchestrator under the owner's D2r: event level from the pre-window record; both q50 and q75 detection reported
@@ -59,31 +59,42 @@ if it removes flood peaks the rule is changed before any score is computed.
 timestamps mark interval start or end. The same convention is then applied to truth and to every
 forecast; no source is shifted by hand.
 
-**Comparison grids.** (a) The 3-hourly UTC grid of the sub-daily model. (b) The daily UTC grid, so daily
-models take part. Truth is averaged to the grid step. Quantiles are never averaged: BAFU's p25/p50/p75 are
-taken as published at the valid times that fall on the grid (averaging quantiles does not give the quantile
-of the mean); any grid coarser than a source's own step is a labelled approximation. No source is scored
-on a grid finer than its own.
+**Comparison grids.** (a) The 3-hourly UTC grid of the sub-daily model. (b) A daily grid for daily models,
+using each daily model's own day convention (stated in the config file; local day where the modeller
+trained on local days), with truth and BAFU averaged over that same day. Truth and BAFU are both averaged
+to the grid step: BAFU's hourly median and quartiles are averaged over the step. This is a labelled
+approximation (the mean of medians is not the median of the mean); T1 checks its size by scoring BAFU
+alone on the hourly and on the 3-hourly grid. No source is scored on a grid finer than its own step.
+Event levels and results belong to one grid and are never compared across grids.
 
-**Same-sample rule.** Every comparison is computed on the intersection of gauge × issue time × valid time
-that all compared sources have. The number of dropped rows per source is printed.
+**Common horizon and same-sample rule.** A comparison uses the shortest horizon among the compared sources
+(72 h when the sub-daily model is in it). Every comparison is computed on the intersection of gauge ×
+*model* issue time × valid time inside that horizon that all compared sources have. The number of dropped
+rows per source is printed.
 
-**Pairing across sources.** Each model issue time is paired with the newest BAFU run issued at or before
-it, and the age difference is stored in the table, never hidden. Leads are always counted from the
-forecast's own issue time. Daily models are paired per issue day. The median age difference per source is
-printed. Persistence is computed by the scoreboard: last measured hourly mean at the
-issue time, held flat.
+**Pairing.** Each model issue time is paired with the newest BAFU run issued at or before it, at most 6 h
+older (otherwise that issue time is dropped from the comparison); the age is stored and its median per
+source printed. Leads are counted from the model's issue time for both; BAFU's own lead is therefore longer
+by its age, which is stated next to the table. A sensitivity run keeps only pairs closer than 3 h. Daily
+models are paired per issue day. **Persistence:** the last complete hourly truth value that ended at least
+2 hours before the issue time (observations lag 1–2 h), held flat.
 
 **Metrics**
-- **Event level:** the gauge's 95th percentile of the hourly (or 3-hourly, or daily, per grid) measured
-  discharge, computed from the record strictly **before** the evaluation window (Plan 802 hourly history).
-  A gauge with less than 5 years of pre-window record is left out of event scores and listed.
-- **Event:** a run of consecutive grid steps of truth above the level; runs separated by less than 24 h
-  are merged. Per gauge and issue time: observed = any exceedance of truth inside the forecast horizon;
-  alarm = forecast exceeds the level at any valid time in the horizon. Hit = both, miss = observed only,
-  false alarm = alarm only. POD, FAR, CSI are computed from these counts. For each hit, peak timing error
-  (hours) and peak size error (percent) compare the forecast's highest value in the horizon with the
-  observed event peak inside it. Detection is reported twice: with q50 and with q75, never one alone.
+- **Event level:** the gauge's 95th percentile of measured discharge on the comparison grid, computed from
+  the record strictly **before** the evaluation window. The record comes from the Plan 802 hourly history
+  (only a small per-gauge table of levels is needed from it, not the full backfill); if T1 shows the stored
+  10-minute record is already at least 5 years, that may be used instead. A gauge with less than 5 years of
+  pre-window record is left out of event scores and listed.
+- **Event:** a run of consecutive grid steps of truth above the level; runs separated by less than 24 h are
+  merged. **Ongoing events are excluded:** an issue time is dropped from event scoring when the last
+  available truth at the issue time is already above the level. For the remaining issue times, per gauge:
+  observed = truth exceeds the level at any valid time in the common horizon; alarm = the forecast exceeds
+  the level at any valid time in the common horizon. Hit = both, miss = observed only, false alarm = alarm
+  only. POD, FAR, CSI come from these counts. For each hit, peak timing error (hours) and peak size error
+  (percent) compare the forecast's highest value in the horizon with the observed peak in it. Detection is
+  reported twice, with q50 and with q75, never one alone. Neighbouring issue times see the same flood, so
+  counts are autocorrelated: tables show the number of independent events and no significance claim is
+  made from issue-time counts.
 - Official BAFU danger-level scores use the same code and are printed only where events occurred (optional,
   only if cheap).
 - Reported alongside: pinball loss at q25/q50/q75, mean absolute error, NSE, skill against persistence,
@@ -96,11 +107,14 @@ issue time, held flat.
 
 ## Tasks
 
-T1 Measure what the data really are (no code merged). On the mini, read-only: the BAFU run step and what
-its timestamps mean (interval start, interval end or instant), by comparing against measured discharge on a
-quiet day at three gauges; how many runs per gauge per day exist and whether runs are ever missing; the
-length of the 10-minute record per gauge. Record answers in this plan. **Gate:** the alignment rules above
-are confirmed or corrected from the numbers.
+T1 Measure what the data really are (no code merged). On the mini, read-only, answers recorded here:
+(a) the BAFU run step and what its timestamps mean (interval start, interval end or instant), found by
+comparing against measured discharge on a quiet day at three gauges, pass = one convention fits all three
+within one step; (b) runs per gauge per day and any missing runs; (c) the length of the stored 10-minute
+record per gauge (decides the event-level source); (d) how many readings above the gauge's P95 the QC
+removes, pass = under 1%, otherwise the QC rule is changed; (e) the size of the averaging approximation
+(BAFU alone scored on the hourly and the 3-hourly grid). **Gate:** each pass criterion met or the rule
+above is changed in this plan before T2.
 
 T2 Extractors. One command per source writing the long table to parquet: BAFU archive, SAP3 stored
 forecasts, observations, thresholds. Runs on the mini (inside the existing container or a host script, as
@@ -112,13 +126,15 @@ that start mid-day, a source with a different step).
 
 T4 Metrics and events: pure functions with tests on synthetic series where the answer is known by hand
 (one perfect forecast, one late by 3 hours, one that misses, one false alarm, all-zero series, a gauge with
-too few events).
+too few events, an ongoing event at issue time, two sources with different horizons, one flood seen from
+several issue times).
 
 T5 CLI that runs extract, align and score, and writes `scores.parquet` plus a short markdown table.
 
 T6 Exit run: BAFU vs persistence vs `cmal_small` on the overlap window since 2026-07-10 for the shared
 gauges, with sample sizes. **Gate:** one independent reader re-computes two gauges by hand from the raw
-files and agrees to the printed numbers; one of them has a known missing BAFU run.
+files and agrees to the printed numbers; if no real BAFU run is missing at either gauge, a deleted run in a
+copy of the data stands in.
 
 ## Out of scope
 
