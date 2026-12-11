@@ -1,0 +1,272 @@
+"""Plan 804 T5 — scoreboard CLI (module invocation, like `cli/export_forecast_lab.py`).
+
+    M=sapphire_flow.cli.scoreboard
+    python -m $M extract bafu --archive-path P --start S --end E --output a.parquet
+    python -m $M extract sap3 --start S --end E --output b.parquet
+    python -m $M extract observations --start S --end E --output truth.parquet
+    python -m $M extract levels --truth truth.parquet --window-start S \\
+        --output levels.parquet
+    python -m $M score --forecasts a.parquet --forecasts b.parquet \\
+        --truth truth.parquet --levels levels.parquet --output-dir out/
+    python -m $M report --scores out/scores.parquet
+
+Read-only. `extract sap3` / `extract observations` need the deployment database.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import polars as pl
+import structlog
+
+from sapphire_flow.services.scoreboard import align, extract, metrics
+from sapphire_flow.services.scoreboard.report import render_markdown
+from sapphire_flow.services.scoreboard.schema import (
+    load_model_configs,
+    parse_forecast_table,
+)
+from sapphire_flow.services.scoreboard.score import (
+    ScoreConfig,
+    assert_levels_precede_issues,
+    score_grid,
+)
+from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
+
+if TYPE_CHECKING:
+    import sqlalchemy as sa
+
+    from sapphire_flow.services.forecast_lab.db_sources import ForecastLabStores
+
+log = structlog.get_logger(__name__)
+
+_DEFAULT_GRIDS = (1, 3)
+
+
+def _utc(text: str) -> UtcDatetime:
+    parsed = datetime.fromisoformat(text)
+    return ensure_utc(parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC))
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Plan 804 scoreboard (read-only).")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    ex = sub.add_parser("extract").add_subparsers(dest="source", required=True)
+    for name in ("bafu", "sap3", "observations"):
+        e = ex.add_parser(name)
+        e.add_argument("--start", required=True, type=_utc)
+        e.add_argument("--end", required=True, type=_utc)
+        e.add_argument("--station-code", action="append", default=[])
+        e.add_argument("--output", required=True, type=Path)
+        if name == "bafu":
+            e.add_argument("--archive-path", type=Path, default=None)
+        if name == "sap3":
+            e.add_argument("--model-id", action="append", default=[])
+    lv = ex.add_parser("levels")
+    lv.add_argument("--truth", required=True, type=Path)
+    lv.add_argument("--window-start", required=True, type=_utc)
+    lv.add_argument("--grid-hours", type=int, action="append", default=[])
+    lv.add_argument("--output", required=True, type=Path)
+
+    sc = sub.add_parser("score")
+    sc.add_argument("--forecasts", type=Path, action="append", required=True)
+    sc.add_argument("--truth", type=Path, required=True)
+    sc.add_argument("--levels", type=Path, required=True)
+    sc.add_argument("--grid-hours", type=int, action="append", default=[])
+    sc.add_argument("--config", type=Path, default=None)
+    sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
+    sc.add_argument("--output-dir", type=Path, required=True)
+
+    rp = sub.add_parser("report")
+    rp.add_argument("--scores", type=Path, required=True)
+    rp.add_argument("--output", type=Path, default=None)
+    return p.parse_args(argv)
+
+
+def _db_stores(conn: sa.Connection) -> ForecastLabStores:
+    from sapphire_flow.cli.export_forecast_lab import (
+        _forecast_lab_stores,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    return _forecast_lab_stores(conn)
+
+
+def _run_extract_db(args: argparse.Namespace) -> None:
+    from sapphire_flow.db.engine import create_engine_from_env
+    from sapphire_flow.services.forecast_lab.db_sources import fetch_eligible_stations
+    from sapphire_flow.types.enums import ObservationSource
+
+    engine = create_engine_from_env()
+    with engine.connect() as conn:
+        stores = _db_stores(conn)
+        stations = [
+            s
+            for s in fetch_eligible_stations(stores)
+            if not args.station_code or s.code in args.station_code
+        ]
+        by_id = {s.id: s.code for s in stations}
+        if args.source == "sap3":
+            wanted = set(args.model_id)
+            forecasts = [
+                f
+                for s in stations
+                for f in stores.forecast_store.fetch_forecasts_in_range(
+                    s.id, args.start, args.end, parameter="discharge"
+                )
+                if not wanted or f.model_id in wanted
+            ]
+            table = extract.sap3_forecasts_to_long(forecasts, by_id)
+            table.write_parquet(args.output)
+            log.info(
+                "scoreboard.extract_sap3", rows=table.height, forecasts=len(forecasts)
+            )
+            return
+        readings = pl.concat(
+            [
+                extract.observations_to_readings(
+                    stores.observation_store.fetch_observations(
+                        s.id,
+                        "discharge",
+                        args.start,
+                        args.end,
+                        qc_status=extract.TRUTH_QC_STATUSES,
+                        source=ObservationSource.MEASURED,
+                    ),
+                    by_id,
+                )
+                for s in stations
+            ]
+        )
+        truth = align.hourly_truth(readings)
+        truth.write_parquet(args.output)
+        log.info(
+            "scoreboard.extract_observations",
+            readings=readings.height,
+            hours=truth.height,
+        )
+
+
+def _run_levels(args: argparse.Namespace) -> None:
+    hourly = pl.read_parquet(args.truth)
+    parts: list[pl.DataFrame] = []
+    for g in args.grid_hours or list(_DEFAULT_GRIDS):
+        found = metrics.compute_event_levels(
+            align.regrid_truth(hourly, g), window_start=args.window_start, step_hours=g
+        )
+        parts.append(
+            pl.DataFrame(
+                {
+                    "station_code": list(found.levels),
+                    "grid_hours": g,
+                    "level_m3s": list(found.levels.values()),
+                    "window_start": found.window_start,
+                    "record_end": [found.record_end[c] for c in found.levels],
+                },
+                schema={
+                    "station_code": pl.String,
+                    "grid_hours": pl.Int64,
+                    "level_m3s": pl.Float64,
+                    "window_start": pl.Datetime("us", "UTC"),
+                    "record_end": pl.Datetime("us", "UTC"),
+                },
+            )
+        )
+        log.info(
+            "scoreboard.levels",
+            grid_hours=g,
+            gauges=len(found.levels),
+            excluded=list(found.excluded),
+        )
+    pl.concat(parts).write_parquet(args.output)
+
+
+def _run_score(args: argparse.Namespace) -> None:
+    tables = [parse_forecast_table(pl.read_parquet(p)) for p in args.forecasts]
+    truth = pl.read_parquet(args.truth)
+    levels = pl.read_parquet(args.levels)
+    assert_levels_precede_issues(levels, tables)
+    models = load_model_configs(args.config) if args.config else {}
+    out: list[pl.DataFrame] = []
+    for g in args.grid_hours or list(_DEFAULT_GRIDS):
+        lv = {
+            r["station_code"]: r["level_m3s"]
+            for r in levels.filter(pl.col("grid_hours") == g).iter_rows(named=True)
+        }
+        excluded = sorted(set(truth["station_code"].unique().to_list()) - set(lv))
+        run = score_grid(
+            ScoreConfig(
+                grid_hours=g, max_bafu_age_hours=args.max_bafu_age_hours, models=models
+            ),
+            tables,
+            truth,
+            lv,
+        )
+        for name, stages in run.dropped_rows.items():
+            log.info("scoreboard.dropped", grid_hours=g, source=name, **stages)
+        log.info("scoreboard.grid_scored", grid_hours=g, gauges_without_level=excluded)
+        out.append(run.scores)
+    scores = pl.concat(out)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    scores.write_parquet(args.output_dir / "scores.parquet")
+    (args.output_dir / "scores.md").write_text(render_markdown(scores))
+    log.info("scoreboard.scored", rows=scores.height, output_dir=str(args.output_dir))
+
+
+def main(argv: list[str] | None = None) -> int:
+    from sapphire_flow.logging import configure_cli_logging
+
+    configure_cli_logging()
+    args = _parse_args(argv)
+    match args.command:
+        case "extract":
+            match args.source:
+                case "bafu":
+                    from sapphire_flow.config.deployment import load_config
+
+                    base = args.archive_path or load_config().bafu_forecast_archive_path
+                    if base is None:
+                        raise SystemExit(
+                            "scoreboard: no --archive-path and none configured"
+                        )
+                    codes = args.station_code or _archive_codes(base)
+                    result = extract.extract_bafu(
+                        base, codes, start=args.start, end=args.end
+                    )
+                    result.table.write_parquet(args.output)
+                    log.info(
+                        "scoreboard.extract_bafu",
+                        rows=result.table.height,
+                        runs_read=result.runs_read,
+                        runs_unavailable=result.runs_unavailable,
+                    )
+                case "levels":
+                    _run_levels(args)
+                case _:
+                    _run_extract_db(args)
+        case "score":
+            _run_score(args)
+        case "report":
+            text = render_markdown(pl.read_parquet(args.scores))
+            if args.output:
+                args.output.write_text(text)
+            else:
+                sys.stdout.write(text)
+        case _:
+            raise SystemExit(f"scoreboard: unknown command {args.command!r}")
+    return 0
+
+
+def _archive_codes(base: Path) -> list[str]:
+    parsed = base / "parsed"
+    return sorted(
+        {p.name.split("_", 1)[0] for p in parsed.glob("*_q_forecast_*.parquet")}
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
