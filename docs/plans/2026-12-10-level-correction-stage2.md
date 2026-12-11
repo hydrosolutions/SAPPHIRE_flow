@@ -572,6 +572,10 @@ stages, to be bounded or documented in M6b. (b) Lock order: 0108 locks `rating_d
 `provisional_discharges`; a REPEATABLE READ session, or a provisional-first lock order elsewhere, can deadlock or
 see the preflight scan on an older snapshot. The upgrade runs read committed under an owner; check this before a
 production run, and decide a single lock order.
+(c) Stale-curve race (Codex, round 4): the stored-curve validity check in the capture guard reads the curve without a row lock, so a
+REPEATABLE READ writer can record evidence against a curve another transaction has just closed; a direct write can also name a
+curve that is not tied to its delivery file. Nothing creates evidence until M6b. M6b must lock the curve for the check or require
+the immutable delivery link. Also add a test for pivot/range exactly at the 1e6 m cap through the SQL insert guard.
 
 **M6b must (scope note from M6a):** route the frozen record from the issued forecast's evidence into
 `api/forecast_peak_comparison.py::_convert_peak` (today the live reader reads config bindings only); call the
