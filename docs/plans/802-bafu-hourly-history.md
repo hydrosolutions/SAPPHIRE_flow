@@ -2,7 +2,7 @@
 status: READY   # set by the orchestrator 2026-12-11 after independent reviews of the exact text (four rounds)
 created: 2026-12-11
 plan: 802
-implementation: T2+T3 on branch feat/802-bafu-hourly (scripts/backfill_bafu_hourly.py; services/bafu_hourly.py, services/bafu_event_levels.py; tests/unit/services/test_bafu_*.py). T4 (mini run) not done. Levels table = scoreboard `score --levels` columns plus record_years, valid_share, n_values; `levels --truth-out` writes the end-stamped hourly table for `scoreboard extract levels --truth`.
+implementation: T2+T3 on branch feat/802-bafu-hourly (scripts/backfill_bafu_hourly.py; services/bafu_hourly.py, services/bafu_event_levels.py; tests/unit/services/test_bafu_*.py). T4 run 2026-12-11 (see T4 results). Levels table = scoreboard `score --levels` columns plus record_years, valid_share, n_values; `levels --truth-out` writes the end-stamped hourly table for `scoreboard extract levels --truth`.
 title: BAFU hourly discharge history from the open bulk files, and per-gauge event levels
 scope: One operator script that downloads BAFU's open monthly hourly files, keeps discharge (Q) for the river gauges we care about, writes a parquet archive on the Mac mini, and derives a small per-gauge table of event levels (95th percentile of hourly discharge from the record before a given cut-off date). Not the live observation feed (stays on LINDAS), not 10-minute data, not water level, not a Prefect flow, not a store or schema change.
 depends_on: []
@@ -163,3 +163,19 @@ is a later plan if the evaluation proves useful), serving results through the AP
 
 One PR (script, tests, docs), patch version bump, one independent review. The run on the mini is manual
 and needs the owner's go-ahead for writing files there.
+
+## T4 results (2026-12-11, run on the mini)
+
+- **Where:** `/data` exists only inside the containers, so the output is on the mini host at `~/bafu_hourly`
+  (79 MB parquet + manifest; `truth_hourly.parquet` 128 MB). Run from a separate checkout
+  `~/bafu_hourly_run` (merged main `ebb77ad9`) with only polars, httpx, structlog and pyarrow, because the
+  full environment needs private GitHub dependencies the mini cannot fetch. Anything that reads the data
+  later must use the host path.
+- **Download:** 1974-01 to 2026-11, 0 failed, 0 missing months, 0 gauges never seen.
+- **Levels:** 40 gauges on each of the three grids (120 rows), none excluded. Record length median 52.5 years,
+  shortest 2634 (13.6 years), then 2289 (31.5), 2602 (37.5), 2494 (40.2); lowest valid share 0.878.
+- **Comparison with the stored 10-minute record** (November 2026, hours with at least 5 of 6 readings, gauges
+  2016, 2018, 2085): median 0.17 / 0.80 / 0.49%, p95 0.68 / 1.31 / 2.83%, max 3.8 / 3.1 / 40.3%.
+  2016 and 2018 meet the tolerance. 2085 meets median and p95 but fails the 8% maximum in 9 hours, all on
+  2026-11-04 (00:00 to 07:00 UTC, a falling limb; the stored record has extra off-grid readings in those hours).
+  Not diagnosed; likely a later correction of the stored live values, unconfirmed. 9 of about 660 hours.
