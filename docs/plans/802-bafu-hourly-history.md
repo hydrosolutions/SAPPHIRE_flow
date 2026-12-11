@@ -26,10 +26,15 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   No credentials. 1980-01 and 2025-06 download fine (HTTP 200); one month is about 2 MB.
 - Columns: `station_name, station_latitude, station_longitude, parameter_name, ts_name, unit_name,
   unit_symbol, station_no, station_id, timestamp, value, release_state`. Parameters seen: `W` (water
-  level), `Q` (discharge), `WT` (water temperature). A month holds more than one series per station
-  (`ts_name` `StundeMittel` and `StundeMittel_01`, and rows with empty `release_state`): which one is the
-  official series is **not yet known** (T1).
-- Timestamps: Plan 800 M0 item 3 says UTC interval start, but Plan 804 T1 measured that BAFU's own forecast
+  level), `Q` (discharge), `WT` (water temperature). `unit_symbol` is spelled `m3/s` or `m³/s`.
+  Probed by the reviewer on 1974-01 and 2025-06: 233 and 210 stations with Q; 2085 and 2414 are absent from
+  1974-01 (so the record start differs by gauge); `StundeMittel_01` appears for one station in 2025-06;
+  `release_state` is 3, 2 or empty; **duplicate (station, timestamp) rows exist within one series**
+  (one real value and one NaN row; station 2206 has three rows per hour in 2025-06); negative Q values
+  occur (412 rows in 2025-06). Station 2251, 2206 and 2414 have tiny discharges in 2025-06 (max 2.8, 0.39
+  and 0.84 m³/s), consistent with the old unit suspicion; the files alone cannot say which source is right.
+- `station_no` is an integer (for example 2085). The mapping to our station codes is not assumed (T1).
+- Timestamps (see T1 and the output schema below): Plan 800 M0 item 3 says UTC interval start, but Plan 804 T1 measured that BAFU's own forecast
   and measured series stamp the **interval end**. The bulk-file convention is therefore **unverified** and is
   checked in T1 against the stored 10-minute readings before any output is used. Licence: open with source attribution.
 - Hourly history for all stations ≈ 1.4 GB total, discharge only is much less.
@@ -40,37 +45,56 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   `uv run` only, structlog, no stores written.
 - Input: station list (the 40 BAFU-forecast river gauges plus any extra codes passed in), month range.
 - Output on the mini under `/data/bafu_hourly/` (own folder, not inside the forecast or observation
-  archives): `q_hourly/<station_no>/<yyyy>.parquet` with `station_no, valid_time_utc (interval start),
-  value_m3s, ts_name, release_state, source_file`. One download manifest (file, bytes, sha256, rows) so a
+  archives): `q_hourly/<station_no>/<yyyy>.parquet` with `station_no, raw_timestamp_utc (exactly as in the file),
+  value_m3s, ts_name, release_state, qc_flag, source_file`. The raw stamp is stored untouched; a manifest
+  field `stamp_convention` (start or end, decided in T1) is applied once when the levels and any later
+  consumer read the data, never by editing the stored stamp. One download manifest (file, bytes, sha256, rows) so a
   rerun skips what is complete and a changed file is detected.
 - Polite: sequential downloads, small pause, honours the published limits; retries with backoff on 5xx.
   A month that returns 404 is recorded as missing, never silently skipped.
 - Missing hours stay missing. Nothing is interpolated or filled.
+- **Cleaning rule (written down in T1 from the data, then fixed here):** drop NaN rows, then keep one row
+  per (station, timestamp): the preferred `ts_name`, then the preferred `release_state`; rows removed are
+  counted in the manifest. Negative Q and other sentinels become missing with `qc_flag` set, and counts are
+  printed. This is the minimum QC; the live pipeline's rules are not re-run on history.
+- Disk: before each run the script checks free space on the **target path** and aborts below 20 GiB. The
+  volume was 93% full; the check must fail loudly. Delay between downloads 1 s, retry cap 3 with backoff.
+  Each file is verified (gzip CRC, at least one row) before its manifest entry is written. A changed
+  file on rerun is re-downloaded and replaced, and the old hash is kept in the manifest. "Latest complete
+  month" means the last month before the current UTC month.
 - Series choice (decided in T1, then written here): one rule picks exactly one series per station and hour;
   rows from the other series are kept in a separate column or file, never merged.
 - **Levels table** (`/data/bafu_hourly/event_levels.parquet`), produced by a second command:
-  per gauge and per grid (hourly, 3-hourly mean, daily mean) the 95th percentile of discharge computed
-  strictly before a `--cutoff` date (default 2026-07-01), with record length in years and the share of
-  missing hours. Gauges under 5 years of record are listed with the reason.
+  per gauge and per grid (hourly, 3-hourly mean on UTC blocks, UTC-day mean) the 95th percentile of
+  discharge computed strictly before a `--cutoff` date (default 2026-07-01), with the stamp convention
+  applied so that grids match Plan 804 (the value stamped t is the mean over (t−1 h, t] if T1 confirms
+  interval end). Record length in years and share of missing hours are printed. A gauge is **excluded**
+  (listed with the reason) if it has under 5 years of record before the cutoff or under 80% valid hours
+  in them. Day means need all 24 valid hours; 3-hour blocks all 3.
 - The units are m³/s; the BAFU forecast archive and observation store units are checked against these in T1
   (a known unit suspicion exists for three stations, see the project memory note about 2251/2206/2414).
 
 ## Tasks
 
-T1 Probe, no code merged: download one month for three stations from three decades; compare the bulk
-timestamps with the 10-minute store (start or end of interval); settle which
-`ts_name`/`release_state` is the official hourly series; confirm Q units against the live observation
-store for the same hours; count the months that exist per year. **Gate:** series rule and units written
-into this plan.
+T1 Probe, no code merged: download one month for three non-hydropeaking stations from three decades;
+compare the bulk timestamps with the stored 10-minute readings for the overlap (start or end of interval,
+as in Plan 804 T1); settle the series, duplicate and negative-value rules; confirm Q units against the
+live store for the same hours and, for 2251, 2206 and 2414, record which source is plausible (if neither
+can be shown right the gauge is excluded and listed); map `station_no` to our station codes for the 40
+gauges (**gate: all 40 mapped or listed as unmapped**); count the months that exist per year.
+**Gate:** all rules, units and the stamp convention written into this plan.
 
 T2 The download-and-parquet command with the manifest, plus tests on small gzip fixtures (a month with
-two series, a missing month, a rerun that skips complete months, a changed file, a station with no Q).
+two series, a duplicate row with a NaN twin, a negative value, both unit spellings, a missing month, a
+truncated gzip, a rerun that skips complete months, a changed file, a station with no Q). Plain
+`structlog`, no database or API logging setup.
 
 T3 The levels command, with tests on synthetic series with a known 95th percentile, a gauge with too short
 a record, a cut-off inside the data.
 
 T4 Run on the mini for the 40 gauges, 1974 to the latest complete month. **Gate:** per-gauge record length
-and missing share printed; the levels table exists; three gauges spot-checked against the BAFU website.
+and missing share printed; the levels table exists; the levels table and counts compared with the stored 10-minute record on the overlap period for three
+gauges (hourly values agree within the T1 tolerance).
 
 ## Out of scope
 
