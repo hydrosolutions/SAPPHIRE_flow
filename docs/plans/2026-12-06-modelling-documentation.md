@@ -22,12 +22,13 @@ method literature and to a specific SAPPHIRE Flow model configuration.
 | AquaCast | Publish the first ML explanation on SAPPHIRE Flow using public implementation sources and academic literature. Link to AquaCast's own reviewed method notes once they have public URLs. | Keep the source repository private. Plan a separate Pages site for approved documents within the next two weeks. Treat any eventual code, weights, or data release as a separate decision. |
 | Static extraction | Explain how outlet locations, delineated basins, source layers, and climate summaries produce basin attributes. Use a synthetic basin package to show the handoff to SAPPHIRE Flow. | Treat the current appliance as a Nepal implementation. Its prepared hydrography, HydroATLAS, and ERA5-Land inputs cover the Nepal release. Broader usability would need region-specific inputs and an independently verified example outside Nepal. |
 | ForecastInterface | Link model developers to the public contract from **Technical reference & API**. Describe required inputs and forecast outputs briefly on **Science & models**. | Link to the upstream documentation. [ForecastInterface](https://github.com/hydrosolutions/ForecastInterface) |
-| Training resources | Link to the hands-on tutorial at the end of the ML guide. Keep **Training** as the home for exercises. | Use the existing public tutorial. [Deep Learning for Runoff Forecasting](https://hydrosolutions.github.io/dl_runoff_tutorial/) |
-| Flow Map and other operational tools | Give each tool a short role where it helps explain a model input or a forecaster's task. Link from the relevant guide when a public, maintained description exists. | Keep restricted operator material with its intended audience. Put forecast interpretation in the **Forecaster manual** and skill results in **Forecast evaluation**. |
+| Python tutorials | List both public courses under **Resources** and link the runoff tutorial from the ML guide. | [Python for Water Modellers](https://mabesa.github.io/python-for-water-modellers/) and [Deep Learning for Runoff Forecasting](https://hydrosolutions.github.io/dl_runoff_tutorial/). |
+| Flow Map and other operational tools | Give each tool a short role where it helps explain a model input or a forecaster's task. Link from the relevant guide when a public, maintained description exists. | Keep restricted operator material with its intended audience. Put forecast interpretation under **Reading forecasts** and skill results in **Forecast evaluation**. |
 
-Public methods can cite released literature, reviewed summaries, and the public
-SAPPHIRE Flow implementation. Keep private source revisions, weights, data
-bundles, and operating instructions in the team's controlled materials.
+Public methods can cite released literature, reviewed summaries, and
+implementation material reviewed for linking from this site. Keep private
+source revisions, weights, data bundles, and operating instructions in the
+team's controlled materials.
 Keep public methods deployment-neutral. Use the Kyrgyz Hydromet collaboration
 to credit the origins of the work and a dated Swiss test case to demonstrate
 the workflow. Include deployment-specific evidence when it helps readers
@@ -197,8 +198,9 @@ interpret an approved example or result.
   and describe how to spot a missing reading. A single case demonstrates the
   review workflow. Keep measured skill results under T5 and consider any
   release of actual test forecasts under T8.
-  [BAFU open data](https://data.bafu.admin.ch/en/) ·
-  [Swiss demo quickstart](https://github.com/hydrosolutions/SAPPHIRE_flow#developer-quick-start).
+  [BAFU open data](https://data.bafu.admin.ch/en/).
+  The [Swiss demo quickstart](https://github.com/hydrosolutions/SAPPHIRE_flow#developer-quick-start)
+  is a maintainer reference pending public-site review.
 - **Verification.** A hydrologist other than the author checks matched
   windows, units, synthetic labels, and how missing readings or quality
   flags are shown. Verify reuse and attribution terms for the chosen BAFU

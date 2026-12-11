@@ -3352,9 +3352,9 @@ says so in `gaps`. Verify `tests/unit/services/test_level_correction_diagnosis.p
 `services/level_correction.py` (add, end, change = end plus add in one transaction),
 which writes only `level_corrections` through `store/level_correction_store.py` (Protocol
 `protocols/level_correction.py`) and one SYSTEM audit row per change. The pure apply and
-remove functions live in `types/level_correction.py` and have NO caller in Stage 1: nothing
-may apply a record in forecasting, rating conversion, training, observations, QC, polling or
-readers (that is Stage 2, not READY). The record is in the rating frame (raw stage plus the
+remove functions live in `types/level_correction.py`; the only callers are the Stage 2 M6a seam
+(see below), which no live path feeds a record: nothing may apply a record in forecasting, rating
+conversion, training, observations, QC, polling or readers until M6b. The record is in the rating frame (raw stage plus the
 effective offset). Half-open `[valid_from, valid_to)` intervals; the overlap check and the
 operator trigger both take the station advisory lock (namespace `0x4C564343`), never the tenant
 lock or a row lock. Migration 0104 also adds `stations.discharge_source` and
@@ -3365,6 +3365,52 @@ and the blanket-SELECT exclusion, `_PROTECTED_INPUT_TABLES` and `test_tables_pro
 excluded: free-text names and reasons). Lock order is station advisory lock first, then the row. Verify
 `tests/unit/types/test_level_correction.py`, `tests/unit/services/test_level_correction.py`,
 `tests/integration/db/test_level_correction_store.py` and the grant-matrix and operator-role tests.
+
+### Level-correction seam (level-correction Stage 2, M6a; nothing activated)
+
+Every site that turns a measured stage into discharge (or back) takes an explicit optional
+`correction` argument, default `None` = no record: `services/rating_derived.py::derive_rating_sample`,
+`services/provisional_discharge.py::convert_reference_discharge` (and the protected writer
+`store/provisional_discharge_store.py::store_provisional_discharge`), `services/station_rating.py::derive_discharge`
+(offline; `effective_offset_m` gives it the live offset frame) and the inverse
+`api/forecast_peak_comparison.py::_convert_peak`. The shared step is
+`services/level_correction_apply.py::correct_frame_level` (frame stage = raw + effective offset, then the record
+that covers the measurement instant). NO live path passes a record until M6b: with `None`, or a record that does
+not cover the instant, rows and fingerprints are byte-identical to before (pinned in
+`tests/unit/services/test_level_correction_seam.py`, computed on the pre-seam code). Do not add a conversion
+site without classifying it in `tests/unit/test_level_correction_conversion_sites.py` (AST scan keyed by
+file and function; corrected sites must have a `correction` parameter).
+
+Lineage lives in the evidence JSON, not in a column. A site that applied a record adds ONE top-level key
+`level_correction` to the derived-discharge evidence (`rating_derived_discharge.content`) or to the protected
+provisional row's `content` (both bound by the content digest/fingerprint): record id, method, numeric
+parameters, validity, and `effective_offset_m`. It carries no free text or names
+(`types/level_correction.py::FrozenLevelCorrection`). The frozen state is what the peak inverse must read
+(`services/level_correction_apply.py::frozen_correction_from_content`); ending or changing the live record later
+cannot change it. Migration 0108 teaches three protected functions the key, all through ONE stored-row validation,
+`public.level_correction_validate(...)` (exactly the 11 fields, also in the raw text; float8 and bounds; slope 0 or at
+least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; validity and the embedded rating both cover the measurement instant; station;
+effective offset equal to the bound reference): the insert guard `native_rating_capture_guard()`, the SECURITY DEFINER
+reader `forecast_rating_input_history(uuid)` (every sample, also rejected ones; then recomputes the corrected level
+through `level_correction_apply(float8, jsonb)`; vocabulary gains `correction_rating_gap`) and the 0073 provisional
+trigger `provisional_discharge_insert()` (same validation, and the corrected level is range-checked). The two helpers
+have no PUBLIC EXECUTE (worker only; `docker/bootstrap-roles.sql` re-narrows after a restore). `station_rating_history(...)`
+(0085) is NOT patched: it never reads the level and projects `correction_rating_gap` as `conversion_rejected`; shape is
+enforced at insert and by the 0095 reader. 0108 patches stored function bodies in place (like 0106), so SECURITY DEFINER,
+`search_path`, `TimeZone`, owner and grants are untouched; the upgrade locks both evidence tables and refuses over
+rows that already carry the key; the downgrade locks them, restores the exact bodies, drops the helpers and refuses
+while any evidence carries the key. Open for M6b:
+the live peak reader reads config bindings, not frozen evidence, so M6b must route the frozen record to
+`_convert_peak` and call the expiry gate. Inside the seam, a record that covers the instant on an expired or not
+yet started rating is a gap at every site (`RatingGapError`; native derive stores the rejection
+`correction_rating_gap`; offline derive counts `skipped_gap`), a record or curve of another station is a `ValueError`,
+and a frozen record is applied only in the offset frame it was frozen in. The peak INVERSE is not under the gap rule
+(it keeps `rating_expired_at_peak`; M6b decides). The key has 11 fields (it includes `station_id`).
+`services/rating_derived.py::select_rating_for_corrected_level` and
+`services/level_correction_apply.py::check_stacks_on_proof_offset` (pure activation check, finite offset) are for
+M6b. Verify `tests/integration/store/test_level_correction_evidence.py`,
+`tests/integration/db/test_migration_0108_level_correction_evidence.py`, the role-bootstrap and
+forecast-rating-history role tests.
 
 ### Bounded skill windows and grid persistence
 

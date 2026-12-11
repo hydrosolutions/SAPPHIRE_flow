@@ -510,6 +510,79 @@ Acceptance tests.
     parameters and the fingerprint CHANGES; with `correction=None` the evidence
     and fingerprint are byte-identical to before.
 
+*M6a implementation notes (decisions, 2026-12-10).* (1) Migration number: M6a landed as
+`0108_level_correction_evidence`, so the "0108 API write grants" migration of M2-write is renumbered to the next
+free number (0109 or later, at merge). (2) Where the correction lineage lives: in the evidence JSON, not a column.
+The protected provisional row's `content` text is hash-bound by its fingerprint and already carries all other
+lineage, so the key `level_correction` goes there (and in `rating_derived_discharge.content`); no new column,
+table, trigger or grant. (3) The peak inverse in `api/forecast_peak_comparison.py` does NOT read frozen evidence
+today: it reads config bindings and the live reference. M6a adds the seam (`_convert_peak(correction=...)`, taking
+the frozen record) and `frozen_correction_from_content`; M6b must route the frozen record from the issued
+forecast's evidence to it. (4) Acceptance 4 is enforced inside the seam: with a record that covers the measurement instant, a rating
+that is expired or not yet started at that instant is a gap at every site (`correct_frame_level` raises
+`RatingGapError`; the native derive records the rejection `correction_rating_gap`, the offline derive counts
+`skipped_gap`, the provisional conversion and its writer refuse). The standalone
+`select_rating_for_corrected_level` also reports a missing curve or a proof bound to another curve as a gap and
+takes the offset from the proof bound to the chosen curve. Without a record, expired-rating conversion is
+unchanged. (5) The 0073 provisional insert trigger now range-checks the CORRECTED level, requires the key's
+station, offset frame and a measurement before expiry (migration 0108), so the Python writer and the trigger agree.
+(6) `check_stacks_on_proof_offset` uses only its `acknowledged` argument (the record's own flag is not consulted)
+and requires a finite offset; M6b decides what it passes. (7) Correction: the 0095 reader recomputes no
+fingerprint. The binding between the key and the stored row is the content hash (`fingerprint` = SHA-256 of the
+whole content text, checked by the reader and by a table CHECK). Acceptance 9's wording "includes it in the
+fingerprint it recomputes" means exactly that. (8) The key carries the record's `station_id` and a record for
+another station is refused at every site and by the guard, reader and trigger. (9) `station_rating_history` (0085)
+is not patched: it never reads the level; shape is enforced at insert and by the 0095 reader.
+(10) ONE stored-row validation, `public.level_correction_validate(...)` (0108), is called by the capture guard, the
+0095 reader (every sample, rejected or not) and the 0073 provisional trigger, so the three cannot disagree. It
+refuses: other than exactly the 11 fields (also in the raw text: duplicate keys), numbers outside float8 or their
+bounds, a non-zero slope below 1e-12, a pivot or range beyond 1e6 m, a linear record without pivot or checked range, validity not covering the
+measurement instant, an embedded rating that is expired or not yet started at that instant (a gap), another
+station, and an effective offset that is not the bound reference's frame. `level_correction_apply(float8, jsonb)` is
+NULL-safe (any missing or mistyped numeric field gives NULL, never a clamp) and uses the same rule as Python for a
+stage distance below 1e-12 (zero), because Postgres raises when a product underflows to zero or a difference
+overflows. Python enforces the slope floor and the 1e6 m pivot/range cap when a record is FROZEN (applied), not
+when a stored row is loaded: migration 0104 permits any |slope| <= 0.2 and any finite pivot/range, and listing
+corrections must keep working for every such row (a test loads a persisted 1e-13 slope with a 1e300 pivot). Such a
+record raises `ValueError` when applied; M6b's activation must refuse it up front. (11) The helpers have no PUBLIC EXECUTE; the worker (the role that runs the guard) has
+it; `docker/bootstrap-roles.sql` re-narrows them after a restore. (12) The upgrade locks both evidence tables
+(SHARE ROW EXCLUSIVE) before scanning them for pre-existing keys, so an in-flight insert cannot slip past; the
+downgrade locks them ACCESS EXCLUSIVE. Both tables exist since 0068/0079, so no `to_regclass` guard is needed.
+(13) The peak INVERSE is not under the discharge-direction gap rule: a forecast peak is converted with the rating
+in force, and an expired or not-yet-started rating there keeps its own reporting (`rating_expired_at_peak`,
+`begins_before_validity`) with or without a record. M6b decides whether a corrected equivalent on an expired rating
+should instead be withheld (that adds an API status value, so it is not an M6a change). (14) A record or curve of
+another station passed to a conversion is a programming error: `ValueError` (not a gap, not a stored rejection), also
+for a record that does not cover the instant. `derive_discharge` checks the curve's station only when a record is
+supplied (without one its behaviour is unchanged). (15) `tests/unit/test_level_correction_conversion_sites.py` is a
+heuristic tripwire (aliases resolved, uses counted per function); it cannot follow values, `getattr`, `partial` or
+star-imports, and review remains the control for those.
+
+(16) Validity bound to the STORED curve: the capture guard and the provisional trigger compare the embedded
+curve's `valid_from`/`valid_to` with the stored `rating_curves` row (the trigger already compared the whole
+curve; the guard now does via `level_correction_validate(..., curve_id)`). The 0095 reader passes NULL and checks
+the embedded copy only, on purpose: it reads immutable evidence and must not depend on a table that can later
+close a curve (that would make old evidence unreadable). The insert-time binding plus the content hash and
+the immutability triggers make the embedded copy equal to the stored one at capture. The test fixture
+`open_curve=True` now opens the persisted curve (owner seed, triggers off) and no longer mutates an in-memory copy.
+
+**M6a follow-ups (recorded, not done):** (a) Tiny-stage inverse ambiguity: two frame stages closer than about 1e-12 m
+to the pivot map to one corrected value (the flush), so the peak inverse is not unique there; harmless for real
+stages, to be bounded or documented in M6b. (b) Lock order: 0108 locks `rating_derived_discharge` then
+`provisional_discharges`; a REPEATABLE READ session, or a provisional-first lock order elsewhere, can deadlock or
+see the preflight scan on an older snapshot. The upgrade runs read committed under an owner; check this before a
+production run, and decide a single lock order.
+(c) Stale-curve race (Codex, round 4): the stored-curve validity check in the capture guard reads the curve without a row lock, so a
+REPEATABLE READ writer can record evidence against a curve another transaction has just closed; a direct write can also name a
+curve that is not tied to its delivery file. Nothing creates evidence until M6b. M6b must lock the curve for the check or require
+the immutable delivery link. Also add a test for pivot/range exactly at the 1e6 m cap through the SQL insert guard.
+
+**M6b must (scope note from M6a):** route the frozen record from the issued forecast's evidence into
+`api/forecast_peak_comparison.py::_convert_peak` (today the live reader reads config bindings only); call the
+expiry gate (`correct_frame_level` / `select_rating_for_corrected_level`) wherever it selects a curve for a
+corrected level; pass an explicit `acknowledged` and the resolved offset to `check_stacks_on_proof_offset`; and
+treat `correction_rating_gap` samples as gaps in the daily means.
+
 ### M6b. Apply in live paths behind per-station activation
 The worker role has no SELECT on `level_corrections` (restricted on purpose), so
 the forecast cycle cannot read corrections today. M6b adds a NEW reviewed worker

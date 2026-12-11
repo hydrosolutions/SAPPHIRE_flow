@@ -6,51 +6,28 @@
     <meta name="description" content="Weather and gauge inputs, time alignment, and geospatial preparation for SAPPHIRE Flow forecasts.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Forecast inputs &amp; catchments · SAPPHIRE Flow</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=2">
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
 
     <header class="site-header">
       <div class="container header-inner">
-        <a class="publisher" href="https://www.hydrosolutions.ch/">
-          <img src="hydrosolutions-logo-transparent.webp" width="260" height="171" alt="hydrosolutions">
-        </a>
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
         <a class="brand" href="index.html">SAPPHIRE Flow</a>
-        <nav class="site-nav" aria-label="Documentation">
-          <details class="nav-group" name="documentation-nav">
-            <summary>Forecasts</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="forecast-inputs.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
             </ul>
           </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Science</summary>
-            <ul class="nav-panel">
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-            </ul>
-          </details>
-          <details class="nav-group" name="documentation-nav">
-            <summary>Resources</summary>
-            <ul class="nav-panel">
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-          <details class="mobile-menu">
-            <summary>Menu</summary>
-            <ul class="nav-panel">
-              <li><a href="overview.html">Overview</a></li>
-              <li><a href="forecaster-manual.html">Forecaster manual</a></li>
-              <li><a href="science-models.html">Science &amp; models</a></li>
-              <li><a href="forecast-evaluation.html">Forecast evaluation</a></li>
-              <li><a href="training.html">Training</a></li>
-              <li><a href="technical-reference.html">Technical reference &amp; API</a></li>
-            </ul>
-          </details>
-        </nav>
+        </div>
       </div>
     </header>
 
@@ -66,142 +43,138 @@
         <nav class="contents reference-contents" aria-label="On this page">
           <p class="contents-title" aria-hidden="true">On this page</p>
           <ul>
-            <li><a href="#at-issue">Data available at issue time</a></li>
-            <li><a href="#worked-inputs">Worked forecast inputs</a></li>
-            <li><a href="#time-alignment">Time alignment</a></li>
-            <li><a href="#input-design">Spatial and temporal choices</a></li>
+            <li><a href="#at-issue">What is known at issue time</a></li>
+            <li><a href="#time-alignment">Time grids and aggregation</a></li>
+            <li><a href="#nepal-modelling">Spatial representation</a></li>
             <li><a href="#basin-attributes">Catchment attributes</a></li>
+            <li><a href="#worked-inputs">Synthetic example</a></li>
           </ul>
         </nav>
 
         <article class="reference-reader" aria-label="Forecast inputs and catchments">
           <section id="at-issue" aria-labelledby="inputs-heading">
-            <h2 id="inputs-heading">Data available at issue time</h2>
+            <h2 id="inputs-heading">What is known at issue time</h2>
             <dl>
-              <dt>Gauge observations</dt>
-              <dd>Recent flow conveys the basin’s current response to earlier rainfall, snowmelt
-                and storage. Where the model requires recent discharge, availability depends on
-                both the observation time and when the reading reaches the system.</dd>
-              <dt>Meteorological forecasts</dt>
-              <dd>Future precipitation and temperature describe weather over the forecast
-                horizon. An archive used for historical verification should identify the
-                weather forecast issue time and which release was available to the river
-                forecast at that time.</dd>
-              <dt>Catchment attributes</dt>
-              <dd>Area, relief, land cover and long-term climate help a regional model
-                distinguish basin responses. The model declares the attributes it
-                requires, and SAPPHIRE Flow supplies them from the prepared catalogue.</dd>
-            </dl>
-          </section>
-
-          <section id="worked-inputs" aria-labelledby="worked-inputs-heading">
-            <h2 id="worked-inputs-heading">Build the inputs for one forecast day</h2>
-            <p>Follow the training forecast issued at 00:00 UTC on 16 November 2026.
-              The example uses the <a href="forecast-models.html#aquacast-cmal">CMAL model card</a>
-              to show what the model would need. The basin, input values, availability times,
-              and forecast quantiles are synthetic.</p>
-            <dl>
-              <dt>Weather</dt>
-              <dd>Use the 12:00 UTC cycle on 15 November of the 0.25° ECMWF IFS
-                control forecast, assumed available at 19:00 UTC that day in the
-                exercise. The first streamflow day covers weather forecast hours
-                +12 to +36. The input row also needs the mean temperature over those
-                24 hours. <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF product description</a>.</dd>
               <dt>Recent discharge</dt>
-              <dd>Assume all 30 daily discharge values required by this configuration
-                are available and meet the model's input requirements by issue time.
-                For example, the mean for 14 November is 23 m³/s and arrives at
-                00:20 UTC on 15 November. A reading received after issue time is
-                unavailable to that run.</dd>
-              <dt>Catchment area</dt>
-              <dd>The teaching basin overlaps two grid cells. Its contributing
-                area is 30 km² in cell A and 90 km² in cell B, giving an area
-                attribute of 120 km². The model card also requires catchment slope.</dd>
+              <dd>Measured flow integrates the catchment’s response to previous rainfall,
+                snowmelt and storage changes. A model can use that history to infer
+                antecedent conditions. Which observations enter a forecast depends on
+                both measurement time and delivery time.</dd>
+              <dt>Meteorological forcing</dt>
+              <dd>Past weather helps describe antecedent conditions. Forecast
+                precipitation describes water input over the horizon.
+                Temperature helps distinguish catchment responses under different
+                seasonal and snow conditions. The distribution of model inputs
+                can shift between reanalysis used in training and forecasts
+                available at issue time.</dd>
+              <dt>Catchment descriptors</dt>
+              <dd>Static attributes describe how the basin differs from others in
+                a regional training set, including differences in drainage area,
+                relief, climate and land cover.</dd>
             </dl>
-            <figure class="worked-figure" id="basin-weather-grid">
-              <figcaption>The part of each weather cell upstream of the gauge</figcaption>
-              <img src="basin-weather-grid.webp" width="1200" height="700" loading="lazy"
-                alt="A synthetic catchment crosses two weather grid cells. The outlined area drains to the gauge outlet. It overlaps 30 km² of cell A and 90 km² of cell B.">
-            </figure>
-            <table id="example-precipitation">
-              <caption>Synthetic total precipitation (<code>tp</code>) for one weather
-                run, converted from metres to millimetres of water equivalent.
-                Start and end refer to 16 and 17 November at 00:00 UTC.</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Grid cell</th>
-                  <th scope="col">Basin area in cell</th>
-                  <th scope="col">Accumulation at start → end</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><th scope="row">A</th><td>30 km²</td><td>2 → 6 mm</td></tr>
-                <tr><th scope="row">B</th><td>90 km²</td><td>3 → 15 mm</td></tr>
-              </tbody>
-            </table>
-            <p>Subtract the start accumulation from the end accumulation in each
-              cell to get the 24-hour total. Cell A gets 4 mm and cell B gets
-              12 mm. Weight each total by the fraction of the catchment in
-              that cell. The basin input is <strong>10 mm</strong>
-              (0.25 × 4 mm + 0.75 × 12 mm), expressed as water equivalent.</p>
-            <p>The <a href="forecaster-manual.html#forecast-range">forecast chart</a>
-              and <a href="technical-reference.html#api-example">API example</a>
-              use fixed teaching quantiles for that same day.</p>
           </section>
 
           <section id="time-alignment" aria-labelledby="time-heading">
-            <h2 id="time-heading">Align time windows and units</h2>
-            <p>Keep the weather model’s issue time, the streamflow forecast issue time and
-              the valid period of each predicted value distinct. Precipitation is generally
-              accumulated over a period, while daily mean temperature and discharge are
-              averaged. Use each model’s expected time grid and units when preparing inputs.</p>
-            <p>Consider two daily values labelled 2 July at 00:00 UTC. With an end-of-period
-              label, the value covers 1 July 00:00 to 2 July 00:00. With a start-of-period
-              label, it covers 2 July 00:00 to 3 July 00:00. The identical labels refer to
-              consecutive days. Convert the time conventions before pairing forecasts and
-              observations. <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
+            <h2 id="time-heading">Time grids and aggregation</h2>
+            <p>Each model is trained on a particular time grid. The forecast
+              model’s issue time, the weather cycle’s initialization time and
+              the period of the predicted discharge describe different parts
+              of the forecast. Precipitation is summed over each model period.
+              Temperature and discharge are averaged over their respective periods.</p>
+            <p>A daily mean only describes the window used to compute it. A
+              station-local day and a UTC day can overlap without covering the same
+              hours. The forecast and verifying observation need matching
+              windows, regardless of whether their timestamps mark the start
+              or end of the period.
+              <a href="forecaster-manual.html#forecast-window">Forecast timestamp example</a> ·
+              <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
           </section>
 
           <section id="nepal-modelling" aria-labelledby="input-design">
-            <h2 id="input-design"><span id="nepal-heading"></span>Spatial and temporal choices</h2>
-            <p>In steep catchments the elevation of a weather grid cell can differ substantially
-              from the terrain where rain or snow falls. The model design couples a spatial
-              representation of the forcing with the time resolution supported by the
-              weather and gauge data.</p>
-            <dl>
-              <dt>Spatial representation</dt>
-              <dd>A basin average gives one weather value per variable and time step.
-                Elevation bands retain some contrasts important for precipitation phase
-                and snowmelt. Gridded inputs retain spatial patterns and require a model
-                designed to use them. These are design options.</dd>
-              <dt>Time resolution</dt>
-              <dd>Daily mean flow describes a full day and can smooth short peaks. A
-                subdaily forecast requires appropriately timed forcing and observations
-                for training and verification. Test it at the lead times relevant to its
-                intended use. <a href="science-references.html#multiscale">Research on multi-timescale LSTMs</a>.</dd>
-              <dt>Weather scenarios</dt>
-              <dd>Where several weather members drive the model, compare forecasts across
-                those members and assess whether the resulting spread is consistent with
-                observed errors. Evaluate interval coverage and threshold detection at
-                the relevant leads. <a href="forecast-models.html#machine-learning">Sources of uncertainty</a>.</dd>
-            </dl>
+            <h2 id="input-design"><span id="nepal-heading"></span>Spatial representation of weather</h2>
+            <p>A basin average of weather grid values represents the weather over
+              the contributing area in a single sequence. Within a steep
+              catchment, elevation can change temperature,
+              precipitation phase and the timing of snowmelt. A basin average can
+              smooth these differences.</p>
+            <p>Elevation bands and gridded weather are alternatives when the model
+              can learn from spatially resolved inputs. Temporal resolution matters
+              as well. Sub-daily forecasting relies on observations and weather
+              that resolve changes within a day.
+              <a href="science-references.html#multiscale">Research on multi-timescale models</a>.</p>
           </section>
 
           <section id="basin-attributes" aria-labelledby="basin-heading">
-            <h2 id="basin-heading">Preparing catchment attributes</h2>
-            <p>Start with an outlet and delineate its contributing area using a drainage
-              dataset such as MERIT Hydro. Summarise attributes from sources such as
-              HydroATLAS and compute long-term climate indices from reanalysis data
-              such as ERA5-Land. Check the source coverage and whether the resulting
-              attributes match the definitions and units the model expects.
-              <a href="science-references.html#datasets">Example source datasets</a>.</p>
-            <p>The basin package carries geometry, attribute values and a feature catalogue
-              with units and provenance. For example, a synthetic basin could have an
-              area of 120 km² and mean annual precipitation of 1,100 mm. The chosen
-              outlet determines the area used to compute the summaries, and the reference
-              period determines the climate statistic. SAPPHIRE Flow imports the package
-              and supplies the features required by the model.
-              <a href="https://github.com/hydrosolutions/SAPPHIRE_flow/blob/834f46e872e8dec3063b598de75aeb09d69b92ff/docs/requirements/04-basin-static-artifact-contract.md">Basin package contract</a>.</p>
+            <h2 id="basin-heading">Catchment attributes</h2>
+            <p>Drainage area and terrain describe the contributing area and its relief.
+              Land cover, soils and climate describe differences in runoff generation
+              across basins. A trained model depends on the definitions and units of
+              these attributes. Estimates can change with the delineation, source
+              dataset and period used to calculate long-term climate summaries.</p>
+            <p>The catchment package groups the basin geometry and descriptors
+              with their source information. A deployment supplies the descriptors
+              declared by its assigned model.
+              <a href="science-references.html#datasets">Geospatial and climate sources</a>.</p>
+            <p>Basin package specification <span class="status">Coming soon</span></p>
+          </section>
+
+          <section aria-labelledby="example-heading">
+            <h2 id="example-heading">Synthetic input example</h2>
+            <details id="worked-inputs">
+              <summary id="worked-inputs-heading">Inputs for one forecast day</summary>
+              <p>This synthetic example is issued at local midnight on 16 November 2026
+                at a station in UTC+03:00. It uses an
+                <a href="forecast-models.html#example-configuration">illustrative CMAL configuration</a>.
+                The basin, input values, availability times and quantiles are synthetic.</p>
+              <dl>
+                <dt>Weather</dt>
+                <dd>Use the 12:00 UTC cycle on 15 November of the 0.25° ECMWF IFS
+                  control forecast, assumed available at 19:00 UTC that day in the
+                  exercise. The first streamflow day covers weather forecast hours
+                  +9 to +33. The input row also needs the mean temperature over those
+                  24 hours. <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF product description</a>.</dd>
+                <dt>Recent discharge</dt>
+                <dd>This worked input row assumes the model’s 30 required daily discharge
+                  means are available by issue time and meet its input requirements.
+                  For example, the mean for 14 November is 23 m³/s and arrives at
+                  00:20 local time on 15 November.</dd>
+                <dt>Catchment area</dt>
+                <dd>The teaching basin overlaps two grid cells. Its contributing
+                  area is 30 km² in cell A and 90 km² in cell B, giving an area
+                  attribute of 120 km². The illustrative configuration also includes
+                  catchment slope.</dd>
+              </dl>
+              <figure class="worked-figure" id="basin-weather-grid">
+                <figcaption>The part of each weather cell upstream of the gauge</figcaption>
+                <img src="basin-weather-grid.webp" width="1200" height="700" loading="lazy"
+                  alt="A synthetic catchment crosses two weather grid cells. The outlined area drains to the gauge outlet. It overlaps 30 km² of cell A and 90 km² of cell B.">
+              </figure>
+              <table id="example-precipitation">
+                <caption>Synthetic total precipitation (<code>tp</code>) for one weather
+                  run, converted from metres to millimetres of water equivalent.
+                  The window runs from local midnight on 16 November to local midnight on
+                  17 November (21:00 UTC on 15 and 16 November, respectively).</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Grid cell</th>
+                    <th scope="col">Basin area in cell</th>
+                    <th scope="col">Accumulation at start → end</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">A</th><td>30 km²</td><td>2 → 6 mm</td></tr>
+                  <tr><th scope="row">B</th><td>90 km²</td><td>3 → 15 mm</td></tr>
+                </tbody>
+              </table>
+              <p>Subtract the start accumulation from the end accumulation in each
+                cell to get the 24-hour total. Cell A gets 4 mm and cell B gets
+                12 mm. Weight each total by the fraction of the catchment in
+                that cell. The basin input is <strong>10 mm</strong>
+                (0.25 × 4 mm + 0.75 × 12 mm), expressed as water equivalent.</p>
+              <p>The <a href="forecaster-manual.html#forecast-range">forecast chart</a>
+                and <a href="technical-reference.html#api-example">API example</a>
+                use fixed teaching quantiles for that same day.</p>
+            </details>
           </section>
         </article>
       </div>
@@ -210,7 +183,7 @@
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
         <a class="page-previous" href="science-models.html" rel="prev">Previous<span>Science &amp; models</span></a>
-        <a class="page-home" href="index.html">Documentation home</a>
+        <a class="page-home" href="reference.html">Technical docs</a>
         <a class="page-next" href="forecast-models.html" rel="next">Next<span>Machine learning &amp; forecast models</span></a>
       </nav>
     </footer>

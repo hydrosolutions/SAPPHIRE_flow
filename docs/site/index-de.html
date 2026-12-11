@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Abflussprognosen und technische Dokumentation von SAPPHIRE Flow.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>SAPPHIRE Flow — Projektüberblick und technische Doku</title>
+    <link rel="stylesheet" href="styles.css?v=4">
+    <script src="water-motion.js?v=3" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Zum Inhalt</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
+        <a class="brand" href="index-de.html">SAPPHIRE Flow</a>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Hauptnavigation">
+            <a href="reference-de.html">Technische Doku</a>
+          </nav>
+          <button class="water-toggle" type="button" aria-controls="water-animation"
+            aria-label="Wasseranimation anhalten" data-pause="Wasseranimation anhalten"
+            data-play="Wasseranimation starten" hidden></button>
+          <details class="language-menu">
+            <summary aria-label="Sprache · Deutsch">DE</summary>
+            <ul role="list">
+              <li><a href="index.html" lang="en" hreflang="en">English</a></li>
+              <li><a href="index-de.html" lang="de" hreflang="de" aria-current="page">Deutsch</a></li>
+              <li><a href="index-fr.html" lang="fr" hreflang="fr">Français</a></li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <section class="page-heading landing-demo" id="demo" aria-labelledby="demo-heading">
+        <div class="landing-anchor" aria-hidden="true">
+          <span id="overview"></span>
+          <span id="reading-heading"></span>
+        </div>
+        <div class="water-stage" id="water-animation">
+          <canvas aria-hidden="true"></canvas>
+          <div class="container water-title">
+            <h1 class="water-title-text" id="demo-heading">SAPPHIRE Flow</h1>
+          </div>
+          <div class="water-title-surface" aria-hidden="true" hidden>
+            <div class="container water-title">
+              <span class="water-title-text">SAPPHIRE Flow</span>
+            </div>
+          </div>
+        </div>
+        <div class="demo-content">
+          <div class="container demo-layout">
+            <p class="demo-lead">Änderungen des Flussabflusses früh erkennen.</p>
+            <p>SAPPHIRE Flow schätzt, wie viel Wasser in den kommenden Tagen an einer
+              Messstation vorbeifliesst. So können hydrologische Dienste ihre Beobachtungen gezielt vertiefen.</p>
+            <p class="demo-actions">
+              <a class="action demo-action" href="overview.html" hreflang="en">Projektüberblick (EN) <span aria-hidden="true">→</span></a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="container landing-docs" id="technical-docs" aria-labelledby="docs-heading">
+        <div class="landing-anchor" aria-hidden="true">
+          <span id="forecaster-manual"></span>
+          <span id="science-heading"></span>
+          <span id="science-models-standards"></span>
+          <span id="forecast-evaluation"></span>
+          <span id="getting-started-heading"></span>
+          <span id="training"></span>
+          <span id="technical-reference"></span>
+        </div>
+        <h2 id="docs-heading">Technische Doku</h2>
+        <div>
+          <p>Erfahren Sie, wie Prognosen entstehen und geprüft werden, welche Standards
+            das System nutzt und wo Sie die Konfigurations- und API-Dokumentation finden.</p>
+          <a class="action" href="reference-de.html">Technische Doku öffnen <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+    </main>
+
+  </body>
+</html>

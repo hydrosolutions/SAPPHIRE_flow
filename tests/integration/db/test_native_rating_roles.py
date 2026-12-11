@@ -54,6 +54,92 @@ def test_native_lineage_read_is_narrow_and_worker_can_write(
                 conn.execute(sa.text("SELECT content FROM rating_derived_discharge"))
 
 
+def test_level_correction_helpers_are_callable_by_the_worker_only(
+    role_harness: _RoleBootstrapHarness,
+) -> None:
+    """The capture guard runs the helpers as the inserting role: the worker has
+    EXECUTE (and no more), PUBLIC and the API role do not."""
+    import json
+    from uuid import uuid4
+
+    from sapphire_flow.db.metadata import rating_derived_discharge
+    from sapphire_flow.types.rating_reference import canonical_content, content_digest
+    from tests.integration.store.test_level_correction_evidence import record_for
+
+    result = role_harness.run_bootstrap("api-fixture", "worker-fixture")
+    assert result.returncode == 0, result.stderr
+    helpers = (
+        "public.level_correction_apply(float8,jsonb)",
+        "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)",
+    )
+    with role_harness.owner_engine.connect() as conn, conn.begin():
+        native_pair(
+            conn, level=0.05, open_curve=True, correction=lambda sid: record_for(sid)
+        )
+        for helper in helpers:
+            assert conn.scalar(
+                sa.text(
+                    "SELECT has_function_privilege('sapphire_worker', :f, 'EXECUTE')"
+                ),
+                {"f": helper},
+            )
+            for role in ("sapphire_api", "sapphire_operator"):
+                assert not conn.scalar(
+                    sa.text("SELECT has_function_privilege(:r, :f, 'EXECUTE')"),
+                    {"r": role, "f": helper},
+                )
+        row = dict(
+            conn.execute(
+                sa.select(rating_derived_discharge).where(
+                    rating_derived_discharge.c.content.like('%"level_correction"%')
+                )
+            )
+            .mappings()
+            .one()
+        )
+
+        def worker_insert() -> None:
+            data = json.loads(row["content"])
+            data["note"] = uuid4().hex
+            content = canonical_content(data)
+            values = {
+                k: v
+                for k, v in row.items()
+                if k
+                in {
+                    "tenant_id",
+                    "station_id",
+                    "observation_id",
+                    "rating_curve_id",
+                    "file_id",
+                    "timestamp",
+                    "discharge",
+                    "rejection",
+                    "captured_at",
+                }
+            } | {"content": content, "fingerprint": content_digest(content)}
+            conn.execute(sa.insert(rating_derived_discharge).values(**values))
+
+        conn.execute(sa.text("SET LOCAL ROLE sapphire_worker"))
+        with conn.begin_nested():
+            worker_insert()
+        conn.execute(sa.text("RESET ROLE"))
+        conn.execute(
+            sa.text(
+                "REVOKE EXECUTE ON FUNCTION "
+                "public.level_correction_validate("
+                "jsonb,text,uuid,timestamptz,jsonb,uuid) "
+                "FROM sapphire_worker"
+            )
+        )
+        conn.execute(sa.text("SET LOCAL ROLE sapphire_worker"))
+        with (
+            pytest.raises(sa.exc.ProgrammingError, match="permission denied"),
+            conn.begin_nested(),
+        ):
+            worker_insert()
+
+
 def test_unrelated_old_new_when_does_not_break_operator_preflight(
     role_harness: _RoleBootstrapHarness,
 ) -> None:
