@@ -58,6 +58,7 @@ class SuggestionInputs(DiagnosisBase):
     automatic_readings: int
     automatic_by_qc_status: dict[str, int]
     manual_readings: int
+    manual_stage_references: list[str]
     pairs: int
 
 
@@ -88,7 +89,7 @@ def build_suggestion(
 ) -> LevelCorrectionSuggestion:
     check_window(start, end)
     automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
-    manual, _, manual_nonfinite = reader.manual(station_id, start, end)
+    manual, references, manual_nonfinite = reader.manual(station_id, start, end)
     pairing = core.pair_readings(manual, automatic, window=core.DEFAULT_WINDOW)
     suggestion = rule.suggest(
         pairing.pairs,
@@ -97,6 +98,7 @@ def build_suggestion(
         start=start,
         end=end,
         created_at=now,
+        mixed_datums=len(references) > 1,
     )
     record = suggestion.proposal
 
@@ -119,6 +121,14 @@ def build_suggestion(
                 code="non_finite_readings_excluded",
                 detail=f"{automatic_nonfinite} automatic and {manual_nonfinite} "
                 "manual readings with a NaN or infinite value were excluded.",
+            )
+        )
+    if len(references) > 1:
+        gaps.append(
+            Gap(
+                code="mixed_manual_datums",
+                detail="Manual readings use several stage references "
+                f"({', '.join(references)}); no record is proposed.",
             )
         )
     if (unchecked := unchecked_inputs_gap(by_status)) is not None:
@@ -171,6 +181,7 @@ def build_suggestion(
             automatic_readings=len(automatic),
             automatic_by_qc_status=dict(sorted(by_status.items())),
             manual_readings=len(manual),
+            manual_stage_references=references,
             pairs=len(pairing.pairs),
         ),
         gaps=gaps,

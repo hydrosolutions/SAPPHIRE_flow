@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Final, Literal
 
 import numpy as np
@@ -28,6 +29,11 @@ MIN_PAIRS_PER_WINDOW: Final = core.MIN_PAIRS_CONSTANT
 AGREEMENT_SE_FACTOR: Final = 2.0
 NOISE_SE_FACTOR: Final = 2.0
 MAD_TO_SIGMA: Final = 1.4826
+MIN_WINDOW_WIDTH: Final = timedelta(seconds=1)
+MIXED_DATUMS_NOTE: Final = (
+    "Manual readings mix several stage references (mixed manual datums); one "
+    "offset across them is not meaningful, so no record is proposed. "
+)
 
 Bucket = Literal[
     "insufficient_data",
@@ -117,7 +123,13 @@ def suggest(
     start: UtcDatetime,
     end: UtcDatetime,
     created_at: UtcDatetime,
+    mixed_datums: bool = False,
 ) -> Suggestion:
+    if (end - start) / SUBWINDOW_COUNT < MIN_WINDOW_WIDTH:
+        raise core.DiagnosisLimitError(
+            f"the window is too short to cut into {SUBWINDOW_COUNT} sub-windows; "
+            "widen `from` and `to`"
+        )
     pooled = estimate([p.difference_m for p in pairs])
     windows = _windows(pairs, start, end)
 
@@ -128,6 +140,9 @@ def suggest(
         proposal: LevelCorrection | None = None,
         missing: int | None = None,
     ) -> Suggestion:
+        if mixed_datums:
+            reason = MIXED_DATUMS_NOTE + reason
+            proposal = None
         return Suggestion(
             bucket=bucket,
             pooled=pooled,

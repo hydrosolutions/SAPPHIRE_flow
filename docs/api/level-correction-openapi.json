@@ -1355,6 +1355,13 @@
             "title": "Manual Readings",
             "type": "integer"
           },
+          "manual_stage_references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manual Stage References",
+            "type": "array"
+          },
           "pairs": {
             "title": "Pairs",
             "type": "integer"
@@ -1364,6 +1371,7 @@
           "automatic_readings",
           "automatic_by_qc_status",
           "manual_readings",
+          "manual_stage_references",
           "pairs"
         ],
         "title": "SuggestionInputs",

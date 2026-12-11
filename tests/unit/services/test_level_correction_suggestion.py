@@ -211,3 +211,31 @@ class TestSubWindows:
     def test_a_pair_belongs_to_the_window_of_its_manual_timestamp(self) -> None:
         windows = suggest(make_pairs([noisy(0.1, 12), [], [], noisy(0.1, 11)])).windows
         assert [w.estimate.pair_count for w in windows] == [12, 0, 0, 11]
+
+
+class TestMixedDatumsAndTinyWindow:
+    def test_mixed_datums_propose_nothing_and_say_so(self) -> None:
+        pairs = make_pairs([noisy(0.10)] * 4)
+        result = rule.suggest(
+            pairs,
+            [],
+            station_id=STATION,
+            start=START,
+            end=END,
+            created_at=START,
+            mixed_datums=True,
+        )
+        assert result.bucket == "constant"
+        assert result.proposal is None
+        assert "mixed manual datums" in result.reason
+
+    def test_a_period_too_short_for_the_windows_is_refused(self) -> None:
+        with pytest.raises(core.DiagnosisLimitError, match="too short"):
+            rule.suggest(
+                [],
+                [],
+                station_id=STATION,
+                start=START,
+                end=ensure_utc(START + timedelta(seconds=3)),
+                created_at=START,
+            )

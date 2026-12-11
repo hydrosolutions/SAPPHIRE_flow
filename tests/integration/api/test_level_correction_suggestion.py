@@ -203,6 +203,47 @@ class TestSuggestion:
         assert ("unchecked_inputs" in {g["code"] for g in body["gaps"]}) is expected
 
 
+class TestMixedDatumsAndTinyWindow:
+    def test_mixed_manual_datums_are_listed_gapped_and_not_proposed(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        db_connection.execute(
+            sa.text(
+                "UPDATE manual_stage_readings SET stage_reference = "
+                "'confirmed_same_as_rating' WHERE station_id = :s AND timestamp < "
+                "CAST(:t AS timestamptz)"
+            ),
+            {"s": stable, "t": FIRST + timedelta(days=5)},
+        )
+        body = _get(client, db_connection, stable).json()
+        assert body["inputs"]["manual_stage_references"] == [
+            "assumed_same_as_rating",
+            "confirmed_same_as_rating",
+        ]
+        assert "mixed_manual_datums" in {g["code"] for g in body["gaps"]}
+        assert body["proposal"] is None
+        assert "mixed manual datums" in body["reason"]
+
+    def test_a_single_reference_is_listed_without_the_gap(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        body = _get(client, db_connection, stable).json()
+        assert body["inputs"]["manual_stage_references"] == ["assumed_same_as_rating"]
+        assert "mixed_manual_datums" not in {g["code"] for g in body["gaps"]}
+
+    def test_a_window_too_short_to_cut_is_422(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        response = _get(
+            client,
+            db_connection,
+            stable,
+            {"from": "2025-01-01T00:00:00Z", "to": "2025-01-01T00:00:03Z"},
+        )
+        assert response.status_code == 422
+        assert "too short" in response.json()["error"]
+
+
 class TestAccessAndSideEffects:
     def test_the_request_writes_nothing_but_the_token_stamp(
         self,

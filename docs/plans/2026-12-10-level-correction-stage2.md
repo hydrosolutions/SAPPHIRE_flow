@@ -344,6 +344,11 @@ Only `constant` and `linear` propose record fields; `consistent_sign_unstable_si
 `no_correction_justified` and `insufficient_data` propose none (a lead can still
 add one by hand). Linear is evaluated only when `constant` holds, intentionally:
 an unstable constant offset is not made believable by adding a slope.
+Implementation notes (M4a): a sixth bucket `inconsistent_sign` (a window beyond the agreement band
+that does not share the pooled sign) proposes nothing; the precedence list above leaves that case
+unnamed. If the manual readings carry more than one `stage_reference`, the response lists them in
+`inputs.manual_stage_references`, adds the gap `mixed_manual_datums` and proposes nothing. A period too
+short to cut into `SUBWINDOW_COUNT` windows of at least one second is 422.
 Which bucket stations 280 and 450 land in is computed offline on the pilot files
 (local-only) before the constants are fixed; nothing here claims it. Auto-apply
 is out of scope.
