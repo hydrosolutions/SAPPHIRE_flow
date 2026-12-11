@@ -32,14 +32,16 @@ with the named standard.
 
 ## Science documentation
 
-The [science landing page](science-models.html) follows one forecast from inputs
-to verification. The detail pages cover [inputs and catchments](forecast-inputs.html),
+The [science landing page](science-models.html) describes the forecast target,
+methods, limitations and model development status. The detail pages cover [inputs and catchments](forecast-inputs.html),
 [models and uncertainty](forecast-models.html), [forecast evaluation](forecast-evaluation.html),
 and [scientific references](science-references.html). Preserve the science
 landing page anchors when moving content. Describe methods and examples in
-terms that apply across deployments. Use deployment-specific details where
-they help interpret a measured result that has been cleared for publication.
-Label synthetic examples.
+terms that apply across deployments. Date the
+[model development status](science-models.html#development-status) to the inventory
+or evidence it describes. Record changes to the test configuration in the
+model card and identify the benchmark and evaluation setup with any released
+results. Label synthetic examples.
 
 ## Repository sources
 

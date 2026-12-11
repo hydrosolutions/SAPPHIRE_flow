@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="How SAPPHIRE Flow turns weather forecasts and gauge observations into streamflow forecasts, and how to evaluate them.">
+    <meta name="description" content="Streamflow modelling methods, their limitations, and dated model-development status for SAPPHIRE Flow.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Science &amp; models · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css?v=2">
@@ -41,99 +41,88 @@
 
       <article class="reference-reader" aria-label="Science and models">
         <section aria-labelledby="forecast-chain-heading">
-          <h2 id="forecast-chain-heading">From weather to streamflow</h2>
-          <p>How much water will flow past a river gauge over the coming days, and how
-            uncertain is that estimate at each lead? Weather forecasts describe conditions
-            over an area. SAPPHIRE Flow combines that forcing with information about the
-            upstream catchment and its recent state to forecast discharge at a station.</p>
-          <figure class="forecast-chain">
-            <ol>
-              <li><a href="forecast-inputs.html#at-issue">Gather inputs available at issue time</a>
-                <p>Retrieve weather forecasts, recent gauge observations and the required
-                  catchment attributes.</p></li>
-              <li><a href="forecast-inputs.html#time-alignment">Align the inputs</a>
-                <p>Match spatial representation, physical units and reporting windows to
-                  the station’s assigned model.</p></li>
-              <li><a href="forecast-models.html#machine-learning">Generate the forecast</a>
-                <p>Run the model for its configured horizon. AquaCast CMAL estimates a
-                  discharge distribution for each lead.</p></li>
-              <li><a href="forecast-evaluation.html#benchmarking">Verify after observations arrive</a>
-                <p>Score the forecast and a persistence baseline on the same cases. Check
-                  performance by lead and for threshold exceedances.</p></li>
-            </ol>
-            <figcaption>Forecast production and retrospective verification for a station.
-              Inputs and forecast outputs depend on the assigned model.</figcaption>
-          </figure>
+          <h2 id="forecast-chain-heading">What the forecast estimates</h2>
+          <p>SAPPHIRE Flow forecasts discharge at a river gauge, in m³/s. For a daily
+            model, each value describes mean flow over a defined 24-hour period.
+            A probabilistic model estimates a distribution for each lead time,
+            conditional on the data supplied at forecast issue.</p>
+          <p>The averaging period follows the model’s declared time grid. The
+            <a href="forecaster-manual.html#forecast-window">reading guide</a> shows how a
+            station-local day maps to API timestamps.
+            Short peaks can be smoothed by a daily mean, which motivates testing
+            forecasts on a finer time step.</p>
         </section>
-        <section aria-labelledby="methods-heading">
-          <h2 id="methods-heading">Methods and sources</h2>
-          <dl class="science-topics">
-            <div id="machine-learning">
-              <dt id="ml-heading"><a href="forecast-models.html#machine-learning">Machine learning and forecast uncertainty</a></dt>
-              <dd>How a rainfall–runoff LSTM turns recent discharge, future weather and
-                catchment attributes into quantiles.</dd>
-            </div>
-            <div id="aquacast-cmal">
-              <dt id="cmal-heading"><a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card</a></dt>
-              <dd>Input windows, issue time, forecast horizon and reported quantiles for one
-                public example configuration.</dd>
-            </div>
-            <div id="training-transfer">
-              <dt id="training-heading"><a href="forecast-models.html#training-transfer">Training and transfer</a></dt>
-              <dd>Regional learning, local fine-tuning, and evaluation on held-out years or catchments.</dd>
-            </div>
-            <div id="nepal-modelling">
-              <dt id="nepal-heading"><a href="forecast-inputs.html#input-design">Spatial and temporal choices for model inputs</a></dt>
-              <dd>Weather and gauge alignment, spatial representation in steep terrain, and
-                what daily resolution can capture.</dd>
-            </div>
-            <div id="basin-attributes">
-              <dt id="basin-heading"><a href="forecast-inputs.html#basin-attributes">Catchment attributes</a></dt>
-              <dd>How to delineate contributing areas and derive terrain, land cover and
-                climate descriptors.</dd>
-            </div>
-            <div id="model-interface">
-              <dt id="model-heading"><a href="forecast-models.html#model-interface">Forecast model interface</a></dt>
-              <dd>How a model declares its required inputs and returns a forecast.</dd>
-            </div>
-            <div>
-              <dt><a href="science-references.html">Scientific references and implementation sources</a></dt>
-              <dd>Published methods, geospatial datasets, verification guidance and public code.</dd>
-            </div>
-          </dl>
-        </section>
-        <section id="limitations" aria-labelledby="limitations-heading">
-          <h2 id="limitations-heading">When to use extra caution</h2>
+
+        <section id="development-status" aria-labelledby="development-heading">
+          <h2 id="development-heading">Model development status</h2>
+          <p>As of <time datetime="2026-12-10">10 December 2026</time>.</p>
           <dl>
-            <dt id="stale-observations">Stale or missing observations</dt>
-            <dd>A model that uses recent gauge readings depends on their freshness and quality.
-              Check which reading was available at issue time and compare its age with
-              the station’s expected reporting interval. If a reading is overdue, check
-              whether the station was expected to report and whether collection was paused.
-              Consider how any gaps affect the model’s view of current flow.
-              <a href="forecast-inputs.html#at-issue">Inputs available at issue time</a> ·
-              <a href="forecaster-manual.html#forecast-freshness">Forecast freshness and status</a>.</dd>
-            <dt>Rapid rises within a forecast period</dt>
-            <dd>A daily mean can smooth a short flood peak. Check the averaging period before
-              comparing a forecast with a threshold or using it to assess the timing of a rise.
-              <a href="forecast-inputs.html#time-alignment">Time windows and units</a>.</dd>
-            <dt>Uncertain weather and streamflow</dt>
-            <dd>A predictive interval describes uncertainty given the inputs to that run.
-              Weather scenarios can change the predicted flow. Assess coverage and interval
-              width at the lead of interest when verification is available.
-              <a href="forecast-models.html#machine-learning">Interpreting forecast uncertainty</a>.</dd>
-            <dt>Unfamiliar catchments or flow conditions</dt>
-            <dd>Performance from one catchment or season may transfer poorly to another,
-              especially for rare high flows. Examine local evidence from comparable cases
-              and check whether the inputs match those the model requires.
-              <a href="forecast-models.html#training-transfer">Training and transfer</a>.</dd>
+            <dt>Daily models under test</dt>
+            <dd>Static Encoder CMAL and Static Encoder Engression are the two
+              AquaCast models under test. CMAL-small was used to develop and
+              exercise the model onboarding workflow.
+              <a href="forecast-models.html#aquacast-cmal">Models under test</a>.</dd>
+            <dt>Sub-daily model in development</dt>
+            <dd>A research candidate predicts discharge at three-hour resolution with a
+              multi-timescale LSTM that uses daily and hourly inputs.
+              Integration requires delivery of both time grids to the model and
+              unit conversion for sub-daily output.</dd>
+            <dt>Forecast skill under review</dt>
+            <dd>Matched comparisons with persistence assess the daily models.
+              The Swiss sub-daily evaluation is planned separately and will use
+              operational forecasts from the Swiss Federal Office for the Environment
+              (FOEN) as a benchmark. Flood detection and peak timing are priorities
+              for that study. Measured verification results are coming soon.
+              <a href="forecast-evaluation.html">Forecast evaluation methods</a>.</dd>
           </dl>
         </section>
 
+        <section aria-labelledby="methods-heading">
+          <h2 id="methods-heading">How AquaCast represents catchment response</h2>
+          <p id="machine-learning"><span id="ml-heading"></span>The two AquaCast
+            models combine time-varying inputs with a learned representation of
+            catchment attributes. Recent discharge and weather help represent
+            antecedent conditions, including wetness and storage. Forecast weather
+            describes forcing over the horizon.</p>
+          <p id="aquacast-cmal"><span id="cmal-heading"></span>CMAL fits a mixture of
+            asymmetric discharge distributions and reports quantiles at each lead.
+            Engression generates sample discharge trajectories across the forecast
+            horizon. Each trajectory retains the sequence of flows from one sample.
+            <a href="forecast-models.html#machine-learning">Forecast distributions and trajectories</a>.</p>
+          <p id="training-transfer"><span id="training-heading"></span>The static
+            encoder maps basin descriptors to a learned set of features. Fine-tuning
+            the encoder adapts how a pretrained model represents the local basins
+            while keeping its other weights fixed.
+            <a href="forecast-models.html#training-transfer">Training and transfer</a>.</p>
+          <p id="nepal-modelling"><span id="nepal-heading"></span><span id="basin-attributes"></span><span id="basin-heading"></span>
+            <a href="forecast-inputs.html">Forecast inputs and catchment representation</a>.</p>
+          <p id="model-interface"><span id="model-heading"></span><a href="forecast-models.html#model-interface">Model interface</a> ·
+            <a href="science-references.html">Scientific references</a>.</p>
+        </section>
+
+        <section id="limitations" aria-labelledby="limitations-heading">
+          <h2 id="limitations-heading">Where skill may change</h2>
+          <dl>
+            <dt id="stale-observations">Gaps in recent discharge</dt>
+            <dd>Models that use recent gauge data have less information about
+              the catchment’s current state when those inputs are stale or missing.
+              <a href="forecaster-manual.html#forecast-freshness">Freshness and status fields</a>.</dd>
+            <dt>Rapid rises</dt>
+            <dd>A 24-hour mean may stay below a threshold even when flow exceeds
+              it for part of the day. Shorter-period forecasts need corresponding
+              observations and local verification.</dd>
+            <dt>Transfer and extremes</dt>
+            <dd>New catchments, new weather sources and rare high flows can be
+              poorly represented in training. Evaluation across time, locations
+              and lead times helps establish where the model generalizes.</dd>
+          </dl>
+        </section>
         <section aria-labelledby="evidence-heading">
           <h2 id="evidence-heading">Performance evidence</h2>
-          <p>Measured forecast verification results are coming soon.
-            <a href="forecast-evaluation.html">Forecast evaluation methods</a>.</p>
+          <p>Studies in the <a href="science-references.html">scientific references</a>
+            inform the choice of methods. The
+            <a href="forecast-evaluation.html#evidence-and-limits">verification results</a>
+            will show how the tested SAPPHIRE Flow configurations perform.</p>
         </section>
       </article>
     </main>

@@ -64,6 +64,11 @@
                 <p>Evaluates probabilistic neural rainfall–runoff methods, including CMAL,
                   and discusses reliability and sharpness.</p>
               </li>
+              <li id="engression">
+                <a href="https://arxiv.org/abs/2307.00835">Shen and Meinshausen, Engression: Extrapolation through the Lens of Distributional Regression</a>
+                <p>Introduces distributional regression by sampling from a neural generator.
+                  AquaCast applies this approach to discharge trajectories.</p>
+              </li>
               <li id="multiscale">
                 <a href="https://doi.org/10.5194/hess-25-2045-2021">Gauch et al. (2021), Rainfall–runoff prediction at multiple timescales with a single Long Short-Term Memory network</a>
                 <p>Studies distinct daily and subdaily prediction timescales in an LSTM
@@ -118,8 +123,8 @@
             <h2 id="implementation-heading">Public implementation</h2>
             <ul class="references">
               <li>
-                <a href="forecast-models.html#aquacast-cmal">AquaCast CMAL model card</a>
-                <p>The example model’s inputs, forecast horizon and reported quantiles.</p>
+                <a href="forecast-models.html#aquacast-cmal">AquaCast models under test</a>
+                <p>Static Encoder CMAL and Engression, their daily inputs and their forecast outputs.</p>
               </li>
               <li>
                 <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface</a>
