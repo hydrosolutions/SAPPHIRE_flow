@@ -21,6 +21,7 @@ _CONTRACT = (
 _EXPECTED_PATHS = {
     f"{PREFIX}/diagnosis",
     f"{PREFIX}/records",
+    f"{PREFIX}/suggestion",
     f"{PREFIX}/records/{{record_id}}",
 }
 

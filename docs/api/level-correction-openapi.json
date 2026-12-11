@@ -646,6 +646,153 @@
         "title": "LevelCorrectionRecordList",
         "type": "object"
       },
+      "LevelCorrectionSuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "bucket": {
+            "enum": [
+              "insufficient_data",
+              "no_correction_justified",
+              "consistent_sign_unstable_size",
+              "inconsistent_sign",
+              "constant",
+              "linear"
+            ],
+            "title": "Bucket",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/SuggestionInputs"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "pairs_missing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pairs Missing"
+          },
+          "pooled": {
+            "$ref": "#/components/schemas/OffsetEstimateOut"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposedRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provisional": {
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "window_from": {
+            "format": "date-time",
+            "title": "Window From",
+            "type": "string"
+          },
+          "window_to": {
+            "format": "date-time",
+            "title": "Window To",
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WindowOut"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "station_id",
+          "window_from",
+          "window_to",
+          "notice",
+          "bucket",
+          "reason",
+          "pooled",
+          "windows",
+          "proposal",
+          "pairs_missing",
+          "provisional",
+          "assumptions",
+          "inputs",
+          "gaps"
+        ],
+        "title": "LevelCorrectionSuggestion",
+        "type": "object"
+      },
+      "OffsetEstimateOut": {
+        "additionalProperties": false,
+        "properties": {
+          "offset_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset M"
+          },
+          "pair_count": {
+            "title": "Pair Count",
+            "type": "integer"
+          },
+          "standard_error_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Error M"
+          }
+        },
+        "required": [
+          "offset_m",
+          "standard_error_m",
+          "pair_count"
+        ],
+        "title": "OffsetEstimateOut",
+        "type": "object"
+      },
       "PairsDroppedOut": {
         "additionalProperties": false,
         "properties": {
@@ -673,6 +820,107 @@
           "rate_unassessed_kept"
         ],
         "title": "PairsDroppedOut",
+        "type": "object"
+      },
+      "ProposedRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "fit_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit End"
+          },
+          "fit_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Start"
+          },
+          "method": {
+            "enum": [
+              "constant",
+              "linear"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "offset_m": {
+            "title": "Offset M",
+            "type": "number"
+          },
+          "pivot_stage_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pivot Stage M"
+          },
+          "range_max_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Max M"
+          },
+          "range_min_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Min M"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "offset_m",
+          "slope",
+          "pivot_stage_m",
+          "range_min_m",
+          "range_max_m",
+          "valid_from",
+          "fit_start",
+          "fit_end",
+          "basis"
+        ],
+        "title": "ProposedRecord",
         "type": "object"
       },
       "SectionEffectOut": {
@@ -1089,6 +1337,38 @@
         "title": "StageOut",
         "type": "object"
       },
+      "SuggestionInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_by_qc_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Automatic By Qc Status",
+            "type": "object"
+          },
+          "automatic_readings": {
+            "title": "Automatic Readings",
+            "type": "integer"
+          },
+          "manual_readings": {
+            "title": "Manual Readings",
+            "type": "integer"
+          },
+          "pairs": {
+            "title": "Pairs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "automatic_readings",
+          "automatic_by_qc_status",
+          "manual_readings",
+          "pairs"
+        ],
+        "title": "SuggestionInputs",
+        "type": "object"
+      },
       "TheilSenOut": {
         "additionalProperties": false,
         "properties": {
@@ -1161,6 +1441,61 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WindowOut": {
+        "additionalProperties": false,
+        "properties": {
+          "insufficient": {
+            "title": "Insufficient",
+            "type": "boolean"
+          },
+          "offset_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset M"
+          },
+          "pair_count": {
+            "title": "Pair Count",
+            "type": "integer"
+          },
+          "period_end": {
+            "format": "date-time",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date-time",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "standard_error_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standard Error M"
+          }
+        },
+        "required": [
+          "offset_m",
+          "standard_error_m",
+          "pair_count",
+          "period_start",
+          "period_end",
+          "insufficient"
+        ],
+        "title": "WindowOut",
         "type": "object"
       }
     }
@@ -1476,6 +1811,132 @@
           }
         },
         "summary": "Level Correction Record",
+        "tags": [
+          "api-level-correction"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/level-correction/suggestion": {
+      "get": {
+        "operationId": "level_correction_suggestion_api_v1_stations__station_id__level_correction_suggestion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LevelCorrectionSuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed station or record id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or other-tenant station; unknown record."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Window invalid or too large, reading cap exceeded, or no overlap between the manual and automatic series."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The overlap default could not be determined in time."
+          }
+        },
+        "summary": "Level Correction Suggestion",
         "tags": [
           "api-level-correction"
         ]
