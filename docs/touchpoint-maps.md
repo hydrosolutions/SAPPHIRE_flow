@@ -3346,6 +3346,15 @@ restricted evidence the API role cannot read: the preview uses the stored stage 
 says so in `gaps`. Verify `tests/unit/services/test_level_correction_diagnosis.py` and
 `tests/integration/api/test_level_correction_diagnosis.py`.
 
+Stage 2 M4a adds `GET .../level-correction/suggestion` (REVIEW class, same router and window helper
+`_requested_window` as the diagnosis). `api/level_correction_suggestion.py` (response models, gaps)
+calls the pure `services/level_correction_suggestion.py` (named provisional constants, bucket
+rule) over the same pairs the diagnosis builds; it reads the tables only through `DiagnosisReader`.
+Must-not-change: on demand, nothing stored, nothing activated, no auto-apply. Changing a constant
+changes buckets; the bucket order is a contract (see `docs/spec/api-v1-review.md`). Regenerate the
+contract file; verify `tests/unit/services/test_level_correction_suggestion.py`,
+`tests/integration/api/test_level_correction_suggestion.py` and the contract and route-matrix tests.
+
 ### Level corrections (level-correction Stage 1, M1)
 
 `cli/level_corrections.py` (operator role, dry run unless `--apply`) calls

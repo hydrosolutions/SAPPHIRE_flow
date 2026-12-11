@@ -352,6 +352,25 @@ def _unchecked_counts(by_status: dict[str, int]) -> str:
     )
 
 
+def unchecked_inputs_gap(by_status: dict[str, int]) -> Gap | None:
+    if not {QcStatus.RAW.value, QcStatus.QC_UNCHECKED.value} & by_status.keys():
+        return None
+    return Gap(
+        code="unchecked_inputs",
+        detail="Some automatic readings have not been quality-checked "
+        f"({_unchecked_counts(by_status)}); the result rests on them.",
+    )
+
+
+def check_window(start: UtcDatetime, end: UtcDatetime) -> None:
+    if not start < end:
+        raise core.DiagnosisLimitError("`from` must be before `to`")
+    if end - start > MAX_WINDOW:
+        raise core.DiagnosisLimitError(
+            f"the window may not exceed {MAX_WINDOW.days} days"
+        )
+
+
 def build_diagnosis(
     reader: DiagnosisReader,
     station_id: StationId,
@@ -362,12 +381,7 @@ def build_diagnosis(
     now: UtcDatetime,
     tolerance_pct: float = core.DEFAULT_TOLERANCE_PCT,
 ) -> LevelCorrectionDiagnosis:
-    if not start < end:
-        raise core.DiagnosisLimitError("`from` must be before `to`")
-    if end - start > MAX_WINDOW:
-        raise core.DiagnosisLimitError(
-            f"the window may not exceed {MAX_WINDOW.days} days"
-        )
+    check_window(start, end)
     if not MIN_PAIRING_MINUTES <= pairing_window_minutes <= MAX_PAIRING_MINUTES:
         raise core.DiagnosisLimitError(
             f"`window` must be {MIN_PAIRING_MINUTES}-{MAX_PAIRING_MINUTES} minutes"
@@ -448,14 +462,8 @@ def build_diagnosis(
                 "manual readings with a NaN or infinite value were excluded.",
             )
         )
-    if {QcStatus.RAW.value, QcStatus.QC_UNCHECKED.value} & by_status.keys():
-        gaps.append(
-            Gap(
-                code="unchecked_inputs",
-                detail="Some automatic readings have not been quality-checked "
-                f"({_unchecked_counts(by_status)}); the result rests on them.",
-            )
-        )
+    if (unchecked := unchecked_inputs_gap(by_status)) is not None:
+        gaps.append(unchecked)
     gaps.append(Gap(code="binding_not_read", detail=RATING_FRAME_NOTE))
 
     stage = StageOut.model_validate(

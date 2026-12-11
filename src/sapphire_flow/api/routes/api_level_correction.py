@@ -24,6 +24,10 @@ from sapphire_flow.api.level_correction_records import (
     LevelCorrectionRecordList,
     to_record,
 )
+from sapphire_flow.api.level_correction_suggestion import (
+    LevelCorrectionSuggestion,
+    build_suggestion,
+)
 from sapphire_flow.api.schemas import ErrorResponse
 from sapphire_flow.api.security import (
     Principal,
@@ -154,6 +158,22 @@ def level_correction_record(
     return to_record(record)
 
 
+def _requested_window(
+    reader: DiagnosisReader,
+    station_id: StationId,
+    from_: datetime | None,
+    to: datetime | None,
+    now: datetime,
+) -> tuple[UtcDatetime, UtcDatetime]:
+    if from_ is None and to is None:
+        return _overlap_window(reader, station_id)
+    end = ensure_utc(_aware(to, "to") or now.astimezone(UTC))
+    start = ensure_utc(
+        _aware(from_, "from") or end - timedelta(days=DEFAULT_WINDOW_DAYS)
+    )
+    return start, end
+
+
 @router.get(
     "/stations/{station_id}/level-correction/diagnosis",
     response_model=LevelCorrectionDiagnosis,
@@ -184,13 +204,7 @@ def level_correction_diagnosis(
     # ends, so bound the analysis (and with it the lock) in time.
     conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
     reader = DiagnosisReader(conn)
-    if from_ is None and to is None:
-        start, end = _overlap_window(reader, sid)
-    else:
-        end = ensure_utc(_aware(to, "to") or now.astimezone(UTC))
-        start = ensure_utc(
-            _aware(from_, "from") or end - timedelta(days=DEFAULT_WINDOW_DAYS)
-        )
+    start, end = _requested_window(reader, sid, from_, to, now)
     try:
         return build_diagnosis(
             reader,
@@ -200,5 +214,39 @@ def level_correction_diagnosis(
             pairing_window_minutes=window,
             now=ensure_utc(now),
         )
+    except DiagnosisLimitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+@router.get(
+    "/stations/{station_id}/level-correction/suggestion",
+    response_model=LevelCorrectionSuggestion,
+    responses=_COMMON
+    | {
+        422: {
+            **_ERROR,
+            "description": "Window invalid or too large, reading cap exceeded, "
+            "or no overlap between the manual and automatic series.",
+        },
+        503: {
+            **_ERROR,
+            "description": "The overlap default could not be determined in time.",
+        },
+    },
+)
+def level_correction_suggestion(
+    station_id: str,
+    from_: datetime | None = Query(None, alias="from"),
+    to: datetime | None = Query(None),
+    principal: Principal = Depends(require_reviewer),
+    conn: sa.Connection = Depends(get_connection),
+    now: datetime = Depends(get_observation_clock),
+) -> LevelCorrectionSuggestion:
+    sid = _scoped_station(station_id, principal, conn)
+    conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
+    reader = DiagnosisReader(conn)
+    start, end = _requested_window(reader, sid, from_, to, now)
+    try:
+        return build_suggestion(reader, sid, start=start, end=end, now=ensure_utc(now))
     except DiagnosisLimitError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

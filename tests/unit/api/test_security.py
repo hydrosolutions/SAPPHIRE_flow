@@ -435,6 +435,7 @@ class TestRouteAuthMatrixExhaustive:
         ("GET", "/api/v1/stations/{station_id}/review-series"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/level-correction/diagnosis"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/level-correction/records"): "REVIEW",
+        ("GET", "/api/v1/stations/{station_id}/level-correction/suggestion"): "REVIEW",
         (
             "GET",
             "/api/v1/stations/{station_id}/level-correction/records/{record_id}",

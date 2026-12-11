@@ -857,6 +857,20 @@ ended records, oldest first) and `.../records/{record_id}` (one; unknown or anot
 404), same access rules. The committed contract of these routes is
 `docs/api/level-correction-openapi.json`.
 
+Stage 2 M4a adds `GET /api/v1/stations/{station_id}/level-correction/suggestion?from=&to=` (same
+access rules and window handling as the diagnosis, no `window`; 422/503 as the diagnosis). It is
+advisory and computed on request from the existing overlap pairs: nothing is stored or activated.
+The period is split into `SUBWINDOW_COUNT` equal-time windows; each pair belongs to the window of
+its manual reading. Offsets are medians; the standard error is 1.4826 x MAD / sqrt(n). `bucket` is
+the first match of: `insufficient_data` (fewer than 2 windows with `MIN_PAIRS_PER_WINDOW` pairs;
+`pairs_missing` is the fewest extra pairs that would fix it); `no_correction_justified` (pooled
+offset within `NOISE_SE_FACTOR` standard errors, or within `MIN_OFFSET_M` when the standard error is
+0); `consistent_sign_unstable_size` (all windows share the pooled sign, one lies beyond
+`AGREEMENT_SE_FACTOR` standard errors); `inconsistent_sign` (a window lies beyond the band and not
+all share the sign); otherwise `constant`, or `linear` when the pooled linear candidate wins the
+existing 0.8 rule. Only `constant` and `linear` carry a `proposal`, and only when it is storable.
+Responses carry `provisional: true`, `inputs.automatic_by_qc_status` and the diagnosis gap codes.
+
 `GET /api/v1/stations/{station_id}/level-correction/diagnosis?from=&to=&window=`
 
 Reviewer or admin token only (a consumer token gets 403); the station must be in the
