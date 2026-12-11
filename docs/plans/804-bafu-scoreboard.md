@@ -212,3 +212,9 @@ the tool is run by hand.
   0; the levels file carries no origin, so a mismatch cannot be detected from the files.
 - **Event merging on a 24 h grid:** consecutive grid steps above the level are now one event (before, adjacent
   days differed by exactly 24 h and were counted as separate events, which inflated the independent-event count).
+
+## T6 exit gate (2026-12-11)
+
+Passed. An independent reader, working from the raw hourly files and this plan without reading the code, re-computed
+two gauges (2016, 2018) on the 24 h CET-day grid and matched the tool's n and MAE for BAFU, cmal_small and
+persistence (174 rows each; MAE 20.191, 32.552, 36.604). Deployed to the mini as `dev-57af6ce4`.
