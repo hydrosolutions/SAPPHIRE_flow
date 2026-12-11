@@ -362,6 +362,31 @@ aggregation, catchment-area ratio); T1 extractor and runner (`scripts/`, aquacas
 a drop log and the train/serve diagnostics); T2 independent hand check of one issue at one gauge (inputs and stamps)
 before the full run; T3 full run and scoreboard report; T4 write the result and the frozen-bar commit here and ask the owner.
 
+#### M3 T0/T1 status (2026-12-11; the numeric bar above is unchanged)
+
+T1 is delivered as three scripts plus a unit-tested pure module (`scripts/m3_core.py`):
+`scripts/m3_extract_inputs.py` (stage 1, read-only, runs in the SAP3 worker image: DB and truth parquet to a parquet
+input bundle plus drop log) and `scripts/m3_run_model.py` (stage 2, aquacast venv, pure files: runs every member, pools the
+equal-weight mixture, writes the Plan 804 long table, a control-only table and the seam diagnostics). Smoke run: 2 gauges x
+3 issues end to end. The full 40-gauge run (T3) has not been made.
+
+Measured facts that differ from the draft above (decisions for the owner before T3):
+- The ICON archive starts per gauge, not on 2026-07-03: 2009 and 2091 from 07-03, most gauges from about 08-28/30, 2030 and
+  2205 only from 11-17. With the 168 h lookback, the issuing cycle and the archive's missing cycles the kept count is 137 issues
+  for 30 gauges, 193 for two, 111 for one, 18 for two and 0 for five (4643 gauge-issues in all), not the roughly 570 per gauge
+  the draft expects. Zero-kept gauges: 2024 (no daily MeteoSwiss reanalysis rows), 2029, 2034, 2085, 2181 (one to ten missing
+  days of BAFU truth inside the 210-day daily lookback; the model takes `max_nan` 0, so one missing day drops the issue).
+- BAFU hourly truth lacks the hour ending 00:00 on the 1st of April, May, June and July 2026 at all 40 gauges (a month-seam
+  gap in the Plan 802 history). The daily past discharge accepts a 23-hour mean (flagged in `m3_extract_inputs.py`); the 3-hourly
+  past is unaffected because the gap lies outside the evaluation lookback.
+- Past leg: the freshest earlier cycle with lead 1 to 12 h (lead 0 precipitation is zero by construction; a missing cycle is
+  covered by the next older one inside that reach, never beyond). The variant "past leg = the issuing cycle's own control member"
+  cannot be built: that cycle holds no hour before its own start; the lead-0 T2m mismatch and a fresh-versus-older-cycle seam
+  comparison are written instead.
+- Training target and ICON precipitation checks pass (see the T0 note): the 3 h target is the 3 h mean of hourly discharge;
+  precipitation is de-accumulated once. 8 of the 40 gauges are in the daily encoder's CAMELS-CH training lists; none is in the
+  3-hourly model's own basin lists. BAFU area versus statics area: ratio 1.0026 to 1.0029 at all 40.
+
 ### M4 — Fine-tune (and from scratch if needed)
 
 Fine-tune the best candidate on hourly BAFU discharge and MeteoSwiss forcing with a strict time
