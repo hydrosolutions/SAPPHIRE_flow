@@ -14,7 +14,7 @@ CHWRR has no operational data manager that is useful for them (to be confirmed b
 
 ## Decisions (owner)
 1. **User:** a CHWRR hydrologist on duty at 06:00-06:30 who needs a status overview of all stations: what arrived overnight, what needs checking.
-2. **"Needs checking" (minimum only):** no data arrived; readings failed QC; sensor disagrees with the manual gauge; a manual reading file is waiting or had conflicts; an exceptionally high or fast-rising reading (reuse the existing alert thresholds, no new check). Each station shows green/yellow/red with a one-line reason.
+2. **"Needs checking" (minimum only):** no data arrived; readings failed QC; sensor disagrees with the manual gauge; a manual reading file is waiting or had conflicts; an exceptionally high reading (reuse the existing alert thresholds, no new check); fast-rising is out of the first version. Each station shows green/yellow/red with a one-line reason.
 3. **Rollout:** level 1 look only; level 2 mark a value or period as bad with a note (excluded from forecasting, nothing deleted); level 3 apply level corrections (constant, level-dependent, and linear over time; every correction has start and end). Levels 2 and 3 write data and wait for the sign-in security review; level 3 also needs the writer role (Stage 2 plan M2-write).
 4. **Hosting:** our server for now, built so it can move to CHWRR later (own tables; the corrected-series view is the only link to forecast).
 5. **Scope:** only data that reaches us. Raw pre-filter sensor data is out of scope for this project; missing data is worded "no data received, cause unknown".
@@ -37,7 +37,7 @@ The new service calls the existing network-overview API (`src/sapphire_flow/api/
 | No data received | network-overview availability / freshness policy | yes |
 | Failed QC | network-overview `qc_status`, `latest_failed_at`, `newer_failed` | yes |
 | Above alert threshold | network-overview thresholds | yes |
-| Fast-rising reading | no existing field (no rate-of-rise outside QC config) | deferred; needs a small new field, owner decision whether worth it |
+| Fast-rising reading | no existing field (no rate-of-rise outside QC config) | OUT of first version (owner 2026-12-11); revisit if hydrologists miss it |
 | Sensor vs manual gauge | needs the gauge link table | deferred |
 | Manual file waiting / conflicts | importer is CLI dry-run only, no queryable record | deferred; needs an import-status record |
 
