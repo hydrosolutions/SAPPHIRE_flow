@@ -1,0 +1,24 @@
+import os
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class BoardSettings:
+    api_base_url: str
+    api_token: str
+    network: str
+    overnight_cutoff_hours: float = 12.0
+
+    def __post_init__(self) -> None:
+        if self.overnight_cutoff_hours <= 0:
+            raise ValueError("overnight_cutoff_hours must be positive")
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> "BoardSettings":
+        e = dict(os.environ) if env is None else env
+        return cls(
+            api_base_url=e["DQ_API_BASE_URL"].rstrip("/"),
+            api_token=e["DQ_API_TOKEN"],
+            network=e["DQ_NETWORK"],
+            overnight_cutoff_hours=float(e.get("DQ_OVERNIGHT_CUTOFF_HOURS", "12")),
+        )

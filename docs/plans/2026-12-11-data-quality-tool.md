@@ -66,3 +66,8 @@ A test at tests/unit/ asserting no module under src/sapphire_flow outside the to
 - CHWRR's answer on whether they have a data-management system with offset correction.
 - Sign-in trial on staging and the owner-commissioned security review (gate for levels 2 and 3).
 - Board is a standalone service (owner decision 2026-12-11). Reviewer noted a read-only list could start as a route in the existing API; owner chose standalone, so this stays.
+
+## Level 1 implementation (2026-12-11)
+Code: `src/sapphire_flow/dq_board/` (standalone FastAPI service; own folder inside the one package so it shares the repo's tooling and tests but is import-isolated, enforced by `tests/unit/dq_board/test_status_board.py::test_import_boundary`). It imports nothing from the rest of `sapphire_flow`: it parses the overview JSON itself.
+Run: `DQ_API_BASE_URL`, `DQ_API_TOKEN` (reviewer token), `DQ_NETWORK`, optional `DQ_OVERNIGHT_CUTOFF_HOURS` (default 12), then `uvicorn sapphire_flow.dq_board.app:main --factory`. `/` is a loading shell; `/board` holds the table and reuses the cached body on a 304.
+Rule: yellow when the value is strictly greater than the lowest threshold of the same parameter (equal is not above); the reason names the level and value. This holds only while all thresholds are ABOVE-direction (the API response carries no direction); if a direction field is added, filter to ABOVE first. `newer_failed=true` with a fresh sample is RED (a newer failed reading means check the station) and the reason says so. API errors, bad JSON or a malformed payload show 503. Not done: Docker Compose service entry (follow-up, needs token provisioning and a Caddy route), re-measurement on the deployment host.
