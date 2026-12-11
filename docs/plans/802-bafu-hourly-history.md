@@ -32,7 +32,14 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   `release_state` is 3, 2 or empty; **duplicate (station, timestamp) rows exist within one series**
   (one real value and one NaN row; station 2206 has three rows per hour in 2025-06); negative Q values
   occur (412 rows in 2025-06). Station 2251, 2206 and 2414 have tiny discharges in 2025-06 (max 2.8, 0.39
-  and 0.84 m³/s), consistent with the old unit suspicion; the files alone cannot say which source is right.
+  and 0.84 m³/s). **Resolved 2026-12-11 by cross-check:** BAFU's open-data API and bulk files state m³/s
+  and give small values (API, last 72 h: 2251 0.024, 2252 0.05, 2206 0.015, 2414 0.40 m³/s on average); our
+  stored LINDAS-derived values for the same hours are about 1000× larger (2206: stored 15.0 vs API 0.015;
+  2414 at 2026-12-10 23:00: stored 2284.7 vs API 2.293). So **LINDAS delivers litres per second for these
+  stations while labelling them m³/s: a LINDAS error**, and the bulk/API history is the correct unit. The
+  LINDAS `isLiter` flag cannot tell them apart (it is set on all river observations) and BAFU has not
+  responded about it. None of the four is among the 40 BAFU-forecast gauges, so Plan 804 is unaffected;
+  the history script keeps the files' m³/s as they are.
 - `station_no` is an integer (for example 2085). The mapping to our station codes is not assumed (T1).
 - Timestamps (see T1 and the output schema below): Plan 800 M0 item 3 says UTC interval start, but Plan 804 T1 measured that BAFU's own forecast
   and measured series stamp the **interval end**. The bulk-file convention is therefore **unverified** and is
