@@ -30,6 +30,7 @@ FrameKey = tuple[str, str]  # (source, model)
 
 SCORE_SCHEMA = {
     "grid_hours": pl.Int64,
+    "grid_origin_hours": pl.Int64,
     "source": pl.String,
     "model": pl.String,
     "data_status": pl.String,
@@ -101,6 +102,7 @@ def _rows(
 ) -> dict[str, object]:
     return {
         "grid_hours": cfg.grid_hours,
+        "grid_origin_hours": cfg.grid_origin_hours,
         "source": key[0],
         "model": key[1],
         "data_status": status.value,
@@ -262,7 +264,7 @@ def _independent_events(
     )
     sample_truth = truth.join(valid, on=["station_code", "valid_time_utc"])
     return metrics.count_independent_events(
-        metrics.observed_events(sample_truth, dict(levels))
+        metrics.observed_events(sample_truth, dict(levels), float(cfg.grid_hours))
     )
 
 

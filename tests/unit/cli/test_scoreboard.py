@@ -48,6 +48,23 @@ class TestScoreCommand:
         assert {"m1", "persistence"} <= set(scores["source"].to_list())
         assert "| m1 |" in (out / "scores.md").read_text()
 
+    def test_grid_origin_is_refused_for_grids_other_than_24h(
+        self, tmp_path: Path
+    ) -> None:
+        _write_inputs(tmp_path)
+        with pytest.raises(SystemExit, match="24 h grid only"):
+            scoreboard.main(
+                [
+                    "score",
+                    "--forecasts", str(tmp_path / "m1.parquet"),
+                    "--truth", str(tmp_path / "truth.parquet"),
+                    "--levels", str(tmp_path / "levels.parquet"),
+                    "--grid-hours", "3",
+                    "--grid-origin-hours", "-1",
+                    "--output-dir", str(tmp_path / "out"),
+                ]
+            )  # fmt: skip
+
     def test_report_renders_existing_scores(self, tmp_path: Path) -> None:
         _write_inputs(tmp_path)
         out = tmp_path / "out"

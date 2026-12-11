@@ -32,12 +32,13 @@ def render_markdown(scores: pl.DataFrame) -> str:
         return "No scores: no comparable sample.\n"
     lines: list[str] = []
     allrows = scores.filter(pl.col("lead_bucket") == "all")
-    for (grid, status), part in allrows.group_by(
-        "grid_hours", "data_status", maintain_order=True
+    for (grid, origin, status), part in allrows.group_by(
+        "grid_hours", "grid_origin_hours", "data_status", maintain_order=True
     ):
         first = part.row(0, named=True)
+        origin_text = f" (block ends {origin:+d} h from UTC grid)" if origin else ""
         lines.append(
-            f"## Grid {grid} h, {status} ({first['label']}, "
+            f"## Grid {grid} h{origin_text}, {status} ({first['label']}, "
             f"{first['n_independent_events']} independent events)"
         )
         if first["label"] == "descriptive":

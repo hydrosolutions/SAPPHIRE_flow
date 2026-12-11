@@ -261,6 +261,12 @@ class TestCoveredTimeAndSigns:
         assert s.timing_bias_h == 0.0
         assert s.timing_mae_h == 1.0
 
+    def test_consecutive_days_on_a_daily_grid_are_one_event(self) -> None:
+        days = pl.concat([truth([20.0], first_h=24), truth([20.0], first_h=48)])
+        assert metrics.observed_events(days, LEVELS, step_hours=24.0).height == 1
+        skip = pl.concat([truth([20.0], first_h=24), truth([20.0], first_h=72)])
+        assert metrics.observed_events(skip, LEVELS, step_hours=24.0).height == 2
+
     def test_observed_events_merge_across_a_truth_gap_shorter_than_24h(self) -> None:
         gappy = pl.concat([truth([20.0], first_h=1), truth([20.0], first_h=11)])
         events = metrics.observed_events(gappy, LEVELS)

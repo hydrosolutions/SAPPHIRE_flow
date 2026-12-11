@@ -116,7 +116,10 @@ def place_on_grid(
     """Use a table whose own step equals the grid step as it is, after moving its
     valid times by ``shift_hours`` onto the grid's end stamps (a daily model that labels
     CET day D as D 00:00 UTC needs +23 h). Raises if any stamp is then off the grid;
-    the lead is recomputed from the shifted stamp."""
+    the lead is recomputed from the shifted stamp. A block that starts before the issue
+    time is dropped, as in ``regrid_forecast``. An hourly grid needs no placement."""
+    if step_hours == 1:
+        return fc
     shifted = fc.with_columns(
         (pl.col("valid_time_utc") + pl.duration(seconds=int(shift_hours * 3600))).alias(
             "valid_time_utc"
@@ -133,7 +136,11 @@ def place_on_grid(
             "for this model"
         )
     return (
-        shifted.with_columns(
+        shifted.filter(
+            pl.col("valid_time_utc") - pl.duration(hours=step_hours)
+            >= pl.col("issue_time_utc")
+        )
+        .with_columns(
             (
                 (pl.col("valid_time_utc") - pl.col("issue_time_utc")).dt.total_seconds()
                 / 3600.0

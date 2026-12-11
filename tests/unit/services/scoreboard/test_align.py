@@ -76,6 +76,27 @@ class TestRegrid:
         assert out["lead_hours"].to_list() == [47.0, 71.0]
         assert out["q50"].to_list() == [1.0, 2.0]
 
+    def test_ceil_hours_boundaries_with_an_origin(self) -> None:
+        stamps = pl.DataFrame({"t": [at(23), at(24), at(46), at(47)]})
+        out = stamps.select(align.ceil_hours("t", 24, -1).alias("c"))["c"].to_list()
+        assert out == [at(23), at(47), at(47), at(47)]
+
+    def test_hourly_forecast_blocks_follow_the_grid_origin(self) -> None:
+        fc = forecast([1.0] * 48, issue_h=0, first_lead_h=1)
+        out = align.regrid_forecast(fc, 24, origin_hours=-1)
+        # the block ending h23 would need hour 0 (not forecast); only h24..h47 is whole
+        assert out["valid_time_utc"].to_list() == [at(47)]
+
+    def test_a_block_that_starts_before_the_issue_time_is_not_placed(self) -> None:
+        # label h0 + 23 h is a block (-1, 23]: it began one hour before the issue
+        fc = forecast([1.0, 2.0], issue_h=0, first_lead_h=0, step_h=24)
+        out = align.place_on_grid(fc, 24, origin_hours=-1, shift_hours=23.0)
+        assert out["valid_time_utc"].to_list() == [at(47)]
+
+    def test_an_hourly_table_is_left_as_it_is(self) -> None:
+        fc = forecast([1.0, 2.0], issue_h=0, first_lead_h=0.5, step_h=1.0)
+        assert align.place_on_grid(fc, 1).equals(fc)
+
     def test_a_table_off_the_grid_is_refused_with_the_missing_setting_named(
         self,
     ) -> None:

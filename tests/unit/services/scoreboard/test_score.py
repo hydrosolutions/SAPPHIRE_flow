@@ -231,6 +231,26 @@ class TestNativeStepModels:
         with pytest.raises(ValueError, match="stamp_shift_hours"):
             score_grid(cfg, [daily], _cet_day_truth(), {"A": 2.5})
 
+    def test_a_model_with_an_in_between_step_is_skipped_not_averaged(self) -> None:
+        two_hourly = forecast([1.0, 1.0, 1.0], source="m1", step_h=2.0, first_lead_h=2)
+        cfg = ScoreConfig(grid_hours=24, grid_origin_hours=-1)
+        assert score_grid(
+            cfg, [two_hourly], _cet_day_truth(), {"A": 2.5}
+        ).scores.is_empty()
+
+    def test_scores_record_the_grid_origin_and_the_report_shows_it(self) -> None:
+        daily = forecast([2.0, 3.0, 4.0], source="m1", first_lead_h=24, step_h=24)
+        cfg = ScoreConfig(
+            grid_hours=24,
+            grid_origin_hours=-1,
+            models={
+                "m1": ModelConfig(model="m1", training_end=None, stamp_shift_hours=23)
+            },
+        )
+        scores = score_grid(cfg, [daily], _cet_day_truth(), {"A": 2.5}).scores
+        assert set(scores["grid_origin_hours"].to_list()) == {-1}
+        assert "block ends -1 h" in render_markdown(scores)
+
     def test_a_three_hourly_model_is_scored_on_the_three_hour_grid(self) -> None:
         hourly = truth(OBS, first_h=1.0)
         blocks = align_blocks(hourly)
