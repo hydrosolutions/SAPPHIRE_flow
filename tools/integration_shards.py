@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 INTEGRATION_ROOT = "tests/integration"
 LIVE_ROOT = "tests/integration/live"
 CATCH_ALL_SHARD_ID = "rest"
-COMMON_SELECTED_ARGS = (f"--ignore={LIVE_ROOT}", "-m", "not slow")
+COMMON_SELECTED_ARGS = (f"--ignore={LIVE_ROOT}", "-m", "not slow and not timing")
 ALL_NON_LIVE_ARGS = ("--override-ini", "addopts=", f"--ignore={LIVE_ROOT}")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 

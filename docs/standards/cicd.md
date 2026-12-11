@@ -772,6 +772,8 @@ git push / open PR
 merge to main
 ```
 
+**Timing tests never block (owner decision 2026-12-11).** A test whose only failure mode is elapsed time (a scaling ratio, a latency limit) carries `@pytest.mark.timing`. The normal integration steps select `-m "not slow and not timing"`; the `Run timing tests (non-blocking)` step runs them per shard and cannot fail the job, so the `integration` aggregate stays green. A miss shows up as a yellow `CI speed needs attention` warning annotation on the run and a block in that job's step summary naming the failed tests and measured values. Treat it as a request to look at CI speed in the next round, not a test regression. Do not mark a test `timing` if it also asserts correctness: it would lose its blocking power. The Swiss overview performance gate still blocks because it also checks query count, payload size and results.
+
 Scheduled workflows run outside this push/PR path: `integration-nightly.yml` (03:00 UTC daily) covers `@pytest.mark.slow` and live-API tests, and (Plan 201 T3 layer 3) a full SEQUENTIAL `tests/unit/` run that catches test-ordering / global-state leaks the push/PR path's sharded, `-n auto` unit jobs cannot see; `live-lindas-weekly.yml` (Mondays 06:00 UTC) runs the BAFU LINDAS schema check. Both accept `workflow_dispatch` for out-of-cycle runs. First-fire run IDs are recorded in workflow header comments; see `.github/workflows/integration-nightly.yml` and `live-lindas-weekly.yml` headers.
 
 ### Local validation recipe and prerequisites
@@ -787,11 +789,11 @@ uv run check tests/unit/test_check.py              # optional focused example; n
 uv run pytest tests/unit/ -n auto --cov=src/sapphire_flow --cov-report=term-missing
 set -euo pipefail
 PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args heavy)"
-uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow"
+uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing"
 PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args mid)"
-uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow"
+uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing"
 PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args rest)"
-uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow"
+uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing"
 uv run ruff format --check src/ tests/
 uv run ruff check src/ tests/
 uv run pyright --outputjson src/ > /tmp/pyright.json || true
@@ -1016,7 +1018,8 @@ Two workflow-level properties of `ci.yml` that the table below does not carry, b
 | 3 | `integration-shard` | `uv run python tools/integration_shards.py --check-partition` in the `heavy` matrix leg | current checkout and native pytest collection | Same command after `uv sync --frozen` | No |
 | 3 | `integration-shard` | `Run Swiss overview performance gate` — the `heavy` leg runs the selectable `performance` group alone with the standard non-live/non-slow filters and a distinct JUnit file; `timeout-minutes: 3` | native partition proof and integration setup | Run the exact production benchmark node with postgres | No (but requires postgres) |
 | 3 | `integration-shard` | `Upload failed Swiss overview performance evidence` (`uses: actions/upload-artifact`, one literal runner-temp JSON, `retention-days: 7`, `if-no-files-found: error`, `continue-on-error: true`, `timeout-minutes: 1`) | failed, non-cancelled `overview_performance` step in `heavy` | n/a — the local JSON remains at the configured output path | Yes — bounded failure diagnostic; upload failure cannot replace or hide the pytest failure |
-| 3 | `integration-shard` | `PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args <shard>)"` followed by `uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow" --junitxml ...` (three parallel CI jobs, one each for `heavy`, `mid` and `rest`; pytest remains serial inside each job; live-API tests belong to the nightly, not the PR path) | performance gate first in `heavy`; no extra process in `mid` or `rest` | Run each shard command separately; each needs postgres service + system deps | No (but requires postgres) |
+| 3 | `integration-shard` | `PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args <shard>)"` followed by `uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing" --junitxml ...` (three parallel CI jobs, one each for `heavy`, `mid` and `rest`; pytest remains serial inside each job; live-API tests belong to the nightly, not the PR path) | performance gate first in `heavy`; no extra process in `mid` or `rest` | Run each shard command separately; each needs postgres service + system deps | No (but requires postgres) |
+| 3 | `integration-shard` | `Run timing tests (non-blocking)` — runs the shard's own `@pytest.mark.timing` tests (`-m "timing and not slow"`); any failure becomes a `::warning::` annotation plus a step-summary block listing the failed tests, and the step always exits 0 (`timeout-minutes: 1`) | `Run integration tests` | `uv run pytest <shard args> -m "timing and not slow"` | No (but requires postgres) |
 | 3 | `integration-shard` | `Upload integration JUnit durations` (`uses: actions/upload-artifact`, unique `integration-junit-<shard>` names, `retention-days: 14`, `if: ${{ !cancelled() }}`) | integration pytest | n/a — bounded diagnostic artifact upload only | Yes — Actions artifact service |
 | 3 | `integration` | Aggregate verdict: fail unless `needs.integration-shard.result == 'success'` | `integration-shard` | n/a — local equivalent is all three shard commands passing | Yes — preserves the existing required check context |
 | 4 | `aquacast-release-image-proof` | `Prepare hosted runner capacity` — token-present only, `timeout-minutes: 2`, after checkout identity and before buildx; requires 20 GB free and conditionally validates/removes only the two stock SDK roots | exact GitHub-hosted job context | No destructive local equivalent. Contract tests execute only a temporary-root copy with fake commands. | Yes — exclusive to the disposable `ubuntu-latest` runner; never run the production script locally |
