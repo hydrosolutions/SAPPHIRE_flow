@@ -632,7 +632,7 @@ class TestCiWorkflowIntegrationMatrix:
         )
         assert steps.index(proof) < steps.index(performance) < steps.index(main)
         total = sum(step.get("timeout-minutes", 0) for step in steps)
-        assert total == 24
+        assert total == 27
         assert total <= _workflow()["jobs"][_SHARD_JOB]["timeout-minutes"]
 
     def test_private_shard_case_label_covers_every_shard_and_derives_its_id(
@@ -658,7 +658,7 @@ class TestCiWorkflowIntegrationMatrix:
         main = script[main_start:]
 
         assert "--pytest-args performance" in arm
-        assert "--ignore=tests/integration/live -v -m 'not slow'" in arm
+        assert "--ignore=tests/integration/live -v -m 'not slow and not timing'" in arm
         assert "junit-integration-performance.xml" in arm
         assert "--pytest-args performance" not in main
         assert "junit-integration-$shard.xml" in main

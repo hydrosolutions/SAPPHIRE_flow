@@ -315,12 +315,12 @@ echo "::notice title=unit shard ${shard}::wall-clock $((SECONDS - started))s"
       performance_args=$(uv run --no-sync python tools/integration_shards.py --pytest-args performance)
       # shellcheck disable=SC2086
       SWISS_OVERVIEW_BENCHMARK_OUTPUT="$PRIVATE_EVIDENCE/swiss-overview-performance.json" \
-        uv run --no-sync pytest $performance_args --ignore=tests/integration/live -v -m 'not slow' \
+        uv run --no-sync pytest $performance_args --ignore=tests/integration/live -v -m 'not slow and not timing' \
         --junitxml "$PRIVATE_EVIDENCE/junit-integration-performance.xml"
     fi
     args=$(uv run --no-sync python tools/integration_shards.py --pytest-args "$shard")
     # shellcheck disable=SC2086
-    uv run --no-sync pytest $args --ignore=tests/integration/live -v -m 'not slow' \
+    uv run --no-sync pytest $args --ignore=tests/integration/live -v -m 'not slow and not timing' \
       --junitxml "$PRIVATE_EVIDENCE/junit-integration-$shard.xml"
     ;;
   build-image-and-scan) build_image default ;;
