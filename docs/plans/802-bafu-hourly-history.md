@@ -72,8 +72,10 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   Each file is verified (gzip CRC, at least one row) before its manifest entry is written. A changed
   file on rerun is re-downloaded and replaced, and the old hash is kept in the manifest. "Latest complete
   month" means the last month before the current UTC month.
-- Series choice (decided in T1, then written here): one rule picks exactly one series per station and hour;
-  rows from the other series are kept in a separate column or file, never merged.
+- Series choice (decided in T1, then written here): one rule picks exactly one series per station and hour.
+  Rows not chosen (other `ts_name`, other `release_state`, NaN twins) are not kept in the parquet; they are
+  only counted per station and month in the manifest. T1 names the preferred `ts_name`/`release_state` and
+  lists every sentinel value found before T2 tests are written.
 - **Levels table** (`/data/bafu_hourly/event_levels.parquet`), produced by a second command:
   per gauge and per grid (hourly, 3-hourly mean on UTC blocks, UTC-day mean) the 95th percentile of
   discharge computed strictly before a `--cutoff` date (default 2026-07-01), with the stamp convention
@@ -81,8 +83,13 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   interval end). Record length in years and share of missing hours are printed. A gauge is **excluded**
   (listed with the reason) if it has under 5 years of record before the cutoff or under 80% valid hours
   in them. Day means need all 24 valid hours; 3-hour blocks all 3.
-- The units are m³/s; the BAFU forecast archive and observation store units are checked against these in T1
-  (a known unit suspicion exists for three stations, see the project memory note about 2251/2206/2414).
+  **Membership (interval-end stamps, if T1 confirms):** the value stamped t covers (t−1 h, t]. UTC day D
+  holds the stamps D 01:00 … D+1 00:00; the 3-hour block ending at 03:00 holds stamps 01:00, 02:00, 03:00.
+  If T1 finds interval start the same rule is written with stamps D 00:00 … D 23:00. Reading across month
+  files is done on the stamps after loading all months, so the 00:00 stamp on the 1st (end convention
+  belongs to the previous day) is taken from whichever month file holds it; a missing neighbouring month
+  makes that day invalid.
+- The units are m³/s (the four litre-per-second stations were resolved above and need no handling here).
 
 ## Tasks
 
@@ -114,7 +121,8 @@ is a later plan if the evaluation proves useful), serving results through the AP
 ## Risks
 
 - Series ambiguity in the files (two `ts_name` values). T1 settles it before any output exists.
-- Interval-start means differ from LINDAS instantaneous points: both are labelled, never mixed in one score.
+- Bulk and API values are hourly means with a stamp convention fixed in T1; LINDAS gives instantaneous
+  points. Both are labelled and never mixed in one score.
 - The mini volume is 93% full: output is a few hundred MB. Check free space first, abort below 20 GiB.
 - Revision: older months may have been revised by BAFU. The manifest hash shows it on a rerun.
 
