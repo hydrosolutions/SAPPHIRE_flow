@@ -155,3 +155,20 @@ class TestSap3ToLong:
 
     def test_no_forecasts_gives_an_empty_table(self) -> None:
         assert extract.sap3_forecasts_to_long([], {}).is_empty()
+
+
+class TestBafuWindowMargin:
+    def test_run_issued_just_before_start_is_kept_for_pairing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        issued = [T0 - timedelta(hours=2), T0 - timedelta(hours=7)]
+        monkeypatch.setattr(extract, "list_run_issued_ats", lambda _b, _c: issued)
+        monkeypatch.setattr(
+            extract,
+            "read_bafu_run",
+            lambda _b, code, *, issued_at: _run(code, issued_at),
+        )
+        out = extract.extract_bafu(
+            Path("."), ["2009"], start=T0, end=T0 + timedelta(days=1)
+        )
+        assert out.runs_read == 1

@@ -11,6 +11,8 @@ _HEADLINE = (
     "csi_q75",
     "pod_q75",
     "far_q75",
+    "peak_timing_mae_h_q50",
+    "peak_size_mae_pct_q50",
     "mae",
     "nse",
     "pinball_q50",
@@ -52,8 +54,10 @@ def render_markdown(scores: pl.DataFrame) -> str:
         lines.append("")
         lines.append("| source | n | rank | " + " | ".join(_HEADLINE) + " |")
         lines.append("|---|---|---|" + "---|" * len(_HEADLINE))
-        for src in part["source"].unique(maintain_order=True):
-            sub = part.filter(pl.col("source") == src)
+        for src, model in (
+            part.select("source", "model").unique(maintain_order=True).rows()
+        ):
+            sub = part.filter((pl.col("source") == src) & (pl.col("model") == model))
             by = {r["metric"]: r for r in sub.iter_rows(named=True)}
             n = by["mae"]["n"] if "mae" in by else ""
             rank = (
@@ -62,6 +66,7 @@ def render_markdown(scores: pl.DataFrame) -> str:
                 else ""
             )
             cells = [_fmt(by[m]["value"]) if m in by else "" for m in _HEADLINE]
-            lines.append(f"| {src} | {n} | {rank} | " + " | ".join(cells) + " |")
+            name = src if src == model else f"{src}/{model}"
+            lines.append(f"| {name} | {n} | {rank} | " + " | ".join(cells) + " |")
         lines.append("")
     return "\n".join(lines)

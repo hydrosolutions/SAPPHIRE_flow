@@ -97,6 +97,19 @@ def native_step_hours(frame: pl.DataFrame) -> float:
     return float(steps.mode().sort()[0]) / 3600.0
 
 
+def split_by_model(tables: list[pl.DataFrame]) -> dict[tuple[str, str], pl.DataFrame]:
+    """One frame per (source, model); tables sharing a pair are concatenated."""
+    out: dict[tuple[str, str], list[pl.DataFrame]] = {}
+    for table in tables:
+        if table.is_empty():
+            continue
+        for key, part in table.partition_by(
+            "source", "model", as_dict=True, maintain_order=True
+        ).items():
+            out.setdefault((str(key[0]), str(key[1])), []).append(part)
+    return {k: pl.concat(v) for k, v in out.items()}
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class ModelConfig:
     model: str

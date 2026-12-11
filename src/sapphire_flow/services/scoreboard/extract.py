@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -49,15 +50,20 @@ def extract_bafu(
     *,
     start: UtcDatetime,
     end: UtcDatetime,
+    issue_margin: timedelta = timedelta(hours=6),
 ) -> BafuExtraction:
-    """Archived runs issued in ``[start, end]`` as long-table rows.
+    """Archived runs issued in ``[start - issue_margin, end]`` as long-table rows.
+
+    The margin keeps the run a first model issue time pairs with (max BAFU age 6 h).
 
     No shifting: BAFU stamps are interval ends (Plan 804 T1 a)."""
     frames: list[pl.DataFrame] = []
     read = unavailable = 0
     for code in station_codes:
         for issued in sorted(
-            t for t in list_run_issued_ats(base_path, code) if start <= t <= end
+            t
+            for t in list_run_issued_ats(base_path, code)
+            if start - issue_margin <= t <= end
         ):
             run = read_bafu_run(base_path, code, issued_at=issued)
             if not isinstance(run, BafuArchiveRun):

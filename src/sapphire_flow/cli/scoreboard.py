@@ -30,7 +30,11 @@ from sapphire_flow.services.scoreboard.schema import (
     load_model_configs,
     parse_forecast_table,
 )
-from sapphire_flow.services.scoreboard.score import ScoreConfig, score_grid
+from sapphire_flow.services.scoreboard.score import (
+    ScoreConfig,
+    assert_levels_precede_issues,
+    score_grid,
+)
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 
 if TYPE_CHECKING:
@@ -146,7 +150,7 @@ def _run_levels(args: argparse.Namespace) -> None:
     parts: list[pl.DataFrame] = []
     for g in args.grid_hours or list(_DEFAULT_GRIDS):
         found = metrics.compute_event_levels(
-            align.regrid_truth(hourly, g), window_start=args.window_start
+            align.regrid_truth(hourly, g), window_start=args.window_start, step_hours=g
         )
         parts.append(
             pl.DataFrame(
@@ -154,11 +158,15 @@ def _run_levels(args: argparse.Namespace) -> None:
                     "station_code": list(found.levels),
                     "grid_hours": g,
                     "level_m3s": list(found.levels.values()),
+                    "window_start": found.window_start,
+                    "record_end": [found.record_end[c] for c in found.levels],
                 },
                 schema={
                     "station_code": pl.String,
                     "grid_hours": pl.Int64,
                     "level_m3s": pl.Float64,
+                    "window_start": pl.Datetime("us", "UTC"),
+                    "record_end": pl.Datetime("us", "UTC"),
                 },
             )
         )
@@ -175,6 +183,7 @@ def _run_score(args: argparse.Namespace) -> None:
     tables = [parse_forecast_table(pl.read_parquet(p)) for p in args.forecasts]
     truth = pl.read_parquet(args.truth)
     levels = pl.read_parquet(args.levels)
+    assert_levels_precede_issues(levels, tables)
     models = load_model_configs(args.config) if args.config else {}
     out: list[pl.DataFrame] = []
     for g in args.grid_hours or list(_DEFAULT_GRIDS):
@@ -191,12 +200,9 @@ def _run_score(args: argparse.Namespace) -> None:
             truth,
             lv,
         )
-        log.info(
-            "scoreboard.grid_scored",
-            grid_hours=g,
-            dropped_rows=run.dropped_rows,
-            gauges_without_level=excluded,
-        )
+        for name, stages in run.dropped_rows.items():
+            log.info("scoreboard.dropped", grid_hours=g, source=name, **stages)
+        log.info("scoreboard.grid_scored", grid_hours=g, gauges_without_level=excluded)
         out.append(run.scores)
     scores = pl.concat(out)
     args.output_dir.mkdir(parents=True, exist_ok=True)

@@ -7,7 +7,7 @@ Truth frame columns: ``station_code, valid_time_utc, truth`` (hourly mean over
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 import polars as pl
 
@@ -20,6 +20,7 @@ from sapphire_flow.services.scoreboard.schema import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+K = TypeVar("K")
 KEY = ["station_code", "issue_time_utc", "valid_time_utc"]
 _QCOLS = ["q25", "q50", "q75", "q_min", "q_max"]
 
@@ -124,6 +125,7 @@ def last_truth_at_issue(
         right_on="_truth_time",
         by="station_code",
         strategy="backward",
+        check_sortedness=False,
     )
     stale = pl.col("_cut") - pl.col("_t") > pl.duration(
         seconds=int(max_staleness_hours * 3600)
@@ -196,6 +198,7 @@ def pair_bafu(
         right_on="bafu_issue_time_utc",
         by="station_code",
         strategy="backward",
+        check_sortedness=False,
         tolerance=timedelta(hours=max_age_hours),
     ).filter(pl.col("_r").is_not_null())
     out = (
@@ -225,7 +228,7 @@ def pair_bafu(
     return out.select([*FORECAST_COLUMNS, "age_hours", "bafu_issue_time_utc"]).sort(KEY)
 
 
-def common_horizon_hours(frames: Mapping[str, pl.DataFrame]) -> float:
+def common_horizon_hours(frames: Mapping[K, pl.DataFrame]) -> float:
     """Shortest horizon (max lead) among the compared sources."""
     if not frames:
         raise ValueError("no sources to compare")
@@ -239,8 +242,8 @@ def restrict_horizon(fc: pl.DataFrame, horizon_hours: float) -> pl.DataFrame:
 
 
 def same_sample(
-    frames: Mapping[str, pl.DataFrame],
-) -> tuple[dict[str, pl.DataFrame], dict[str, int]]:
+    frames: Mapping[K, pl.DataFrame],
+) -> tuple[dict[K, pl.DataFrame], dict[K, int]]:
     """Keep only (station, issue, valid) keys present in every frame.
 
     Returns the restricted frames and the number of rows dropped per source.

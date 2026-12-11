@@ -17,16 +17,21 @@ from sapphire_flow.services.scoreboard.schema import (
     DetectionQuantile,
     ModelConfig,
     native_step_hours,
+    split_by_model,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import datetime
 
 log = structlog.get_logger(__name__)
+
+FrameKey = tuple[str, str]  # (source, model)
 
 SCORE_SCHEMA = {
     "grid_hours": pl.Int64,
     "source": pl.String,
+    "model": pl.String,
     "data_status": pl.String,
     "lead_bucket": pl.String,
     "metric": pl.String,
@@ -50,11 +55,12 @@ class ScoreConfig:
 @dataclass(frozen=True, kw_only=True, slots=True)
 class ScoreRun:
     scores: pl.DataFrame
-    dropped_rows: dict[str, int]
+    # per "source/model": rows (or anchors, for `anchors_unpaired`) lost at each stage
+    dropped_rows: dict[str, dict[str, int]]
 
 
 def _contaminated_issue_keys(
-    frames: Mapping[str, pl.DataFrame], models: Mapping[str, ModelConfig]
+    frames: Mapping[FrameKey, pl.DataFrame], models: Mapping[str, ModelConfig]
 ) -> pl.DataFrame:
     """(station, issue) keys where any compared model issued before its training end."""
     parts: list[pl.DataFrame] = []
@@ -81,7 +87,7 @@ def _contaminated_issue_keys(
 
 def _rows(
     cfg: ScoreConfig,
-    source: str,
+    key: FrameKey,
     status: DataStatus,
     bucket: str,
     metric: str,
@@ -92,7 +98,8 @@ def _rows(
 ) -> dict[str, object]:
     return {
         "grid_hours": cfg.grid_hours,
-        "source": source,
+        "source": key[0],
+        "model": key[1],
         "data_status": status.value,
         "lead_bucket": bucket,
         "metric": metric,
@@ -107,12 +114,12 @@ def _rows(
 def _score_group(
     cfg: ScoreConfig,
     status: DataStatus,
-    frames: Mapping[str, pl.DataFrame],
+    frames: Mapping[FrameKey, pl.DataFrame],
     median_age: float | None,
     n_events: int,
 ) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
-    pers = frames.get(PERSISTENCE_SOURCE)
+    pers = frames.get((PERSISTENCE_SOURCE, PERSISTENCE_SOURCE))
     pers_buckets = (
         {"all": pers, **metrics.lead_bucket_frames(pers)} if pers is not None else {}
     )
@@ -132,7 +139,7 @@ def _score_group(
                         cfg, src, status, bucket, name, val, es.n, n_events, median_age
                     )
                 )
-            if src != PERSISTENCE_SOURCE and bucket in pers_buckets:
+            if src[0] != PERSISTENCE_SOURCE and bucket in pers_buckets:
                 pmae = metrics.error_scores(pers_buckets[bucket]).mae
                 out.append(
                     _rows(
@@ -153,7 +160,7 @@ def _score_group(
 def _event_rows(
     cfg: ScoreConfig,
     status: DataStatus,
-    frames: Mapping[str, pl.DataFrame],
+    frames: Mapping[FrameKey, pl.DataFrame],
     truth: pl.DataFrame,
     levels: Mapping[str, float],
     median_age: float | None,
@@ -173,8 +180,10 @@ def _event_rows(
                 ("pod", sc.pod),
                 ("far", sc.far),
                 ("csi", sc.csi),
-                ("peak_timing_error_h", sc.mean_timing_error_h),
-                ("peak_size_error_pct", sc.mean_size_error_pct),
+                ("peak_timing_bias_h", sc.timing_bias_h),
+                ("peak_timing_mae_h", sc.timing_mae_h),
+                ("peak_size_bias_pct", sc.size_bias_pct),
+                ("peak_size_mae_pct", sc.size_mae_pct),
                 ("hits", float(sc.hits)),
                 ("misses", float(sc.misses)),
                 ("false_alarms", float(sc.false_alarms)),
@@ -212,13 +221,59 @@ def _add_ranks(scores: pl.DataFrame) -> pl.DataFrame:
     )
     return (
         scores.join(
-            csi.select("grid_hours", "source", "metric", "data_status", "_rank"),
-            on=["grid_hours", "source", "metric", "data_status"],
+            csi.select(
+                "grid_hours", "source", "model", "metric", "data_status", "_rank"
+            ),
+            on=["grid_hours", "source", "model", "metric", "data_status"],
             how="left",
         )
         .with_columns(pl.col("_rank").alias("rank"))
         .drop("_rank")
     )
+
+
+def _independent_events(
+    cfg: ScoreConfig,
+    group: Mapping[FrameKey, pl.DataFrame],
+    truth: pl.DataFrame,
+    truth_hourly: pl.DataFrame,
+    levels: Mapping[str, float],
+) -> int:
+    """Independent events seen from issue times that were actually scored (not
+    dropped as ongoing, unknown, or without a level)."""
+    first = next(iter(group.values()))
+    last = align.last_truth_at_issue(
+        first, truth_hourly, lag_hours=cfg.persistence_lag_hours
+    )
+    scored = metrics.classify_issues(
+        first, dict(levels), last, detection=DetectionQuantile.Q50
+    )
+    if scored.is_empty():
+        return 0
+    valid = (
+        first.join(
+            scored.select("station_code", "issue_time_utc"), on=_ISSUE, how="semi"
+        )
+        .select("station_code", "valid_time_utc")
+        .unique()
+    )
+    sample_truth = truth.join(valid, on=["station_code", "valid_time_utc"])
+    return metrics.count_independent_events(
+        metrics.observed_events(sample_truth, dict(levels))
+    )
+
+
+_ISSUE = ["station_code", "issue_time_utc"]
+
+
+def _empty(dropped: dict[str, dict[str, int]]) -> ScoreRun:
+    return ScoreRun(scores=pl.DataFrame(schema=SCORE_SCHEMA), dropped_rows=dropped)
+
+
+def _count(
+    dropped: dict[str, dict[str, int]], key: FrameKey, stage: str, n: int
+) -> None:
+    dropped.setdefault(f"{key[0]}/{key[1]}", {})[stage] = n
 
 
 def score_grid(
@@ -227,97 +282,66 @@ def score_grid(
     truth_hourly: pl.DataFrame,
     levels: Mapping[str, float],
 ) -> ScoreRun:
-    """Score every source whose native step fits ``cfg.grid_hours`` on one grid."""
+    """Score every (source, model) whose native step fits ``cfg.grid_hours``."""
     models = cfg.models or {}
     truth = align.regrid_truth(truth_hourly, cfg.grid_hours)
-    usable: list[pl.DataFrame] = []
-    for table in forecasts:
-        if table.is_empty():
-            continue
+    dropped: dict[str, dict[str, int]] = {}
+    usable: dict[FrameKey, pl.DataFrame] = {}
+    for key, table in split_by_model(list(forecasts)).items():
         step = native_step_hours(table)
-        name = table["source"][0]
         if step > cfg.grid_hours:
-            log.info(
-                "scoreboard.source_skipped_coarser_than_grid", source=name, step=step
-            )
+            log.info("scoreboard.source_skipped_coarser_than_grid", key=key, step=step)
             continue
-        usable.append(align.regrid_forecast(table, cfg.grid_hours))
-    non_bafu = [t for t in usable if t["source"][0] != BAFU_SOURCE]
-    bafu = [t for t in usable if t["source"][0] == BAFU_SOURCE]
+        usable[key] = align.regrid_forecast(table, cfg.grid_hours)
+    non_bafu = {k: v for k, v in usable.items() if k[0] != BAFU_SOURCE}
+    bafu = {k: v for k, v in usable.items() if k[0] == BAFU_SOURCE}
     if not usable:
-        return ScoreRun(
-            scores=pl.DataFrame(schema=SCORE_SCHEMA),
-            dropped_rows={},
-        )
+        return _empty(dropped)
 
     # Anchors: issue times every non-BAFU model has (BAFU's own issue times if alone).
-    ref = non_bafu or bafu
-    anchors = ref[0].select("station_code", "issue_time_utc").unique()
+    ref = list((non_bafu or bafu).values())
+    anchors = ref[0].select(_ISSUE).unique()
     for t in ref[1:]:
-        anchors = anchors.join(
-            t.select("station_code", "issue_time_utc").unique(),
-            on=["station_code", "issue_time_utc"],
-        )
-    frames: dict[str, pl.DataFrame] = {t["source"][0]: t for t in non_bafu}
-    median_age: float | None = None
-    if bafu:
-        paired = align.pair_bafu(
-            bafu[0],
-            anchors,
-            max_age_hours=cfg.max_bafu_age_hours,
-        )
-        if not paired.is_empty():
-            ages = paired.select("issue_time_utc", "station_code", "age_hours").unique()
-            median_age = statistics.median(ages["age_hours"].to_list())
-        frames[BAFU_SOURCE] = paired.drop("age_hours", "bafu_issue_time_utc")
+        anchors = anchors.join(t.select(_ISSUE).unique(), on=_ISSUE)
+    frames: dict[FrameKey, pl.DataFrame] = dict(non_bafu)
+    ages: list[float] = []
+    for key, table in bafu.items():
+        paired = align.pair_bafu(table, anchors, max_age_hours=cfg.max_bafu_age_hours)
+        n_paired = paired.select(_ISSUE).unique().height
+        _count(dropped, key, "anchors_unpaired", anchors.height - n_paired)
+        ages += paired.select(*_ISSUE, "age_hours").unique()["age_hours"].to_list()
+        frames[key] = paired.drop("age_hours", "bafu_issue_time_utc")
+    median_age = statistics.median(ages) if ages else None
     keys = next(iter(frames.values()))
-    frames[PERSISTENCE_SOURCE] = align.persistence_forecast(
+    if keys.is_empty():
+        return _empty(dropped)
+    frames[(PERSISTENCE_SOURCE, PERSISTENCE_SOURCE)] = align.persistence_forecast(
         keys, truth_hourly, lag_hours=cfg.persistence_lag_hours
     )
-    if keys.is_empty():
-        return ScoreRun(
-            scores=pl.DataFrame(schema=SCORE_SCHEMA),
-            dropped_rows={},
-        )
     horizon = align.common_horizon_hours(
         {k: v for k, v in frames.items() if not v.is_empty()}
     )
-    frames = {
-        k: align.attach_truth(align.restrict_horizon(v, horizon), truth)
-        for k, v in frames.items()
-    }
-    frames, dropped = align.same_sample(frames)
+    staged: dict[FrameKey, pl.DataFrame] = {}
+    for key, frame in frames.items():
+        in_horizon = align.restrict_horizon(frame, horizon)
+        _count(dropped, key, "horizon", frame.height - in_horizon.height)
+        with_truth = align.attach_truth(in_horizon, truth)
+        _count(dropped, key, "no_truth", in_horizon.height - with_truth.height)
+        staged[key] = with_truth
+    frames, same = align.same_sample(staged)
+    for key, n in same.items():
+        _count(dropped, key, "same_sample", n)
     if any(f.is_empty() for f in frames.values()):
-        return ScoreRun(scores=pl.DataFrame(schema=SCORE_SCHEMA), dropped_rows=dropped)
+        return _empty(dropped)
 
     bad = _contaminated_issue_keys(frames, models)
     rows: list[dict[str, object]] = []
     for status in DataStatus:
-        group = {
-            k: (
-                v.join(
-                    bad,
-                    on=["station_code", "issue_time_utc"],
-                    how="semi" if status is DataStatus.CONTAMINATED else "anti",
-                )
-            )
-            for k, v in frames.items()
-        }
+        how = "semi" if status is DataStatus.CONTAMINATED else "anti"
+        group = {k: v.join(bad, on=_ISSUE, how=how) for k, v in frames.items()}
         if any(f.is_empty() for f in group.values()):
             continue
-        n_events = 0
-        if not next(iter(group.values())).is_empty():
-            sample_truth = truth.join(
-                next(iter(group.values()))
-                .select("station_code", "valid_time_utc")
-                .unique(),
-                on=["station_code", "valid_time_utc"],
-            )
-            n_events = metrics.count_independent_events(
-                metrics.observed_events(
-                    sample_truth, dict(levels), step_hours=cfg.grid_hours
-                )
-            )
+        n_events = _independent_events(cfg, group, truth, truth_hourly, levels)
         rows += _score_group(cfg, status, group, median_age, n_events)
         rows += _event_rows(
             cfg, status, group, truth_hourly, levels, median_age, n_events
@@ -331,3 +355,30 @@ def score_grid(
         else scores.with_columns(pl.lit(None, dtype=pl.Int64).alias("rank"))
     )
     return ScoreRun(scores=scores, dropped_rows=dropped)
+
+
+def assert_levels_precede_issues(
+    levels: pl.DataFrame, forecasts: Sequence[pl.DataFrame]
+) -> None:
+    """Refuse event levels whose record reaches the first forecast issue time."""
+    issues: list[datetime] = [
+        t["issue_time_utc"].min()  # type: ignore[misc]
+        for t in forecasts
+        if not t.is_empty()
+    ]
+    if "record_end" not in levels.columns:
+        raise LevelLeakageError("levels file has no record_end: regenerate it")
+    if not issues or levels.is_empty():
+        return
+    first_issue = min(issues)
+    leaking = levels.filter(pl.col("record_end") >= first_issue)
+    if not leaking.is_empty():
+        raise LevelLeakageError(
+            f"event levels for {leaking['station_code'].unique().to_list()} use record "
+            f"up to {leaking['record_end'].max()}, not before the first issue time "
+            f"{first_issue}"
+        )
+
+
+class LevelLeakageError(ValueError):
+    pass

@@ -50,19 +50,19 @@ class TestEventClassification:
         assert row["outcome"] == Outcome.HIT.value
         scores = metrics.event_scores(_classify(OBS))
         assert (scores.hits, scores.misses, scores.false_alarms) == (1, 0, 0)
-        assert scores.mean_timing_error_h == 0.0
-        assert scores.mean_size_error_pct == 0.0
+        assert scores.timing_bias_h == 0.0
+        assert scores.size_bias_pct == 0.0
         assert (scores.pod, scores.far, scores.csi) == (1.0, 0.0, 1.0)
 
     def test_forecast_three_hours_late_is_a_hit_with_plus_three_timing(self) -> None:
         late = [1.0, 1.0, 1.0, 1.0, 1.0, 20.0]
         scores = metrics.event_scores(_classify(late))
         assert scores.hits == 1
-        assert scores.mean_timing_error_h == 3.0
+        assert scores.timing_bias_h == 3.0
 
     def test_peak_size_error_is_a_percentage_of_the_observed_peak(self) -> None:
         scores = metrics.event_scores(_classify([1.0, 1.0, 15.0, 1.0, 1.0, 1.0]))
-        assert scores.mean_size_error_pct == pytest.approx(-25.0)
+        assert scores.size_bias_pct == pytest.approx(-25.0)
 
     def test_missed_flood_counts_a_miss(self) -> None:
         scores = metrics.event_scores(_classify([1.0] * 6))
@@ -108,14 +108,14 @@ class TestEventClassification:
             fc, LEVELS, last, detection=DetectionQuantile.Q50
         )
         assert classified["outcome"].to_list() == [Outcome.HIT.value, Outcome.HIT.value]
-        events = metrics.observed_events(truth(OBS), LEVELS, step_hours=1)
+        events = metrics.observed_events(truth(OBS), LEVELS)
         assert metrics.count_independent_events(events) == 1
 
 
 class TestEvents:
     def test_runs_closer_than_24h_are_merged_and_further_apart_are_not(self) -> None:
         values = [20.0] + [1.0] * 10 + [20.0] + [1.0] * 30 + [20.0]
-        events = metrics.observed_events(truth(values), LEVELS, step_hours=1)
+        events = metrics.observed_events(truth(values), LEVELS)
         assert events.height == 2  # gap 11 h merged; gap 31 h separate
         assert events["start"].to_list()[0] == at(1)
 
@@ -123,7 +123,7 @@ class TestEvents:
         both = pl.concat(
             [truth([1.0, 20.0], station="A"), truth([1.0, 20.0], station="B")]
         )
-        events = metrics.observed_events(both, {"A": LEVEL, "B": LEVEL}, step_hours=1)
+        events = metrics.observed_events(both, {"A": LEVEL, "B": LEVEL})
         assert events.height == 2
         assert metrics.count_independent_events(events) == 1
 
@@ -132,7 +132,7 @@ class TestEvents:
         assert metrics.sample_label(10) is SampleLabel.RANKED
 
     def test_no_events_counts_zero(self) -> None:
-        events = metrics.observed_events(truth([1.0, 2.0]), LEVELS, step_hours=1)
+        events = metrics.observed_events(truth([1.0, 2.0]), LEVELS)
         assert metrics.count_independent_events(events) == 0
 
 
@@ -150,7 +150,7 @@ class TestEventLevels:
     def test_p95_comes_from_pre_window_record_and_short_gauges_are_listed(self) -> None:
         record = pl.concat([self._record(6, "A"), self._record(2, "B")])
         window = datetime(2035, 1, 1, tzinfo=UTC)
-        found = metrics.compute_event_levels(record, window_start=window)
+        found = metrics.compute_event_levels(record, window_start=window, step_hours=1)
         assert found.levels["A"] == pytest.approx(94.05, abs=0.2)
         assert found.excluded == ("B",)
 
@@ -163,7 +163,7 @@ class TestEventLevels:
             .otherwise(pl.col("truth"))
             .alias("truth")
         )
-        found = metrics.compute_event_levels(short, window_start=window)
+        found = metrics.compute_event_levels(short, window_start=window, step_hours=1)
         assert found.levels["A"] < 100
 
 
@@ -204,3 +204,65 @@ class TestLeadBuckets:
         shown = metrics.lead_bucket_frames(fc)
         assert set(shown) == {"1-3d"}  # 0-6h, 6-24h and beyond (28 pairs) are too small
         assert shown["1-3d"].height == 48
+
+
+class TestNullQuantiles:
+    def test_pinball_divides_by_the_non_null_count_per_quantile(self) -> None:
+        df = align.attach_truth(
+            forecast([2.0, 2.0], q25=[0.0, 0.0]).with_columns(
+                pl.Series("q25", [0.0, None], dtype=pl.Float64)
+            ),
+            truth([1.0, 3.0]),
+        )
+        s = metrics.error_scores(df)
+        assert s.pinball_q25 == 0.25  # only the first pair: diff 1 * 0.25
+        assert s.pinball_q50 == 0.5
+
+
+class TestCoveredTimeAndSigns:
+    def test_five_years_means_covered_time_not_first_to_last_span(self) -> None:
+        # 6-year span but only 2 years of steps present -> excluded
+        n = int(2 * 365.25 * 24)
+        early = [at(i) for i in range(n)]
+        late = [at(24 * 365 * 6 + i) for i in range(5)]
+        record = pl.DataFrame(
+            {
+                "station_code": "A",
+                "valid_time_utc": early + late,
+                "truth": [1.0] * (n + 5),
+            }
+        ).with_columns(pl.col("valid_time_utc").cast(pl.Datetime("us", "UTC")))
+        found = metrics.compute_event_levels(
+            record, window_start=datetime(2040, 1, 1, tzinfo=UTC), step_hours=1
+        )
+        assert found.excluded == ("A",)
+
+    def test_levels_report_the_last_record_time_used(self) -> None:
+        n = int(6 * 365.25 * 24)
+        record = pl.DataFrame(
+            {
+                "station_code": "A",
+                "valid_time_utc": [at(i) for i in range(n)],
+                "truth": [1.0] * n,
+            }
+        ).with_columns(pl.col("valid_time_utc").cast(pl.Datetime("us", "UTC")))
+        found = metrics.compute_event_levels(
+            record, window_start=at(n - 10), step_hours=1
+        )
+        assert found.record_end["A"] == at(n - 11)
+
+    def test_early_and_late_errors_do_not_cancel_in_the_absolute_columns(self) -> None:
+        early = _classify([1.0, 20.0, 1.0, 1.0, 1.0, 1.0])  # peak 1 h early
+        late = _classify([1.0, 1.0, 1.0, 20.0, 1.0, 1.0])  # peak 1 h late
+        both = pl.concat(
+            [early, late.with_columns(pl.col("issue_time_utc") + pl.duration(days=1))]
+        )
+        s = metrics.event_scores(both)
+        assert s.timing_bias_h == 0.0
+        assert s.timing_mae_h == 1.0
+
+    def test_observed_events_merge_across_a_truth_gap_shorter_than_24h(self) -> None:
+        gappy = pl.concat([truth([20.0], first_h=1), truth([20.0], first_h=11)])
+        events = metrics.observed_events(gappy, LEVELS)
+        assert events.height == 1
+        assert events["end"].to_list() == [at(11)]

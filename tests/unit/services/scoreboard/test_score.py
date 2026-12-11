@@ -114,3 +114,81 @@ class TestRanking:
             "good": 1,
             "poor": 2,
         }
+
+
+class TestSeveralModelsInOneSource:
+    def test_models_sharing_a_source_name_are_scored_separately(self) -> None:
+        good = forecast(OBS[3:], source="sap3", issue_h=3).with_columns(
+            pl.lit("good").alias("model")
+        )
+        bad = forecast([1.0] * len(OBS[3:]), source="sap3", issue_h=3).with_columns(
+            pl.lit("bad").alias("model")
+        )
+        scores = _run([pl.concat([good, bad])])
+        mae = scores.filter(
+            (pl.col("metric") == "mae") & (pl.col("lead_bucket") == "all")
+        )
+        by_model = {r["model"]: r for r in mae.iter_rows(named=True)}
+        assert by_model["good"]["value"] == 0.0
+        assert by_model["bad"]["value"] > 0.0
+        assert by_model["good"]["n"] == by_model["bad"]["n"]
+        assert by_model["good"]["n"] <= len(OBS[3:])
+
+    def test_contamination_is_decided_per_model(self) -> None:
+        a = forecast(OBS[3:], source="sap3", issue_h=3).with_columns(
+            pl.lit("old").alias("model")
+        )
+        b = forecast(OBS[3:], source="sap3", issue_h=3).with_columns(
+            pl.lit("new").alias("model")
+        )
+        models = {"old": ModelConfig(model="old", training_end=date(2026, 8, 1))}
+        scores = _run([pl.concat([a, b])], models=models)
+        status = scores.filter(
+            (pl.col("metric") == "mae") & (pl.col("lead_bucket") == "all")
+        )
+        # same issue time: contaminated if ANY compared model is; both rows share it
+        assert set(status["data_status"].to_list()) == {"contaminated"}
+
+
+class TestStagesAndGrids:
+    def test_dropped_rows_are_counted_per_stage_and_source(self) -> None:
+        model = forecast(OBS[3:], source="m1", issue_h=3)  # leads 1..9
+        short_truth = truth(OBS[:8], first_h=1.0)  # truth ends at hour 8
+        bafu_old = forecast(OBS[1:], source="bafu", issue_h=-10)
+        run = score_grid(
+            ScoreConfig(grid_hours=1), [model, bafu_old], short_truth, LEVELS
+        )
+        assert run.dropped_rows["bafu/bafu"]["anchors_unpaired"] == 1
+        # no BAFU pairs -> nothing is scored
+        assert run.scores.is_empty()
+
+    def test_missing_truth_rows_are_counted_for_the_model(self) -> None:
+        model = forecast(OBS[3:], source="m1", issue_h=3)  # valid hours 4..12
+        run = score_grid(
+            ScoreConfig(grid_hours=1), [model], truth(OBS[:10], first_h=1.0), LEVELS
+        )
+        assert run.dropped_rows["m1/m1"]["no_truth"] == 2
+        assert run.dropped_rows["m1/m1"]["horizon"] == 0
+
+    def test_three_hour_grid_with_an_anchor_off_the_grid(self) -> None:
+        obs = [1.0] * 6 + [20.0] * 3 + [1.0] * 15  # 24 hourly truth values
+        # BAFU issued at hour 3 (on the 3 h grid); model issued at hour 4 (off it),
+        # forecasting the truth exactly; BAFU is 1 h old at the model anchor.
+        bafu = forecast(obs[3:], source="bafu", issue_h=3)
+        model = forecast(obs[4:], source="m1", issue_h=4)
+        cfg = ScoreConfig(grid_hours=3)
+        run = score_grid(cfg, [model, bafu], truth(obs), LEVELS)
+        mae = run.scores.filter(
+            (pl.col("metric") == "mae") & (pl.col("lead_bucket") == "all")
+        )
+        by = {r["source"]: r for r in mae.iter_rows(named=True)}
+        assert by["m1"]["value"] == 0.0
+        assert by["bafu"]["n"] == by["m1"]["n"] > 0
+        # leads count from the model issue time and blocks start at/after it
+        assert by["bafu"]["median_bafu_age_h"] == 1.0
+
+    def test_independent_events_only_count_scored_issue_times(self) -> None:
+        # Flood at hours 5-6 is ongoing at the only issue time (hour 8, cut-off 6)
+        model = forecast(OBS[8:], source="m1", issue_h=8)
+        scores = _run([model])
+        assert set(scores["n_independent_events"].to_list()) == {0}

@@ -40,37 +40,50 @@ class Outcome(Enum):
 class EventLevels:
     levels: dict[str, float]
     excluded: tuple[str, ...]
+    record_end: dict[str, datetime]
+    window_start: datetime
 
 
 def compute_event_levels(
-    record: pl.DataFrame, *, window_start: datetime, min_years: float = MIN_LEVEL_YEARS
+    record: pl.DataFrame,
+    *,
+    window_start: datetime,
+    step_hours: int,
+    min_years: float = MIN_LEVEL_YEARS,
 ) -> EventLevels:
-    """P95 per gauge of the record strictly before ``window_start`` (a datetime).
+    """P95 per gauge of the record strictly before ``window_start``.
 
-    ``record``: station_code, valid_time_utc, truth on the comparison grid. A gauge with
-    less than ``min_years`` of pre-window record is excluded and listed.
+    ``record``: station_code, valid_time_utc, truth on the comparison grid. Covered
+    time is the number of grid steps present times ``step_hours`` (gaps do not
+    count). A gauge with less than ``min_years`` covered is excluded and listed.
+    The last record time used is stored per gauge so ``score`` can refuse levels
+    whose record reaches into the evaluation window.
     """
     pre = record.filter(pl.col("valid_time_utc") < window_start)
     stats = pre.group_by("station_code").agg(
         pl.col("truth").quantile(_LEVEL_QUANTILE, "linear").alias("level"),
-        (
-            (
-                pl.col("valid_time_utc").max() - pl.col("valid_time_utc").min()
-            ).dt.total_days()
-            / 365.25
-        ).alias("years"),
+        (pl.len() * step_hours / (24.0 * 365.25)).alias("years"),
+        pl.col("valid_time_utc").max().alias("record_end"),
     )
     ok = stats.filter(pl.col("years") >= min_years)
     all_codes = set(record["station_code"].unique().to_list())
-    levels = {r["station_code"]: float(r["level"]) for r in ok.iter_rows(named=True)}
-    return EventLevels(levels=levels, excluded=tuple(sorted(all_codes - set(levels))))
+    rows = list(ok.iter_rows(named=True))
+    levels = {r["station_code"]: float(r["level"]) for r in rows}
+    return EventLevels(
+        levels=levels,
+        excluded=tuple(sorted(all_codes - set(levels))),
+        record_end={r["station_code"]: r["record_end"] for r in rows},
+        window_start=window_start,
+    )
 
 
-def observed_events(
-    truth: pl.DataFrame, levels: dict[str, float], *, step_hours: float
-) -> pl.DataFrame:
-    """Runs of consecutive grid steps above the gauge level; runs separated by less than
-    24 h merged. Columns: station_code, start, end."""
+def observed_events(truth: pl.DataFrame, levels: dict[str, float]) -> pl.DataFrame:
+    """Runs of grid steps above the gauge level; runs separated by less than 24 h are
+    merged. Columns: station_code, start, end.
+
+    Accepted limitation: a stretch of missing truth longer than 24 h inside one flood
+    splits it into two events (only the above-level steps present are seen).
+    """
     rows: list[dict[str, object]] = []
     for code, level in levels.items():
         above = truth.filter(
@@ -169,12 +182,18 @@ class EventScores:
     pod: float | None
     far: float | None
     csi: float | None
-    mean_timing_error_h: float | None
-    mean_size_error_pct: float | None
+    timing_bias_h: float | None
+    timing_mae_h: float | None
+    size_bias_pct: float | None
+    size_mae_pct: float | None
 
 
 def _ratio(num: int, den: int) -> float | None:
     return num / den if den else None
+
+
+def _mean(values: pl.Series) -> float | None:
+    return float(values.sum()) / values.len() if values.len() else None
 
 
 def event_scores(classified: pl.DataFrame) -> EventScores:
@@ -184,20 +203,14 @@ def event_scores(classified: pl.DataFrame) -> EventScores:
         n.get(o.value, 0) for o in (Outcome.HIT, Outcome.MISS, Outcome.FALSE_ALARM)
     )
     hit_rows = classified.filter(pl.col("outcome") == Outcome.HIT.value)
-    timing = size = None
+    timing = pl.Series("t", [], dtype=pl.Float64)
+    size = pl.Series("s", [], dtype=pl.Float64)
     if not hit_rows.is_empty():
-        timing = float(
-            (hit_rows["fc_peak_time"] - hit_rows["obs_peak_time"])
-            .dt.total_seconds()
-            .mean()
-            / 3600.0  # type: ignore[operator]
-        )
-        size = float(
-            (
-                (hit_rows["fc_peak"] - hit_rows["obs_peak"])
-                / hit_rows["obs_peak"]
-                * 100.0
-            ).mean()  # type: ignore[operator]
+        timing = (
+            hit_rows["fc_peak_time"] - hit_rows["obs_peak_time"]
+        ).dt.total_seconds() / 3600.0
+        size = (
+            (hit_rows["fc_peak"] - hit_rows["obs_peak"]) / hit_rows["obs_peak"] * 100.0
         )
     return EventScores(
         n_issues=classified.height,
@@ -207,8 +220,10 @@ def event_scores(classified: pl.DataFrame) -> EventScores:
         pod=_ratio(hits, hits + misses),
         far=_ratio(fas, hits + fas),
         csi=_ratio(hits, hits + misses + fas),
-        mean_timing_error_h=timing,
-        mean_size_error_pct=size,
+        timing_bias_h=_mean(timing),
+        timing_mae_h=_mean(timing.abs()),
+        size_bias_pct=_mean(size),
+        size_mae_pct=_mean(size.abs()),
     )
 
 
@@ -222,10 +237,11 @@ class ErrorScores:
     nse: float | None
 
 
-def _pinball(df: pl.DataFrame, col: str, tau: float) -> float:
+def _pinball(df: pl.DataFrame, col: str, tau: float) -> float | None:
     diff = df["truth"] - df[col]
     loss = pl.select(pl.max_horizontal(tau * diff, (tau - 1.0) * diff)).to_series()
-    return float(loss.sum()) / loss.len()
+    loss = loss.drop_nulls()
+    return float(loss.sum()) / loss.len() if loss.len() else None
 
 
 def error_scores(df: pl.DataFrame) -> ErrorScores:
