@@ -57,7 +57,7 @@ pre-trained models.
   collection preserves forecasts.
 - Sub-daily candidate: `cmal_global_subdaily_PT` (multi-timescale LSTM, 168 h lookback,
   72 h horizon, 3 h steps, issue 00/06/12/18, P and T2m only). Trained on 2.1k basins,
-  **0 Swiss**; CAMELS-H test NSE median 0.95 at step 1, 0.74 at step 5.
+  **no Swiss basin in the 3-hourly branch (its daily encoder `cmal_pool_PT` saw CAMELS-CH to 2013)**; CAMELS-H test NSE median 0.95 at step 1, 0.74 at step 5.
 - Swiss gauges (129–165) are inside every global model's training set ⇒ **leakage risk**.
 - Google GRRR reforecasts are public Zarr on Google Cloud Storage, no key needed (the Nepal
   fetch used `streamflow/c/<chunk>`, gauge ids `subhybas_*`, issue-date and lead-time coordinates).
@@ -291,6 +291,76 @@ reanalysis forcing are labelled perfect-forcing and excluded from the BAFU compa
 **Exit gate (decision):** a table, and the owner decides: zero-shot good enough to onboard, fine-tune,
 or train from scratch. The numeric bar (for example flood POD at least BAFU's at equal FAR) is written
 down before the first run.
+
+#### M3 protocol (DRAFT 2026-12-11, written before any model run; independent review round 1 applied)
+
+Feasibility measured by a read-only check on 2026-12-11. The checkpoint (`config.yaml`, `checkpoints/best.pt`) is a
+Dropbox training folder, not in any image; it loads through aquacast's own adapter outside SAP3 (the shim is not
+involved). It has a 3-hourly branch (168 h past, 72 h ahead) and a daily branch (210 days past, 4 days ahead); **both
+take past discharge as an input**, so M3 is not an ungauged test: the model sees observed flow, as BAFU does.
+
+**What M3 can and cannot show.** The result is "zero-shot on seen basins, later period". The 3-hourly branch was
+trained on CAMELS-H and LamaH basins (no Swiss gauge in its basin lists, to be grepped by T0), but its daily encoder
+(`cmal_pool_PT`) was trained on Caravan including CAMELS-CH Swiss basins to 2013. "Clean" below means clean in time only.
+T0 lists which of the 40 gauges are CAMELS-CH (by id) and the table is split into in-CAMELS-CH and not-in. The table
+supports no claim about performance at a gauge the model has never seen (relevant for Nepal).
+
+**Run design (decided, owner may overrule):**
+- Gauges: the 40 BAFU-forecast gauges (all have the 50 statics, hourly truth and forcing); inference cost is small.
+- Issues: 00/06/12/18 UTC from the first issue whose 168 h lookback is covered (about 2026-07-18 12Z) to 2026-11-30.
+  Issues whose lookback touches the archive hole (about 08-03 to 08-12) or any uncovered hour are dropped, never
+  filled. The dropped count per gauge is printed, persistence and BAFU are scored on the same reduced set, and the
+  final issue count is written into this plan before the full run.
+- Forcing: the past leg is built from the freshest earlier ICON cycle at each hour (control member), the future leg
+  from the issuing cycle, all 21 members. Every member shares one past, so the spread covers future forcing only.
+  The pooled forecast is an equal-weight mixture of the per-member quantiles on a dense grid (a copy of the yaml; the
+  Dropbox files are never written to or committed). q_min/q_max are the pooled 5 % / 95 % quantiles, labelled so, and
+  never compared with BAFU min/max. A control-only run is kept as a second row.
+- Train/serve gap (printed beside every table; a bad result cannot be pinned on the model without it): the model was
+  trained on observed/reanalysis forcing and is served a stitched forecast past. Diagnostics: (a) per gauge, the lead-0
+  mismatch between the stitched past and the following cycle's lead-0 values; (b) a second run whose past leg is the
+  issuing cycle's own control member. Daily branch: past leg is MeteoSwiss daily reanalysis plus BAFU discharge, the 4
+  future days ICON, a mix of two sources the model never saw together; an all-ICON variant is run if the daily past can be
+  built from ICON, otherwise reported as not run. Daily boundary follows the modeller's rule (daily = CET day).
+- Units and stamps: 3 h precipitation is the sum of three hourly de-accumulated values (T0 checks once that ICON
+  precipitation is de-accumulated exactly once), T2m the mean. Aquacast stamps are interval starts, so the extractor adds
+  3 h to meet Plan 804's end-stamp convention and applies Plan 804's own convention for BAFU stamps, not a new one; the
+  hand check includes a stamp check. mm per step is converted with one catchment area per gauge: BAFU's catchment area,
+  with the ratio to the area in the 50 statics printed per gauge (a gap above 5 % is reported). The 3 h truth is the mean of
+  the hourly values, as in Plan 804; T0 states whether this matches the model's training target aggregation.
+- Comparators on the same sample: BAFU, persistence, live `cmal_small`; daily `cmal_global`, `cmal_pool_PT`, `cmal_2` only if
+  their checkpoints are as easy to load, else "not run".
+- Sample and pairing: Plan 804's same-sample rule (gauge, issue and valid time that BAFU, persistence and the model all
+  have, within the common horizon); BAFU paired to the newest run at or before the issue and at most 6 h old, so its lead is
+  longer by its age (median age printed; this slightly favours the model at short leads).
+
+**Numeric bar (frozen before the first run; any later change is logged with its reason).** Frozen at the commit that
+contains this section. All on the 3 h grid, q50, versus BAFU, per gauge then summarised:
+- Accuracy ratio R per gauge = model MAE / BAFU MAE over lead 0 to 24 h. **A**: median R ≤ 1.25 and at least 60 % of
+  gauges have R ≤ 1.5, and skill ≥ 0 (below). **B**: not A, median R ≤ 1.5. **C**: median R > 1.5 or skill < 0.
+  The 1.25 and 1.5 are owner-judgement values fixed before data: BAFU is calibrated per gauge on years of data, and a
+  25 % shortfall is about the most a fine-tune can plausibly close. Also printed (not in the rule): pooled R, MAE
+  normalised by gauge mean flow, and the buckets 0 to 6 h, 6 to 24 h, 1 to 3 d as in Plan 804.
+- Skill = 1 − MAE_model / MAE_persistence per gauge, median over gauges, leads 6 to 24 h (persistence is the last truth at
+  least 2 h before the issue, held flat; at 0 to 6 h it is too hard to beat in a dry window and is printed only). Required:
+  model skill ≥ 0 and not more than 0.05 below BAFU's skill at 6 to 24 h.
+- Floods: Plan 804's independent-event count on the same 3 h grid and sample; decidable only with at least 10. Then POD at
+  q50 at least BAFU's with FAR no more than BAFU's + 0.10; q75 also printed (never one alone). Hits, misses and false
+  alarms are printed beside the rule; it is read on the counts, with no significance claim. Expect "not decidable" in this
+  dry window (one Moderate event at one gauge since July).
+
+| accuracy \ floods | pass | fail | not decidable |
+|---|---|---|---|
+| A | onboard zero-shot (owner) | fine-tune (M4) | **provisional** onboard for evaluation only; re-run the same bar on a spring/summer 2027 window before any flood use |
+| B | fine-tune | fine-tune | fine-tune |
+| C | owner chooses: from scratch or stop | same | same |
+
+The table decides nothing alone; the owner does. A low-flow summer never approves a flood tool.
+
+**Tasks:** T0 checks (basin-list grep, CAMELS-CH ids among the 40, ICON precipitation de-accumulation, training-target
+aggregation, catchment-area ratio); T1 extractor and runner (`scripts/`, aquacast venv; writes the scoreboard long table,
+a drop log and the train/serve diagnostics); T2 independent hand check of one issue at one gauge (inputs and stamps)
+before the full run; T3 full run and scoreboard report; T4 write the result and the frozen-bar commit here and ask the owner.
 
 ### M4 — Fine-tune (and from scratch if needed)
 
