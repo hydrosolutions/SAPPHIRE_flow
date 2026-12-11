@@ -10,8 +10,6 @@ open_decisions:
   - D5 training from scratch needs compute the mini may not have (see M4); owner to choose if the M0 timing says so
   - D6 the sub-daily metric set beyond flood detection, once M3 shows where the models differ
   - D8 ForecastInterface change: none found by M0; reopen only if Plan 805 finds a gap
-  - D9 request the CombiPrecip hourly archive from MeteoSwiss (owner sends the request; draft prepared)
-  - D2r what decides the BAFU comparison while there are no floods (see M1): proposed per-gauge high-flow events
 ---
 
 # BAFU sub-daily model evaluation — vision and milestones
@@ -124,7 +122,7 @@ pre-trained models.
 | 10 | Daily global models: train ends 2016 (`cmal_global`, `cmal_small`) or 2011/2012-2018 (`cmal_pool_PT`, `cmal_2`); tests end 2018/2020. Sub-daily: train 2010–2019, test 2020–2024, no Swiss basins. | **Any Swiss window from 2021 on is clean for every global model.** The 2026 BAFU overlap is clean. 2016–2020 hindcasts are not. |
 | 3 | BAFU API hourly and 10-min Q start **1974-01-01** for most forecast gauges (not 1863); full years complete (8,760 h). Newest values lag 1–2 h. 420 stations have Q. **Bulk files are far easier**: monthly `.csv.gz`, no credentials, `https://data.bafu.admin.ch/download/water/observations/live/data/<yyyy>/water_observations_<yyyy>_data_1hour_mean_<yyyymm>.csv.gz`; hourly record ≈ 1.4 GB total, 10-min ≈ 6.8 GB. Timestamps are UTC, **interval start**. | M2a is a bulk-file backfill script, not an API crawl. The observation adapter keeps LINDAS for the live feed (instantaneous points); API/bulk values are interval-start means: record the difference. |
 | 5, 11 | Google GRRR reforecast: `gs://flood-forecasting/hydrologic_predictions/distributed_model_2026_11/reforecast/streamflow.zarr`, **issue dates 2016-01-01 to 2025-12-31, daily, lead 0–10 days daily**; 591 outlets in the Swiss box; nearest outlet within 1 km for 8 of 41 gauges, within 3 km for 18, 4–9 km for the rest. Matching is **low-to-medium confidence** (needs drainage-area check). Recalibrated 2026-11-30. | Google GRRR **ends 2025-12-31; the BAFU archive starts 2026-07-10: they never overlap.** Google vs BAFU is only possible through the operational API (waitlist) going forward. Google vs observations vs our models is possible over 2016–2025 (daily only). |
-| 4 | **No open hourly gridded archive** of Swiss precipitation or temperature. CombiPrecip hourly: rolling 14 days online; archive "on request via contact form" (2005 on a search snippet, unconfirmed). Gridded analyses are daily only. SwissMetNet stations: open archive, hourly and 10-min, 1980s on, points only. ERA5-Land: owner excluded. | New decision D9 (request CombiPrecip). M2b fallback = SwissMetNet interpolation. |
+| 4 | **No open hourly gridded archive** of Swiss precipitation or temperature. CombiPrecip hourly: rolling 14 days online; archive "on request via contact form" (2005 on a search snippet, unconfirmed). Gridded analyses are daily only. SwissMetNet stations: open archive, hourly and 10-min, 1980s on, points only. ERA5-Land: owner excluded. | Owner rule: open data only, no request (D9 withdrawn). M2b = SwissMetNet interpolation. |
 | 7, 8 | Epoch timing and the non-daily audit of reused code are **not done**. SAP3 operational input assembly has several daily-only paths (`time_step != timedelta(days=1)`). | Epoch timing moves to the M3/M4 boundary (needs hourly data). The audit becomes the first task of Plan 805. |
 
 ## What we reuse (verify each in M0; do not rebuild)
@@ -241,7 +239,7 @@ code (see reuse table), not a parallel implementation.
 
 A sub-daily alignment (issue hour and lead hour) over the BAFU archive is new code; the daily alignment
 in forecast-lab is not reused. Observations used as truth are the same series for every source.
-**Event definition (D2r, owner to confirm):** the live window has no floods. Until D2r is decided the
+**Event definition (D2r, decided by owner 2026-12-11):** the live window has no floods, so the
 comparison uses per-gauge **high-flow events** (discharge above the gauge's 95th percentile of its own
 record), scored by hit rate, false alarms, peak timing and peak size, with official BAFU danger-level
 scores added whenever such events occur (M6 spans spring and summer 2027).
@@ -262,9 +260,10 @@ points, and store which is which.
 ### M2b — Hourly forcing for the past
 
 Basin-mean hourly P and T2m for the training and fine-tuning period. M0 found no open hourly gridded
-archive. Primary: the CombiPrecip hourly archive requested from MeteoSwiss (D9) plus SwissMetNet
-hourly temperature. Fallback that works today: SwissMetNet hourly stations interpolated to the basins
-(biased in high catchments). A new reader (HDF5 for CombiPrecip, CSV for SwissMetNet) is needed either way.
+archive. Owner rule (2026-12-11, D9 withdrawn): only openly published MeteoSwiss data is used, no data requests.
+So: SwissMetNet hourly stations (precipitation and temperature) interpolated to the basins (biased in
+high catchments), plus our own ICON archive, which grows from 2026-07. The weaker precipitation
+forcing limits M3/M4 and is reported as a caveat. A new reader (CSV for SwissMetNet) is needed.
 **Exit gate:** forcing aligned to the model's 3-hourly grid, checked against ICON lead-0 on an
 overlap period.
 
