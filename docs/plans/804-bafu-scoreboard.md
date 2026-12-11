@@ -1,5 +1,6 @@
 ---
 status: READY   # set by the orchestrator 2026-12-11 after three independent reviews of the final text
+implementation: T2-T5 implemented 2026-12-11 on branch feat/804-scoreboard (code in services/scoreboard/, CLI `python -m sapphire_flow.cli.scoreboard {extract bafu|sap3|observations|levels, score, report}`); T6 exit run and T2 row-count gate need the mini and are not run
 created: 2026-12-11
 plan: 804
 title: Scoreboard that scores BAFU, our live models and offline model runs on the same gauges and hours
