@@ -95,11 +95,12 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
 
 T1 Probe, no code merged: download one month for three non-hydropeaking stations from three decades;
 compare the bulk timestamps with the stored 10-minute readings for the overlap (start or end of interval,
-as in Plan 804 T1); settle the series, duplicate and negative-value rules; confirm Q units against the
-live store for the same hours and, for 2251, 2206 and 2414, record which source is plausible (if neither
-can be shown right the gauge is excluded and listed); map `station_no` to our station codes for the 40
-gauges (**gate: all 40 mapped or listed as unmapped**); count the months that exist per year.
-**Gate:** all rules, units and the stamp convention written into this plan.
+as in Plan 804 T1) and record which month file holds the 00:00 stamp on the 1st; settle the series
+(one `ts_name` and `release_state` choice, applied consistently, not mixed hour by hour), duplicate and
+negative-value rules and list every sentinel value; set the numeric tolerance used by T4 for hourly
+agreement with the store; map `station_no` to our station codes for the 40 gauges (**gate: all 40 mapped or
+listed as unmapped**); count the months that exist per year. **Gate:** all rules, the tolerance and the
+stamp convention written into this plan.
 
 T2 The download-and-parquet command with the manifest, plus tests on small gzip fixtures (a month with
 two series, a duplicate row with a NaN twin, a negative value, both unit spellings, a missing month, a
