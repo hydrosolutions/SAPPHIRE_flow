@@ -40,6 +40,9 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   LINDAS `isLiter` flag cannot tell them apart (it is set on all river observations) and BAFU has not
   responded about it. None of the four is among the 40 BAFU-forecast gauges, so Plan 804 is unaffected;
   the history script keeps the files' m³/s as they are.
+  **Confirmed on the hydrodaten website the same day:** station pages 2206, 2414 and 2251 show discharge in
+  **l/s** (2206: 15 l/s at 11.12.2026 10:10, equal to our stored 15.0; 2251: 24 h mean 27 l/s, our store
+  27.6). So LINDAS passes the website's l/s numbers on under an m³/s label.
 - `station_no` is an integer (for example 2085). The mapping to our station codes is not assumed (T1).
 - Timestamps (see T1 and the output schema below): Plan 800 M0 item 3 says UTC interval start, but Plan 804 T1 measured that BAFU's own forecast
   and measured series stamp the **interval end**. The bulk-file convention is therefore **unverified** and is
