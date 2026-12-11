@@ -4,10 +4,10 @@ created: 2026-12-11
 plan: 804
 title: Scoreboard that scores BAFU, our live models and offline model runs on the same gauges and hours
 scope: One repeatable operator tool that reads measured discharge, the BAFU forecast archive, SAP3's stored forecasts and offline model outputs, aligns them on issue time and lead hour, and writes one table of flood-event and error scores. Sub-daily from the start. Not the model runs (M3), not Google (no overlap with BAFU, see Plan 800 M0), not a Prefect flow, not a dashboard page, not ensemble scores.
-depends_on: []
+depends_on: []   # T1–T5 need nothing; T6 needs the Plan 802 hourly history for event levels
 blocks: [800 M3]
 related: [800, 111, 198]
-open_decisions: []
+open_decisions: []   # decided 2026-12-11 by the orchestrator under the owner's D2r: event level from the pre-window record; both q50 and q75 detection reported
 source: Plan 800 M1. The owner asked (2026-12-11) to run M3 first; M3 needs this scoreboard.
 ---
 
@@ -33,9 +33,10 @@ one place where every source is scored the same way, on the same observations, a
 
 | Need | Existing code | How |
 |---|---|---|
-| Read one BAFU run (p25, median, p75, min, max, native step, quality flags) | `services/forecast_lab/bafu_archive.py`: `read_bafu_run`, run listing by issue time | Call it for every archived run, not only the newest. |
-| Station list, thresholds, observations, stored SAP3 forecasts | `services/forecast_lab/db_sources.py`, `adapters/bafu_thresholds.py` | Read-only queries. |
-| Peak and danger-level logic | `services/forecast_peaks.py`, `services/skill/service.py` | Read for definitions only. They are daily and probability based, so the hourly scoring is new code that follows the same definitions. |
+| Read one BAFU run (p25, median, p75, min, max, quality flags) | `services/forecast_lab/bafu_archive.py`: `read_bafu_run` takes any `issued_at` | Call it for every archived run. The run listing helper is private; T2 makes it public (one-line change) or lists the files itself. The native step comes from the separate step helper. |
+| Station list, thresholds, observations | `services/forecast_lab/db_sources.py`, `adapters/bafu_thresholds.py` | Read-only. `fetch_observation_window` returns only QC-passed measured readings: see Truth below. |
+| SAP3 stored forecasts by issue time | none: the existing queries return the latest or one cycle only | New read-only store query (T2). |
+| Peak and danger-level logic | `services/forecast_peaks.py`, `services/skill/service.py` | Read for definitions only (`PeakQuantile` already names q50/q75). They are daily and probability based, so the hourly scoring is new code that follows the same definitions. |
 
 New code (small, pure functions on polars frames): alignment, metrics, events.
 
@@ -44,31 +45,52 @@ New code (small, pure functions on polars frames): alignment, metrics, events.
 **One long table per source** (the only contract between extract and score):
 columns `source, model, station_code, issue_time_utc, valid_time_utc, lead_hours, q25, q50, q75`
 (BAFU publishes only these three) plus optional `q_min, q_max`, all in m³/s. A model that
-delivers an ensemble or more quantiles is reduced to the same three columns by the extractor.
+delivers an ensemble or more quantiles is reduced to the same three columns by empirical quantiles of
+the members (ensemble) or by picking the nearest published quantile levels. Offline model outputs (M3) are
+written by the M3 runner in this same table; each model's issue-time convention (for example a daily
+model's issue hour) is stated in the model's row of the small config file.
 
-**Truth:** hourly mean discharge per station from the stored 10-minute measurements (the same series for
-every source). Hours with fewer than 5 of 6 readings are missing and are skipped, never filled.
+**Truth:** hourly mean discharge per station from the stored 10-minute measured readings (the same series
+for every source). Hours with fewer than 5 of 6 readings are missing and skipped, never filled. QC: readings
+flagged as erroneous are dropped, but T1 counts how many readings above the gauge's P95 the QC removes;
+if it removes flood peaks the rule is changed before any score is computed.
 
-**Comparison grids.** (a) The 3-hourly grid of the sub-daily model (UTC): forecasts that are hourly are
-averaged to the 3-hour step, truth likewise. (b) The daily grid, so daily models take part: every source is
-averaged to the model's own daily convention, with the UTC day as the default and the local-day variant
-run as a labelled sensitivity. No source is scored on a grid finer than its own.
+**Time convention.** T1 decides whether BAFU forecast values are instants or interval means and whether
+timestamps mark interval start or end. The same convention is then applied to truth and to every
+forecast; no source is shifted by hand.
+
+**Comparison grids.** (a) The 3-hourly UTC grid of the sub-daily model. (b) The daily UTC grid, so daily
+models take part. Truth is averaged to the grid step. Quantiles are never averaged: BAFU's p25/p50/p75 are
+taken as published at the valid times that fall on the grid (averaging quantiles does not give the quantile
+of the mean); any grid coarser than a source's own step is a labelled approximation. No source is scored
+on a grid finer than its own.
+
+**Same-sample rule.** Every comparison is computed on the intersection of gauge × issue time × valid time
+that all compared sources have. The number of dropped rows per source is printed.
 
 **Pairing across sources.** Each model issue time is paired with the newest BAFU run issued at or before
 it, and the age difference is stored in the table, never hidden. Leads are always counted from the
-forecast's own issue time. Persistence is computed by the scoreboard: last measured hourly mean at the
+forecast's own issue time. Daily models are paired per issue day. The median age difference per source is
+printed. Persistence is computed by the scoreboard: last measured hourly mean at the
 issue time, held flat.
 
 **Metrics**
-- Decisive: per gauge, events above the gauge's 95th-percentile discharge: hit rate (POD), false-alarm
-  ratio (FAR), critical success index (CSI), peak timing error in hours, peak size error in percent.
-  A forecast "detects" an event when its q50 exceeds the level inside the lead window. A second row uses
-  q75, because BAFU's published band is wide and fair treatment of both is required. Official danger
-  levels run through the same code, reported only where events occurred.
-- Reported alongside: pinball loss at q25/q50/q75, mean absolute error, NSE, KGE, skill against
-  persistence, by lead bucket.
-- Every number carries its sample size. Rates carry a Wilson interval. **Minimum event count:** fewer than 10
-  events across the compared gauges means the table is labelled descriptive and no ranking is printed.
+- **Event level:** the gauge's 95th percentile of the hourly (or 3-hourly, or daily, per grid) measured
+  discharge, computed from the record strictly **before** the evaluation window (Plan 802 hourly history).
+  A gauge with less than 5 years of pre-window record is left out of event scores and listed.
+- **Event:** a run of consecutive grid steps of truth above the level; runs separated by less than 24 h
+  are merged. Per gauge and issue time: observed = any exceedance of truth inside the forecast horizon;
+  alarm = forecast exceeds the level at any valid time in the horizon. Hit = both, miss = observed only,
+  false alarm = alarm only. POD, FAR, CSI are computed from these counts. For each hit, peak timing error
+  (hours) and peak size error (percent) compare the forecast's highest value in the horizon with the
+  observed event peak inside it. Detection is reported twice: with q50 and with q75, never one alone.
+- Official BAFU danger-level scores use the same code and are printed only where events occurred (optional,
+  only if cheap).
+- Reported alongside: pinball loss at q25/q50/q75, mean absolute error, NSE, skill against persistence,
+  by lead bucket (0–6 h, 6–24 h, 1–3 d, beyond; buckets with fewer than 30 pairs are not shown).
+- Every number carries its sample size. **Minimum event count:** fewer than 10 independent events (distinct
+  days across all compared gauges, so one flood seen at several gauges counts once) means the table is
+  labelled descriptive and no ranking is printed.
 - Scores from forecasts issued before a model's training end date are marked `contaminated` and excluded
   from rankings (training end dates from Plan 800 M0 item 10 live in one small config file).
 
@@ -96,7 +118,7 @@ T5 CLI that runs extract, align and score, and writes `scores.parquet` plus a sh
 
 T6 Exit run: BAFU vs persistence vs `cmal_small` on the overlap window since 2026-07-10 for the shared
 gauges, with sample sizes. **Gate:** one independent reader re-computes two gauges by hand from the raw
-files and agrees to the printed numbers.
+files and agrees to the printed numbers; one of them has a known missing BAFU run.
 
 ## Out of scope
 
@@ -108,6 +130,7 @@ the scores, anything that writes to the stores.
 - BAFU's published band is p25–p75 only, so BAFU cannot be scored like an ensemble. Mitigation: the three
   quantile columns above.
 - Dry window: few events. Mitigation: the minimum-event rule and the 95th-percentile event definition.
+- Kept out as optional extras unless cheap: Wilson intervals, KGE, local-day variant, danger-level rerun.
 - Persistence and BAFU may be on a different hourly convention from measured data. T1 settles it before any
   score is computed.
 - Pairing BAFU runs and model issue times can favour one side if ages differ. The age difference is a table
