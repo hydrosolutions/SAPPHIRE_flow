@@ -56,14 +56,15 @@ def create_app(
     def board() -> HTMLResponse:
         try:
             result = api.fetch(cache["etag"])
-        except httpx.HTTPError as exc:
+            if result.payload is not None:
+                rows = classify_network(result.payload, clock(), cutoff)
+                cache.update(etag=result.etag, payload=result.payload)
+            else:
+                rows = classify_network(cache["payload"], clock(), cutoff)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.error("dq_board_api_unavailable", error=type(exc).__name__)
             return HTMLResponse("<p>Status data is unavailable.</p>", status_code=503)
-        if result.payload is not None:
-            cache.update(etag=result.etag, payload=result.payload)
-        payload = cache["payload"]
-        rows = classify_network(payload, clock(), cutoff)
-        return HTMLResponse(render_rows(rows, str(payload["generated_at"])))
+        return HTMLResponse(render_rows(rows, str(cache["payload"]["generated_at"])))
 
     app.add_api_route("/", index, response_class=HTMLResponse)
     app.add_api_route("/board", board, response_class=HTMLResponse)

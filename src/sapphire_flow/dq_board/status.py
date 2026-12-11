@@ -46,7 +46,9 @@ def classify_parameter(
     failed_at = obs.get("latest_failed_at")
     if (sample is None and failed_at is not None) or obs.get("newer_failed") is True:
         return ParameterStatus(
-            parameter=parameter, colour=Colour.RED, reason="readings failed QC"
+            parameter=parameter,
+            colour=Colour.RED,
+            reason="readings failed QC or a newer failed reading exists, check station",
         )
     if sample is None or _parse(sample["timestamp"]) < now - cutoff:
         return ParameterStatus(
@@ -54,10 +56,13 @@ def classify_parameter(
             colour=Colour.RED,
             reason="no data received, cause unknown",
         )
-    limits = [t["value"] for t in thresholds if t["parameter"] == parameter]
-    if limits and sample["value"] > min(limits):
+    matching = [t for t in thresholds if t["parameter"] == parameter]
+    lowest = min(matching, key=lambda t: t["value"], default=None)
+    if lowest is not None and sample["value"] > lowest["value"]:
         return ParameterStatus(
-            parameter=parameter, colour=Colour.YELLOW, reason="above alert threshold"
+            parameter=parameter,
+            colour=Colour.YELLOW,
+            reason=f"above '{lowest['danger_level']}' level ({lowest['value']})",
         )
     return ParameterStatus(parameter=parameter, colour=Colour.GREEN, reason="ok")
 
