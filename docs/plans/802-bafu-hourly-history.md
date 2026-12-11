@@ -2,6 +2,7 @@
 status: READY   # set by the orchestrator 2026-12-11 after independent reviews of the exact text (four rounds)
 created: 2026-12-11
 plan: 802
+implementation: T2+T3 on branch feat/802-bafu-hourly (scripts/backfill_bafu_hourly.py; services/bafu_hourly.py, services/bafu_event_levels.py; tests/unit/services/test_bafu_*.py). T4 (mini run) not done. Levels table = scoreboard `score --levels` columns plus record_years, valid_share, n_values; `levels --truth-out` writes the end-stamped hourly table for `scoreboard extract levels --truth`.
 title: BAFU hourly discharge history from the open bulk files, and per-gauge event levels
 scope: One operator script that downloads BAFU's open monthly hourly files, keeps discharge (Q) for the river gauges we care about, writes a parquet archive on the Mac mini, and derives a small per-gauge table of event levels (95th percentile of hourly discharge from the record before a given cut-off date). Not the live observation feed (stays on LINDAS), not 10-minute data, not water level, not a Prefect flow, not a store or schema change.
 depends_on: []
