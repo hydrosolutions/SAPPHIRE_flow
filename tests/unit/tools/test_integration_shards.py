@@ -632,7 +632,7 @@ class TestCiWorkflowIntegrationMatrix:
         )
         assert steps.index(proof) < steps.index(performance) < steps.index(main)
         total = sum(step.get("timeout-minutes", 0) for step in steps)
-        assert total == 25
+        assert total == 27
         assert total <= _workflow()["jobs"][_SHARD_JOB]["timeout-minutes"]
 
     def test_private_shard_case_label_covers_every_shard_and_derives_its_id(
