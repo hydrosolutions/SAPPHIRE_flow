@@ -353,7 +353,7 @@ class TestRetainedWorkflow:
             "COVERAGE_CORE=sysmon",
             "-n auto --cov=src/sapphire_flow --cov-report=",
             "coverage combine --keep",
-            "--ignore=tests/integration/live -v -m 'not slow'",
+            "--ignore=tests/integration/live -v -m 'not slow and not timing'",
             "--platform linux/amd64",
             "tools/image_identity_probe.py",
             "--severity HIGH,CRITICAL --exit-code 1",

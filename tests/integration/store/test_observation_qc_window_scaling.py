@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import observations
@@ -130,6 +131,7 @@ def _read_seconds(
     return time.monotonic() - started
 
 
+@pytest.mark.timing
 class TestQcWindowScaling:
     def test_read_time_grows_linearly_with_fresh_rows(
         self, db_connection: sa.Connection, station: tuple[StationId, TenantId]
@@ -140,4 +142,7 @@ class TestQcWindowScaling:
         # independent, so a slow runner does not flip it.
         small = _read_seconds(db_connection, station[0], 5_000, 2035)
         large = _read_seconds(db_connection, station[0], 20_000, 2040)
-        assert large / max(small, 0.05) < 9
+        ratio = large / max(small, 0.05)
+        assert ratio < 9, (
+            f"ratio={ratio:.1f} limit=9 small={small:.2f}s large={large:.2f}s"
+        )

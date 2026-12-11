@@ -1,5 +1,5 @@
 ---
-status: DRAFT
+status: READY   # set by the orchestrator 2026-12-11 after independent reviews of the exact text (four rounds)
 created: 2026-12-11
 plan: 802
 title: BAFU hourly discharge history from the open bulk files, and per-gauge event levels
@@ -79,8 +79,8 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
 - **Levels table** (`/data/bafu_hourly/event_levels.parquet`), produced by a second command:
   per gauge and per grid (hourly, 3-hourly mean on UTC blocks, UTC-day mean) the 95th percentile of
   discharge computed strictly before a `--cutoff` date (default 2026-07-01), with the stamp convention
-  applied so that grids match Plan 804 (the value stamped t is the mean over (t−1 h, t] if T1 confirms
-  interval end). Record length in years and share of missing hours are printed. A gauge is **excluded**
+  applied so that grids match Plan 804 (end-stamped: the value stamped t is the mean over (t−1 h, t]; the
+  bulk files are start-stamped, so one hour is added, see T1 results). Record length in years and share of missing hours are printed. A gauge is **excluded**
   (listed with the reason) if it has under 5 years of record before the cutoff or under 80% valid hours
   in them. Day means need all 24 valid hours; 3-hour blocks all 3.
   **Membership (interval-end stamps, if T1 confirms):** the value stamped t covers (t−1 h, t]. UTC day D
@@ -95,11 +95,12 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
 
 T1 Probe, no code merged: download one month for three non-hydropeaking stations from three decades;
 compare the bulk timestamps with the stored 10-minute readings for the overlap (start or end of interval,
-as in Plan 804 T1); settle the series, duplicate and negative-value rules; confirm Q units against the
-live store for the same hours and, for 2251, 2206 and 2414, record which source is plausible (if neither
-can be shown right the gauge is excluded and listed); map `station_no` to our station codes for the 40
-gauges (**gate: all 40 mapped or listed as unmapped**); count the months that exist per year.
-**Gate:** all rules, units and the stamp convention written into this plan.
+as in Plan 804 T1) and record which month file holds the 00:00 stamp on the 1st; settle the series
+(one `ts_name` and `release_state` choice, applied consistently, not mixed hour by hour), duplicate and
+negative-value rules and list every sentinel value; set the numeric tolerance used by T4 for hourly
+agreement with the store; map `station_no` to our station codes for the 40 gauges (**gate: all 40 mapped or
+listed as unmapped**); count the months that exist per year. **Gate:** all rules, the tolerance and the
+stamp convention written into this plan.
 
 T2 The download-and-parquet command with the manifest, plus tests on small gzip fixtures (a month with
 two series, a duplicate row with a NaN twin, a negative value, both unit spellings, a missing month, a
@@ -112,6 +113,37 @@ a record, a cut-off inside the data.
 T4 Run on the mini for the 40 gauges, 1974 to the latest complete month. **Gate:** per-gauge record length
 and missing share printed; the levels table exists; the levels table and counts compared with the stored 10-minute record on the overlap period for three
 gauges (hourly values agree within the T1 tolerance).
+
+## T1 results (2026-12-11, measured; probe only, nothing written)
+
+- **Bulk and API stamps mark the interval START** (value at t = mean over [t, t+1 h), UTC). Against the stored
+  10-minute readings at gauges 2016, 2018, 2085 (675 hours): start convention median 0.54%, p95 2.1%; end
+  convention median 1.5%, p95 25.8%. The live API equals the December bulk file in 72 of 72 hours per
+  gauge. **This differs from the BAFU forecast and its Measured trace, which stamp the interval END**
+  (Plan 804 T1). Rule: the stored parquet keeps the raw start stamp; consumers that need the Plan 804
+  convention add one hour (bulk stamp t is end-stamp t+1 h). With that, UTC day D holds the end-stamps
+  D 01:00 … D+1 00:00, which are exactly the start-stamps D 00:00 … 23:00, so a day never spans two month
+  files (the 00:00 stamp on the 1st is in that month's own file).
+- **Series:** use `ts_name` = `StundeMittel`. `StundeMittel_01` exists only for station 2602 from 2026-01 with
+  identical values. `release_state` is 3 in old files and 1, 2 or empty in recent ones; on our 40 gauges no
+  duplicate has two valid values. Rule: drop NaN rows, then keep one row per (station, timestamp) preferring
+  `StundeMittel`. Elsewhere duplicates exist (2206 and 2319 have three rows per hour, both valid and
+  different at 2319): those two are not forecast gauges and are not handled.
+- **Missing values** are empty strings only; no sentinel codes (-999 etc.). **Negative Q** occurs in every
+  sampled month since 1990 at small gauges (down to −66) but on none of our 40 gauges; rule stays: negative
+  becomes missing with a flag. Zeros are common and valid. Units: `m3/s` and `m³/s` only.
+- **T4 tolerance** (hourly agreement with the stored record, hours with at least 5 of 6 readings, per gauge):
+  median ≤ 1.5%, p95 ≤ 4%, max ≤ 8%. Measured: 2016 median 0.12% p95 0.64%; 2018 0.97% / 1.18%;
+  2085 0.53% / 3.7%.
+- **Mapping:** all 40 forecast-gauge codes exist in our stations table and equal BAFU `station_no`
+  (coordinates within 588 m; ours are rounded). All 40 are in the 2026 Q files. Old files lack some gauges
+  (1974-01 misses 2085, 2205, 2289, 2457, 2473, 2494, 2602, 2634), so the record start differs by gauge and
+  the 5-year rule is applied per gauge.
+- **Months:** all 12 months exist for sampled years 1972–2026 (2026-12 is the live partial month, rewritten
+  as it grows: only complete months are stored); 2027 returns 404; January 1970 and 1971 exist, 1968 and
+  earlier do not.
+- **Not measured:** the meaning of `release_state` codes; completeness of every year; whether BAFU
+  revised old months (the manifest hash will show it).
 
 ## Out of scope
 
