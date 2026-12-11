@@ -62,6 +62,27 @@ class TestRegrid:
         )
         assert at(3) not in out["valid_time_utc"].to_list()
 
+    def test_truth_blocks_follow_the_grid_origin(self) -> None:
+        # origin -1 h with a 24 h grid: blocks end 23:00 UTC (a fixed-CET day)
+        out = align.regrid_truth(truth([1.0] * 24, first_h=24), 24, origin_hours=-1)
+        assert out["valid_time_utc"].to_list() == [at(47)]
+        assert out["truth"].to_list() == [1.0]
+
+    def test_a_table_on_its_own_step_is_placed_not_averaged(self) -> None:
+        # daily labels at 00:00 UTC for CET days: +23 h lands on the 23:00 block ends
+        fc = forecast([1.0, 2.0], issue_h=0, first_lead_h=24, step_h=24)
+        out = align.place_on_grid(fc, 24, origin_hours=-1, shift_hours=23.0)
+        assert out["valid_time_utc"].to_list() == [at(47), at(71)]
+        assert out["lead_hours"].to_list() == [47.0, 71.0]
+        assert out["q50"].to_list() == [1.0, 2.0]
+
+    def test_a_table_off_the_grid_is_refused_with_the_missing_setting_named(
+        self,
+    ) -> None:
+        fc = forecast([1.0, 2.0], issue_h=0, first_lead_h=24, step_h=24)
+        with pytest.raises(ValueError, match="stamp_shift_hours"):
+            align.place_on_grid(fc, 24, origin_hours=-1)
+
     def test_native_step_is_detected(self) -> None:
         assert native_step_hours(forecast([1.0, 2.0, 3.0], step_h=3.0)) == 3.0
 

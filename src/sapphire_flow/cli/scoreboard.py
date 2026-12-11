@@ -79,6 +79,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sc.add_argument("--levels", type=Path, required=True)
     sc.add_argument("--grid-hours", type=int, action="append", default=[])
     sc.add_argument("--config", type=Path, default=None)
+    sc.add_argument("--grid-origin-hours", type=int, default=0)
     sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
     sc.add_argument("--output-dir", type=Path, required=True)
 
@@ -200,7 +201,10 @@ def _run_score(args: argparse.Namespace) -> None:
         excluded = sorted(set(truth["station_code"].unique().to_list()) - set(lv))
         run = score_grid(
             ScoreConfig(
-                grid_hours=g, max_bafu_age_hours=args.max_bafu_age_hours, models=models
+                grid_hours=g,
+                grid_origin_hours=args.grid_origin_hours,
+                max_bafu_age_hours=args.max_bafu_age_hours,
+                models=models,
             ),
             tables,
             truth,

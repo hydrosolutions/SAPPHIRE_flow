@@ -187,3 +187,18 @@ the scores, anything that writes to the stores.
 
 One PR (code, tests, docs), patch version bump, one independent review of the diff. No deployment needed:
 the tool is run by hand.
+
+## T6 findings (2026-12-11, first run on the mini)
+
+- **Bug found and fixed (branch `fix/804-daily-native-grid`):** a model whose own step equals the grid step
+  (daily model on the daily grid, 3-hourly model on the 3-hourly grid) lost every row, because the grid step
+  assumed hourly input. Such tables are now used as they are (`align.place_on_grid`), after an optional
+  per-model `stamp_shift_hours`; a table off the grid is refused with an error naming that setting. Tables
+  with other steps (for example 3-hourly on a daily grid) are skipped with a log line, not averaged.
+- **Day convention is configuration, not inference.** `score --grid-origin-hours -1` makes 24 h blocks end at
+  23:00 UTC (the fixed-CET day the modeller trains on, Plan 800 notes). A daily model that stamps CET day D as
+  `D 00:00 UTC` needs `stamp_shift_hours = 23` in `[models.<name>]`. Which day a SAP3 daily stamp stands for was
+  not settled by the data (lead-0 error 13–14% against every candidate day), so the comparison is run under both
+  readings (shift 23 and shift -1) and reported as a sensitivity, not as a result.
+- **Limit:** the event levels from Plan 802 are on UTC-day blocks; on the CET-day grid they are an approximation
+  (a one-hour shift of the block). Stated with the results.
