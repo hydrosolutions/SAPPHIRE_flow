@@ -1,5 +1,5 @@
 ---
-status: DRAFT
+status: READY   # set by the orchestrator 2026-12-11 after independent reviews of the exact text (four rounds)
 created: 2026-12-11
 plan: 802
 title: BAFU hourly discharge history from the open bulk files, and per-gauge event levels
