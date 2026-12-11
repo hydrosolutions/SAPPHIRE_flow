@@ -97,7 +97,7 @@ def _archive_filename_pattern(station_code: str) -> re.Pattern[str]:
     return re.compile(rf"^{escaped}_{_VARIANT}_(\d{{8}}T\d{{6}}Z)\.parquet$")
 
 
-def _list_run_issued_ats(base_path: Path, station_code: str) -> list[UtcDatetime]:
+def list_run_issued_ats(base_path: Path, station_code: str) -> list[UtcDatetime]:
     parsed_dir = base_path / "parsed"
     if not parsed_dir.is_dir():
         return []
@@ -129,9 +129,7 @@ def find_latest_run_issued_at(
     window (D13's "archive file missing" case, not a total failure)."""
     cutoff = ensure_utc(now - lookback)
     candidates = [
-        ts
-        for ts in _list_run_issued_ats(base_path, station_code)
-        if cutoff <= ts <= now
+        ts for ts in list_run_issued_ats(base_path, station_code) if cutoff <= ts <= now
     ]
     if not candidates:
         return None
