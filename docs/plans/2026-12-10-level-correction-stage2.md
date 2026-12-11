@@ -707,3 +707,21 @@ correction layer until the owner asks for it.
 12. **Must the Stage 2 rollout wait for the sign-in security review?**
     Recommendation: the read-only parts and the preparation can go ahead; any
     switch that lets a person write from the screen waits for the review.
+
+## Owner answers (2026-12-11)
+
+1. **Corrections: yes**, applied per period (each with its own start and end), because CHWRR also corrects some periods differently. Where the difference moves over time, the shape matters: see 5.
+2. **Never automatic.** A hydrologist applies a correction (the admin dashboard mockup already shows this); the suggestion is advice. Wording "a lead accepts" in this plan reads "a hydrologist".
+3. **Calculated discharge may train a model on days with no CHWRR value**, marked as calculated, never replacing a CHWRR value. All three routes to a correction are wanted in the end: CHWRR-supplied, hydrologist-entered, measured from overlapping readings.
+4. **Up to 20 % error is accepted on gap days.** The explanation for hydrologists belongs to the deployment's own documentation, not this repo. The training and forecast datasets must be fully transparent: each value shows its source (CHWRR or calculated), the correction used, and the rating version.
+5. **The head hydrologist wants a linear correction over time as well as a constant shift** (for example +1.9 cm at the start of a period to +4.1 cm at the end). New required shape: today only constant and level-dependent shapes exist (records, suggestion rule, and the M6a evidence/seam). Plan it with the write side; every correction needs an end date so a drift never extends past the last gauge visit.
+6. **Thresholds: advice only**, adjust after the first months.
+7. **Separate database login for writing corrections, switched off until the owner turns it on.**
+8. **Manual gauge readings enter by file import only**, as a defined workflow ("here is the file, ingest it") that reports conflicts (the importer already does: dry run by default, differences reported, supersede only when asked). No screen entry for now.
+9. **No single-reading fix**; end the wrong entry and add a new one.
+10. **5-minute readings: same limits as 10-minute, jump limit scaled to the shorter interval; loose QC only**, CHWRR hardens over the season. CHWRR already filters raw data on ingest, so filtered values appear to us as gaps.
+11. **Gauge zero points get their own metadata table**: automatic and manual gauges linked through a location, each able to carry its own datum, "assumed same" for now with an assumed/confirmed status. Today only one datum value exists on the station record and the sensor-to-curve offset is assumed zero. Not built yet.
+12. **Sign-in review**: read-only parts and preparation go ahead now; any screen write waits for the security review.
+
+### Open boundary question (owner, 2026-12-11)
+Station data management (observation correction, consistent time series) may belong in a separate operational-hydrology data assistant, outside the forecast system, which would then receive only a consistent runoff series. Asked of CHWRR whether they have a data-management system that allows offset correction. Until they answer: **minimum effort**, nothing is built beyond the merged read-only comparison and suggestions and the inactive M6a groundwork. If CHWRR already has such a system, the write side (M2-write, M5, M6b-d) shrinks to consuming its corrected data. Fallback boundary: simple QC checks plus a hydrologist-entered correction (constant or linear over time), raw data preserved, history kept; rating shifts, formal approval and reprocessing stay out of scope.
