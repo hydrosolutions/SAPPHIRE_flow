@@ -1,6 +1,6 @@
 ---
 status: DRAFT
-reviewed: 2026-12-11 one independent Claude review, NEEDS CHANGES, edits applied; not yet re-reviewed
+reviewed: 2026-12-11 two independent Claude reviews (both NEEDS CHANGES, small edits, all applied); third check optional
 created: 2026-12-11
 related: docs/plans/2026-12-10-level-correction-stage2.md
 ---
@@ -23,31 +23,37 @@ CHWRR has no operational data manager that is useful for them (to be confirmed b
 
 ## Boundary (recommended, owner agreed in principle)
 - Same repository, own folder and own deployable service; forecast code may not import it (import-boundary test).
-- Same database server; the tool owns its tables and is the only writer (separate writer login, switched off until the owner enables it). The forecast system gets read-only access to one defined view of the consistent series.
+- Same database server; the tool owns its tables and is the only writer (the shared `sapphire_correction_writer` login, switched off until the owner enables it). The forecast system gets read-only access to one defined view of the consistent series.
 - Transparency: every value in training and forecast datasets carries source (CHWRR or calculated), correction used and rating version.
 
 ## Scope of THIS plan
 Level 1 plus the boundary decision only. Split into their own plans: gauge link and zero-point tables (Stage 2 owner answer 11), levels 2-3 (marking, correcting), dataset transparency (source, correction, rating version per value). Decision 7 is recorded here only so the boundary is complete.
 
 ## Level 1 first slice (read-only, can start after READY)
-The new service calls the existing network-overview API (`src/sapphire_flow/api/network_overview.py`) with a reviewer token; it reads no tables itself and writes nothing, and respects the API's scope filtering. The freshness policy supplies "no data arrived overnight".
+Endpoint: `GET /api/v1/networks/{network}/overview?view=summary` (`src/sapphire_flow/api/routes/api_network_overview.py:33-41`), called by the new service with a reviewer token (issued and stored per `docs/standards/security.md` reviewer tokens). The service reads no tables and writes nothing; the API's scope filtering applies. Per-station fields come from `water_level` / `discharge` `latest` (`api/network_overview_schemas.py:50-60`).
 
 | Reason | Source | First slice |
 |---|---|---|
-| No data received | network-overview availability / freshness policy | yes |
-| Failed QC | network-overview `qc_status`, `latest_failed_at`, `newer_failed` | yes |
-| Above alert threshold | network-overview thresholds | yes |
-| Fast-rising reading | no existing field (no rate-of-rise outside QC config) | OUT of first version (owner 2026-12-11); revisit if hydrologists miss it |
+| No data received | `latest.sample` is null, or `latest.sample.timestamp` is older than the overnight cutoff (tool setting; proposed default 12 h before the 06:00 check). The forecast freshness policy is NOT used: it covers forecast output only (`network_overview.py:884-900`) | yes |
+| Failed QC | `latest_failed_at` / `newer_failed` (`network_overview.py:162-168`); `sample` holds eligible readings only, so failures show through these fields | yes |
+| Above alert threshold | computed by the tool: `sample.value` against per-station `thresholds` (`:392`); the API supplies no flag | yes |
+| Fast-rising reading | no existing field | OUT of first version (owner 2026-12-11); revisit if hydrologists miss it |
 | Sensor vs manual gauge | needs the gauge link table | deferred |
 | Manual file waiting / conflicts | importer is CLI dry-run only, no queryable record | deferred; needs an import-status record |
 
-Known risk: network-overview missed its 1 s target at 160/200 stations; measure before relying on it for a whole country.
+Level 1 spec (proposals, adjust in implementation review):
+- Colour: red = no data or failed QC; yellow = above threshold; green otherwise; red wins over yellow; one-line reason shown.
+- Parameters: water level and discharge, shown side by side; a station's colour is the worst of the two.
+- Network id: the deployment's configured network (one setting).
+- Query: `view=summary`; only `data_use` and `view` parameters are allowed; `provisional_rating` needs the reviewer token (`:66-67`). Use ETag/304 for repeat loads.
+- Stack: own folder, FastAPI service rendering one server-side page, no new framework.
+- Risk: the endpoint sets a 2 s statement timeout (`network_overview.py:209`) and missed a 1 s target at 160/200 stations; measure at full network size before READY for implementation and fall back to paging by station group if it times out.
 
 ## Consistent series view (a level 2 deliverable, not level 1)
 Until levels 2-3 exist the forecast reads what it reads today; level 1 adds no view. When built: columns station, timestamp, value, source (CHWRR or calculated), correction id, rating version, marked flag; same unit and time-grid conventions as observations. The forecast switches to the view behind a flag (default off) with a parity test (view equals today's series when nothing is marked). "Marked" and "calculated" stay distinct states, so calculated discharge on days without a CHWRR value (Stage 2 answer 3) is unaffected by marks.
 
 ## Writer role
-Reuses `sapphire_correction_writer` from Stage 2 M2-write; new tables of this tool get their own grants in a later migration. No second writer role.
+Level 2 marks and level 3 corrections both go through `sapphire_correction_writer` (Stage 2 M2-write), unless the owner decides otherwise in the levels 2-3 plan; new tables of this tool get their own grants in a later migration. No second writer role. Stage 2 gates authorisation by capability ("Correct data"), not by role name.
 
 ## Import boundary
 A test at tests/unit/ asserting no module under src/sapphire_flow outside the tool's folder imports it, and the tool imports only shared types.
