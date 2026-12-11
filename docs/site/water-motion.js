@@ -1,10 +1,10 @@
 const stage = document.querySelector(".water-stage");
 const canvas = stage?.querySelector("canvas");
 const context = canvas?.getContext("2d");
+const toggle = document.querySelector(".water-toggle");
 
-if (context) {
+if (context && toggle) {
   const wetTitle = stage.querySelector(".water-title-surface");
-  const toggle = stage.querySelector(".water-toggle");
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const segments = 72;
   let width = 0;
@@ -96,7 +96,10 @@ if (context) {
   function updateMotion() {
     const shouldPlay = visible && !document.hidden && !paused && !reducedMotion.matches;
     toggle.hidden = reducedMotion.matches;
-    toggle.textContent = paused ? toggle.dataset.play : toggle.dataset.pause;
+    const label = paused ? toggle.dataset.play : toggle.dataset.pause;
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+    toggle.dataset.paused = String(paused);
     if (shouldPlay && frame === null) {
       lastFrame = null;
       frame = window.requestAnimationFrame(animate);

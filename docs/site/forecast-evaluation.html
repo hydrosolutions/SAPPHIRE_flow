@@ -169,6 +169,12 @@
               units and averaging window. Use input releases available at each issue time.
               Exclude cases with a missing forecast or scoring observation from both sides
               and report the number of matched cases and exclusions.</p>
+            <p>Match physical periods using their aggregation and start or end labels.
+              A partly elapsed forecast period has a different lead interpretation from
+              a full future period. Report it separately. If an evaluation explicitly
+              allows a reference-period displacement, document the offset, the affected
+              cases and the scope of that approximation.
+              <a href="forecaster-manual.html#forecast-window">Issue and period timing</a>.</p>
             <p>For ensemble-member forecasts, compare mean CRPS at each lead time. When the
               baseline mean CRPS is positive, CRPS skill is one minus the model’s mean CRPS
               divided by the baseline’s mean CRPS. Positive skill favours the model on the
@@ -209,6 +215,18 @@
               establish whether the probability reached the cutoff.
               Use the same threshold, cutoff and eligible pairs for both forecasts.
               Report counts of paired, scored and excluded cases at each lead.</p>
+            <p>When evaluating discharge against a reported water-level threshold, a compatible
+              rating curve supplies the equivalent discharge threshold. The verification
+              record identifies the reference series, gauge datum or datum assumption,
+              and the curve valid over each matched forecast and reference period.
+              A missing or conflicting curve, an out-of-range threshold, or an ambiguous
+              conversion leaves the crossing unavailable. Where historical effective
+              dates are unknown, record the dated threshold snapshot used for evaluation.</p>
+            <p>Identify the provenance and quality status of verifying discharge,
+              including whether it comes from an accepted gauge series or a
+              provisional stage-to-discharge conversion. Daily mean discharge
+              exceedances and instantaneous stage exceedances are different
+              verification events.</p>
           </section>
 
           <section id="evidence-and-limits" aria-labelledby="evidence-heading">
