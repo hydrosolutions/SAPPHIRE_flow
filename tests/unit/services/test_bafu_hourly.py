@@ -297,3 +297,36 @@ class TestDiskCheck:
         seen: list[Path] = []
         check_free_space(tmp_path / "a" / "b", lambda p: seen.append(p) or 50 * GIB)
         assert seen == [tmp_path]
+
+
+class TestRecheckSubset:
+    def test_subset_recheck_rewrites_all_recorded_stations(
+        self, tmp_path: Path
+    ) -> None:
+        old = gz(row(value="1"), row(station=2018, value="1"))
+        new = gz(row(value="2"), row(station=2018, value="2"))
+        run(
+            tmp_path,
+            FakeFetcher({"202506": ok(old)}),
+            ["2025-06"],
+            stations={2016, 2018},
+        )
+        run(tmp_path, FakeFetcher({"202506": ok(new)}), ["2025-06"], recheck=True)
+        for s in (2016, 2018):
+            stored = pl.read_parquet(station_year_path(tmp_path, s, 2025))
+            assert stored["value_m3s"].to_list() == [2.0]
+        entry = next(iter(Manifest.load(tmp_path).files.values()))
+        assert entry.stations == [2016, 2018]
+        assert set(entry.removed) == {"2016", "2018"}
+
+    def test_recheck_adding_station_to_stored_month_keeps_others(
+        self, tmp_path: Path
+    ) -> None:
+        f = FakeFetcher({"202506": ok(gz(row(), row(station=2018)))})
+        run(tmp_path, f, ["2025-06"])
+        run(tmp_path, f, ["2025-06"], stations={2018}, recheck=True)
+        entry = next(iter(Manifest.load(tmp_path).files.values()))
+        assert entry.stations == [2016, 2018]
+        assert entry.rows == 2
+        assert entry.total_rows == 2
+        assert station_year_path(tmp_path, 2018, 2025).exists()

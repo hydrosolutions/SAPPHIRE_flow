@@ -4,6 +4,10 @@ Pure and injectable: no network client, clock or disk probe is created here. The
 operator script `scripts/backfill_bafu_hourly.py` supplies them. Nothing is
 written to the stores or the database.
 
+Known limit: HTTP 429 is not retried (any non-200, non-5xx status aborts the month).
+A re-stored month is always rewritten for every station already recorded for it,
+so a subset run never leaves stale rows under a current hash.
+
 Stamp convention: the bulk files stamp the interval START (Plan 802 T1). The
 stored parquet keeps the raw stamp untouched; `bafu_event_levels` applies the
 one-hour shift to the end-stamp convention when reading.
@@ -305,6 +309,7 @@ class ManifestEntry:
     bytes: int = 0
     sha256: str = ""
     rows: int = 0
+    total_rows: int = 0
     stations: list[int] = field(default_factory=list[int])
     stations_without_q: list[int] = field(default_factory=list[int])
     removed: dict[str, dict[str, int]] = field(
@@ -444,8 +449,14 @@ def download_months(
         if requests_made:
             sleep(delay_seconds)
         requests_made += 1
+        recorded: frozenset[int] = (
+            frozenset(entry.stations)
+            if entry and entry.status == "complete"
+            else frozenset[int]()
+        )
+        wanted: frozenset[int] = stations | recorded
         try:
-            result = _fetch_verified(month, stations, fetcher, sleep, backoff_seconds)
+            result = _fetch_verified(month, wanted, fetcher, sleep, backoff_seconds)
         except MonthDownloadError as exc:
             log.error("bafu_hourly.month_failed", month=month.label(), error=str(exc))
             failed.append(month.label())
@@ -485,8 +496,7 @@ def download_months(
                 old=entry.sha256,
                 new=digest,
             )
-        store_month(out_dir, month, parsed.frame, stations)
-        kept_stations = sorted(stations | set(entry.stations if entry else []))
+        store_month(out_dir, month, parsed.frame, wanted)
         manifest.files[name] = ManifestEntry(
             file=name,
             month=month.label(),
@@ -495,8 +505,9 @@ def download_months(
             bytes=len(content),
             sha256=digest,
             rows=parsed.frame.height,
-            stations=kept_stations,
-            stations_without_q=sorted(stations - parsed.stations_with_q),
+            total_rows=parsed.total_rows,
+            stations=sorted(wanted),
+            stations_without_q=sorted(wanted - parsed.stations_with_q),
             removed={str(s): c for s, c in sorted(parsed.removed.items())},
             previous=previous,
         )

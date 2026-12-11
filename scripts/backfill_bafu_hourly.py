@@ -12,7 +12,8 @@ the database or the stores. Pure logic lives in
 detect changed files; the old hash is kept). `levels` writes event_levels.parquet
 (columns station_code, grid_hours, level_m3s, window_start, record_end, ...,
 directly readable by `scoreboard score --levels`), event_levels_excluded.json and
-optionally --truth-out, an end-stamped hourly table for `scoreboard extract levels`.
+optionally --truth-out (any path, may be outside --out-dir), an end-stamped
+hourly table for `scoreboard extract levels`.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import json
 import sys
 import time
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -101,8 +102,17 @@ def _run_download(args: argparse.Namespace) -> int:
     return 1 if summary.failed else 0
 
 
+def parse_cutoff(text: str) -> datetime:
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    if parsed.utcoffset() != timedelta(0):
+        raise ValueError(f"cutoff must be UTC or naive, got offset in {text!r}")
+    return parsed.astimezone(UTC)
+
+
 def _run_levels(args: argparse.Namespace) -> int:
-    cutoff = datetime.fromisoformat(args.cutoff).replace(tzinfo=UTC)
+    cutoff = parse_cutoff(args.cutoff)
     stations = sorted(set(args.station or FORECAST_GAUGES))
     hourly = load_hourly_truth(args.out_dir, stations)
     result = compute_event_levels(

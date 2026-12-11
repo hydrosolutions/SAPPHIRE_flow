@@ -51,6 +51,7 @@ class ExcludedGauge:
     reason: str
     record_years: float
     valid_share: float
+    grid_hours: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -196,11 +197,32 @@ def compute_event_levels(
     parts: list[pl.DataFrame] = []
     for grid in grids:
         gridded = regrid(pre.filter(pl.col("station_code").is_in(eligible)), grid)
-        found = gridded.group_by("station_code").agg(
-            pl.col("truth").quantile(QUANTILE, "linear").alias("level_m3s"),
-            pl.col("valid_time_utc").max().alias("record_end"),
-            pl.len().alias("n_values"),
+        found = (
+            gridded.group_by("station_code")
+            .agg(
+                pl.col("truth").quantile(QUANTILE, "linear").alias("level_m3s"),
+                pl.col("valid_time_utc").max().alias("record_end"),
+                pl.len().alias("n_values"),
+            )
+            .with_columns(
+                (pl.col("n_values") * grid / HOURS_PER_YEAR).alias("_grid_years")
+            )
         )
+        short = found.filter(pl.col("_grid_years") < min_years)
+        short_codes = set(short["station_code"].to_list())
+        excluded.extend(
+            ExcludedGauge(
+                station_code=code,
+                reason=f"grid {grid} h covers < {min_years:g} y (complete blocks)",
+                record_years=float(stats[code]["record_years"]),
+                valid_share=float(stats[code]["valid_share"]),
+                grid_hours=grid,
+            )
+            for code in sorted(
+                short_codes | (set(eligible) - set(found["station_code"].to_list()))
+            )
+        )
+        found = found.filter(pl.col("_grid_years") >= min_years).drop("_grid_years")
         parts.append(
             found.with_columns(
                 pl.lit(grid, dtype=pl.Int64).alias("grid_hours"),

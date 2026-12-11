@@ -87,7 +87,8 @@ class TestComputeEventLevels:
         ok = compute_event_levels(
             hourly("1", T0, values), station_codes=["1"], cutoff=CUTOFF
         )
-        assert ok.excluded == ()
+        assert 1 not in {e.grid_hours for e in ok.excluded}
+        assert {e.station_code for e in ok.excluded if e.grid_hours is None} == set()
         for i in range(1, n, 10):  # 30% missing in total
             values[i] = None
         bad = compute_event_levels(
@@ -199,3 +200,17 @@ class TestLoadHourlyTruth:
 
     def test_no_files_gives_empty_frame(self, tmp_path: Path) -> None:
         assert load_hourly_truth(tmp_path, [2016]).is_empty()
+
+
+class TestPerGridYears:
+    def test_grid_with_under_five_years_of_complete_blocks_excluded(self) -> None:
+        n = years(8)
+        values: list[float | None] = [1.0] * n
+        for i in range(0, n, 6):  # half the 3 h blocks and every day lose an hour
+            values[i] = None
+        res = compute_event_levels(
+            hourly("1", T0, values), station_codes=["1"], cutoff=CUTOFF
+        )
+        assert sorted(res.table["grid_hours"].unique().to_list()) == [1]
+        reasons = {e.grid_hours for e in res.excluded}
+        assert reasons == {3, 24}
