@@ -25,11 +25,14 @@ KEY = ["station_code", "issue_time_utc", "valid_time_utc"]
 _QCOLS = ["q25", "q50", "q75", "q_min", "q_max"]
 
 
-def ceil_hours(column: str, hours: int) -> pl.Expr:
-    """Smallest grid stamp (multiple of ``hours`` since epoch) at or after the value."""
-    col = pl.col(column)
+def ceil_hours(column: str, hours: int, origin_hours: int = 0) -> pl.Expr:
+    """Smallest grid stamp at or after the value. Grid stamps are ``origin_hours``
+    plus a multiple of ``hours`` since epoch (origin -1 with 24 h: 23:00 UTC every day,
+    the end of a fixed-CET day)."""
+    col = pl.col(column) - pl.duration(hours=origin_hours)
     floor = col.dt.truncate(f"{hours}h")
-    return pl.when(col == floor).then(floor).otherwise(floor + pl.duration(hours=hours))
+    ceil = pl.when(col == floor).then(floor).otherwise(floor + pl.duration(hours=hours))
+    return ceil + pl.duration(hours=origin_hours)
 
 
 def hourly_truth(readings: pl.DataFrame, *, min_readings: int = 5) -> pl.DataFrame:
@@ -50,7 +53,9 @@ def hourly_truth(readings: pl.DataFrame, *, min_readings: int = 5) -> pl.DataFra
     )
 
 
-def regrid_truth(truth: pl.DataFrame, step_hours: int) -> pl.DataFrame:
+def regrid_truth(
+    truth: pl.DataFrame, step_hours: int, origin_hours: int = 0
+) -> pl.DataFrame:
     """Average hourly truth into blocks of ``step_hours`` stamped at the block end.
 
     A block with any missing hour is dropped.
@@ -58,7 +63,9 @@ def regrid_truth(truth: pl.DataFrame, step_hours: int) -> pl.DataFrame:
     if step_hours == 1:
         return truth
     return (
-        truth.with_columns(ceil_hours("valid_time_utc", step_hours).alias("_end"))
+        truth.with_columns(
+            ceil_hours("valid_time_utc", step_hours, origin_hours).alias("_end")
+        )
         .group_by("station_code", "_end")
         .agg(pl.col("truth").mean(), pl.len().alias("_n"))
         .filter(pl.col("_n") == step_hours)
@@ -68,19 +75,24 @@ def regrid_truth(truth: pl.DataFrame, step_hours: int) -> pl.DataFrame:
     )
 
 
-def regrid_forecast(fc: pl.DataFrame, step_hours: int) -> pl.DataFrame:
-    """Average an hourly forecast table into end-stamped blocks (labelled approximation:
+def regrid_forecast(
+    fc: pl.DataFrame, step_hours: int, origin_hours: int = 0
+) -> pl.DataFrame:
+    """Average an HOURLY forecast table into end-stamped blocks (labelled approximation:
     the mean of quantiles is not the quantile of the mean).
 
     A block is kept only if every hour is present and the block starts at or after
-    the issue time; the lead is recomputed from the block end.
+    the issue time; the lead is recomputed from the block end. Tables whose own step
+    equals the grid step are not averaged: use ``place_on_grid``.
     """
     if step_hours == 1:
         return fc
     group = ["source", "model", "station_code", "issue_time_utc", "_end"]
     block = pl.duration(hours=step_hours)
     out = (
-        fc.with_columns(ceil_hours("valid_time_utc", step_hours).alias("_end"))
+        fc.with_columns(
+            ceil_hours("valid_time_utc", step_hours, origin_hours).alias("_end")
+        )
         .group_by(group)
         .agg(*(pl.col(c).mean() for c in _QCOLS), pl.len().alias("_n"))
         .filter(pl.col("_n") == step_hours)
@@ -96,6 +108,49 @@ def regrid_forecast(fc: pl.DataFrame, step_hours: int) -> pl.DataFrame:
         )
     )
     return out.select(list(FORECAST_COLUMNS)).sort(KEY)
+
+
+def place_on_grid(
+    fc: pl.DataFrame, step_hours: int, origin_hours: int = 0, shift_hours: float = 0.0
+) -> pl.DataFrame:
+    """Use a table whose own step equals the grid step as it is, after moving its
+    valid times by ``shift_hours`` onto the grid's end stamps (a daily model that labels
+    CET day D as D 00:00 UTC needs +23 h). Raises if any stamp is then off the grid;
+    the lead is recomputed from the shifted stamp. A block that starts before the issue
+    time is dropped, as in ``regrid_forecast``. An hourly grid needs no placement."""
+    if step_hours == 1:
+        return fc
+    shifted = fc.with_columns(
+        (pl.col("valid_time_utc") + pl.duration(seconds=int(shift_hours * 3600))).alias(
+            "valid_time_utc"
+        )
+    )
+    off = shifted.filter(
+        pl.col("valid_time_utc")
+        != ceil_hours("valid_time_utc", step_hours, origin_hours)
+    )
+    if not off.is_empty():
+        raise ValueError(
+            f"{off.height} valid times are not on the {step_hours} h grid with origin "
+            f"{origin_hours} h after a shift of {shift_hours} h; set stamp_shift_hours "
+            "for this model"
+        )
+    return (
+        shifted.filter(
+            pl.col("valid_time_utc") - pl.duration(hours=step_hours)
+            >= pl.col("issue_time_utc")
+        )
+        .with_columns(
+            (
+                (pl.col("valid_time_utc") - pl.col("issue_time_utc")).dt.total_seconds()
+                / 3600.0
+            )
+            .cast(pl.Float64)
+            .alias("lead_hours")
+        )
+        .select(list(FORECAST_COLUMNS))
+        .sort(KEY)
+    )
 
 
 def last_truth_at_issue(

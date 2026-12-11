@@ -79,6 +79,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sc.add_argument("--levels", type=Path, required=True)
     sc.add_argument("--grid-hours", type=int, action="append", default=[])
     sc.add_argument("--config", type=Path, default=None)
+    sc.add_argument("--grid-origin-hours", type=int, default=0)
     sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
     sc.add_argument("--output-dir", type=Path, required=True)
 
@@ -191,8 +192,20 @@ def _run_score(args: argparse.Namespace) -> None:
     levels = pl.read_parquet(args.levels)
     assert_levels_precede_issues(levels, tables)
     models = load_model_configs(args.config) if args.config else {}
+    grids = args.grid_hours or list(_DEFAULT_GRIDS)
+    if args.grid_origin_hours and any(g != 24 for g in grids):
+        raise SystemExit(
+            "scoreboard: --grid-origin-hours applies to the 24 h grid only; "
+            "run it with --grid-hours 24 alone"
+        )
+    if args.grid_origin_hours:
+        log.warning(
+            "scoreboard.levels_on_utc_blocks",
+            grid_origin_hours=args.grid_origin_hours,
+            note="event levels were computed on UTC-day blocks; approximation here",
+        )
     out: list[pl.DataFrame] = []
-    for g in args.grid_hours or list(_DEFAULT_GRIDS):
+    for g in grids:
         lv = {
             r["station_code"]: r["level_m3s"]
             for r in levels.filter(pl.col("grid_hours") == g).iter_rows(named=True)
@@ -200,7 +213,10 @@ def _run_score(args: argparse.Namespace) -> None:
         excluded = sorted(set(truth["station_code"].unique().to_list()) - set(lv))
         run = score_grid(
             ScoreConfig(
-                grid_hours=g, max_bafu_age_hours=args.max_bafu_age_hours, models=models
+                grid_hours=g,
+                grid_origin_hours=args.grid_origin_hours,
+                max_bafu_age_hours=args.max_bafu_age_hours,
+                models=models,
             ),
             tables,
             truth,

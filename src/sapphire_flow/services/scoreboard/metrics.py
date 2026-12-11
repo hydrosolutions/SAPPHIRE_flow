@@ -77,9 +77,12 @@ def compute_event_levels(
     )
 
 
-def observed_events(truth: pl.DataFrame, levels: dict[str, float]) -> pl.DataFrame:
+def observed_events(
+    truth: pl.DataFrame, levels: dict[str, float], step_hours: float = 1.0
+) -> pl.DataFrame:
     """Runs of grid steps above the gauge level; runs separated by less than 24 h are
-    merged. Columns: station_code, start, end.
+    merged, and consecutive grid steps always are (on a 24 h grid, adjacent days).
+    Columns: station_code, start, end.
 
     Accepted limitation: a stretch of missing truth longer than 24 h inside one flood
     splits it into two events (only the above-level steps present are seen).
@@ -93,7 +96,11 @@ def observed_events(truth: pl.DataFrame, levels: dict[str, float]) -> pl.DataFra
         for t in above:
             if start is None:
                 start = prev = t
-            elif (t - prev).total_seconds() / 3600.0 < EVENT_MERGE_GAP_HOURS:  # type: ignore[operator]
+            elif (
+                gap := (t - prev).total_seconds() / 3600.0
+            ) < EVENT_MERGE_GAP_HOURS or (  # type: ignore[operator]
+                gap <= step_hours
+            ):
                 prev = t
             else:
                 rows.append({"station_code": code, "start": start, "end": prev})

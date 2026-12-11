@@ -30,6 +30,7 @@ FrameKey = tuple[str, str]  # (source, model)
 
 SCORE_SCHEMA = {
     "grid_hours": pl.Int64,
+    "grid_origin_hours": pl.Int64,
     "source": pl.String,
     "model": pl.String,
     "data_status": pl.String,
@@ -47,6 +48,9 @@ SCORE_SCHEMA = {
 @dataclass(frozen=True, kw_only=True, slots=True)
 class ScoreConfig:
     grid_hours: int
+    # Grid block ends fall on this many hours past a multiple of grid_hours (UTC):
+    # -1 with a 24 h grid is the fixed-CET day (blocks end 23:00 UTC).
+    grid_origin_hours: int = 0
     max_bafu_age_hours: float = 6.0
     persistence_lag_hours: float = 2.0
     models: Mapping[str, ModelConfig] | None = None
@@ -98,6 +102,7 @@ def _rows(
 ) -> dict[str, object]:
     return {
         "grid_hours": cfg.grid_hours,
+        "grid_origin_hours": cfg.grid_origin_hours,
         "source": key[0],
         "model": key[1],
         "data_status": status.value,
@@ -259,7 +264,7 @@ def _independent_events(
     )
     sample_truth = truth.join(valid, on=["station_code", "valid_time_utc"])
     return metrics.count_independent_events(
-        metrics.observed_events(sample_truth, dict(levels))
+        metrics.observed_events(sample_truth, dict(levels), float(cfg.grid_hours))
     )
 
 
@@ -284,7 +289,7 @@ def score_grid(
 ) -> ScoreRun:
     """Score every (source, model) whose native step fits ``cfg.grid_hours``."""
     models = cfg.models or {}
-    truth = align.regrid_truth(truth_hourly, cfg.grid_hours)
+    truth = align.regrid_truth(truth_hourly, cfg.grid_hours, cfg.grid_origin_hours)
     dropped: dict[str, dict[str, int]] = {}
     usable: dict[FrameKey, pl.DataFrame] = {}
     for key, table in split_by_model(list(forecasts)).items():
@@ -292,7 +297,20 @@ def score_grid(
         if step > cfg.grid_hours:
             log.info("scoreboard.source_skipped_coarser_than_grid", key=key, step=step)
             continue
-        usable[key] = align.regrid_forecast(table, cfg.grid_hours)
+        if step == cfg.grid_hours:
+            model_cfg = models.get(key[1])
+            usable[key] = align.place_on_grid(
+                table,
+                cfg.grid_hours,
+                cfg.grid_origin_hours,
+                model_cfg.stamp_shift_hours if model_cfg else 0.0,
+            )
+        elif step == 1:
+            usable[key] = align.regrid_forecast(
+                table, cfg.grid_hours, cfg.grid_origin_hours
+            )
+        else:
+            log.info("scoreboard.source_skipped_no_regrid_path", key=key, step=step)
     non_bafu = {k: v for k, v in usable.items() if k[0] != BAFU_SOURCE}
     bafu = {k: v for k, v in usable.items() if k[0] == BAFU_SOURCE}
     if not usable:

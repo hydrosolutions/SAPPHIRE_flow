@@ -41,6 +41,19 @@ class TestModelConfig:
         assert cutoff is not None and cutoff.isoformat().startswith("2026-01-01T00:00")
         assert configs["m2"].contaminated_before() is None
 
+    def test_stamp_shift_hours_accepts_numbers_and_rejects_text_and_bool(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "models.toml"
+        path.write_text("[models.m1]\nstamp_shift_hours = 23\n[models.m2]\n")
+        configs = load_model_configs(path)
+        assert configs["m1"].stamp_shift_hours == 23.0
+        assert configs["m2"].stamp_shift_hours == 0.0
+        for bad in ('"23"', "true"):
+            path.write_text(f"[models.m1]\nstamp_shift_hours = {bad}\n")
+            with pytest.raises(ValueError, match="stamp_shift_hours"):
+                load_model_configs(path)
+
     def test_bad_training_end_is_rejected(self, tmp_path: Path) -> None:
         path = tmp_path / "models.toml"
         path.write_text('[models.m1]\ntraining_end = "soon"\n')

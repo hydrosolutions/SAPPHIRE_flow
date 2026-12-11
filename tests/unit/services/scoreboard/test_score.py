@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
+import pytest
 
 from sapphire_flow.services.scoreboard.report import render_markdown
 from sapphire_flow.services.scoreboard.schema import ModelConfig
@@ -192,3 +193,74 @@ class TestStagesAndGrids:
         model = forecast(OBS[8:], source="m1", issue_h=8)
         scores = _run([model])
         assert set(scores["n_independent_events"].to_list()) == {0}
+
+
+def _cet_day_truth() -> pl.DataFrame:
+    """Hourly truth h-48..h95 whose fixed-CET day blocks (ending 23:00 UTC) have means
+    0.4 (ends h-25), 0.5, 1.0, 2.0, 3.0, 4.0 (ends h95)."""
+    ends = {-25: 0.4, -1: 0.5, 23: 1.0, 47: 2.0, 71: 3.0, 95: 4.0}
+    stamps = list(range(-48, 96))
+    values = [ends[min(e for e in ends if e >= s)] for s in stamps]
+    return truth(values, first_h=-48.0)
+
+
+class TestNativeStepModels:
+    def test_a_daily_model_is_scored_on_the_cet_day_grid(self) -> None:
+        # labels D 00:00 UTC stand for CET day D: block ends 23 h later
+        daily = forecast([2.0, 3.0, 4.0], source="m1", first_lead_h=24, step_h=24)
+        cfg = ScoreConfig(
+            grid_hours=24,
+            grid_origin_hours=-1,
+            models={
+                "m1": ModelConfig(model="m1", training_end=None, stamp_shift_hours=23)
+            },
+        )
+        scores = score_grid(cfg, [daily], _cet_day_truth(), {"A": 2.5}).scores
+        assert _value(scores, "m1", "mae") == 0.0
+        mae = scores.filter(
+            (pl.col("source") == "m1")
+            & (pl.col("metric") == "mae")
+            & (pl.col("lead_bucket") == "all")
+        )
+        assert mae["n"][0] == 3
+        assert _value(scores, "persistence", "mae") is not None
+
+    def test_a_daily_model_without_its_day_shift_is_refused(self) -> None:
+        daily = forecast([2.0, 3.0, 4.0], source="m1", first_lead_h=24, step_h=24)
+        cfg = ScoreConfig(grid_hours=24, grid_origin_hours=-1)
+        with pytest.raises(ValueError, match="stamp_shift_hours"):
+            score_grid(cfg, [daily], _cet_day_truth(), {"A": 2.5})
+
+    def test_a_model_with_an_in_between_step_is_skipped_not_averaged(self) -> None:
+        two_hourly = forecast([1.0, 1.0, 1.0], source="m1", step_h=2.0, first_lead_h=2)
+        cfg = ScoreConfig(grid_hours=24, grid_origin_hours=-1)
+        assert score_grid(
+            cfg, [two_hourly], _cet_day_truth(), {"A": 2.5}
+        ).scores.is_empty()
+
+    def test_scores_record_the_grid_origin_and_the_report_shows_it(self) -> None:
+        daily = forecast([2.0, 3.0, 4.0], source="m1", first_lead_h=24, step_h=24)
+        cfg = ScoreConfig(
+            grid_hours=24,
+            grid_origin_hours=-1,
+            models={
+                "m1": ModelConfig(model="m1", training_end=None, stamp_shift_hours=23)
+            },
+        )
+        scores = score_grid(cfg, [daily], _cet_day_truth(), {"A": 2.5}).scores
+        assert set(scores["grid_origin_hours"].to_list()) == {-1}
+        assert "block ends -1 h" in render_markdown(scores)
+
+    def test_a_three_hourly_model_is_scored_on_the_three_hour_grid(self) -> None:
+        hourly = truth(OBS, first_h=1.0)
+        blocks = align_blocks(hourly)
+        model = forecast(blocks[1:], source="m1", issue_h=3, first_lead_h=3, step_h=3)
+        cfg = ScoreConfig(grid_hours=3)
+        scores = score_grid(cfg, [model], hourly, LEVELS).scores
+        assert _value(scores, "m1", "mae") == 0.0
+
+
+def align_blocks(hourly: pl.DataFrame) -> list[float]:
+    from sapphire_flow.services.scoreboard import align
+
+    return align.regrid_truth(hourly, 3)["truth"].to_list()

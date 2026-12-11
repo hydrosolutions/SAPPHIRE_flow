@@ -187,3 +187,28 @@ the scores, anything that writes to the stores.
 
 One PR (code, tests, docs), patch version bump, one independent review of the diff. No deployment needed:
 the tool is run by hand.
+
+## T6 findings (2026-12-11, first run on the mini)
+
+- **Bug found and fixed (branch `fix/804-daily-native-grid`):** a model whose own step equals the grid step
+  (daily model on the daily grid, 3-hourly model on the 3-hourly grid) lost every row, because the grid step
+  assumed hourly input. Such tables are now used as they are (`align.place_on_grid`), after an optional
+  per-model `stamp_shift_hours`; a table off the grid is refused with an error naming that setting. A block
+  that starts before the issue time is dropped, as for averaged hourly tables, so a CET-day daily model loses
+  its first value (the block that began one hour before issue). Hourly tables on the hourly grid are left as
+  they are. Tables with any other step below the grid step (for example 2 h on a daily grid) are skipped with
+  a log line only; they do not appear in the dropped-row counts.
+- **Day convention is configuration, not inference.** `score --grid-origin-hours -1` (24 h grid only; the CLI
+  refuses it with other grids) makes blocks end at 23:00 UTC, the fixed-CET day the modeller trains on
+  (recorded in the project notes on the modeller's conventions; not re-checked here). A daily model that stamps
+  CET day D as `D 00:00 UTC` needs `stamp_shift_hours = 23` in `[models.<name>]`; `-1` reads the same stamp as
+  CET day D-1. The origin is stored in the scores table (`grid_origin_hours`) and shown in the report heading.
+- **What the data say about the stamp:** an ad hoc check on the mini (not a committed test) compared lead-0
+  values of `cmal_small` with measured daily means for four candidate days; all gave a 13–14% median error, so
+  the data do not decide. The comparison with BAFU and persistence was therefore run under both readings
+  (shift 23 and shift -1) and is reported as a sensitivity, not as one result.
+- **Limit:** event levels from Plan 802 are quantiles on UTC-day blocks; on the CET-day grid they are an
+  approximation (quantiles of differently cut block means). The score step logs a warning when the origin is not
+  0; the levels file carries no origin, so a mismatch cannot be detected from the files.
+- **Event merging on a 24 h grid:** consecutive grid steps above the level are now one event (before, adjacent
+  days differed by exactly 24 h and were counted as separate events, which inflated the independent-event count).

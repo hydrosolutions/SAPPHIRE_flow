@@ -114,6 +114,9 @@ def split_by_model(tables: list[pl.DataFrame]) -> dict[tuple[str, str], pl.DataF
 class ModelConfig:
     model: str
     training_end: date | None
+    # Hours added to this model's valid times before comparing, for models whose step
+    # equals the grid step (a daily model that stamps CET day D as D 00:00 UTC: +23).
+    stamp_shift_hours: float = 0.0
 
     def contaminated_before(self) -> datetime | None:
         if self.training_end is None:
@@ -124,7 +127,8 @@ class ModelConfig:
 
 
 def load_model_configs(path: Path) -> dict[str, ModelConfig]:
-    """TOML: ``[models.<name>]`` with optional ``training_end = 2025-12-31``."""
+    """TOML: ``[models.<name>]`` with optional ``training_end = 2025-12-31`` and
+    ``stamp_shift_hours = 23``."""
     raw = tomllib.loads(path.read_text())
     models = raw.get("models", {})
     out: dict[str, ModelConfig] = {}
@@ -132,5 +136,10 @@ def load_model_configs(path: Path) -> dict[str, ModelConfig]:
         end = body.get("training_end")
         if end is not None and not isinstance(end, date):
             raise ValueError(f"models.{name}.training_end must be a TOML date")
-        out[name] = ModelConfig(model=name, training_end=end)
+        shift = body.get("stamp_shift_hours", 0.0)
+        if isinstance(shift, bool) or not isinstance(shift, int | float):
+            raise ValueError(f"models.{name}.stamp_shift_hours must be a number")
+        out[name] = ModelConfig(
+            model=name, training_end=end, stamp_shift_hours=float(shift)
+        )
     return out
