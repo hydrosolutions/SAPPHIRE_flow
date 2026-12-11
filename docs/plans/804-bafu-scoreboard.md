@@ -136,6 +136,36 @@ gauges, with sample sizes. **Gate:** one independent reader re-computes two gaug
 files and agrees to the printed numbers; if no real BAFU run is missing at either gauge, a deleted run in a
 copy of the data stands in.
 
+## T1 results (2026-12-11, measured on the mini, read-only)
+
+- **(a) pass.** A BAFU forecast hourly value at time t equals the mean of our 10-minute readings over
+  (t−1 h, t]: the timestamp is the **interval end**. Mean absolute error against that mean is 0.05–0.5
+  m³/s at four gauges, against 0.4–5.4 for the instant at t and 0.7–9.9 for the mean over [t, t+1 h).
+  The lead-0 median equals BAFU's own last measured point in 100% of runs, and the first median stamp equals
+  the issue time. Truth is therefore built as the mean over (t−1 h, t] and stamped t. (One gauge, 2029, is
+  hydropeaking and cannot tell conventions apart.) **Conflict to resolve in Plan 802 T1:** Plan 800 M0 item 3
+  says the bulk-file timestamps are interval start; the bulk and forecast conventions must be compared
+  against the observation store before the bulk history is used as truth.
+- **(b)** Horizon 117 h (hourly, 118 points). About 7 runs a day at UTC 03, 05/06, 09, 13, 15, 17, 21;
+  964–969 runs per gauge since 2026-07-10. Gaps, identical at all 40 gauges (collector, not gauges):
+  2026-07-30 to 2026-08-11 (13 days), 2026-08-12 13:00 to 08-13 09:00, 2026-11-18 09:00 to 11-19 ~06:00.
+  Those periods drop out of every comparison. Each file also carries BAFU's own "Measured" trace.
+- **(c)** The stored 10-minute record is short: most gauges start 2026-08-29 (~103 days), two on 2026-07-03,
+  three on 2026-11-17, one ends 2026-10-22; before that only daily manual-import values. **Event levels
+  cannot come from the stored record: Plan 802 is required.**
+- **(d) pass.** Of 26,980 readings above each gauge's own P95, 21 (0.08%) are suspect and none failed QC;
+  265 (1.0%) were still unchecked (newest readings). The suspect flags come from the rate-of-change rule
+  (max 50). Caveat: the P95 here came from an autumn record, not a flood regime, so a real flood may trip the
+  rule more. Truth keeps suspect readings and drops failed ones; counts are printed.
+- **(e)** Scoring BAFU alone on the 3-hourly instead of the hourly grid changes MAE by about 2% and NSE by
+  ≤ 0.005 at two gauges, but flatters the score by 9% MAE and 0.05 NSE at a third (2085). The 3-hourly
+  averaging is therefore not negligible. Rule added: BAFU is also scored on its native hourly grid in every
+  table, and the two are shown side by side.
+- Gauge codes (40): 2009 2011 2016 2018 2020 2024 2029 2030 2034 2044 2056 2063 2085 2091 2099 2104 2106
+  2135 2143 2152 2155 2167 2170 2174 2176 2181 2205 2210 2215 2243 2265 2288 2289 2346 2368 2457 2473 2494
+  2602 2634.
+- Not measured: averaging the 10-minute readings straight into 3-hourly blocks; scores by lead.
+
 ## Out of scope
 
 Running any model (Plan 800 M3), Google, lake levels, ensemble CRPS, a Prefect flow or dashboard page for

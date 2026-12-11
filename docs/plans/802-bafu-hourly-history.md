@@ -29,7 +29,9 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
   level), `Q` (discharge), `WT` (water temperature). A month holds more than one series per station
   (`ts_name` `StundeMittel` and `StundeMittel_01`, and rows with empty `release_state`): which one is the
   official series is **not yet known** (T1).
-- Timestamps are UTC interval start (Plan 800 M0 item 3). Licence: open with source attribution.
+- Timestamps: Plan 800 M0 item 3 says UTC interval start, but Plan 804 T1 measured that BAFU's own forecast
+  and measured series stamp the **interval end**. The bulk-file convention is therefore **unverified** and is
+  checked in T1 against the stored 10-minute readings before any output is used. Licence: open with source attribution.
 - Hourly history for all stations ≈ 1.4 GB total, discharge only is much less.
 
 ## Design
@@ -55,7 +57,8 @@ later (Plan 800 M4) and the 2021+ clean test windows for global models.
 
 ## Tasks
 
-T1 Probe, no code merged: download one month for three stations from three decades; settle which
+T1 Probe, no code merged: download one month for three stations from three decades; compare the bulk
+timestamps with the 10-minute store (start or end of interval); settle which
 `ts_name`/`release_state` is the official hourly series; confirm Q units against the live observation
 store for the same hours; count the months that exist per year. **Gate:** series rule and units written
 into this plan.
