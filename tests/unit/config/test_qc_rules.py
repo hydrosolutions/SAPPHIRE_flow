@@ -178,6 +178,7 @@ class TestProductionConfigRules:
         ]
 
         assert {rule.time_step for rule in water_level_spikes} == {
+            timedelta(seconds=300),
             timedelta(seconds=600),
             timedelta(seconds=3600),
             timedelta(seconds=86400),
@@ -185,6 +186,7 @@ class TestProductionConfigRules:
         assert {
             rule.time_step: rule.thresholds["max_delta"] for rule in water_level_spikes
         } == {
+            timedelta(seconds=300): 1.0,
             timedelta(seconds=600): 1.0,
             timedelta(seconds=3600): 1.0,
             timedelta(seconds=86400): 5.0,
@@ -665,3 +667,32 @@ class TestHourlyRules:
         assert "gross_outlier" in _flagged_rules(
             parameter, [mean, mean, beyond], baseline=(mean, std)
         )
+
+
+class TestFiveMinuteWaterLevelRules:
+    @pytest.mark.parametrize(
+        "relative_path", ("config.toml", "docs/spec/config-reference.toml")
+    )
+    def test_five_minute_rules_mirror_ten_minute_with_scaled_step_limits(
+        self, relative_path: str
+    ) -> None:
+        rules = load_qc_rules(_REPO_ROOT / relative_path)
+        five = {
+            r.rule_id: r.thresholds
+            for r in rules.rules_for("water_level", timedelta(seconds=300))
+        }
+        ten = {
+            r.rule_id: r.thresholds
+            for r in rules.rules_for("water_level", timedelta(seconds=600))
+        }
+
+        assert set(five) == set(ten)
+        assert (
+            five["rate_of_change"]["max_rate"] == ten["rate_of_change"]["max_rate"] / 2
+        )
+        assert (
+            five["frozen_sensor"]["min_consecutive"]
+            == ten["frozen_sensor"]["min_consecutive"] * 2
+        )
+        for rule_id in ("range_check", "spike", "gross_outlier"):
+            assert five[rule_id] == ten[rule_id]
