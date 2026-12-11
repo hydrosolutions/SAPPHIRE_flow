@@ -3315,7 +3315,21 @@ change here must keep the bootstrap exclusion list, `_PROTECTED_INPUT_TABLES`,
 table count (78) in step. Verify `tests/unit/services/test_reference_discharge_import.py`,
 `tests/integration/db/test_reference_discharge_import.py` and the protected-table tests.
 
-### Level-correction diagnosis (level-correction Stage 1, M3)
+### Level-correction diagnosis (level-correction Stage 1, M3; Stage 2 M2-read)
+
+Stage 2 M2-read adds, on the same router and REVIEW class, `GET .../level-correction/records` and
+`.../records/{record_id}` (`api/level_correction_records.py` response models over
+`PgLevelCorrectionStore` reads; open and ended records, free-text reasons visible to every
+reviewer-class caller of the station; a record of another station is 404). With neither `from` nor
+`to`, the diagnosis uses the overlap of the manual and automatic series (`DiagnosisReader.overlap`,
+four edge lookups that walk the station/timestamp index and filter per row (bounded by the 20 s statement timeout, not measured at production size); no overlap or an overlap over 400 days is 422, a statement timeout is an
+explicit 503, never an empty window; the reading caps stay 422 with a narrow-the-window message).
+The new gap code `unchecked_inputs` appears when RAW or QC_UNCHECKED readings are read. The contract
+`docs/api/level-correction-openapi.json` is `app.openapi()` filtered to the level-correction prefix
+(`api/level_correction_contract.py`, regenerate with `tools/generate_level_correction_contract.py`);
+it holds only routes that exist, so every milestone that adds a route regenerates it; verify
+`tests/unit/api/test_level_correction_contract.py` and
+`tests/integration/api/test_level_correction_records.py`.
 
 `api/routes/api_level_correction.py` (REVIEW class, `require_reviewer`) calls
 `api/level_correction_diagnosis.py` (bounded reads as `sapphire_api`, response models) over the

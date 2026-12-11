@@ -17,6 +17,7 @@ from sapphire_flow.adapters.nepal_local_day import nepal_local_date
 from sapphire_flow.api import app
 from sapphire_flow.api import level_correction_diagnosis as diagnosis_module
 from sapphire_flow.api.deps import get_connection
+from sapphire_flow.api.routes import api_level_correction as routes_module
 from sapphire_flow.api.security import Principal
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
@@ -74,8 +75,7 @@ def _station(conn: sa.Connection, tenant: TenantId, seed: int) -> StationId:
     return station.id
 
 
-@pytest.fixture
-def tenants(db_connection: sa.Connection) -> None:
+def register_tenants(db_connection: sa.Connection) -> None:
     store = PgTenantStore(db_connection)
     store.store_tenant(
         Tenant(
@@ -93,6 +93,11 @@ def tenants(db_connection: sa.Connection) -> None:
             created_at=ensure_utc(_T0),
         )
     )
+
+
+@pytest.fixture
+def tenants(db_connection: sa.Connection) -> None:
+    register_tenants(db_connection)
 
 
 def _seed_rating(conn: sa.Connection, sid: StationId) -> None:
@@ -454,12 +459,195 @@ class TestBounds:
         assert response.status_code == 422
         assert "manual readings" in response.json()["error"]
 
-    def test_the_default_window_is_ninety_days_ending_now(
+    def test_a_single_given_bound_keeps_the_ninety_day_default(
         self, client: TestClient, db_connection: sa.Connection, seeded: StationId
     ) -> None:
         body = client.get(
-            URL.format(sid=seeded), headers=_token(db_connection, seeded)
+            URL.format(sid=seeded),
+            params={"to": "2025-01-16T00:00:00Z"},
+            headers=_token(db_connection, seeded),
         ).json()
         start = datetime.fromisoformat(body["window_from"])
         end = datetime.fromisoformat(body["window_to"])
         assert end - start == timedelta(days=90)
+
+
+def _bulk_automatic(
+    conn: sa.Connection,
+    sid: StationId,
+    count: int,
+    *,
+    start: str = "2025-01-01T00:00:00Z",
+    status: str = "qc_passed",
+) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO observations (id, station_id, timestamp, parameter, value, "
+            "source, qc_status, created_at) SELECT gen_random_uuid(), :s, "
+            "CAST(:t AS timestamptz) + g * interval '1 minute', 'water_level', 1.0, "
+            "'measured', :q, now() FROM generate_series(0, :n - 1) g"
+        ),
+        {"s": sid, "t": start, "n": count, "q": status},
+    )
+    conn.execute(sa.text("ANALYZE observations"))
+
+
+def _bulk_manual(conn: sa.Connection, sid: StationId, first: str, last: str) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO manual_stage_readings (station_id, timestamp, stage_m, "
+            "delivery_id, source_file, stage_reference, imported_by, imported_at) "
+            "SELECT :s, t, 1.0, 'd', 'f', 'assumed_same_as_rating', 'op', now() "
+            "FROM unnest(ARRAY[CAST(:a AS timestamptz), CAST(:b AS timestamptz)]) t"
+        ),
+        {"s": sid, "a": first, "b": last},
+    )
+
+
+class TestOverlapDefault:
+    def test_without_from_and_to_the_overlap_of_both_series_is_used(
+        self, client: TestClient, db_connection: sa.Connection, seeded: StationId
+    ) -> None:
+        response = client.get(
+            URL.format(sid=seeded), headers=_token(db_connection, seeded)
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        # Automatic readings span 1-16 Jan; manual 2 Jan 02:15Z to 15 Jan 10:15Z.
+        assert datetime.fromisoformat(body["window_from"]) == datetime(
+            2025, 1, 2, 2, 15, tzinfo=UTC
+        )
+        assert datetime.fromisoformat(body["window_to"]) == datetime(
+            2025, 1, 15, 10, 15, 0, 1, tzinfo=UTC
+        )
+        assert body["stage"]["pair_count"] == 42
+
+    def test_the_last_reading_of_the_overlap_is_inside_the_window(
+        self, client: TestClient, db_connection: sa.Connection, tenants: None
+    ) -> None:
+        sid = _station(db_connection, CHWRR_TENANT, 20)
+        _bulk_automatic(db_connection, sid, 60)  # 00:00 .. 00:59
+        _bulk_manual(db_connection, sid, "2025-01-01T00:10:00Z", "2025-01-01T00:30:00Z")
+        body = client.get(
+            URL.format(sid=sid), headers=_token(db_connection, sid)
+        ).json()
+        assert body["inputs"]["automatic_readings"] == 21  # minutes 10 .. 30
+        assert body["inputs"]["manual_readings"] == 2
+
+    def test_a_superseded_manual_reading_does_not_widen_the_overlap(
+        self, client: TestClient, db_connection: sa.Connection, tenants: None
+    ) -> None:
+        sid = _station(db_connection, CHWRR_TENANT, 24)
+        _bulk_automatic(db_connection, sid, 60)
+        _bulk_manual(db_connection, sid, "2025-01-01T00:10:00Z", "2025-01-01T00:30:00Z")
+        db_connection.execute(
+            sa.text(
+                "INSERT INTO manual_stage_readings (station_id, timestamp, stage_m, "
+                "delivery_id, source_file, stage_reference, imported_by, imported_at, "
+                "superseded_at, superseded_by_delivery_id) VALUES (:s, "
+                "'2025-01-01T00:50:00Z', 1.0, 'old', 'f', 'assumed_same_as_rating', "
+                "'op', now(), now(), 'd')"
+            ),
+            {"s": sid},
+        )
+        body = client.get(
+            URL.format(sid=sid), headers=_token(db_connection, sid)
+        ).json()
+        assert body["inputs"]["automatic_readings"] == 21
+
+    def test_an_overlap_longer_than_400_days_is_422(
+        self, client: TestClient, db_connection: sa.Connection, tenants: None
+    ) -> None:
+        sid = _station(db_connection, CHWRR_TENANT, 21)
+        _bulk_automatic(db_connection, sid, 2)
+        _bulk_automatic(db_connection, sid, 2, start="2026-03-01T00:00:00Z")
+        _bulk_manual(db_connection, sid, "2025-01-01T00:00:00Z", "2026-03-01T00:01:00Z")
+        response = client.get(URL.format(sid=sid), headers=_token(db_connection, sid))
+        assert response.status_code == 422
+        assert "pass `from` and `to`" in response.json()["error"]
+
+    def test_series_that_do_not_overlap_are_422_not_an_empty_window(
+        self, client: TestClient, db_connection: sa.Connection, tenants: None
+    ) -> None:
+        sid = _station(db_connection, CHWRR_TENANT, 22)
+        _bulk_automatic(db_connection, sid, 5)
+        _bulk_manual(db_connection, sid, "2025-03-01T00:00:00Z", "2025-03-02T00:00:00Z")
+        response = client.get(URL.format(sid=sid), headers=_token(db_connection, sid))
+        assert response.status_code == 422
+        assert "do not overlap" in response.json()["error"]
+
+    @pytest.mark.parametrize(
+        ("count", "expected"), [(200_000, 200), (200_001, 422)], ids=["at-cap", "over"]
+    )
+    def test_the_reading_cap_applies_to_the_overlap_default(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        tenants: None,
+        count: int,
+        expected: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The cap, not the 20 s production timeout, is under test; a slow CI disk
+        # must not turn the at-cap case into a timeout.
+        monkeypatch.setattr(routes_module, "STATEMENT_TIMEOUT", "120s")
+        sid = _station(db_connection, CHWRR_TENANT, 23)
+        _bulk_automatic(db_connection, sid, count)  # one reading a minute
+        _bulk_manual(db_connection, sid, "2025-01-01T00:00:00Z", "2025-05-20T00:00:00Z")
+        response = client.get(URL.format(sid=sid), headers=_token(db_connection, sid))
+        assert response.status_code == (200 if expected == 200 else 422)
+        if expected == 422:
+            assert "narrow `from` and `to`" in response.json()["error"]
+        else:
+            assert response.json()["inputs"]["automatic_readings"] == 200_000
+
+    def test_a_bounds_timeout_is_an_explicit_error_not_an_empty_window(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        seeded: StationId,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(routes_module, "STATEMENT_TIMEOUT", "50ms")
+
+        # Slow the REAL bounds query down per scanned row, so the real statement
+        # timeout cancels the real edge lookups.
+        real = diagnosis_module.unit_read_predicate
+        monkeypatch.setattr(
+            diagnosis_module,
+            "unit_read_predicate",
+            lambda table: sa.and_(real(table), sa.func.pg_sleep(0.05).is_not(None)),
+        )
+        response = client.get(
+            URL.format(sid=seeded), headers=_token(db_connection, seeded)
+        )
+        assert response.status_code == 503
+        assert "pass `from` and `to`" in response.json()["error"]
+
+
+class TestUncheckedInputsGap:
+    @pytest.mark.parametrize("status", ["raw", "qc_unchecked"])
+    def test_unchecked_readings_raise_the_gap(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        tenants: None,
+        status: str,
+    ) -> None:
+        sid = _station(db_connection, CHWRR_TENANT, 30)
+        _bulk_automatic(db_connection, sid, 10, status=status)
+        body = client.get(
+            URL.format(sid=sid), params=WINDOW, headers=_token(db_connection, sid)
+        ).json()
+        assert body["inputs"]["automatic_by_qc_status"] == {status: 10}
+        assert "unchecked_inputs" in {g["code"] for g in body["gaps"]}
+
+    def test_checked_readings_do_not_raise_the_gap(
+        self, client: TestClient, db_connection: sa.Connection, seeded: StationId
+    ) -> None:
+        body = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=_token(db_connection, seeded)
+        ).json()
+        codes = {g["code"] for g in body["gaps"]}
+        assert "unchecked_inputs" not in codes
+        assert "binding_not_read" in codes

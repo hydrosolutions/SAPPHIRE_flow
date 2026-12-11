@@ -37,6 +37,8 @@ MAX_AUTOMATIC_READINGS = 200_000
 MAX_MANUAL_READINGS = core.MAX_PAIRS
 MIN_PAIRING_MINUTES = 5
 MAX_PAIRING_MINUTES = 120
+_NEGATIVE_INFINITY = float("-inf")
+_POSITIVE_INFINITY = float("inf")
 _ACCEPTED_AUTOMATIC = (QcStatus.QC_PASSED, QcStatus.RAW, QcStatus.QC_UNCHECKED)
 PREVIEW_NOTICE = "Preview only: nothing is stored and no forecast changes."
 RATING_FRAME_NOTE = (
@@ -222,7 +224,8 @@ class DiagnosisReader:
         ).all()
         if len(rows) > MAX_AUTOMATIC_READINGS:
             raise core.DiagnosisLimitError(
-                f"more than {MAX_AUTOMATIC_READINGS} automatic readings in the window"
+                f"more than {MAX_AUTOMATIC_READINGS} automatic readings in the window; "
+                "narrow `from` and `to`"
             )
         finite = [(ts, float(v), st) for ts, v, st in rows if math.isfinite(v)]
         by_status: dict[str, int] = {}
@@ -251,7 +254,8 @@ class DiagnosisReader:
         ).all()
         if len(rows) > MAX_MANUAL_READINGS:
             raise core.DiagnosisLimitError(
-                f"more than {MAX_MANUAL_READINGS} manual readings in the window"
+                f"more than {MAX_MANUAL_READINGS} manual readings in the window; "
+                "narrow `from` and `to`"
             )
         finite = [(ts, float(v), ref) for ts, v, ref in rows if math.isfinite(v)]
         return (
@@ -259,6 +263,55 @@ class DiagnosisReader:
             sorted({ref for _, _, ref in finite}),
             len(rows) - len(finite),
         )
+
+    def overlap(self, station_id: StationId) -> tuple[UtcDatetime, UtcDatetime] | None:
+        """The span both the manual and the automatic series cover, as a half-open
+        window, or None. Four edge lookups (first and last row of each
+        series) that walk the station/timestamp index and filter per row, so a
+        series with few acceptable rows scans more. Bounded by the route's
+        statement timeout; not measured at production size."""
+        o, m = observations, manual_stage_readings
+        automatic_filter = (
+            o.c.station_id == station_id,
+            o.c.parameter == "water_level",
+            o.c.source == ObservationSource.MEASURED.value,
+            o.c.value.is_not(None),
+            o.c.value > _NEGATIVE_INFINITY,
+            o.c.value < _POSITIVE_INFINITY,
+            o.c.qc_status.in_([s.value for s in _ACCEPTED_AUTOMATIC]),
+            unit_read_predicate(o),
+        )
+        manual_filter = (
+            m.c.station_id == station_id,
+            m.c.superseded_at.is_(None),
+            m.c.stage_m > _NEGATIVE_INFINITY,
+            m.c.stage_m < _POSITIVE_INFINITY,
+        )
+
+        def edge(
+            column: sa.ColumnElement[datetime],
+            where: tuple[sa.ColumnElement[bool], ...],
+            *,
+            last: bool,
+        ) -> datetime | None:
+            ordering = column.desc() if last else column.asc()
+            return self._conn.execute(
+                sa.select(column).where(*where).order_by(ordering).limit(1)
+            ).scalar()
+
+        first_auto = edge(o.c.timestamp, automatic_filter, last=False)
+        last_auto = edge(o.c.timestamp, automatic_filter, last=True)
+        first_manual = edge(m.c.timestamp, manual_filter, last=False)
+        last_manual = edge(m.c.timestamp, manual_filter, last=True)
+        if None in (first_auto, last_auto, first_manual, last_manual):
+            return None
+        assert first_auto and last_auto and first_manual and last_manual
+        first_auto, last_auto = ensure_utc(first_auto), ensure_utc(last_auto)
+        first_manual, last_manual = ensure_utc(first_manual), ensure_utc(last_manual)
+        start, last = max(first_auto, first_manual), min(last_auto, last_manual)
+        if start > last:
+            return None
+        return start, ensure_utc(last + timedelta(microseconds=1))
 
     def reference(
         self, station_id: StationId, first: date, last: date
@@ -289,6 +342,14 @@ def _complete_days(start: UtcDatetime, end: UtcDatetime) -> set[date]:
 
 def _only_days(series: list[core.StagePoint], days: set[date]) -> list[core.StagePoint]:
     return [p for p in series if nepal_local_date(p.timestamp) in days]
+
+
+def _unchecked_counts(by_status: dict[str, int]) -> str:
+    return ", ".join(
+        f"{by_status[status.value]} {status.value}"
+        for status in (QcStatus.RAW, QcStatus.QC_UNCHECKED)
+        if status.value in by_status
+    )
 
 
 def build_diagnosis(
@@ -385,6 +446,14 @@ def build_diagnosis(
                 code="non_finite_readings_excluded",
                 detail=f"{automatic_nonfinite} automatic and {manual_nonfinite} "
                 "manual readings with a NaN or infinite value were excluded.",
+            )
+        )
+    if {QcStatus.RAW.value, QcStatus.QC_UNCHECKED.value} & by_status.keys():
+        gaps.append(
+            Gap(
+                code="unchecked_inputs",
+                detail="Some automatic readings have not been quality-checked "
+                f"({_unchecked_counts(by_status)}); the result rests on them.",
             )
         )
     gaps.append(Gap(code="binding_not_read", detail=RATING_FRAME_NOTE))

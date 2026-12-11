@@ -1,0 +1,1485 @@
+{
+  "components": {
+    "schemas": {
+      "CandidateOut": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bounds Note"
+          },
+          "method": {
+            "enum": [
+              "constant",
+              "linear"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "offset_m": {
+            "title": "Offset M",
+            "type": "number"
+          },
+          "pivot_stage_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pivot Stage M"
+          },
+          "residual_mad_m": {
+            "title": "Residual Mad M",
+            "type": "number"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          },
+          "within_bounds": {
+            "title": "Within Bounds",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "method",
+          "offset_m",
+          "slope",
+          "pivot_stage_m",
+          "residual_mad_m",
+          "within_bounds",
+          "bounds_note"
+        ],
+        "title": "CandidateOut",
+        "type": "object"
+      },
+      "DifferingDayOut": {
+        "additionalProperties": false,
+        "properties": {
+          "converted_m3s": {
+            "title": "Converted M3S",
+            "type": "number"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "difference_pct": {
+            "title": "Difference Pct",
+            "type": "number"
+          },
+          "reference_m3s": {
+            "title": "Reference M3S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "converted_m3s",
+          "reference_m3s",
+          "difference_pct"
+        ],
+        "title": "DifferingDayOut",
+        "type": "object"
+      },
+      "DischargeOut": {
+        "additionalProperties": false,
+        "properties": {
+          "effect": {
+            "items": {
+              "$ref": "#/components/schemas/SectionEffectOut"
+            },
+            "title": "Effect",
+            "type": "array"
+          },
+          "rating_frame": {
+            "title": "Rating Frame",
+            "type": "string"
+          },
+          "reference": {
+            "const": "chwrr_daily_discharge",
+            "title": "Reference",
+            "type": "string"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesOut"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "tolerance_pct": {
+            "title": "Tolerance Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "reference",
+          "tolerance_pct",
+          "rating_frame",
+          "series",
+          "effect"
+        ],
+        "title": "DischargeOut",
+        "type": "object"
+      },
+      "EffectRowOut": {
+        "additionalProperties": false,
+        "properties": {
+          "corrected_m3s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrected M3S"
+          },
+          "corrected_stage_m": {
+            "title": "Corrected Stage M",
+            "type": "number"
+          },
+          "difference_m3s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difference M3S"
+          },
+          "difference_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difference Pct"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap"
+          },
+          "label": {
+            "enum": [
+              "low",
+              "median",
+              "high"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "raw_m3s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw M3S"
+          },
+          "stage_m": {
+            "title": "Stage M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "stage_m",
+          "corrected_stage_m",
+          "raw_m3s",
+          "corrected_m3s",
+          "difference_m3s",
+          "difference_pct",
+          "gap"
+        ],
+        "title": "EffectRowOut",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "Gap": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "Gap",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InputsOut": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_by_qc_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Automatic By Qc Status",
+            "type": "object"
+          },
+          "automatic_readings": {
+            "title": "Automatic Readings",
+            "type": "integer"
+          },
+          "manual_readings": {
+            "title": "Manual Readings",
+            "type": "integer"
+          },
+          "manual_stage_references": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Manual Stage References",
+            "type": "array"
+          },
+          "rating_curves": {
+            "title": "Rating Curves",
+            "type": "integer"
+          },
+          "reference_days": {
+            "title": "Reference Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "automatic_readings",
+          "automatic_by_qc_status",
+          "manual_readings",
+          "manual_stage_references",
+          "reference_days",
+          "rating_curves"
+        ],
+        "title": "InputsOut",
+        "type": "object"
+      },
+      "LevelCorrectionDiagnosis": {
+        "additionalProperties": false,
+        "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "discharge": {
+            "$ref": "#/components/schemas/DischargeOut"
+          },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/InputsOut"
+          },
+          "pairing_window_minutes": {
+            "title": "Pairing Window Minutes",
+            "type": "integer"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/StageOut"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "window_from": {
+            "format": "date-time",
+            "title": "Window From",
+            "type": "string"
+          },
+          "window_to": {
+            "format": "date-time",
+            "title": "Window To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "window_from",
+          "window_to",
+          "pairing_window_minutes",
+          "preview",
+          "assumptions",
+          "inputs",
+          "stage",
+          "discharge",
+          "gaps"
+        ],
+        "title": "LevelCorrectionDiagnosis",
+        "type": "object"
+      },
+      "LevelCorrectionRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "estimated_from_pairs",
+              "surveyed_datum"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended By"
+          },
+          "fit_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit End"
+          },
+          "fit_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Start"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "constant",
+              "linear"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "offset_m": {
+            "title": "Offset M",
+            "type": "number"
+          },
+          "pivot_stage_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pivot Stage M"
+          },
+          "range_max_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Max M"
+          },
+          "range_min_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Min M"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          },
+          "stacks_on_proof_offset": {
+            "title": "Stacks On Proof Offset",
+            "type": "boolean"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "survey_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Survey Date"
+          },
+          "surveyed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surveyed By"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "method",
+          "offset_m",
+          "slope",
+          "pivot_stage_m",
+          "range_min_m",
+          "range_max_m",
+          "valid_from",
+          "valid_to",
+          "basis",
+          "fit_start",
+          "fit_end",
+          "stacks_on_proof_offset",
+          "confirmed_by",
+          "confirmed_at",
+          "requested_by",
+          "reason",
+          "surveyed_by",
+          "survey_date",
+          "created_at",
+          "ended_by",
+          "ended_at",
+          "end_reason"
+        ],
+        "title": "LevelCorrectionRecord",
+        "type": "object"
+      },
+      "LevelCorrectionRecordList": {
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/LevelCorrectionRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "records"
+        ],
+        "title": "LevelCorrectionRecordList",
+        "type": "object"
+      },
+      "PairsDroppedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic_already_paired": {
+            "title": "Automatic Already Paired",
+            "type": "integer"
+          },
+          "fast_change": {
+            "title": "Fast Change",
+            "type": "integer"
+          },
+          "no_automatic_in_window": {
+            "title": "No Automatic In Window",
+            "type": "integer"
+          },
+          "rate_unassessed_kept": {
+            "title": "Rate Unassessed Kept",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "no_automatic_in_window",
+          "automatic_already_paired",
+          "fast_change",
+          "rate_unassessed_kept"
+        ],
+        "title": "PairsDroppedOut",
+        "type": "object"
+      },
+      "SectionEffectOut": {
+        "additionalProperties": false,
+        "properties": {
+          "curve_id": {
+            "title": "Curve Id",
+            "type": "string"
+          },
+          "curve_version": {
+            "title": "Curve Version",
+            "type": "integer"
+          },
+          "provisional": {
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EffectRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "curve_id",
+          "curve_version",
+          "rows",
+          "provisional"
+        ],
+        "title": "SectionEffectOut",
+        "type": "object"
+      },
+      "SectionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "curve_id": {
+            "title": "Curve Id",
+            "type": "string"
+          },
+          "curve_version": {
+            "title": "Curve Version",
+            "type": "integer"
+          },
+          "days_compared": {
+            "title": "Days Compared",
+            "type": "integer"
+          },
+          "days_differing": {
+            "title": "Days Differing",
+            "type": "integer"
+          },
+          "differing": {
+            "items": {
+              "$ref": "#/components/schemas/DifferingDayOut"
+            },
+            "title": "Differing",
+            "type": "array"
+          },
+          "max_abs_difference_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Abs Difference Pct"
+          },
+          "mean_difference_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Difference Pct"
+          },
+          "median_difference_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Difference Pct"
+          },
+          "rating_type_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Type Label"
+          },
+          "share_within_tolerance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Within Tolerance"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "curve_id",
+          "curve_version",
+          "valid_from",
+          "valid_to",
+          "rating_type_label",
+          "days_compared",
+          "days_differing",
+          "share_within_tolerance",
+          "median_difference_pct",
+          "mean_difference_pct",
+          "max_abs_difference_pct",
+          "differing"
+        ],
+        "title": "SectionOut",
+        "type": "object"
+      },
+      "SeriesOut": {
+        "additionalProperties": false,
+        "properties": {
+          "days_without_reference": {
+            "title": "Days Without Reference",
+            "type": "integer"
+          },
+          "gaps": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Gaps",
+            "type": "object"
+          },
+          "provisional": {
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "readings": {
+            "title": "Readings",
+            "type": "integer"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "series": {
+            "enum": [
+              "manual",
+              "automatic_raw",
+              "automatic_corrected"
+            ],
+            "title": "Series",
+            "type": "string"
+          }
+        },
+        "required": [
+          "series",
+          "readings",
+          "gaps",
+          "days_without_reference",
+          "sections",
+          "provisional"
+        ],
+        "title": "SeriesOut",
+        "type": "object"
+      },
+      "StageOut": {
+        "additionalProperties": false,
+        "properties": {
+          "constant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linear": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linear_unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linear Unavailable Reason"
+          },
+          "mean_difference_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Difference M"
+          },
+          "median_difference_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Difference M"
+          },
+          "pair_count": {
+            "title": "Pair Count",
+            "type": "integer"
+          },
+          "pairs_dropped": {
+            "$ref": "#/components/schemas/PairsDroppedOut"
+          },
+          "period_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period End"
+          },
+          "period_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Start"
+          },
+          "provisional": {
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "recent_readings": {
+            "title": "Recent Readings",
+            "type": "integer"
+          },
+          "recommendation_note": {
+            "title": "Recommendation Note",
+            "type": "string"
+          },
+          "recommended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "constant",
+                  "linear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended"
+          },
+          "share_recent_above_range": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Recent Above Range"
+          },
+          "share_recent_below_range": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Recent Below Range"
+          },
+          "spread_iqr_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Iqr M"
+          },
+          "spread_mad_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Mad M"
+          },
+          "stage_max_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Max M"
+          },
+          "stage_min_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage Min M"
+          },
+          "theil_sen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TheilSenOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pair_count",
+          "period_start",
+          "period_end",
+          "median_difference_m",
+          "mean_difference_m",
+          "spread_mad_m",
+          "spread_iqr_m",
+          "stage_min_m",
+          "stage_max_m",
+          "theil_sen",
+          "constant",
+          "linear",
+          "linear_unavailable_reason",
+          "recommended",
+          "recommendation_note",
+          "share_recent_above_range",
+          "share_recent_below_range",
+          "recent_readings",
+          "pairs_dropped",
+          "provisional"
+        ],
+        "title": "StageOut",
+        "type": "object"
+      },
+      "TheilSenOut": {
+        "additionalProperties": false,
+        "properties": {
+          "offset_at_pivot_m": {
+            "title": "Offset At Pivot M",
+            "type": "number"
+          },
+          "pairs_used": {
+            "title": "Pairs Used",
+            "type": "integer"
+          },
+          "pivot_stage_m": {
+            "title": "Pivot Stage M",
+            "type": "number"
+          },
+          "slope": {
+            "title": "Slope",
+            "type": "number"
+          },
+          "subsampled": {
+            "title": "Subsampled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slope",
+          "offset_at_pivot_m",
+          "pivot_stage_m",
+          "pairs_used",
+          "subsampled"
+        ],
+        "title": "TheilSenOut",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Level-correction routes that exist today (reviewer, admin).",
+    "title": "SAPPHIRE Flow \u2014 level-correction review API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/stations/{station_id}/level-correction/diagnosis": {
+      "get": {
+        "operationId": "level_correction_diagnosis_api_v1_stations__station_id__level_correction_diagnosis_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "title": "Window",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LevelCorrectionDiagnosis"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed station or record id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or other-tenant station; unknown record."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Window invalid or too large, reading cap exceeded, or no overlap between the manual and automatic series."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The overlap default could not be determined in time."
+          }
+        },
+        "summary": "Level Correction Diagnosis",
+        "tags": [
+          "api-level-correction"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/level-correction/records": {
+      "get": {
+        "operationId": "level_correction_records_api_v1_stations__station_id__level_correction_records_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LevelCorrectionRecordList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed station or record id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or other-tenant station; unknown record."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Level Correction Records",
+        "tags": [
+          "api-level-correction"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/level-correction/records/{record_id}": {
+      "get": {
+        "operationId": "level_correction_record_api_v1_stations__station_id__level_correction_records__record_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LevelCorrectionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed station or record id."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or other-tenant station; unknown record."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Level Correction Record",
+        "tags": [
+          "api-level-correction"
+        ]
+      }
+    }
+  }
+}

@@ -852,6 +852,11 @@ Inconsistent membership or tenant identity returns a generic 503 without metadat
 
 ## Level-correction diagnosis (Plan 545 M3, REVIEW-gated, read-only)
 
+Stage 2 M2-read also serves `GET /api/v1/stations/{station_id}/level-correction/records` (open and
+ended records, oldest first) and `.../records/{record_id}` (one; unknown or another station's id is
+404), same access rules. The committed contract of these routes is
+`docs/api/level-correction-openapi.json`.
+
 `GET /api/v1/stations/{station_id}/level-correction/diagnosis?from=&to=&window=`
 
 Reviewer or admin token only (a consumer token gets 403); the station must be in the
@@ -861,8 +866,11 @@ part of the committed flow-map OpenAPI contract (`api-v1-map.openapi.json` lists
 map's routes), so `MAP_CONTRACT_VERSION` is unchanged; the route is pinned in the route
 matrix test (`REVIEW`).
 
-Parameters: `from` and `to` (timezone-aware; default the 90 days ending now; at most 400
-days), `window` (pairing window in minutes, default 30, allowed 5-120). Bounds, all 422:
+Parameters: `from` and `to` (timezone-aware; at most 400 days). With neither, the window is the
+overlap of the manual and the automatic series (422 when they do not overlap or the overlap is
+longer than 400 days, 503 when the overlap cannot be determined in time; the caller then passes
+`from` and `to`); with only one of them, the missing bound defaults to now or 90 days before
+`to`. `window` (pairing window in minutes, default 30, allowed 5-120). Bounds, all 422:
 more than 200,000 automatic or 50,000 manual readings in the window, or a window outside
 the limits above. Theil-Sen runs on at most 2,000 pairs chosen by even spacing in time order.
 
@@ -897,6 +905,6 @@ Response blocks:
   across the window exceeds 0.05 m/h (so a return to the starting level still counts). A day split across two
   rating curves is detected before out-of-range readings are removed. The 3 percent tolerance is judged on the
   ratio rounded to 4 decimals.
-- `gaps`: explicit gaps (no automatic readings, no manual readings, no rating, no
+- `gaps`: explicit gaps (`unchecked_inputs` when RAW or QC_UNCHECKED readings were read, no automatic readings, no manual readings, no rating, no
   reference discharge) and the standing `binding_not_read` note: the feed-to-curve
   binding evidence is restricted, so the preview reads stage as stored (effective offset 0).
