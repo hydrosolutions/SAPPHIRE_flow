@@ -108,7 +108,7 @@ the data sit there) or on exported files. **Gate:** row counts per source printe
 counts within 1% on a hand-checked gauge.
 
 T3 Alignment and persistence: pure functions with tests on small synthetic frames (missing hours, runs
-that start mid-day, a source with a different step, daylight-saving switch days on the local-day variant).
+that start mid-day, a source with a different step).
 
 T4 Metrics and events: pure functions with tests on synthetic series where the answer is known by hand
 (one perfect forecast, one late by 3 hours, one that misses, one false alarm, all-zero series, a gauge with
