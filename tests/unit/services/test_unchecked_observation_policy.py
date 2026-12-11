@@ -606,6 +606,9 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     # Plan 540 M3b: the QC-on-load read is the QC-context cohort (unfiltered).
     # Plan 540 M3c: derive-discharge reads usable (passed/unchecked) levels, and
     # the failed/suspect/raw ones only to count them; the rating range is unfiltered.
+    # Plan 804 scoreboard truth: passed, suspect and unchecked measured readings
+    # (failed dropped; unchecked are the newest readings, counted by the caller).
+    "src/sapphire_flow/cli/scoreboard.py": ("extract.TRUTH_QC_STATUSES",),
     "src/sapphire_flow/cli/load_station_observations.py": ("<unfiltered>", "qc_status"),
     # Threshold verification and the runoff return-level fit both use passed rows.
     "src/sapphire_flow/cli/preview_threshold_events.py": (

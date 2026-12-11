@@ -99,6 +99,7 @@ def _db_stores(conn: sa.Connection) -> ForecastLabStores:
 def _run_extract_db(args: argparse.Namespace) -> None:
     from sapphire_flow.db.engine import create_engine_from_env
     from sapphire_flow.services.forecast_lab.db_sources import fetch_eligible_stations
+    from sapphire_flow.types.enums import ObservationSource
 
     engine = create_engine_from_env()
     with engine.connect() as conn:
@@ -129,7 +130,12 @@ def _run_extract_db(args: argparse.Namespace) -> None:
             [
                 extract.observations_to_readings(
                     stores.observation_store.fetch_observations(
-                        s.id, "discharge", args.start, args.end
+                        s.id,
+                        "discharge",
+                        args.start,
+                        args.end,
+                        qc_status=extract.TRUTH_QC_STATUSES,
+                        source=ObservationSource.MEASURED,
                     ),
                     by_id,
                 )
