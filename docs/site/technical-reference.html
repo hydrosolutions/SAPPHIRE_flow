@@ -137,10 +137,14 @@
                 first boundary. The grid origin is 75,600 seconds past UTC midnight.
                 The <code>end</code> label makes the second boundary the valid time.</p>
             </details>
-            <h3 id="api-freshness">API fields for freshness</h3>
+            <h3 id="api-freshness">Forecast identity and input evidence</h3>
             <dl>
-              <dt>Forecast issue and status</dt>
-              <dd>Use <code>issued_at</code> to check for the expected issue.
+              <dt>Forecast identity</dt>
+              <dd>The forecast detail includes <code>id</code>, <code>version</code>,
+                <code>model_id</code> and, where recorded, <code>model_artifact_id</code>. The
+                <code>model_tier</code> field identifies outputs classified as fallback.
+                Use <code>issued_at</code> to check for the expected issue and
+                the returned forecast periods to check coverage.
                 A forecast version replaced for the same issue can remain
                 accessible by ID with <code>status</code> set to <code>superseded</code>.
                 If the expected issue is absent, check with the operator.</dd>
@@ -161,7 +165,7 @@
                 operator to establish whether a reading had arrived by issue time.
                 For output quality, check the forecast's <code>qc_status</code>.</dd>
             </dl>
-            <p><a href="forecaster-manual.html#forecast-freshness">Forecast freshness and status</a>.</p>
+            <p><a href="forecaster-manual.html#reviewing-issue">Reviewing a forecast issue</a>.</p>
           </section>
         </article>
       </div>

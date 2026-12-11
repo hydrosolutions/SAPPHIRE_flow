@@ -57,6 +57,10 @@
               <div><strong>Period ends</strong><time datetime="2026-11-17T00:00:00+03:00">17 Nov 2026, 00:00</time></div>
             </div>
           </figure>
+          <p>A daily period can straddle issue time. For example, a period on a
+            start-labelled grid can begin six hours before issue and end 18 hours
+            after it. Its start lead is −6 hours and its discharge value covers the
+            full 24 hours. The following period is the first full period after issue.</p>
         </section>
 
         <section id="forecast-range" aria-labelledby="read-forecast-range">
@@ -108,6 +112,29 @@
             <dd>A newer version replaced this forecast for the same issue.</dd>
           </dl>
           <p><a href="technical-reference.html#api-freshness">API fields for freshness and status</a>.</p>
+        </section>
+
+        <section id="reviewing-issue" aria-labelledby="issue-review-heading">
+          <h2 id="issue-review-heading">Reviewing a forecast issue</h2>
+          <dl>
+            <dt>Identify the output</dt>
+            <dd>Record the forecast ID and version, model, issue time, fitted model
+              artifact where available, and the first and last periods actually returned.
+              Distinguish an earlier issue from a superseded version of the same issue.</dd>
+            <dt>Establish what the model used</dt>
+            <dd>Record the weather source and run, the weather members where documented,
+              and the gauge inputs available at issue. Use retained input evidence
+              or the operator’s record to distinguish data used in the run from readings
+              that arrived later. Record input quality and output QC separately.</dd>
+            <dt>Account for reduced coverage</dt>
+            <dd>If weather inputs are incomplete at later leads, a model with a flexible
+              horizon may return fewer periods. If the expected issue is absent, record
+              it as unavailable and check with the operator. An earlier issue or a
+              configured fallback can have its own output and coverage.
+              Record which forecast was reviewed and the reason for its disposition.</dd>
+          </dl>
+          <p><a href="technical-reference.html#api-freshness">Forecast identity and input fields</a> ·
+            <a href="training.html#partner-readiness">Partner readiness checklist</a>.</p>
         </section>
       </article>
     </main>

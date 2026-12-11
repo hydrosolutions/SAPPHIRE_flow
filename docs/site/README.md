@@ -13,6 +13,7 @@ keep each guide in its topic's HTML file. The shared layout lives in
 `styles.css`. Update the German and French landing pages and indexes when
 their English counterparts change. Their index links lead to the English
 guides. The landing page water animation lives in `water-motion.js`.
+Its header control sits between the technical docs link and language selector.
 The preview serves this directory over
 loopback, with no build step or API connection. Keep reader-facing documentation
 in the site and mark unfinished guides **Coming soon**. Use the repository
@@ -42,6 +43,10 @@ terms that apply across deployments. Date the
 or evidence it describes. Record changes to the test configuration in the
 model card and identify the benchmark and evaluation setup with any released
 results. Label synthetic examples.
+
+For restricted gauge data, prepare public benchmark figures from approved
+aggregates. Review counts, labels and file metadata for identifying detail.
+Keep station-level inputs and provenance with the evaluation evidence.
 
 ## Repository sources
 

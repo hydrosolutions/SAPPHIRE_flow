@@ -315,16 +315,40 @@ main.topic > .reference-reader {
 }
 
 .water-toggle {
-  position: absolute;
-  inset: auto max(var(--gutter) / 2, (100% - 86rem) / 2) 0.7rem auto;
-  padding: 0.4rem 0.75rem;
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--sky);
+  background: var(--paper);
   color: var(--ink);
-  font: inherit;
-  font-size: 0.82rem;
   cursor: pointer;
+}
+
+.water-toggle[hidden] {
+  display: none;
+}
+
+.water-toggle:hover {
+  background: var(--sky);
+}
+
+.water-toggle::before {
+  content: "";
+  inline-size: 0.63rem;
+  block-size: 0.85rem;
+  border-inline: 0.17rem solid currentColor;
+}
+
+.water-toggle[data-paused="true"]::before {
+  inline-size: 0;
+  block-size: 0;
+  margin-inline-start: 0.15rem;
+  border: 0.45rem solid transparent;
+  border-inline-start: 0.7rem solid currentColor;
+  border-inline-end: 0;
 }
 
 .demo-content {
