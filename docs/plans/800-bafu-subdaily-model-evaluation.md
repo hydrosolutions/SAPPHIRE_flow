@@ -179,7 +179,7 @@ growth rate of the ICON archive; a retention rule is part of M2c.
 ```json
 {
   "M0": [],
-  "M1": ["M0"],
+  "M1": ["M0", "M2a-levels"],
   "M2a": ["M0"],
   "M2b": ["M0"],
   "M2c": ["M0"],
@@ -235,7 +235,7 @@ model outputs, and writes one tidy table.
 Decisive metrics (D2, D2r): flood detection: POD/FAR/CSI for per-gauge high-flow events and peak timing and
 size error (details in Plan 804; official danger levels only where events occur). Reported alongside: pinball at q25/q50/q75 (the only quantiles BAFU publishes), MAE, NSE, skill vs
 persistence. No ensemble CRPS for BAFU. Rivers only (D3). Built on the existing skill and forecast-lab
-code (see reuse table), not a parallel implementation.
+code where it fits (see reuse table); the hourly alignment and event scoring are new code (Plan 804).
 
 A sub-daily alignment (issue hour and lead hour) over the BAFU archive is new code; the daily alignment
 in forecast-lab is not reused. Observations used as truth are the same series for every source.

@@ -1,5 +1,5 @@
 ---
-status: DRAFT
+status: READY   # set by the orchestrator 2026-12-11 after three independent reviews of the final text
 created: 2026-12-11
 plan: 804
 title: Scoreboard that scores BAFU, our live models and offline model runs on the same gauges and hours
