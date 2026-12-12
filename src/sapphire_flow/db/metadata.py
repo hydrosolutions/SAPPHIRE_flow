@@ -4189,3 +4189,82 @@ level_corrections = sa.Table(
         name="ck_level_corrections_ended",
     ),
 )
+
+# Gauge-link plan M1: one location per station linking its automatic and manual gauge,
+# and one zero point per gauge. Read-only for the runtime logins; no existing reader.
+gauge_locations = sa.Table(
+    "gauge_locations",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column("tenant_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("station_id", UUID(as_uuid=True), nullable=False),
+    sa.Column("name", sa.Text, nullable=True),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.func.now(),
+    ),
+    sa.UniqueConstraint("station_id", name="uq_gauge_locations_station"),
+    sa.ForeignKeyConstraint(
+        ["station_id", "tenant_id"],
+        ["stations.id", "stations.tenant_id"],
+        name="fk_gauge_locations_station_tenant",
+    ),
+)
+
+gauge_zero_points = sa.Table(
+    "gauge_zero_points",
+    metadata,
+    sa.Column(
+        "id",
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=sa.text("gen_random_uuid()"),
+    ),
+    sa.Column(
+        "location_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("gauge_locations.id"),
+        nullable=False,
+    ),
+    sa.Column("gauge_kind", sa.Text, nullable=False),
+    sa.Column("zero_point_masl", sa.Double, nullable=True),
+    sa.Column("datum_status", sa.Text, nullable=False),
+    sa.Column("feed_offset_m", sa.Double, nullable=True),
+    sa.Column("note", sa.Text, nullable=True),
+    sa.Column("updated_by", sa.Text, nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+    sa.UniqueConstraint(
+        "location_id", "gauge_kind", name="uq_gauge_zero_points_location_kind"
+    ),
+    sa.CheckConstraint(
+        "gauge_kind IN ('automatic', 'manual')", name="ck_gauge_zero_points_kind"
+    ),
+    sa.CheckConstraint(
+        "datum_status IN ('assumed', 'confirmed')", name="ck_gauge_zero_points_status"
+    ),
+    sa.CheckConstraint(
+        "(zero_point_masl IS NULL OR zero_point_masl NOT IN "
+        "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)) "
+        "AND (feed_offset_m IS NULL OR feed_offset_m NOT IN "
+        "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8))",
+        name="ck_gauge_zero_points_finite",
+    ),
+    sa.CheckConstraint(
+        "feed_offset_m IS NULL OR gauge_kind = 'automatic'",
+        name="ck_gauge_zero_points_feed_offset_automatic",
+    ),
+    sa.CheckConstraint(
+        "feed_offset_m IS NULL OR abs(feed_offset_m) <= 1.0",
+        name="ck_gauge_zero_points_feed_offset_bound",
+    ),
+    sa.CheckConstraint(
+        "length(btrim(updated_by)) > 0", name="ck_gauge_zero_points_updated_by"
+    ),
+)

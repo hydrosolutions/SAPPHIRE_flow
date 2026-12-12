@@ -266,6 +266,85 @@
         "title": "Gap",
         "type": "object"
       },
+      "GaugeLinkOut": {
+        "additionalProperties": false,
+        "description": "Read-only; nothing in this preview uses it yet.",
+        "properties": {
+          "automatic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GaugeZeroPointOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location_id": {
+            "title": "Location Id",
+            "type": "string"
+          },
+          "manual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GaugeZeroPointOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "location_id",
+          "automatic",
+          "manual"
+        ],
+        "title": "GaugeLinkOut",
+        "type": "object"
+      },
+      "GaugeZeroPointOut": {
+        "additionalProperties": false,
+        "properties": {
+          "datum_status": {
+            "enum": [
+              "assumed",
+              "confirmed"
+            ],
+            "title": "Datum Status",
+            "type": "string"
+          },
+          "feed_offset_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feed Offset M"
+          },
+          "zero_point_masl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zero Point Masl"
+          }
+        },
+        "required": [
+          "zero_point_masl",
+          "datum_status",
+          "feed_offset_m"
+        ],
+        "title": "GaugeZeroPointOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -344,6 +423,16 @@
             "title": "Gaps",
             "type": "array"
           },
+          "gauge_link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GaugeLinkOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inputs": {
             "$ref": "#/components/schemas/InputsOut"
           },
@@ -383,7 +472,8 @@
           "inputs",
           "stage",
           "discharge",
-          "gaps"
+          "gaps",
+          "gauge_link"
         ],
         "title": "LevelCorrectionDiagnosis",
         "type": "object"

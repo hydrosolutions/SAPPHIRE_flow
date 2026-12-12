@@ -23,11 +23,13 @@ from sapphire_flow.db.metadata import (
 )
 from sapphire_flow.services import level_correction_diagnosis as core
 from sapphire_flow.store.bafu_unit_read_filter import unit_read_predicate
+from sapphire_flow.store.gauge_link_store import PgGaugeLinkStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import ObservationSource, QcStatus
 
 if TYPE_CHECKING:
+    from sapphire_flow.types.gauge_link import GaugeLink
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.rating_curve import RatingCurve
 
@@ -179,6 +181,38 @@ class DischargeOut(DiagnosisBase):
     effect: list[SectionEffectOut]
 
 
+class GaugeZeroPointOut(DiagnosisBase):
+    zero_point_masl: float | None
+    datum_status: Literal["assumed", "confirmed"]
+    feed_offset_m: float | None
+
+
+class GaugeLinkOut(DiagnosisBase):
+    """Read-only; nothing in this preview uses it yet."""
+
+    location_id: str
+    automatic: GaugeZeroPointOut | None
+    manual: GaugeZeroPointOut | None
+
+
+def _gauge_link_out(link: GaugeLink | None) -> GaugeLinkOut | None:
+    if link is None:
+        return None
+    return GaugeLinkOut(
+        location_id=str(link.location_id),
+        automatic=None
+        if link.automatic is None
+        else GaugeZeroPointOut(
+            **{k: getattr(link.automatic, k) for k in GaugeZeroPointOut.model_fields}
+        ),
+        manual=None
+        if link.manual is None
+        else GaugeZeroPointOut(
+            **{k: getattr(link.manual, k) for k in GaugeZeroPointOut.model_fields}
+        ),
+    )
+
+
 class LevelCorrectionDiagnosis(DiagnosisBase):
     station_id: str
     window_from: datetime
@@ -191,6 +225,7 @@ class LevelCorrectionDiagnosis(DiagnosisBase):
     stage: StageOut
     discharge: DischargeOut
     gaps: list[Gap]
+    gauge_link: GaugeLinkOut | None
 
 
 def _stage_points(rows: list[tuple[datetime, float]]) -> list[core.StagePoint]:
@@ -323,6 +358,9 @@ class DiagnosisReader:
             )
         )
         return {day: float(v) for day, v in rows}
+
+    def gauge_link(self, station_id: StationId) -> GaugeLink | None:
+        return PgGaugeLinkStore(self._conn).fetch_for_station(station_id)
 
     def curves(self, station_id: StationId) -> list[RatingCurve]:
         return PgRatingCurveStore(self._conn).fetch_all_curves_for_station(station_id)
@@ -510,4 +548,5 @@ def build_diagnosis(
             ],
         ),
         gaps=gaps,
+        gauge_link=_gauge_link_out(reader.gauge_link(station_id)),
     )

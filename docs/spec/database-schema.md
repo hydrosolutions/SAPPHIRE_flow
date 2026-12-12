@@ -1726,6 +1726,15 @@ exclusions, grants and tenant guard. Downgrade refuses while rows exist in eithe
 (5 s lock wait, run with imports stopped).
 
 
+## Gauge locations and zero points (gauge-link plan M1)
+
+Migration 0109 adds `gauge_locations` (`id`, `tenant_id`, `station_id` unique, `name`, `created_at`;
+composite FK `(station_id, tenant_id)` to `stations(id, tenant_id)`) and `gauge_zero_points` (`location_id`,
+`gauge_kind` automatic|manual, `zero_point_masl` NULL = unknown, `datum_status` assumed|confirmed,
+`feed_offset_m` automatic row only and within 1 m, `note`, `updated_by`, `updated_at`; UNIQUE
+`(location_id, gauge_kind)`; finite CHECKs). Backfilled from `stations.water_level_datum_masl` and
+`manual_stage_readings`; both stay authoritative. Read-only for the runtime logins, no write path yet.
+
 ## Level corrections (level correction Stage 1, M1)
 
 Migration 0104 adds `level_corrections`: time-limited stage corrections of the
