@@ -27,7 +27,9 @@ from sapphire_flow.services.scoreboard.align import hourly_truth  # noqa: E402
 
 N_MEMBERS = 21
 NOMINAL_HOURS = (0, 6, 12, 18)
-MISSED_AFTER = timedelta(hours=6)
+# ICON cycles are stored about 6 h 32 min after nominal; runs start at +7 h.
+MISSED_AFTER = timedelta(hours=12)
+RUN_DELAY = timedelta(hours=7)
 MAX_ICON_FILLED_DAYS = 3
 # One CET day of discharge may lack one hour (the month-seam gap of Plan 802).
 DAILY_TRUTH_MIN_HOURS = 23
@@ -98,7 +100,7 @@ def latest_nominal_cycle(now: datetime) -> datetime:
 
 
 def is_missed(issue: datetime, now: datetime, after: timedelta = MISSED_AFTER) -> bool:
-    """Older than `after` (plan: 6 h) at run start, from the nominal cycle time."""
+    """Older than `after` (plan: 12 h) at run start, from the nominal cycle time."""
     return now - issue > after
 
 
@@ -157,19 +159,34 @@ def hourly_from_readings(readings: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def merge_layers(layers: list[pl.DataFrame], issue: datetime) -> pl.DataFrame:
+    """Hourly series in order of precedence (first wins per hour), cut at issue.
+
+    No filling: an hour no layer has stays absent.
+    """
+    cut = [
+        x.filter(pl.col("valid_time_utc") <= issue).cast(_HOURLY_SCHEMA) for x in layers
+    ]
+    merged = cut[0]
+    for layer in cut[1:]:
+        extra = layer.join(
+            merged.select("station_code", "valid_time_utc"),
+            on=["station_code", "valid_time_utc"],
+            how="anti",
+        )
+        merged = pl.concat([merged, extra])
+    return merged.sort("valid_time_utc")
+
+
 def merge_hourly(
     plan802: pl.DataFrame, readings_hourly: pl.DataFrame, issue: datetime
 ) -> pl.DataFrame:
-    """Plan 802 values win; hours only the readings have are added. Cut at issue."""
-    p802 = plan802.filter(pl.col("valid_time_utc") <= issue)
-    extra = readings_hourly.filter(pl.col("valid_time_utc") <= issue).join(
-        p802.select("station_code", "valid_time_utc"),
-        on=["station_code", "valid_time_utc"],
-        how="anti",
-    )
-    return pl.concat([p802.cast(_HOURLY_SCHEMA), extra.cast(_HOURLY_SCHEMA)]).sort(
-        "valid_time_utc"
-    )
+    return merge_layers([plan802, readings_hourly], issue)
+
+
+def latest_due_issue(now: datetime) -> datetime:
+    """Newest nominal cycle that is at least `RUN_DELAY` old (the scheduled run)."""
+    return latest_nominal_cycle(now - RUN_DELAY)
 
 
 # ------------------------------------------------------------------- weather

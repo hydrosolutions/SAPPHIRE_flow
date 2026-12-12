@@ -8,13 +8,16 @@ the mini in the aquacast worker image (needs DATABASE_URL, torch, aquacast):
     python subdaily_shadow_run.py --out /out --hourly-dir /bafu_hourly \
         --model-dir /model [--issue 2026-12-12T12:00Z] [--wait-icon-minutes 45]
 
+Discharge precedence per hour: Plan 802 files, then the current-month live files
+(`--live-dir`), then hourly means of the stored 10-minute readings; no gap filling.
+`--auto` is the scheduled mode (see `scripts/launchd/`).
 Reads: the database in ONE read-only transaction (`SET TRANSACTION READ ONLY`, a
 session flag: the repo has no read-only role), the Plan 802 hourly files and the
 checkpoint. Writes only under --out: `forecasts.parquet` (Plan 804 long table,
 valid time = step END, plus `icon_filled_days`), `failures.parquet` (one row per
 gauge without a forecast, with a reason code) and `heartbeat.parquet` (one row
 per run). Anticipated problems are failure rows, never exceptions. A rerun of
-the same issue replaces that issue's rows. An issue older than 6 h at start is
+the same issue replaces that issue's rows. An issue older than 12 h at start is
 recorded `missed` and not run (`--allow-missed` replays old issues, for tests).
 """
 
@@ -116,17 +119,28 @@ def fetch_raw(
     code: str,
     issue: datetime,
     hourly_dir: Path,
+    live_dir: Path | None = None,
 ) -> sc.RawGaugeData:
     sid = station["id"]
     first = issue - timedelta(days=PAST_FETCH_DAYS)
     p802 = sc.load_plan802_hourly(
-        hourly_dir, code, sorted({first.year, issue.year, (issue.year - 1)})
+        hourly_dir, code, sorted({first.year, issue.year, issue.year - 1})
     )
-    since = (p802["valid_time_utc"].max() if p802.height else first) - timedelta(days=1)
-    readings = fetch_readings(session, sid, code, since, issue)
+    years = sorted({first.year, issue.year, issue.year - 1})
+    live = (
+        sc.load_plan802_hourly(live_dir, code, years)
+        if live_dir is not None
+        else sc.empty_hourly()
+    )
+    newest = max(
+        (f["valid_time_utc"].max() for f in (p802, live) if f.height), default=first
+    )
+    readings = fetch_readings(session, sid, code, newest - timedelta(days=1), issue)
     day0 = issue.replace(hour=0, minute=0, second=0, microsecond=0)
     return sc.RawGaugeData(
-        hourly_q=sc.merge_hourly(p802, sc.hourly_from_readings(readings), issue),
+        hourly_q=sc.merge_layers(
+            [p802, live, sc.hourly_from_readings(readings)], issue
+        ),
         control_past=fetch_control_past(session, sid, issue - timedelta(days=9), issue),
         future=fetch_future(session, sid, issue, issue, all_members=True),
         reanalysis=fetch_daily_reanalysis(
@@ -261,6 +275,8 @@ def forecast_gauges(
 class RunConfig:
     out: Path
     hourly_dir: Path
+    live_dir: Path | None
+    auto: bool
     model_dir: Path
     gauges: list[str]
     issue: datetime | None
@@ -313,6 +329,16 @@ def write_outputs(
     sc.append_for_issue(out / "heartbeat.parquet", beat, issue)
 
 
+def already_produced(out: Path, issue: datetime) -> bool:
+    path = out / "heartbeat.parquet"
+    return (
+        path.exists()
+        and (
+            pl.read_parquet(path, columns=["issue_time_utc"])["issue_time_utc"] == issue
+        ).any()
+    )
+
+
 def run(
     cfg: RunConfig,
     *,
@@ -323,7 +349,12 @@ def run(
 ) -> RunResult:
     started = clock()
     cfg.out.mkdir(parents=True, exist_ok=True)
-    issue = cfg.issue or sc.latest_nominal_cycle(started)
+    issue = cfg.issue or (
+        sc.latest_due_issue(started) if cfg.auto else sc.latest_nominal_cycle(started)
+    )
+    if cfg.auto and already_produced(cfg.out, issue):
+        log.info("shadow.already_produced", issue=issue.isoformat())
+        return RunResult(issue=issue, status="skipped", forecasts=None, failures={})
     codes = cfg.gauges
 
     def finish(
@@ -416,7 +447,7 @@ def gather(
         )
     for code, station in stations.items():
         try:
-            raw = fetch_raw(session, station, code, issue, cfg.hourly_dir)
+            raw = fetch_raw(session, station, code, issue, cfg.hourly_dir, cfg.live_dir)
             result = sc.assemble_gauge(code, raw, issue)
         except Exception as exc:  # noqa: BLE001 - one gauge must not stop the rest
             log.exception("shadow.gauge_failed", gauge=code)
@@ -457,6 +488,18 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
     ap.add_argument("--issue", default=None, help="nominal cycle, default: latest")
     ap.add_argument("--out", type=Path, default=DEFAULT_HOME)
     ap.add_argument("--hourly-dir", type=Path, default=Path.home() / "bafu_hourly")
+    ap.add_argument(
+        "--live-dir",
+        type=Path,
+        default=Path.home() / "bafu_hourly_live",
+        help="current-month BAFU hourly files (scripts/bafu_hourly_live_refresh.py)",
+    )
+    ap.add_argument(
+        "--auto",
+        action="store_true",
+        help="scheduled mode: act only on the newest cycle at least 7 h old, "
+        "and only if no heartbeat for it exists yet (idempotent)",
+    )
     ap.add_argument("--model-dir", type=Path, default=DEFAULT_HOME / "model")
     ap.add_argument("--gauges", default=",".join(GAUGES))
     ap.add_argument("--wait-icon-minutes", type=float, default=0.0)
@@ -472,6 +515,8 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
     return RunConfig(
         out=a.out,
         hourly_dir=a.hourly_dir,
+        live_dir=a.live_dir if a.live_dir.exists() else None,
+        auto=a.auto,
         model_dir=a.model_dir,
         gauges=a.gauges.split(","),
         issue=sc.parse_issue(a.issue) if a.issue else None,

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plan 805 B2: the sub-daily shadow runner. Starts every 15 minutes and lets the
+  script decide (`--auto`): it acts only on the newest nominal cycle (00/06/12/18Z)
+  that is at least 7 h old and has no heartbeat row yet, so it runs once per cycle
+  at about nominal +7 h and does nothing otherwise. This avoids local-time
+  arithmetic: launchd fires on local time (CET/CEST), the guard works in UTC.
+  A cycle older than 12 h when first seen is recorded `missed`, not run.
+  Not part of install-launchd.sh; install by hand after review (see the refresh
+  plist for the copy/bootstrap commands, same pattern).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ch.hydrosolutions.sapphire-subdaily-shadow</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/sapphire/SAPPHIRE_flow/scripts/launchd/run-subdaily-shadow.sh</string>
+        <string>shadow</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>900</integer>
+    <key>UserName</key>
+    <string>sapphire</string>
+    <key>StandardOutPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-subdaily-shadow.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-subdaily-shadow.launchd.log</string>
+</dict>
+</plist>

@@ -111,13 +111,20 @@ class TestIssueTime:
             sc.parse_issue("2026-12-12T13:00Z")
 
     def test_missed_is_measured_from_the_nominal_time(self) -> None:
-        assert not sc.is_missed(ISSUE, ISSUE + timedelta(hours=6))
-        assert sc.is_missed(ISSUE, ISSUE + timedelta(hours=6, minutes=1))
+        assert not sc.is_missed(ISSUE, ISSUE + timedelta(hours=12))
+        assert sc.is_missed(ISSUE, ISSUE + timedelta(hours=12, minutes=1))
 
     def test_the_missed_threshold_is_configurable(self) -> None:
         late = ISSUE + timedelta(hours=7)
-        assert sc.is_missed(ISSUE, late)
-        assert not sc.is_missed(ISSUE, late, timedelta(hours=9))
+        assert sc.is_missed(ISSUE, late, timedelta(hours=6))
+        assert not sc.is_missed(ISSUE, late)
+
+    def test_scheduled_run_takes_the_newest_cycle_at_least_seven_hours_old(
+        self,
+    ) -> None:
+        got = sc.latest_due_issue(ISSUE + timedelta(hours=6, minutes=59))
+        assert got == ISSUE - timedelta(hours=6)
+        assert sc.latest_due_issue(ISSUE + timedelta(hours=7)) == ISSUE
 
 
 class TestHappyPath:
@@ -230,6 +237,58 @@ class TestDischargeSeam:
         full = self._readings(datetime(2026, 11, 1, 1, tzinfo=UTC), 1, 4.0)
         assert sc.hourly_from_readings(full.head(5)).height == 1
         assert sc.hourly_from_readings(full.head(4)).is_empty()
+
+    def test_precedence_is_802_then_live_file_then_readings(self) -> None:
+        def layer(hour_list: list[int], value: float) -> pl.DataFrame:
+            stamps = [datetime(2026, 11, 1, h, tzinfo=UTC) for h in hour_list]
+            return pl.DataFrame(
+                {"station_code": "2009", "valid_time_utc": stamps, "truth": value},
+                schema=sc.empty_hourly().schema,
+            )
+
+        merged = sc.merge_layers(
+            [layer([1, 2], 1.0), layer([2, 3, 4], 2.0), layer([4, 5, 7], 3.0)], ISSUE
+        )
+        assert dict(
+            zip(merged["valid_time_utc"].dt.hour(), merged["truth"], strict=True)
+        ) == {
+            1: 1.0,
+            2: 1.0,
+            3: 2.0,
+            4: 2.0,
+            5: 3.0,
+            7: 3.0,
+        }  # hour 6 stays absent: nothing is filled
+
+    def test_live_file_continues_after_the_802_end_and_before_readings(
+        self, tmp_path: Path
+    ) -> None:
+        for name, starts, value in (
+            ("802", [datetime(2026, 10, 31, 22, tzinfo=UTC)], 7.0),
+            (
+                "live",
+                [
+                    datetime(2026, 10, 31, 23, tzinfo=UTC),
+                    datetime(2026, 11, 1, 0, tzinfo=UTC),
+                ],
+                8.0,
+            ),
+        ):
+            path = tmp_path / name / "q_hourly" / "2009"
+            path.mkdir(parents=True)
+            pl.DataFrame(
+                {
+                    "raw_timestamp_utc": [
+                        x.strftime("%Y-%m-%dT%H:%M:%SZ") for x in starts
+                    ],
+                    "value_m3s": value,
+                }
+            ).write_parquet(path / f"{starts[0].year}.parquet")
+        p802 = sc.load_plan802_hourly(tmp_path / "802", "2009", [2026])
+        live = sc.load_plan802_hourly(tmp_path / "live", "2009", [2026])
+        merged = sc.merge_layers([p802, live, sc.empty_hourly()], ISSUE)
+        assert merged["truth"].to_list() == [7.0, 8.0, 8.0]
+        assert merged["valid_time_utc"].diff().drop_nulls().unique().to_list() == [H]
 
     def test_readings_after_the_issue_are_cut(self) -> None:
         late = self._readings(ISSUE + H, 3, 50.0)
@@ -428,12 +487,14 @@ def cfg(out: Path, codes: list[str], **over: Any) -> sr.RunConfig:
     base: dict[str, Any] = {
         "out": out,
         "hourly_dir": out / "none",
+        "live_dir": None,
+        "auto": False,
         "model_dir": out / "model",
         "gauges": codes,
         "issue": ISSUE,
         "wait_icon": timedelta(0),
         "allow_missed": False,
-        "missed_after": timedelta(hours=6),
+        "missed_after": timedelta(hours=12),
         "device": "cpu",
     }
     return sr.RunConfig(**{**base, **over})
@@ -450,7 +511,7 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> None:
         return {"station_code": code, "area_bafu_km2": 100.0}
 
     def fetch_raw(
-        _s: Any, _st: Any, code: str, _i: datetime, _d: Path
+        _s: Any, _st: Any, code: str, _i: datetime, _d: Path, _l: Path | None = None
     ) -> sc.RawGaugeData:
         match code:
             case "2011":
@@ -508,6 +569,32 @@ class TestRun:
         assert beat["status"].to_list() == ["ok"]
         assert beat["n_forecast_gauges"].to_list() == [1]
 
+    def test_scheduled_mode_does_nothing_when_the_issue_already_has_a_heartbeat(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        now = ISSUE + timedelta(hours=7, minutes=10)
+        kw = {"issue": None, "auto": True}
+        conn = FakeEngineConnection()
+
+        @contextmanager
+        def connect():  # noqa: ANN202
+            yield conn
+
+        def go() -> sr.RunResult:
+            return sr.run(
+                cfg(out, CODES, **kw),
+                clock=lambda: now,
+                connect=connect,
+                make_predict=lambda: (fake_predict, ""),
+            )
+
+        first, second = go(), go()
+        assert first.issue == ISSUE
+        assert first.status == "ok"
+        assert second.status == "skipped"
+        assert pl.read_parquet(out / "heartbeat.parquet").height == 1
+
     def test_rerun_replaces_rows_of_the_same_issue(
         self, tmp_path: Path, patched: None
     ) -> None:
@@ -534,7 +621,7 @@ class TestRun:
     def test_issue_older_than_six_hours_is_recorded_missed_and_not_run(
         self, tmp_path: Path
     ) -> None:
-        result = self.run(tmp_path / "out", now=ISSUE + timedelta(hours=6, minutes=5))
+        result = self.run(tmp_path / "out", now=ISSUE + timedelta(hours=12, minutes=5))
         assert result.status == "missed"
         failures = pl.read_parquet(tmp_path / "out" / "failures.parquet")
         assert failures["reason"].unique().to_list() == ["missed"]
