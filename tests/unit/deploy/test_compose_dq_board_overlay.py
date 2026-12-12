@@ -30,6 +30,12 @@ class TestBaseComposeIsUnchanged:
         assert "dq_api_token" not in base["secrets"]
 
 
+class TestCaddyReceivesBoardHost:
+    def test_caddy_service_passes_dq_board_host_with_inert_default(self) -> None:
+        env = _load("docker-compose.yml")["services"]["caddy"]["environment"]
+        assert env["DQ_BOARD_HOST"] == "${DQ_BOARD_HOST:-dq-board.internal.invalid}"
+
+
 class TestDqBoardService:
     def test_off_by_default_via_profile(self) -> None:
         assert _board()["profiles"] == ["dq-board"]
