@@ -74,6 +74,7 @@ if TYPE_CHECKING:
         StationGroupStore,
         StationStore,
     )
+    from sapphire_flow.services.dataset_provenance import CurveByIdReader
     from sapphire_flow.store.audited_writer import AuditedWriter
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ensemble import ForecastEnsemble
@@ -1226,11 +1227,13 @@ def onboard_model(
     principal: WritePrincipal | None = None,
     audit_log_store: AuditLogStore | None = None,
     audited_writer: AuditedWriter | None = None,
+    rating_curve_store: CurveByIdReader | None = None,
 ) -> ModelOnboardingResult:
     from sapphire_flow.protocols.forecast_model import (
         GroupForecastModel,
         StationForecastModel,
     )
+    from sapphire_flow.services.dataset_provenance import write_training_sidecar
     from sapphire_flow.services.training import (
         promote_artifact,
         train_group_model,
@@ -1411,6 +1414,7 @@ def onboard_model(
                     obs_store=obs_store,
                     basin_store=basin_store,
                     station_store=station_store,
+                    rating_curve_store=rating_curve_store,
                 )
             else:
                 # TrainingUnit.__post_init__ guarantees exactly-one-of
@@ -1434,6 +1438,7 @@ def onboard_model(
                     obs_store=obs_store,
                     basin_store=basin_store,
                     station_store=station_store,
+                    rating_curve_store=rating_curve_store,
                 )
         except Exception as exc:
             log.error(
@@ -1514,6 +1519,13 @@ def onboard_model(
                 group_id=unit.group_id,
                 status=ModelArtifactStatus.TRAINING,
                 serving_config_sha256=getattr(model, "serving_config_sha256", None),
+            )
+            write_training_sidecar(
+                artifact_store,
+                artifact_id,
+                training_data,
+                unit.station_id,
+                config.delivered_data_provider,
             )
         except Exception as exc:
             log.error(

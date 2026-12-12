@@ -1285,6 +1285,25 @@ M2e owns replacing the activation restriction with artifact qualification.
 Do not wire one live consumer to a nonzero grid independently, round legacy skill
 phases, or derive a hydrological boundary from `default_display_timezone`.
 
+**Dataset provenance (training, M-A1/M-A2; plan `2026-12-12-dataset-provenance.md`):**
+`assemble_station_training_data` builds `target_provenance` (one row per `past_targets`
+row: `value_source`, `delivery_id`, `sources`, `rating_curve_id`,
+`rating_curve_version`, `correction_version`) from the SAME `observations` list, via
+`services/dataset_provenance.py`; the mapping table lives in `types/dataset_provenance.py`
+(not `TrainingProvenance`). `GroupTrainingData.target_provenance` is a dict keyed by
+station id. Models never see it and `past_targets`/`past_dynamic`/artifact bytes must stay
+byte-identical (`tests/unit/services/test_dataset_provenance.py`). The sidecar
+`<artifact_id>.provenance.json` (schema_version 2: per-station hash over run-length periods + per-source counts, one file per
+station or group artifact; a gap or field change splits a period) is written best-effort AFTER `store_artifact` in
+`flows/train_models.py` and `flows/onboard_model.py`; a failure only logs
+`dataset_provenance.sidecar_failed`. `services/model_onboarding.py::onboard_model` (caller: `services/onboarding.py`)
+writes the sidecar too, but `onboarding.py` does not pass a rating curve store yet, so curve
+versions are null on that path. Not wired: `store_and_promote_artifact` callers outside the
+flows, forecast-side lineage, API.
+The `correction_version` column is empty until level-correction M-D. The "delivered"
+label comes only from `delivered_data_provider` in the deployment config (default
+`delivered file`); never hard-code a provider name.
+
 **Weather period helpers (M2a1):** `daily_weather_value` and the helpers in
 `services/recap_daily_weather.py` accept an explicit daily grid, preserving the
 midnight default. Check native interval edges and horizon limits, mixed-cadence

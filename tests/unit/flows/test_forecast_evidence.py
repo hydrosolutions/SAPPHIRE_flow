@@ -84,6 +84,34 @@ class TestForecastEvidenceCapture:
         assert snapshot["model_runtime"] == runtime
         assert "/private/models/" not in str(snapshot)
 
+    def test_display_only_provider_does_not_change_snapshot_hash(self) -> None:
+        digests = []
+        for provider in (None, "CHWRR"):
+            evidence = capture_station_evidence(
+                inputs=replace(
+                    _station_model_inputs(), source_evidence=StationSourceEvidence()
+                ),
+                model=object(),
+                model_id=ModelId("native"),
+                artifact_bytes=b"artifact",
+                prior_state=None,
+                rng_state=random.Random(42).getstate(),
+                config=DeploymentConfig(
+                    max_retention_days=1000, delivered_data_provider=provider
+                ),
+                qc_rules=_qc_rules(),
+                qc_overrides=[],
+                baselines=[],
+                water_level_datum_masl=None,
+            )
+            assert evidence.snapshot is not None
+            assert (
+                "delivered_data_provider"
+                not in restore_snapshot(evidence.snapshot)["deployment_config"]
+            )  # type: ignore[operator]
+            digests.append(evidence.snapshot_sha256)
+        assert digests[0] == digests[1]
+
     def test_invalid_runtime_digest_is_explicitly_incomplete(
         self, monkeypatch: MonkeyPatch
     ) -> None:

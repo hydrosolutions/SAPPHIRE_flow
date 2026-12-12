@@ -23,6 +23,7 @@ from sapphire_flow.protocols.forecast_model import (
 from sapphire_flow.services.caravan_statics import (
     resolve_available_static_keys_for_stations,
 )
+from sapphire_flow.services.dataset_provenance import write_training_sidecar
 from sapphire_flow.services.model_onboarding import (
     assert_model_conforms,
     assert_operational_floors,
@@ -320,6 +321,7 @@ def _assemble_onboarding_data_task(
     basin_store: object,
     station_store: object,
     group_store: object,
+    rating_curve_store: object = None,
 ) -> StationTrainingData | GroupTrainingData | None:
     if unit.station_id is not None:
         return assemble_station_training_data(
@@ -332,6 +334,7 @@ def _assemble_onboarding_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
+            rating_curve_store=rating_curve_store,  # type: ignore[arg-type]
         )
     else:
         group = group_store.fetch_group(unit.group_id)  # type: ignore[union-attr]
@@ -347,6 +350,7 @@ def _assemble_onboarding_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
+            rating_curve_store=rating_curve_store,  # type: ignore[arg-type]
         )
 
 
@@ -694,6 +698,7 @@ def onboard_model_flow(
     structlog.contextvars.bind_contextvars(model_id=model_id)
 
     # --- Production setup ---
+    rating_curve_store: object = None
     _conn: object = None  # noqa: F841 — GC anchor for bootstrapped DB connection
     if station_store is None:
         from sapphire_flow.flows._db import setup_production_stores
@@ -704,6 +709,7 @@ def onboard_model_flow(
         station_store = stores["station_store"]
         group_store = stores["group_store"]
         obs_store = stores["obs_store"]
+        rating_curve_store = stores.get("rating_curve_store")
         basin_store = stores["basin_store"]
         artifact_store = stores["artifact_store"]
         hindcast_store = stores["hindcast_store"]
@@ -985,6 +991,7 @@ def onboard_model_flow(
                 basin_store=basin_store,
                 station_store=station_store,
                 group_store=group_store,
+                rating_curve_store=rating_curve_store,
             )
 
             if data is None:
@@ -1048,6 +1055,14 @@ def onboard_model_flow(
                 serving_config_sha256=getattr(
                     model_instance, "serving_config_sha256", None
                 ),
+            )
+
+            write_training_sidecar(
+                artifact_store,  # type: ignore[arg-type]
+                artifact_id,
+                data,
+                unit.station_id,
+                getattr(deployment_config, "delivered_data_provider", None),
             )
 
             # Plan 120 Task 2D: lineage AFTER store ONLY; promotion is

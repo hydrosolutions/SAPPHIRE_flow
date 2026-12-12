@@ -206,3 +206,36 @@ class TestDeploymentConfig:
         # And the loaded config reflects the documented display timezone.
         config = load_config(ref)
         assert config.default_display_timezone == "Europe/Zurich"
+
+
+class TestDeliveredDataProvider:
+    def test_default_is_none(self) -> None:
+        assert DeploymentConfig(max_retention_days=600).delivered_data_provider is None
+
+    def test_toml_round_trip_loads_value(self, tmp_path: Path) -> None:
+        toml = tmp_path / "config.toml"
+        toml.write_text(
+            'max_retention_days = 3650\ndelivered_data_provider = "CHWRR"\n'
+        )
+        assert load_config(toml).delivered_data_provider == "CHWRR"
+
+    def test_value_is_stripped(self) -> None:
+        config = DeploymentConfig(
+            max_retention_days=600, delivered_data_provider=" CHWRR "
+        )
+        assert config.delivered_data_provider == "CHWRR"
+
+    @pytest.mark.parametrize("blank", ["", "   ", "\t"])
+    def test_blank_becomes_none(self, blank: str) -> None:
+        config = DeploymentConfig(max_retention_days=600, delivered_data_provider=blank)
+        assert config.delivered_data_provider is None
+
+    def test_deployment_without_setting_never_yields_chwrr(
+        self, tmp_path: Path
+    ) -> None:
+        from sapphire_flow.types.dataset_provenance import display_label
+
+        toml = tmp_path / "config.toml"
+        toml.write_text("max_retention_days = 3650\n")
+        label = display_label("delivered", load_config(toml).delivered_data_provider)
+        assert label == "delivered file"

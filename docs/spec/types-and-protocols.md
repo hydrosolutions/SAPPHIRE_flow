@@ -5176,6 +5176,7 @@ class DeploymentConfig(BaseModel):
 
     # --- Display ---
     default_display_timezone: str = "UTC"      # IANA timezone for API/dashboard default
+    delivered_data_provider: str | None = None  # label for delivered-file discharge in dataset provenance; blank -> None
 
     # --- Calendar ---
     calendar: Literal["gregorian", "bikram_sambat"] = "gregorian"

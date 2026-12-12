@@ -23,6 +23,7 @@ from sapphire_flow.protocols.forecast_model import (
     StationForecastModel,
 )
 from sapphire_flow.services.artifact_config import require_matching_artifact_config
+from sapphire_flow.services.dataset_provenance import write_training_sidecar
 from sapphire_flow.services.fine_tuning import qualify_fine_tuning_scope
 from sapphire_flow.services.fine_tuning_evidence import (
     CandidateReceipt,
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
         StationGroupStore,
         StationStore,
     )
+    from sapphire_flow.services.dataset_provenance import CurveByIdReader
     from sapphire_flow.services.fine_tuning import FineTuningScope
     from sapphire_flow.store.audited_writer import AuditedWriter
     from sapphire_flow.types.datetime import UtcDatetime
@@ -154,6 +156,7 @@ def _assemble_data_task(
     basin_store: object,
     station_store: object,
     group_store: object,
+    rating_curve_store: object = None,
 ) -> object:
     if unit.station_id is not None:
         return assemble_station_training_data(
@@ -166,6 +169,7 @@ def _assemble_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
+            rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
         )
     else:
         group = group_store.fetch_group(unit.group_id)
@@ -181,6 +185,7 @@ def _assemble_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
+            rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
         )
 
 
@@ -625,6 +630,7 @@ def train_models_flow(
         rng = random.Random(experiment.seed)
 
     # --- Production setup ---
+    rating_curve_store: object = None
     _conn: object = None  # noqa: F841 — GC anchor for bootstrapped DB connection
     if station_store is None:
         from sapphire_flow.flows._db import setup_production_stores
@@ -635,6 +641,7 @@ def train_models_flow(
         station_store = stores["station_store"]
         group_store = stores["group_store"]
         obs_store = stores["obs_store"]
+        rating_curve_store = stores.get("rating_curve_store")
         basin_store = stores["basin_store"]
         artifact_store = stores["artifact_store"]
         hindcast_store = stores["hindcast_store"]
@@ -1075,6 +1082,7 @@ def train_models_flow(
                 basin_store=basin_store,
                 station_store=station_store,
                 group_store=group_store,
+                rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
             )
 
             if data is None:
@@ -1244,6 +1252,14 @@ def train_models_flow(
                 serving_config_sha256=getattr(
                     model_instance, "serving_config_sha256", None
                 ),
+            )
+
+            write_training_sidecar(
+                cast("ModelArtifactStore", artifact_store),
+                cast("ArtifactId", artifact_id),
+                cast("StationTrainingData | GroupTrainingData", data),
+                unit.station_id,
+                getattr(deployment_config, "delivered_data_provider", None),
             )
 
             # Plan 399 T3/T4 — warm-start provenance, right after the store, on the

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         ObservationStore,
         StationStore,
     )
+    from sapphire_flow.services.dataset_provenance import CurveByIdReader
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.model import (
@@ -437,7 +438,9 @@ def assemble_station_training_data(
     obs_store: ObservationStore,
     basin_store: BasinStore,
     station_store: StationStore,
+    rating_curve_store: CurveByIdReader | None = None,
 ) -> StationTrainingData | None:
+    from sapphire_flow.services.dataset_provenance import build_target_provenance
     from sapphire_flow.types.model import StationTrainingData
 
     station = station_store.fetch_station(station_id)
@@ -585,6 +588,22 @@ def assemble_station_training_data(
         aggregation_methods=aggregation_methods,
     )
 
+    try:
+        target_provenance: pl.DataFrame | None = build_target_provenance(
+            station_id=station_id,
+            observations=observations,
+            target_timestamps=past_targets_df["timestamp"].to_list(),
+            bucket_of=lambda ts: floor_to_time_step(ts, time_step),
+            rating_curve_store=rating_curve_store,
+        )
+    except Exception as exc:  # noqa: BLE001 — provenance must never fail training
+        log.error(
+            "dataset_provenance.frame_failed",
+            station_id=str(station_id),
+            error=str(exc),
+        )
+        target_provenance = None
+
     return StationTrainingData(
         past_targets=past_targets_df,
         past_dynamic=past_dynamic_df,
@@ -592,6 +611,7 @@ def assemble_station_training_data(
         static=static_attributes,
         time_step=time_step,
         val_start=None,
+        target_provenance=target_provenance,
     )
 
 
@@ -637,6 +657,7 @@ def assemble_group_training_data(
     obs_store: ObservationStore,
     basin_store: BasinStore,
     station_store: StationStore,
+    rating_curve_store: CurveByIdReader | None = None,
 ) -> GroupTrainingData | None:
     from sapphire_flow.types.model import GroupTrainingData
 
@@ -645,6 +666,7 @@ def assemble_group_training_data(
     future_dynamic_parts: list[pl.DataFrame] = []
     static_parts: list[tuple[StationId, pl.DataFrame]] = []
     valid_station_ids: list[StationId] = []
+    provenance_by_station: dict[StationId, pl.DataFrame] = {}
 
     for station_id in group.station_ids:
         data = assemble_station_training_data(
@@ -657,9 +679,12 @@ def assemble_group_training_data(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
+            rating_curve_store=rating_curve_store,
         )
         if data is None:
             continue
+        if data.target_provenance is not None:
+            provenance_by_station[station_id] = data.target_provenance
 
         sid_col = pl.lit(str(station_id)).alias("station_id")
         past_targets_parts.append(data.past_targets.with_columns(sid_col))
@@ -693,4 +718,5 @@ def assemble_group_training_data(
         else None,
         time_step=time_step,
         val_start=None,
+        target_provenance=provenance_by_station or None,
     )

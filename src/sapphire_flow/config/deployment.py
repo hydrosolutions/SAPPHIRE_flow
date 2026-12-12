@@ -354,6 +354,10 @@ class DeploymentConfig(BaseModel):
     default_display_timezone: str = "UTC"
     calendar: Literal["gregorian", "bikram_sambat"] = "gregorian"
 
+    # Dataset provenance label for delivered-file discharge (blank -> None; the
+    # default label "delivered file" is applied at display/export time).
+    delivered_data_provider: str | None = None
+
     paths_data_dir: str | None = None
     nwp_grid_archive_base_path: str | None = None
 
@@ -371,6 +375,11 @@ class DeploymentConfig(BaseModel):
 
     input_quality: InputQualityConfig = InputQualityConfig()
     weather_gap_fill: WeatherGapConfig = WeatherGapConfig()
+
+    @field_validator("delivered_data_provider")
+    @classmethod
+    def _blank_provider_to_none(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
 
     @field_validator("nwp_cycle_min_age_minutes")
     @classmethod

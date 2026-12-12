@@ -46,6 +46,7 @@ def make_pg_stores(
     from sapphire_flow.store.observation_store import PgObservationStore
     from sapphire_flow.store.parameter_store import PgParameterStore
     from sapphire_flow.store.pipeline_health_store import PgPipelineHealthStore
+    from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
     from sapphire_flow.store.rating_derived_store import (
         PgRatingDerivedStore,
         rating_transaction_factory,
@@ -74,6 +75,7 @@ def make_pg_stores(
         "basin_store": PgBasinStore(conn),
         "station_store": PgStationStore(conn),
         "obs_store": PgObservationStore(conn),
+        "rating_curve_store": PgRatingCurveStore(conn),
         "qc_obs_store": PgObservationStore(
             conn, purpose=ObservationReadPurpose.QC_CONTEXT
         ),
