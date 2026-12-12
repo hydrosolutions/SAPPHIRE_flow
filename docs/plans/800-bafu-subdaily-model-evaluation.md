@@ -453,3 +453,24 @@ Owner decides: promote, iterate, or stop. If promoted, run the same loop for the
   external compute to use.
 - **D8** — only if M0 confirms a real ForecastInterface gap: the owner approves filing the drafted issue.
 - **D6** — after M3: which metrics besides flood detection should count.
+
+#### M3 result (2026-12-12; bar frozen at b7f66317c, not changed)
+
+Run: 35 of 40 gauges (5 lost to missing truth or reanalysis days in the 210-day daily past), 193 issue times at most per gauge
+(2026-09-10 to 2026-11-30 for most), 3 h grid, 36,166 scored rows at leads 0 to 24 h; 0 model failures; independent hand check of one
+issue at one gauge agreed (inputs, stamps, units). Window dry: 9 independent events.
+
+| 3 h grid, pooled, same sample | MAE m3/s | NSE | skill vs persistence |
+|---|---|---|---|
+| cmal_global_subdaily_PT (21 members pooled) | 12.4 | 0.954 | 0.279 |
+| same, control member only | 12.7 | 0.952 | 0.261 |
+| BAFU | 15.1 | 0.926 | 0.121 |
+| persistence | 17.2 | 0.905 | |
+
+Bar: accuracy **A** (per-gauge MAE ratio to BAFU, leads 0 to 24 h: median 0.83, 94 % of gauges at most 1.5, 80 % at most 1.25;
+pooled 0.81; skill at 6 to 24 h median 0.23 against BAFU's 0.10; negative at 8 of 35 gauges). Floods: **not decidable** (9 events);
+descriptive q50 POD 0.36, FAR 0.35 against BAFU 0.49 and 0.27, q75 POD 0.78 against 0.61. By the frozen table: provisional onboard for
+evaluation only; re-run the same bar on a spring/summer 2027 window before any flood use. Split by the daily encoder's training
+basins: 6 seen gauges median ratio 1.03, 29 not seen 0.82 (no sign of a boost from seen basins). Caveats: the model is fed observed
+past discharge, BAFU's lead counts from its own older run (median age 1 h, mild advantage to the model); the past weather is a
+stitched forecast; only one gauge (2215) is far worse than BAFU (ratio 3.5). Owner decides.
