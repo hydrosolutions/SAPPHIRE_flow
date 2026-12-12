@@ -101,16 +101,9 @@ is exact by the same bisection. Outside the period nothing is applied (the exist
 - `ck_level_corrections_method`: add `'linear_time'`.
 - `_finite` adds `offset_end_m`; `_bounds` adds `offset_end_m IS NULL OR abs(offset_end_m)
   <= 1.0`.
-- `_shape`: `constant` (slope 0, pivot NULL, `offset_end_m` NULL) OR `linear` (pivot NOT
-  NULL, `offset_end_m` NULL) OR `linear_time` (slope 0, pivot NULL, range NULL,
-  `offset_end_m` NOT NULL, `valid_to` NOT NULL).
-- `_range` (rework, decision 4): `linear_time` has no range (both NULL) for either basis;
-  `linear` requires `range_min <= range_max` for either basis; `constant` keeps today's
-  rules (estimated: range required; surveyed: none). Estimated rows of any shape still need
-  a fit period (`fit_start < fit_end`); surveyed rows need none.
-- `_survey` (rework): `surveyed_datum` needs `surveyed_by` (non-blank) and `survey_date`
-  for any method (the `method = 'constant'` clause goes); `estimated_from_pairs` has both
-  NULL.
+- `_shape`, `_range`, `_survey` are rewritten to the CHECK matrix below (survey: any
+  method may be surveyed; range: required for `linear`, NULL for `linear_time`, constant
+  as today; fit period for estimated rows only).
 - Old rows (constant/linear, `offset_end_m` NULL) satisfy the new CHECKs unchanged; the
   swap is DROP CONSTRAINT and ADD CONSTRAINT for the five CHECKs in one transaction under
   `LOCK TABLE ... ACCESS EXCLUSIVE` with the 0104 bounded `lock_timeout`.
@@ -123,23 +116,20 @@ is exact by the same bisection. Outside the period nothing is applied (the exist
 
 - `CorrectionMethod = Literal["constant","linear","linear_time"]`. A narrower alias
   `StageCorrectionMethod = Literal["constant","linear"]` types the diagnosis/suggestion
-  candidates (`level_correction_diagnosis.py:186,210,311`) so the suggestion contract does
-  not change.
-- `LevelCorrection` gets `offset_end_m: float | None = None`. `__post_init__`: finite and
-  bounded `offset_end_m`; per-method shape and basis rules mirror the CHECKs above
-  (replace lines 122-143: the survey rule no longer forces constant; range required for
-  `linear` always, forbidden for `linear_time`, estimated constant as today);
-  `linear_time` requires `valid_to`, slope 0, no pivot.
+  sites so their contract does not change: `services/level_correction_diagnosis.py:186,210,
+  311,394`, `services/level_correction_suggestion.py:44,202`, `api/level_correction_
+  diagnosis.py:92,115`, `api/level_correction_suggestion.py:45`.
+- `LevelCorrection` gets `offset_end_m: float | None = None`; `__post_init__` is restructured
+  around the CHECK matrix (replaces lines 122-143).
 - `_residual(...)` gains `at`, `valid_from`, `valid_to`, `offset_end_m`; for `linear_time`
   it returns `(interpolated clamped, RangeFlag.WITHIN)` without touching stage. Both
   `residual_at(stage_m, at)` methods pass the new inputs; the two callers in
   `apply_level_correction` / `remove_level_correction` already hold `at`.
-- `FrozenLevelCorrection` gets `offset_end_m` (default None) and the same shape rules plus
-  the conversion-limit rules (no slope, so the 1e-12 floor and 1e6 m caps do not apply to
-  it). `to_evidence()` emits the key `offset_end_m` ONLY when the method is `linear_time`;
-  `from_evidence()` accepts exactly 11 fields for `constant`/`linear` and exactly 12 for
-  `linear_time`, so every existing frozen row and its fingerprint stay byte-identical
-  (the `correction=None` path writes no key either).
+- `FrozenLevelCorrection` gets `offset_end_m` (default None), same matrix rules; the 1e-12
+  slope floor and 1e6 m caps do not apply to `linear_time` (no slope or pivot).
+  `to_evidence()` emits `offset_end_m` ONLY for `linear_time`; `from_evidence()` accepts
+  exactly 11 fields for `constant`/`linear` and exactly 12 for `linear_time`, so existing
+  frozen rows and fingerprints stay byte-identical.
 - `correct_frame_level` is unchanged except it reaches the new residual through
   `apply_level_correction`; `freeze()` copies `offset_end_m`.
 - `LevelCorrectionRecord` (API read model) gets `offset_end_m: float | None` and the wider
@@ -151,44 +141,71 @@ is exact by the same bisection. Outside the period nothing is applied (the exist
 
 ### SQL (migration 0110, same migration as the column)
 
-- `level_correction_validate(...)` (same signature, `CREATE OR REPLACE` keeps owner and
-  grants; the grant statements are repeated defensively and tested). New rules: `method IN
-  ('constant','linear','linear_time')`; key count 11 for constant/linear and 12 for
-  `linear_time`, in the jsonb AND in the raw text (two `json_object_keys` counts); for
-  `linear_time`: `offset_end_m` a number within +-1, `slope = 0`, `pivot_stage_m`,
-  `range_min_m`, `range_max_m` all JSON null, `valid_to` NOT null, `valid_from < valid_to`;
-  for the other methods `offset_end_m` absent. Everything else (validity covering `at`,
-  curve validity, station, effective offset frame, time regex) stays. The method and key
-  count rules are the only strict-field change.
-- `level_correction_apply` becomes `(level float8, lc jsonb, at timestamptz)`:
-  `linear_time` returns `level + clamp(offset_m + (offset_end_m - offset_m) * t, -1, 1)`
-  with `t = extract(epoch from at - valid_from) / extract(epoch from valid_to -
-  valid_from)` read from `lc`; any missing or mistyped field, `valid_to` null, or `at`
-  outside `[valid_from, valid_to)` returns NULL (a refusal, as the function already does for
-  malformed input; evidence validation has already refused it at store time, so NULL only
-  guards a hand-edited row). The `constant`/`linear` branches are textually unchanged, so
-  their results are bit-identical. NULL `lc` still returns `level` (no correction).
-- Callers: the old two-argument function is dropped after its two callers move. Method:
-  `_patch`-style text replacement, exactly as 0108 (assert one unique match, re-execute the
-  stored definition so SECURITY DEFINER, `search_path`, `TimeZone`, owner and grants are
-  kept): `forecast_rating_input_history(uuid)`: `adjusted_level, d->'level_correction')` ->
-  `adjusted_level, d->'level_correction', r.timestamp)`;
-  `provisional_discharge_insert()`: both `d->'level_correction') >=` / `<=` ->
-  `d->'level_correction', o.timestamp) >=` / `<=`. `native_rating_capture_guard()` calls
-  only validate (already passes `NEW.timestamp`), so it needs no text patch; validate
-  changes by replacement.
-- Downgrade: refuse while any `level_corrections` row has `method = 'linear_time'` or a
-  non-NULL `offset_end_m`, any `surveyed_datum` row is not constant, or any evidence row
-  (`rating_derived_discharge`, `provisional_discharges`) carries `"method":"linear_time"`
-  (same lock-then-check as 0108); then restore the old validate and apply bodies (kept
-  verbatim in the migration), reverse the call-site patches in reverse order, restore the
-  five CHECKs, drop the column. Upgrade checks nothing special: the table has no use yet.
+- `level_correction_validate(...)`: same signature, `CREATE OR REPLACE` (keeps owner and
+  grants). The 0108 method `CASE` has `ELSE` meaning linear (0108:110-114); it becomes three
+  explicit branches: `constant` (slope 0, pivot null), `linear` (pivot and range_min not
+  null), `linear_time` (slope 0, `pivot_stage_m`, `range_min_m`, `range_max_m` all JSON null,
+  `valid_to` not null, `valid_from < valid_to`, `offset_end_m` a number within +-1);
+  anything else refused. Method list `('constant','linear','linear_time')` (0108:93). The
+  key count `<> 11` (0108:89-90) becomes `CASE lc->>'method' WHEN 'linear_time' THEN 12 ELSE
+  11 END` in BOTH the jsonb and the raw-text count, and the `?&` required-key list also
+  requires `offset_end_m` for `linear_time` (and forbids it otherwise, via the count). Validity
+  covering `at`, curve validity, station, effective offset frame and time regex stay.
+- `level_correction_apply(level float8, lc jsonb, at timestamptz)` is a NEW object, so it
+  starts with PUBLIC EXECUTE: the migration does `REVOKE ALL ... FROM PUBLIC` and `GRANT
+  EXECUTE ... TO sapphire_worker` for `(float8,jsonb,timestamptz)` (as 0108 `_GRANTS`).
+  It is `STABLE` (not IMMUTABLE: it reads time inputs). `linear_time` returns `level +
+  clamp(offset_m + (offset_end_m - offset_m) * t, -1, 1)` with
+  `t = (extract(epoch FROM at - valid_from)::float8) / (extract(epoch FROM valid_to -
+  valid_from)::float8)`; missing or mistyped field, null `valid_to`, or `at` outside
+  `[valid_from, valid_to)` gives NULL (a refusal; validation has already refused such
+  evidence at store time, so NULL only guards a hand-edited row). The `constant`/`linear`
+  branches are textually unchanged (bit-identical). NULL `lc` returns `level`.
+- Callers (0108 `_patch` style: unique-match assertion on the stored definition, re-execute,
+  so SECURITY DEFINER, `search_path`, owner, grants are kept): `forecast_rating_input_history
+  (uuid)`: `adjusted_level, d->'level_correction')` -> `adjusted_level,
+  d->'level_correction', r.timestamp)`; `provisional_discharge_insert()`: both `d->'level_
+  correction') >=` / `<=` -> `d->'level_correction', o.timestamp) >=` / `<=`.
+  `native_rating_capture_guard()` only calls validate (already passes `NEW.timestamp`), so no
+  text patch.
+- Upgrade order: take the 0108 lock (`LOCK TABLE rating_derived_discharge,
+  provisional_discharges IN SHARE ROW EXCLUSIVE MODE`), create the new apply and its grants,
+  replace validate, patch the two callers, then DROP the old two-argument apply.
+- `docker/bootstrap-roles.sql:726-731` re-narrows grants after a `--no-acl` restore and tests
+  `to_regprocedure('public.level_correction_apply(float8,jsonb)')`: with the new signature
+  that test returns NULL and silently skips the REVOKE/GRANT. Update both the guard and the
+  function list to `(float8,jsonb,timestamptz)`.
+- Downgrade: `LOCK TABLE level_corrections, rating_derived_discharge, provisional_discharges
+  IN ACCESS EXCLUSIVE MODE`, then FIRST refuse (before any restore) while any
+  `level_corrections` row has `method = 'linear_time'` or non-NULL `offset_end_m`, a
+  `surveyed_datum` row is not constant, or any evidence row carries `"method":"linear_time"`.
+  Then recreate the old two-argument apply and its grants, restore the old validate body
+  (kept verbatim in the migration), reverse the caller patches, drop the new apply, restore
+  the five CHECKs, drop the column.
+
+### CHECK matrix (method x basis; everything else invalid)
+
+| method / basis | stage range | fit period | surveyed_by + survey_date | `offset_end_m` |
+|---|---|---|---|---|
+| constant / estimated | required | required | none | NULL |
+| constant / surveyed | none | not required | required | NULL |
+| linear / estimated | required | required | none | NULL |
+| linear / surveyed | required | not required | required | NULL |
+| linear_time / estimated | NULL | required | none | required, `valid_to` required |
+| linear_time / surveyed | NULL | not required | required | required, `valid_to` required |
+
+`FrozenLevelCorrection.__post_init__` (types:249-255) is restructured around this matrix,
+not patched (the `elif self.method != "linear"` branch cannot stay); `offset_end_m` is
+non-None only for `linear_time`.
 
 ## Milestones
 
 ### M-T1. Stored shape, Python apply, SQL parity, evidence, tests, docs (one PR)
 
-In: migration 0110 (above) and `db/metadata.py` mirror; types and `_residual`;
+In: migration 0110 (above), `docker/bootstrap-roles.sql:726-731` and `db/metadata.py` mirror;
+tests/integration signature updates (`db/test_native_rating_roles.py:72`,
+`db/test_migration_0108_level_correction_evidence.py:202`,
+`store/test_level_correction_evidence.py:307`); types and `_residual`;
 `FrozenLevelCorrection` evidence (11/12 fields); SQL validate/apply and the two caller
 patches; store/record mapping; API read model field and widened Literal; `--offset-end-m`
 CLI flag; contract regeneration; tests; docs (below). Out: write route, screen, suggestion,
@@ -208,83 +225,59 @@ AND Codex patch reviews (SECURITY DEFINER touched); owner PR approval; version b
 
 ## Tests
 
-All first-fail tests must fail for the reason the change exists (red-first).
+Red-first: each must fail for the reason the change exists.
 
-1. Python residual: endpoints exact (`t=0` gives `offset_m`; one microsecond before
-   `valid_to` is near `offset_end_m`), midpoint, descending drift, sign change across zero,
-   clamp at +-1 (call `_residual` directly with an over-range pair), outside the period unchanged (`covers`), inverse round-trip
-   `remove_level_correction(apply(x)) == x` for `linear_time`.
-2. `__post_init__`: open-ended `linear_time` refused; slope, pivot or range given refused;
-   `offset_end_m` on `constant`/`linear` refused; missing `offset_end_m` refused;
-   non-finite and `|offset_end_m| > 1` refused; surveyed `linear` without range refused,
-   surveyed `linear` with range accepted, surveyed `constant`/`linear_time` with a range
-   refused, surveyed `linear_time` accepted; estimated `linear_time` needs a fit period.
-3. CHECK tests (real DB): every rule above, one failing insert per CHECK, the old rows still
-   insert; operator update that tries to end a `linear_time` record is refused by the
-   existing guard (decision 2); end via store/CLI gives the clear message.
-4. Python-versus-SQL parity for the three callers (property test over a fixed seed grid of
-   stage, offset pair, period, instant): capture guard validate accepts/refuses exactly as
-   `from_evidence`; 0095 history reader recomputes the same corrected level as
-   `apply_level_correction` (tolerance 1e-12 m, same expression order); the 0073 provisional
-   trigger range check agrees at the boundary of the rating range. Also `constant`/`linear`
-   remain bit-identical against values pinned before the migration.
-5. Evidence strictness: 11-field `constant`/`linear` evidence still valid; 12-field
-   `linear_time` valid; `linear_time` with 11 fields, `constant` with 12, a duplicate
-   `offset_end_m` key in the raw text, a string number, NaN text, `valid_to` null, nonzero
-   slope or non-null pivot/range with `linear_time`, `at` outside the period: all refused.
-6. Golden: `correction=None` evidence content and fingerprint byte-identical to main;
-   a frozen pre-change `constant` and `linear` row (stored fixtures) still read by the
-   history reader and `frozen_correction_from_content`.
-7. Slope floor and the 1e6 m cap still hold for `linear` after the change; `linear_time` is
-   not subject to them (no slope, no pivot).
-8. Migration: upgrade from 0109 with rows of the old shapes; downgrade clean when no
-   `linear_time` data; downgrade refuses with a `linear_time` row, with non-NULL
-   `offset_end_m`, with a surveyed `linear` row, and with `linear_time` evidence in either
-   evidence table; protected-function definitions after upgrade-downgrade equal their
-   pre-upgrade text; grants (no PUBLIC EXECUTE, worker only) asserted.
-9. Contract: regenerated `docs/api/level-correction-openapi.json` shows `offset_end_m` and
-   the wider method enum; drift test passes; read-only route-matrix pin unchanged.
+1. Python residual and `__post_init__`: endpoints, midpoint, descending and sign-changing
+   drift, clamp (call `_residual` directly), unchanged outside the period, inverse
+   round-trip; every matrix rule (open-ended, slope/pivot/range given, `offset_end_m` on the
+   wrong method, non-finite or `> 1`, surveyed `linear` with/without range).
+2. CHECK tests on the real DB: one failing insert per CHECK and per matrix row, old shapes
+   still insert, the operator update that tries to end a `linear_time` record is refused
+   (decision 2); store/CLI end gives a clear message.
+3. Parity for the three callers over a seeded grid: validate accepts/refuses exactly as
+   `from_evidence`; the history reader and the provisional trigger recompute the corrected
+   level as `apply_level_correction` does (1e-12 m). Pinned expressions: SQL as above;
+   Python `(at - valid_from).total_seconds() / (valid_to - valid_from).total_seconds()`
+   (NOT timedelta/timedelta); `offset_m + (offset_end_m - offset_m) * t` in the same order
+   on both sides. `constant`/`linear` values pinned bit-identical to pre-migration.
+4. Evidence strictness: 11-field `constant`/`linear` valid; 12-field `linear_time` valid;
+   refused: `linear_time` with 11 fields, `constant` with 12, a 12-key `linear_time`
+   document with an extra key but no `offset_end_m`, a duplicate `offset_end_m` in the raw
+   text, string/NaN numbers, `valid_to` null, nonzero slope or non-null pivot/range, `at`
+   outside the period, an unknown method.
+5. Golden: `correction=None` content and fingerprint byte-identical; stored pre-change
+   `constant` and `linear` rows still read by the history reader and
+   `frozen_correction_from_content`; slope floor and 1e6 m caps still hold for `linear`.
+6. Migration: upgrade from 0109 with old rows; downgrade clean without `linear_time` data,
+   refuses on each condition above (checked before any restore); protected-function
+   definitions equal pre-upgrade after a round trip; grants (no PUBLIC EXECUTE, worker only)
+   for the new apply signature, including after the `bootstrap-roles.sql` re-narrowing.
+7. Contract: regenerated OpenAPI slice drift-tested; route-matrix pin unchanged.
 
 ## Documentation (same PR)
 
-`docs/spec/database-schema.md` (1740 block: shapes, new column, reworked survey and range
-rules, downgrade), `docs/spec/types-and-protocols.md` (type fields, evidence 11/12 rule),
-`docs/touchpoint-maps.md` (level-correction row: SQL functions, three callers),
-`docs/plans/2026-12-10-level-correction-stage2.md` (owner answer 5 points here; M6a note
-that the evidence is 12 fields for `linear_time`), `docs/plans/README.md` index line.
+`docs/spec/database-schema.md` (1740 block), `docs/spec/types-and-protocols.md`,
+`docs/touchpoint-maps.md` (3419-3423: "exactly the 11 fields" becomes 11, or 12 for
+`linear_time`; apply signature), `docs/standards/security.md` (1330-1334: new apply signature
+and grants), stage 2 plan (owner answer 5 points here), `docs/plans/README.md`.
 
-## Risks
+## Risks, migration number, contract
 
-- SECURITY DEFINER text patching: a second round of fragment replacement on stored function
-  bodies. Mitigation: unique-match assertion, definition re-execution (preserves
-  attributes), pre/post definition-equality test, both reviewers.
-- Python and SQL interpolation diverge by float rounding at the period ends. Mitigation:
-  same expression order, epoch seconds as float8 on both sides, tolerance test, and clamp
-  keeps the result inside +-1 either way.
-- Evidence format split (11 vs 12 fields) is a permanent convention. Chosen so no existing
-  frozen row or fingerprint changes; the cost is a method-dependent key count that every
-  reader of the evidence must know (validate, `from_evidence`, tests).
-- The word "linear" is now ambiguous (stage vs time). Documented in the types and schema
-  docs; no rename, because frozen evidence stores it.
-- Reworking `_range` and `_survey` loosens CHECKs for surveyed rows. Safe only because no
-  rows are in use; the downgrade refuses if a surveyed non-constant row exists.
-- Sign-in and the write side are not built; nothing here can create a record from the
-  screen, and nothing applies a record live before M6b.
-
-## Migration number plan
-
-0110 (head is 0109). Re-run `gh pr list` and `git branch -r` at implementation start; if
-another migration landed, take the next free number and re-point `down_revision`. One
-migration, one PR; 0108 and 0104 are not edited.
-
-## Contract impact
-
-Committed OpenAPI slice changes (additive: `offset_end_m` nullable, `method` enum gains
-`linear_time`); regenerate with `tools/generate_level_correction_contract.py`. No new route,
-no change to the suggestion or diagnosis payloads (they keep the two stage-based methods).
-Evidence JSON gains one optional key for `linear_time` only; readers outside this repo of
-the evidence content: none known (re-check `rg level_correction` in `flows/` and `scripts/`
-before implementing).
+- SECURITY DEFINER text patching: second round on stored bodies. Mitigation: unique-match
+  assertion, re-execution, definition-equality round-trip test, both reviewers.
+- Python and SQL interpolation diverge by rounding: pinned expressions above, tolerance
+  test, clamp.
+- Evidence split (11 vs 12 fields) is a permanent convention, chosen so no existing frozen
+  row or fingerprint changes; every evidence reader must know it.
+- "linear" is now ambiguous (stage vs time); documented, not renamed (frozen evidence).
+- Loosened `_range`/`_survey` is safe only because no rows are in use; downgrade refuses
+  surveyed non-constant rows.
+- Number 0110 (head 0109, PRs #787/#788 add none); re-run `gh pr list` and `git branch -r`
+  at start. 0104 and 0108 are not edited.
+- Contract: additive OpenAPI change (`offset_end_m`, `linear_time` in the method enum),
+  regenerate with `tools/generate_level_correction_contract.py`; diagnosis and suggestion
+  payloads keep the two stage methods; evidence gains one optional key for `linear_time`
+  only (re-check `rg level_correction` in `flows/` and `scripts/` for outside readers).
 
 ## Questions for the owner
 
