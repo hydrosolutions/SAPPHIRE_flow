@@ -103,7 +103,7 @@ Gates are tests-first (write the failing test, then code). "Review" = one indepe
 `docker compose run` with both overlays, as the M3 extract did; one script, read-only DB session. The model code
 and torch run in that image (CPU). The checkpoint (`best.pt` + `config.yaml`) is copied once onto the mini
 (D3 for B: the owner or modeller confirms it is the file frozen in M3; SHA-256 of both recorded in this plan; the
-original is never written to). Missed issues are never run late: an issue whose ICON cycle is older than 6 h when
+original is never written to). Missed issues are never run late: an issue whose ICON cycle is older than 12 h when
 the runner starts is recorded `missed`, so the scoreboard never mixes live and late issues.
 
 **Live differences from the M3 replay (measured 2026-12-12 on the mini):** (1) MeteoSwiss daily reanalysis lags:
@@ -131,9 +131,7 @@ the Plan 802 hourly files up to their end, then hourly means of the stored 10-mi
 Plan 802, observation stamps made end-of-interval), joined at the seam; the live newest readings lag 1 to 2 h so the
 last 3 h bin before the issue must be complete or the issue fails (`past_discharge`). Completeness: strict for the 56
 three-hour bins; the daily branch accepts a CET day with 23 of 24 hours (the month-seam gap of Plan 802: the hour
-ending 00:00 on the 1st of some months is missing; same rule M3 used) and nothing less. The 802 files are refreshed
-monthly from the open bulk files by a documented operator step run by the orchestrator in the first week of each
-month; a stale file shows as a `past_discharge` failure. The DB session sets `SET TRANSACTION READ ONLY` (the repo has
+ending 00:00 on the 1st of some months is missing; same rule M3 used) and nothing less. The 802 files cover complete months; the current month's open bulk file (published hourly values about 1.5 h behind now, measured 2026-12-12) is downloaded once a day by a small job on the mini into a separate folder `~/bafu_hourly_live/` and never over the 802 files; the runner reads the 802 files, then that live file, then the stored 10-minute readings (order of precedence), **with no gap filling at all (owner decision 2026-12-12: this is the model's weakness and is kept)**: a hole in the 56 three-hour bins or in the daily past is a `past_discharge` failure. A stale file shows the same way. Measured expectation with the live file and no fill: about 87 % of gauge-issues run. The DB session sets `SET TRANSACTION READ ONLY` (the repo has
 no dedicated read-only role; this is a session flag and is stated as the limit); the script writes only under one
 output directory.
 **Gate (tests first):** over the overlap of the Plan 802 files and the stored 10-minute readings (from 2026-08-29) the hourly means agree within 2 % (median) at every gauge, the Plan 802 value wins in the overlap, and the four l/s-labelled stations (2251, 2252, 2206, 2414) are excluded from the roster; replaying the B0 issues reproduces M3 (within the B0 bounds); `issued_at` is the nominal cycle time (00/06/12/18Z), every input is cut at that time not at run time (a leakage test feeds data stamped after it and expects no change), and 'older than 6 h' is measured against the nominal cycle time; a missing day in the 210 gives
@@ -141,7 +139,7 @@ a failure row; a 23-of-24 day is accepted and a 22-of-24 day fails (month-seam t
 and 10-minute readings is covered by a test; a test shows every statement of the run is issued inside the read-only
 transaction and that nothing is written outside the output directory.
 B2 Four-per-day schedule (host cron or a Prefect deployment on the existing worker; orchestrator decides at B2),
-started at the usual ICON delivery time plus the measured delay. Each issue writes a heartbeat row; a daily check
+started 7 h after the nominal cycle (the ICON cycle is stored about 6 h 32 min after nominal today; owner decision 2026-12-12: the central cycle schedule is changed by `docs/plans/2026-12-12-forecast-cycle-schedule.md`, and this runner then moves to that plan's measured delivery time plus margin); every forecast table carries the caveat that a run is available about 7 h after its stamped time; Each issue writes a heartbeat row; a daily check
 fails loudly (message to the owner's usual channel, sent from the orchestrator's laptop or a separate scheduled job, not from the runner's own cron) if the newest issue is more than 7 h old; the 95 % disk alarm goes to the same place (otherwise a dead schedule would pass the exit gate).
 **Gate:** the ICON delivery delay is measured from `weather_forecasts` ingest timestamps and recorded here before the schedule is fixed; 8 issues over 48 h, each with a forecast row or a failure row with its reason; the withheld ICON cycle is injected by pointing one run at a copy of the inputs without it (no DB writes); heartbeat check green and
 shown red when the schedule is stopped for one cycle (injected).
