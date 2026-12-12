@@ -19,7 +19,7 @@ services:
     entrypoint:
       - sh
       - -c
-      - 'DQ_API_TOKEN="$$(cat /run/secrets/dq_api_token)" exec gosu app "$$@"'
+      - 't="$$(cat /run/secrets/dq_api_token)" || exit 1; [ -n "$$t" ] || exit 1; DQ_API_TOKEN="$$t" exec gosu app "$$@"'
       - dq-board
     command: uvicorn sapphire_flow.dq_board.app:main --factory --host 0.0.0.0 --port 8001
     environment:

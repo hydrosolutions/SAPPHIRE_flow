@@ -56,8 +56,27 @@ class TestDqBoardService:
 
 
 class TestCaddyRoute:
-    def test_board_block_allows_only_private_ips_and_two_routes(self) -> None:
+    def _block(self) -> str:
         text = (_root() / "Caddyfile").read_text()
-        assert "remote_ip private_ranges" in text
-        assert "path / /board" in text
-        assert "reverse_proxy dq-board:8001" in text
+        return text[text.index("http://{$DQ_BOARD_HOST") :]
+
+    def test_board_block_allows_only_private_ips_and_two_routes(self) -> None:
+        block = self._block()
+        assert "remote_ip private_ranges" in block
+        assert "path / /board" in block
+        assert "method GET" in block
+
+    def test_upstream_only_inside_allowed_handle_with_404_fallback(self) -> None:
+        block = self._block()
+        assert block.count("dq-board:8001") == 1
+        allowed, fallback = block.split("handle @allowed", 1)[1].split("handle {", 1)
+        assert "reverse_proxy dq-board:8001" in allowed
+        assert "dq-board:8001" not in fallback
+        assert "respond 404" in fallback
+
+
+class TestEntrypoint:
+    def test_fails_closed_on_unreadable_or_empty_token(self) -> None:
+        script = _board()["entrypoint"][2]
+        assert "|| exit 1" in script
+        assert '[ -n "$$t" ] || exit 1' in script
