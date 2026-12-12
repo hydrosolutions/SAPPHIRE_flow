@@ -474,3 +474,12 @@ evaluation only; re-run the same bar on a spring/summer 2027 window before any f
 basins: 6 seen gauges median ratio 1.03, 29 not seen 0.82 (no sign of a boost from seen basins). Caveats: the model is fed observed
 past discharge, BAFU's lead counts from its own older run (median age 1 h, mild advantage to the model); the past weather is a
 stitched forecast; only one gauge (2215) is far worse than BAFU (ratio 3.5). Owner decides.
+
+**Correction to the M3 result (2026-12-12, found by the Plan 805 B0 equality check).** M3 ran on the local aquacast
+clone checked out at an old unmerged feature-branch commit (`2aa099f`, 2026-08-15 lineage, 770 files away from the
+pinned revision), not on the revision SAP3 pins (`fc772226`, also in the mini image). The same inputs, checkpoint
+and runner on `fc772226` give clearly different forecasts at the large gauge 2009 (0 to 24 h MAE 71.8 against
+33.7, bias −66 against −5 m3/s) and small differences at 2056 (4.8 against 3.6). So the M3 table is **not yet
+evidence for what the pinned code would issue**. Cause not yet identified (suspect: how the newer code reads the
+daily branch's day alignment or the checkpoint's missing `time_convention`); to be settled with the modeller. The
+frozen bar is unchanged; M3 is to be re-run on the pinned revision once the input contract is clarified.
