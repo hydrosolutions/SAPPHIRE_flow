@@ -1,0 +1,58 @@
+# Optional: level-1 station status board (docs/plans/2026-12-11-data-quality-tool.md).
+# OFF by default: the service carries profile `dq-board`, so a plain `up` never starts it.
+#
+# Enable (staging, internal network only):
+#   docker compose -f docker-compose.yml -f docker-compose.dq-board.yml --profile dq-board up -d dq-board
+# Roll back: docker compose -f docker-compose.yml -f docker-compose.dq-board.yml stop dq-board
+#
+# Needs ./secrets/dq_api_token (a reviewer token; see docs/standards/cicd.md § Station status board).
+# The board has NO auth of its own: the Caddy host block (Caddyfile, `DQ_BOARD_HOST`)
+# restricts it to private source IPs and to its two routes; that is the access control.
+# It sits on the `frontend` network only (no published port): Caddy reaches it there, and it
+# reaches `api` there too (api is on both networks), so Caddy gains no backend access.
+services:
+  dq-board:
+    profiles: [dq-board]
+    image: sapphire-flow:${VERSION:?VERSION is required; set in .env or export before compose up}
+    # The shared entrypoint insists on a DB password; the board has no DB. The shell reads the
+    # token secret as root, then gosu drops to the non-root `app` user (as docker/entrypoint.sh does).
+    entrypoint:
+      - sh
+      - -c
+      - 'DQ_API_TOKEN="$$(cat /run/secrets/dq_api_token)" exec gosu app "$$@"'
+      - dq-board
+    command: uvicorn sapphire_flow.dq_board.app:main --factory --host 0.0.0.0 --port 8001
+    environment:
+      DQ_API_BASE_URL: http://api:8000
+      DQ_NETWORK: ${DQ_NETWORK:?DQ_NETWORK is required (network code the board shows)}
+      DQ_OVERNIGHT_CUTOFF_HOURS: ${DQ_OVERNIGHT_CUTOFF_HOURS:-12}
+    secrets:
+      - dq_api_token
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/', timeout=5)\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    restart: unless-stopped
+    networks: [frontend]
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+secrets:
+  dq_api_token:
+    file: ./secrets/dq_api_token

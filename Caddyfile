@@ -19,3 +19,20 @@
         reverse_proxy api:8000
     }
 }
+
+# Level-1 station status board (optional docker-compose.dq-board.yml). Reached by host name
+# only, from private source IPs only, and only its two routes. The board has no auth of its
+# own: this block IS the access control. Inert while the service is not running (502).
+http://{$DQ_BOARD_HOST:dq-board.internal.invalid} {
+    @allowed {
+        remote_ip private_ranges
+        path / /board
+        method GET
+    }
+    handle @allowed {
+        reverse_proxy dq-board:8001
+    }
+    handle {
+        respond 404
+    }
+}
