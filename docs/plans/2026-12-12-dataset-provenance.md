@@ -161,10 +161,8 @@ one Literal value replaced). Update `api/map_contract.py` text (~:560), regenera
 `docs/spec/` API notes and the Forecast lineage and Training touchpoint maps. No
 change to ForecastInterface or model inputs.
 
-## Questions for the owner
+## Owner decisions (2026-12-12)
+1. The calculated-versus-CHWRR label is shown on reviewer/admin routes and in exports only; consumer routes are unchanged (widen later on request).
+2. The training provenance export is kept for the life of the artifact. A deployment that runs short of space may delete it after a fixed period of its own choosing; that is a deployment policy, not code.
 
-1. Should the calculated-versus-CHWRR label be shown on the public/consumer routes
-   too, or only on reviewer/admin routes? Recommendation: reviewer/admin only now
-   (the only roles that see provisional values); widen later on request.
-2. How long must the training provenance export be kept? Recommendation: keep it for
-   the life of the artifact, as it is small (one row per training step).
+No open owner questions.
