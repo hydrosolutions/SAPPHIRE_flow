@@ -371,6 +371,8 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      DQ_BOARD_HOST: ${DQ_BOARD_HOST:-dq-board.internal.invalid}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - caddy_data:/data
