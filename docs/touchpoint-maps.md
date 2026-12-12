@@ -1293,8 +1293,8 @@ row: `value_source`, `delivery_id`, `sources`, `rating_curve_id`,
 (not `TrainingProvenance`). `GroupTrainingData.target_provenance` is a dict keyed by
 station id. Models never see it and `past_targets`/`past_dynamic`/artifact bytes must stay
 byte-identical (`tests/unit/services/test_dataset_provenance.py`). The sidecar
-`<artifact_id>.provenance.json` (per-station hash + per-source counts, one file per
-station or group artifact) is written best-effort AFTER `store_artifact` in
+`<artifact_id>.provenance.json` (schema_version 2: per-station hash over run-length periods + per-source counts, one file per
+station or group artifact; a gap or field change splits a period) is written best-effort AFTER `store_artifact` in
 `flows/train_models.py` and `flows/onboard_model.py`; a failure only logs
 `dataset_provenance.sidecar_failed`. `services/model_onboarding.py::onboard_model` (caller: `services/onboarding.py`)
 writes the sidecar too, but `onboarding.py` does not pass a rating curve store yet, so curve

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -17,7 +16,7 @@ from sapphire_flow.types.dataset_provenance import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     from sapphire_flow.protocols.stores import ModelArtifactStore
     from sapphire_flow.types.datetime import UtcDatetime
@@ -28,7 +27,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger()
 
-SIDECAR_SCHEMA_VERSION = 1
+SIDECAR_SCHEMA_VERSION = 2
 PROVENANCE_COLUMNS = (
     "timestamp",
     "value_source",
@@ -137,28 +136,83 @@ def build_target_provenance(
     return pl.DataFrame(rows, schema=schema)
 
 
-def _rows_json(frame: pl.DataFrame) -> list[dict[str, object]]:
+_RUN_KEYS = (
+    "value_source",
+    "sources",
+    "delivery_id",
+    "rating_curve_id",
+    "rating_curve_version",
+    "correction_version",
+)
+
+
+def provenance_periods(frame: pl.DataFrame, step: timedelta) -> pl.DataFrame:
+    """Run-length encode: consecutive steps with identical fields become one period.
+
+    ``end`` is the inclusive last step. A gap (next stamp not exactly one ``step``
+    after the previous) or any field change starts a new period.
+    """
+    if frame.is_empty():
+        return (
+            frame.select("timestamp", *_RUN_KEYS)
+            .rename({"timestamp": "start"})
+            .with_columns(end=pl.col("start"))
+        )
+    frame = frame.sort("timestamp")
+    changed = pl.any_horizontal(
+        pl.col(k).ne_missing(pl.col(k).shift(1)) for k in _RUN_KEYS
+    ) | (pl.col("timestamp") - pl.col("timestamp").shift(1)).ne_missing(step)
+    return (
+        frame.with_columns(_run=changed.cum_sum())
+        .group_by("_run", maintain_order=True)
+        .agg(
+            [
+                pl.col("timestamp").min().alias("start"),
+                pl.col("timestamp").max().alias("end"),
+                *[pl.col(k).first() for k in _RUN_KEYS],
+            ]
+        )
+        .select("start", "end", *_RUN_KEYS)
+    )
+
+
+def expand_periods(periods: pl.DataFrame, step: timedelta) -> pl.DataFrame:
+    """Inverse of :func:`provenance_periods` (used by readers and tests)."""
+    parts = [
+        pl.DataFrame(
+            {"timestamp": pl.datetime_range(r["start"], r["end"], step, eager=True)}
+        ).with_columns(*[pl.lit(r[k], dtype=pl.Utf8).alias(k) for k in _RUN_KEYS])
+        for r in periods.iter_rows(named=True)
+    ]
+    return pl.concat(parts).select(*PROVENANCE_COLUMNS) if parts else periods.clear()
+
+
+def _periods_json(periods: pl.DataFrame) -> list[dict[str, object]]:
     return [
-        {k: (v.isoformat() if k == "timestamp" else v) for k, v in row.items()}
-        for row in frame.iter_rows(named=True)
+        {k: (v.isoformat() if k in ("start", "end") else v) for k, v in row.items()}
+        for row in periods.iter_rows(named=True)
     ]
 
 
 def sidecar_payload(
-    provenance: Mapping[StationId, pl.DataFrame], delivered_data_provider: str | None
+    provenance: Mapping[StationId, pl.DataFrame],
+    delivered_data_provider: str | None,
+    step: timedelta,
 ) -> dict[str, object]:
     stations: dict[str, object] = {}
     for sid, frame in sorted(provenance.items(), key=lambda kv: str(kv[0])):
-        rows = _rows_json(frame)
-        canonical = json.dumps(rows, sort_keys=True, separators=(",", ":"))
+        periods = _periods_json(provenance_periods(frame, step))
+        canonical = json.dumps(periods, sort_keys=True, separators=(",", ":"))
+        counts = frame.group_by("value_source").len().sort("value_source")
         stations[str(sid)] = {
             "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
-            "counts": dict(sorted(Counter(r["value_source"] for r in rows).items())),
-            "rows": rows,
+            "counts": dict(zip(counts["value_source"], counts["len"], strict=True)),
+            "periods": periods,
         }
     return {
         "schema_version": SIDECAR_SCHEMA_VERSION,
         "delivered_data_provider": delivered_data_provider,
+        "step_seconds": int(step.total_seconds()),
         "stations": stations,
     }
 
@@ -196,7 +250,7 @@ def write_training_sidecar(
         if record is None:
             return None
         path = sidecar_path(record.artifact_path)
-        payload = sidecar_payload(frames, delivered_data_provider)
+        payload = sidecar_payload(frames, delivered_data_provider, data.time_step)
         path.write_text(json.dumps(payload, sort_keys=True))
     except Exception as exc:  # noqa: BLE001 — sidecar must never fail training
         log.error(

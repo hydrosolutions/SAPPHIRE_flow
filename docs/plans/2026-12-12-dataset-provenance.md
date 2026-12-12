@@ -116,7 +116,7 @@ curve row is missing),
 - **A2. Storage.** `model_artifact_store.py:52-106` writes only `<id>.bin` and a
   `model_artifacts` row (with sha256); there is no metadata JSON. Decision, no
   migration: a sidecar `<artifact_dir>/<model_id>/<artifact_id>.provenance.json`
-  holding the frame (rows) plus its SHA-256 and per-`value_source` counts, written by
+  holding the frame as run-length periods plus its SHA-256 and per-`value_source` counts, written by
   the training service (`services/training.py:279` and `flows/train_models.py:415`,
   `flows/onboard_model.py:394`) AFTER `store_artifact` returns. Failure rule: the
   sidecar is best-effort and log-loud (a failed write never fails training; the
@@ -184,7 +184,7 @@ Order: M-A1, M-A2, M-B in parallel; M-C-api after M-B.
   reviewer/admin with station and tenant scope, like the provisional route.
 - Lineage size and the history function's 5 s timeout: measure at 160/200 stations.
 - Frame drift from the target frame: both built from the one `observations` list.
-- Sidecar size: sub-daily, multi-year groups make it very large (about 12M rows for hourly, 10 years x 138 stations); run-length encoding is a later follow-up before sub-daily training uses this.
+- Sidecar size: solved by storing run-length periods (consecutive steps with identical fields collapse into one `{start, end, ...}` entry; a gap or a field change splits one) instead of one row per timestamp. The in-memory per-timestamp frame stays; it is small for daily data, and a sub-daily, multi-year group frame (about 12M rows) is a follow-up if sub-daily training uses this.
 - Honesty gap until M-D: correction column empty and stated so.
 - Sidecar and artifact can disagree after manual file moves; the hash in the sidecar
   makes that detectable.

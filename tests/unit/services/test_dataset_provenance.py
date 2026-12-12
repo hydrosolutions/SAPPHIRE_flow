@@ -9,11 +9,15 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import polars as pl
 import pytest
 
 from sapphire_flow.services.dataset_provenance import (
     build_target_provenance,
+    expand_periods,
+    provenance_periods,
     sidecar_path,
+    sidecar_payload,
     write_training_sidecar,
 )
 from sapphire_flow.services.training import train_group_model, train_station_model
@@ -259,7 +263,8 @@ class TestSidecar:
         station = payload["stations"][str(sid)]
         assert station["counts"] == {"delivered": 3}
         assert len(station["sha256"]) == 64
-        assert len(station["rows"]) == 3
+        assert len(station["periods"]) == 1
+        assert station["periods"][0]["value_source"] == "delivered"
 
     def test_hash_stable_on_rerun(self, tmp_path: Path) -> None:
         sid = StationId(uuid4())
@@ -386,3 +391,66 @@ class TestProvenanceNeverFailsTraining:
         )
         assert ok == tmp_path / "a.provenance.json" and ok.exists()
         assert artifact.read_bytes() == b"model-bytes"
+
+
+def _frame(rows: list[tuple[int, str]], step: timedelta = _DAY) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "timestamp": [_START + step * i for i, _ in rows],
+            "value_source": [v for _, v in rows],
+            "delivery_id": [None] * len(rows),
+            "sources": [v for _, v in rows],
+            "rating_curve_id": [None] * len(rows),
+            "rating_curve_version": [None] * len(rows),
+            "correction_version": [None] * len(rows),
+        },
+        schema={
+            "timestamp": pl.Datetime("us", "UTC"),
+            **{
+                c: pl.Utf8
+                for c in (
+                    "value_source",
+                    "delivery_id",
+                    "sources",
+                    "rating_curve_id",
+                    "rating_curve_version",
+                    "correction_version",
+                )
+            },
+        },
+    )
+
+
+class TestPeriods:
+    def test_round_trip_expands_to_original_frame(self) -> None:
+        frame = _frame([(0, "a"), (1, "a"), (2, "b"), (4, "b"), (5, "a")])
+        periods = provenance_periods(frame, _DAY)
+        assert expand_periods(periods, _DAY).equals(frame)
+
+    def test_ten_year_daily_series_is_a_few_periods(self) -> None:
+        n = 3650
+        frame = _frame(
+            [(i, "delivered" if i < 2000 else "measured_feed") for i in range(n)]
+        )
+        periods = provenance_periods(frame, _DAY)
+        assert periods.height == 2
+        assert periods["end"][0] == _START + _DAY * 1999
+
+    def test_gap_splits_a_period(self) -> None:
+        periods = provenance_periods(_frame([(0, "a"), (1, "a"), (3, "a")]), _DAY)
+        assert periods.height == 2
+
+    def test_source_change_splits_a_period(self) -> None:
+        periods = provenance_periods(_frame([(0, "a"), (1, "b"), (2, "b")]), _DAY)
+        assert periods["value_source"].to_list() == ["a", "b"]
+        assert periods["start"][1] == _START + _DAY
+
+    def test_hash_stable_and_counts_kept(self) -> None:
+        sid = StationId(uuid4())
+        frame = _frame([(0, "a"), (1, "a"), (2, "b")])
+        first = sidecar_payload({sid: frame}, None, _DAY)
+        second = sidecar_payload({sid: frame}, None, _DAY)
+        assert first == second
+        station = first["stations"][str(sid)]  # type: ignore[index]
+        assert station["counts"] == {"a": 2, "b": 1}
+        assert first["schema_version"] == 2
