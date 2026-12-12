@@ -7,6 +7,8 @@ related: docs/plans/2026-12-09-level-correction-alignment.md
 
 # Dataset provenance: every training and forecast value shows its source, correction and rating version
 
+Name: this feature is `DatasetProvenance` / `value_source`. It is NOT `TrainingProvenance` (`types/enums.py:71`, KNOWN/UNKNOWN, a different concept on `model_artifacts.training_provenance`).
+
 Design only. Owner requirement (2026-12-11, Stage 2 owner answers 3 and 4): the
 training and forecast datasets are fully transparent. For each value: its SOURCE
 (CHWRR discharge or calculated from level), the CORRECTION used, and the RATING
@@ -51,7 +53,7 @@ VERSION. MVP: proportionate review, no production deployment, defer hardening.
   record no data provenance. Models must not see extra columns (FI contract), so
   provenance travels beside the frame, never inside `past_targets`.
 
-**Stored fields.** `observations.source` and `rating_curve_id` exist and are
+**Stored fields.** `observations.source`, `rating_curve_id` and `delivery_id` exist and are
 written (`store/observation_store.py:166,353-354,1163-1164`);
 `rating_curve_correction_version` exists (`db/metadata.py:645`, written by
 `cli/load_station_observations.py:330`) but no live writer fills it with a real
@@ -59,7 +61,7 @@ correction, since corrections are not effective in live paths yet.
 
 ## Out of scope now (named later milestone)
 
-**M-C (correction in training)**: reading corrected values and recording the
+**M-D (correction in training)**: reading corrected values and recording the
 correction id/version per training value waits until corrections are effective in
 live paths (level-correction M6b onward, M6c training source). Until then the
 provenance frame's correction column is always empty and says so.
@@ -67,102 +69,156 @@ Also out: new stored observation columns, new tables, any change to what a model
 receives, any change to which rows training selects (owner answer 3's gap-filler
 selection belongs to M6c), a UI.
 
+## How a CHWRR value is told from another (checked in code)
+
+`ObservationSource` (`types/enums.py:280`) has only `MEASURED`, `RATING_CURVE_DERIVED`,
+`COMPONENT_DERIVED`, `MANUAL_IMPORT`; none says "CHWRR". The CHWRR reference
+discharge table (`reference_daily_discharge`, `db/metadata.py:4009`) is a separate
+Stage 1 comparison table that training does not read. The delivered Nepal discharge
+that training reads is written by `cli/import_dhm_delivery.py:376-378` as
+`MANUAL_IMPORT` with `delivery_id` (e.g. `dhm-barkhk-2026-09-08`,
+`types/dhm_delivery.py:3`). Other manual imports (`cli/load_station_observations.py`)
+use the same enum value, so the enum alone cannot prove "from CHWRR". Therefore the
+label is derived from `(source, delivery_id)`, with `delivery_id` carried verbatim so
+a reader can check it. Open owner question 1.
+
+Fixed mapping (`value_source`):
+
+| `ObservationSource` | `delivery_id` | `value_source` |
+|---|---|---|
+| `RATING_CURVE_DERIVED` | any | `calculated_from_level` |
+| `MANUAL_IMPORT` | set | `delivered` (shown as CHWRR if the owner confirms question 1) |
+| `MANUAL_IMPORT` | null | `manual_import` |
+| `MEASURED` | any | `measured_feed` |
+| `COMPONENT_DERIVED` | any | `component_derived` |
+
 ## Design (minimum)
 
-Define one value type, `ValueProvenance` (frozen dataclass, `types/`):
-`source` (enum `ProvenanceSource`: `CHWRR_DISCHARGE`, `CALCULATED_FROM_LEVEL`,
-`OTHER_MEASURED`, mapped from `ObservationSource`: `MANUAL_IMPORT` and `MEASURED` ->
-CHWRR/measured as the deployment's data says; `RATING_CURVE_DERIVED` -> calculated;
-`COMPONENT_DERIVED` -> other), `rating_curve_id`, `rating_curve_version` (looked up
-from the curve id, so the version is human-readable, not only a UUID),
-`correction_version` (nullable). One pure mapping function from `Observation` to it.
+`DatasetProvenance` row (frozen dataclass, `types/`, pure mapping from
+`Observation`): `value_source` (Literal above), `delivery_id`, `rating_curve_id`,
+`rating_curve_version` (looked up from the curve id so it is readable),
+`correction_version` (nullable; always empty until M-D).
 
-- **A. Training.** Add `target_provenance: pl.DataFrame | None` to
-  `StationTrainingData` (default None, keyword, so every constructor and the model
-  contract stay unchanged): columns `timestamp`, `source`, `rating_curve_id`,
-  `rating_curve_version`, `correction_version`. Built in
-  `assemble_station_training_data` from the same `observations` list before
-  `_observations_to_dataframe` drops the fields, resampled to the same grid. When
-  several rows fall in one resampled step with different sources, the step is
-  labelled `MIXED` and lists the distinct values (never silently one of them).
-  Carry it into a per-artifact export: a parquet next to the artifact
-  (`<artifact_dir>/<model_id>/<artifact_id>.provenance.parquet`) plus a content
-  SHA-256 and row counts per source recorded in the artifact's existing metadata
-  JSON (no new column). Group training: one frame per station, same file.
-- **B. Forecast observation inputs.** In the forecast-cycle assembly that reads
-  `past_targets` from observations, call `snapshot_consumed_input` for each
-  observation actually consumed and pass them as `ForecastInputLineage.snapshots`.
-  First verify with a red test that no snapshots are stored today. If row volume is
-  too large (lookback x ensemble stations), store snapshots only for the consumed
-  window, deduplicated by observation id; the hash-only form is the fallback.
-- **C. API.** Replace the fixed `not_exposed` with the stored facts, no new store:
-  in `ProvisionalMetadata` (`api/schemas.py:348-358`) make `rating_curves` a list of
-  `{curve_id, version, digest, days}` and `rating_provenance_status` the Literal
-  `"exposed"`; extend `rating-input-history` days with `source` and an optional
-  `level_correction` object (id, method, version) read from the frozen evidence key.
-  Read-only; same reviewer/admin and station/tenant gate; observation snapshots
-  from B appear on the same history route as a `consumed_observations` list.
+- **A. Training.** Add `target_provenance: pl.DataFrame | None = None` to
+  `StationTrainingData` (`types/model.py:87`; keyword default, no constructor or
+  model contract changes). Columns: `timestamp`, `value_source`, `delivery_id`,
+  `rating_curve_id`, `rating_curve_version`, `correction_version`. Built in
+  `assemble_station_training_data` from the same `observations` list (:450) before
+  `_observations_to_dataframe` (:425) drops the fields, resampled to the same grid;
+  a step with several distinct sources is `mixed` and lists them. `past_targets` is
+  never changed and models never see the frame.
+- **A2. Storage.** `model_artifact_store.py:52-106` writes only `<id>.bin` and a
+  `model_artifacts` row (with sha256); there is no metadata JSON. Decision, no
+  migration: a sidecar `<artifact_dir>/<model_id>/<artifact_id>.provenance.json`
+  holding the frame (rows) plus its SHA-256 and per-`value_source` counts, written by
+  the training service (`services/training.py:279` and `flows/train_models.py:415`,
+  `flows/onboard_model.py:394`) AFTER `store_artifact` returns. Failure rule: the
+  sidecar is best-effort and log-loud (a failed write never fails training; the
+  artifact simply has no provenance, and the API says `unavailable`). On a later
+  artifact-row rollback the store unlinks only the `.bin` (:103), so the training
+  service also unlinks the sidecar in its own rollback path; an orphan sidecar is
+  harmless and ignored. Group training: ONE sidecar per artifact, with a top-level
+  object keyed by station id, each holding that station's rows.
+  Alternative (not chosen): a `provenance` column plus migration; heavier, and
+  provenance is derived data. Owner may choose it instead.
+- **B. Forecast observation inputs.** Insertion points in
+  `services/operational_inputs.py`: the observation reads at :1342 (target
+  parameters), :1408 and :1540 (`discharge` for rating merge and rejected-measured),
+  :1653 (freshness reads, NOT consumed inputs, excluded); the lineage is built at
+  :1946 (`input_lineage=rating_lineage`, so far rating-only). Call
+  `snapshot_consumed_input` for each observation that reaches `past_targets` and put
+  them in `ForecastInputLineage.snapshots`. ⚠️ `ForecastInputLineage.content` includes
+  snapshots (`types/forecast_lineage.py:336`), so the digest changes.
+  Decision: digests of already-stored forecasts are never recomputed or rewritten;
+  `forecast_retry.py:96-98` compares fingerprints only for `EXPIRED_RATING_TEST`
+  (provisional/rating) rows, so a re-run at the same issue time of a PRE-change
+  provisional forecast would return `INPUT_LINEAGE_DIFFERS`. Mitigation: snapshots
+  are added only to lineage built after the change, and the retry comparison ignores
+  `snapshots` when the stored lineage has none (explicit rule plus test). Station and
+  group paths: `run_group_forecast.py:735/815/898/1015` read the same lineage; both
+  must pass through unchanged for rating lineage.
+  Size bound (number): one snapshot per consumed observation, deduplicated by
+  observation id. Daily models, lookback ~30 days: about 30 rows per station and
+  forecast, so about 6,000 rows per cycle at 200 stations; sub-daily 10-minute
+  lookback of 7 days is about 1,000 rows per station, about 200,000 per cycle at 200
+  stations, which exceeds the budget. Hard cap: 400 snapshots per forecast; above it
+  store ONE digest snapshot per parameter (hash of the consumed rows) and log
+  `snapshots_digest_only`. Measure at M-B on the real cycle before enabling.
+- **C. API.** `ProvisionalMetadata` (`api/schemas.py:348-358`) `rating_curves` becomes
+  a list of `{curve_id, version, digest, days}` and `rating_provenance_status` the
+  Literal `"exposed"`; `rating-input-history` days gain `value_source` and an
+  optional `level_correction` object (id, method, version) from the frozen evidence
+  key; observation snapshots from B appear as `consumed_observations`. Read-only,
+  same reviewer/admin and station/tenant gate.
 
 ## Milestones
 
 | M | In | Out |
 |---|---|---|
-| M-A1 | `ValueProvenance`, mapping function, `target_provenance` built in `assemble_station_training_data`, resampling with MIXED rule, unit tests | Export file, group training |
-| M-A2 | Provenance parquet + hash + per-source counts in artifact metadata for station and group training; docs in the Training touchpoint map | Corrected values |
-| M-B | Red test showing empty snapshots; wire `snapshot_consumed_input` for consumed observations; size bound; retry/idempotence test (`test_forecast_data_use_retry.py` pattern) | Weather snapshots (already separate), group contributors |
-| M-C-api | Schema, route, OpenAPI, map contract, committed `docs/spec/api-v1-map.openapi.json` regenerated, version gate | Public/consumer roles (stays reviewer/admin) |
-| later: M-C-train | Correction in training, recording correction version per value | Waits for level-correction M6b+/M6c |
+| M-A1 | `DatasetProvenance`, mapping table, `target_provenance` in `assemble_station_training_data`, MIXED rule, tests | Sidecar, group |
+| M-A2 | Sidecar write/unlink in station and group training and onboarding; counts and hash; Training touchpoint map | Corrected values |
+| M-B | Red test (no snapshots today); wiring at the named points; cap; retry-compat rule; measurement | Weather snapshots, contributors |
+| M-C-api | Schema, route, OpenAPI regeneration, contract bump (below), SQL check | Public/consumer roles |
+| M-D (later) | Correction in training, correction version per value | Waits for level-correction M6b+/M6c |
 
-Order: M-A1, M-A2 and M-B in parallel; M-C-api after M-B (it reads B's snapshots).
+Order: M-A1, M-A2, M-B in parallel; M-C-api after M-B.
 
 ## Tests
 
-- A: frame keeps timestamp alignment with `past_targets` (same rows, same order);
-  each `ObservationSource` maps as specified; mixed step is labelled MIXED; a model
-  fixture receives an unchanged `past_targets` (columns identical to today);
-  parquet hash is stable across re-runs; empty provenance when no observations.
-- B: a forecast run stores one snapshot per consumed observation; re-running the
-  same inputs yields identical snapshot content (canonical hash); a changed value
-  changes it; snapshot omits `qc_read_token` and friends (existing contract).
-- C: provisional detail returns curve list and `exposed`; an unauthorised caller
-  and a cross-tenant caller get the existing 403/404; a correction in the evidence
-  appears, none gives `null`; OpenAPI drift test and map-contract tests pass.
-- Mutate the changed line in each milestone (memory: red-first must prove the fault).
+- A: frame aligns with `past_targets` (same rows, same order); each row of the
+  mapping table; mixed step; **reproducibility: `past_targets`/`past_dynamic`/static
+  frames and the serialised artifact bytes are byte-identical before and after the
+  change for a fixed seed fixture**; sidecar hash stable on re-run; sidecar failure
+  does not fail training; rollback removes the sidecar; group sidecar keyed per
+  station.
+- B: one snapshot per consumed observation; same inputs give identical content; a
+  changed value changes it; no `qc_read_token` fields; cap path gives the digest
+  snapshot; **re-run of a pre-change provisional forecast at the same issue time is
+  not `INPUT_LINEAGE_DIFFERS`; rating lineage (`run_group_forecast.py:735/815`)
+  fingerprint unchanged when no snapshots**.
+- C: curve list and `exposed`; unauthorised and cross-tenant callers keep 403/404;
+  correction present vs `null`; OpenAPI drift and map-contract tests.
+- Mutate the changed line in each milestone.
 
 ## Risks
 
-- API contract change: `rating_provenance_status` Literal changes and `rating_curves`
-  stops being empty. Consumers pinned to `not_exposed` break; the map consumes the
-  committed OpenAPI, so bump its version, regenerate, and tell the flow-map owner
-  before merge. Provisional route is reviewer/admin only, which limits exposure.
-- Forecast lineage size and SQL-function cost (`forecast_rating_input_history`, 5 s
-  statement timeout in the reader): measure at 160/200 stations before M-C-api.
-- Provenance frame drift from the target frame (different filters): build both from
-  the one `observations` list; a test asserts equal timestamps.
-- Mixed sources in one resampled step hides detail; the list form keeps it.
-- Honesty gap until M-C-train: the correction column is empty and the export says
-  "correction not applied in training", so a reader is not misled.
-- Touches live forecast assembly (B): patch review by an independent reviewer; no
-  deploy before the owner reads it.
+- Lineage digest change (B) and retry behaviour: handled by the retry rule and tests.
+- API contract: see below. Provisional route is reviewer/admin only.
+- Lineage size and the history function's 5 s timeout: measure at 160/200 stations.
+- Frame drift from the target frame: both built from the one `observations` list.
+- Honesty gap until M-D: correction column empty and stated so.
+- Sidecar and artifact can disagree after manual file moves; the hash in the sidecar
+  makes that detectable.
+- Live forecast assembly (B): independent patch review; owner reads before deploy.
 
 ## Migration need
 
-None for A, B (lineage is JSON on existing rows) and the schema/route part of C.
-Only if the SQL function `forecast_rating_input_history` must return the extra
-`level_correction` field is a function replacement needed (one migration,
-replace-in-place, no table change); check first whether the evidence JSON already
-reaches it. Confirm in M-C-api before coding.
+None for A, B, and the Python side of C. SQL: `forecast_rating_input_history` was
+replaced in place by 0083/0095/0106/0108 (`0108_level_correction_evidence.py:9-13`
+makes it validate the `level_correction` key and recompute the level; whether it
+RETURNS the key must be read in the function body in M-C-api before coding). If it
+does not, a replacement needs a NEW migration numbered 0110 or later (0109 is head),
+following the 0108 pattern; resolve this first in M-C-api.
 
 ## Contract and OpenAPI impact
 
-`ProvisionalMetadata` and the rating-input-history schema change (additive fields,
-one Literal value replaced). Update `api/map_contract.py` text (~:560), regenerate
-`docs/spec/api-v1-map.openapi.json`, bump the contract version gate, update
-`docs/spec/` API notes and the Forecast lineage and Training touchpoint maps. No
-change to ForecastInterface or model inputs.
+`MAP_CONTRACT_VERSION` is "3.23" (`api/map_contract.py:30`). Changing the Literal
+`"not_exposed"` to `"exposed"` is breaking for a consumer that pinned it; adding
+fields is additive. Decision: treat as a MAJOR bump (4.0) because a pinned Literal
+changes; if the owner prefers additive, keep the old value for the legacy field and
+add a new field instead (minor 3.24). Either way: regenerate
+`docs/spec/api-v1-map.openapi.json` with `tools/generate_map_contract.py`, satisfy
+`tools/check_map_contract_version.py`, update the text at `map_contract.py:~560`.
+Notice to the flow-map consumers: a "Contract change" section in the PR description
+and a GitHub issue in this repo titled with the contract version, linked from the
+PR, before merge. No change to ForecastInterface or model inputs.
 
-## Owner decisions (2026-12-12)
-1. The calculated-versus-CHWRR label is shown on reviewer/admin routes and in exports only; consumer routes are unchanged (widen later on request).
-2. The training provenance export is kept for the life of the artifact. A deployment that runs short of space may delete it after a fixed period of its own choosing; that is a deployment policy, not code.
+## Questions for the owner
 
-No open owner questions.
+1. Is every delivered discharge value (manual import with a delivery id, today the
+   DHM deliveries) to be labelled "CHWRR discharge" in the datasets? The code cannot
+   prove it per value; it only knows the delivery. Recommendation: yes for the
+   Nepal host, always showing the delivery id beside the label so it can be checked.
+2. Contract change: major bump (cleaner, forces the map to look) or additive
+   (old field kept, new field added)? Recommendation: additive, since the only
+   consumer is internal and an additive change avoids a forced release.
