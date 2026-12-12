@@ -69,10 +69,31 @@ def load_model(model_dir: Path, out: Path, device: str) -> tuple[Any, Any, Any]:
     return model, artifact, np.asarray(levels)
 
 
-def series(fi: Any, unit: Any, name: str, pair: tuple[list[dt.datetime], Any]) -> Any:
+def series(
+    fi: Any,
+    unit: Any,
+    name: str,
+    pair: tuple[list[dt.datetime], Any],
+    avail: dt.timedelta | None = None,
+) -> Any:
+    """`avail` marks an observed series: aquacast (pinned fc772226) nulls every
+    observed value without an `available_at_us` column (UTC epoch microseconds
+    at which the value became known = stamp + step), silently."""
     stamps, vals = pair
     frame = pl.DataFrame({"datetime": [naive(t) for t in stamps], name: list(vals)})
-    return fi.InputSeries(unit=unit, data=frame)
+    if avail is not None:
+        frame = frame.with_columns(
+            (pl.col("datetime") + avail)
+            .dt.replace_time_zone("UTC")
+            .dt.epoch("us")
+            .alias("available_at_us")
+        )
+    try:
+        return fi.InputSeries(unit=unit, data=frame)
+    except ValueError:
+        # newer forecastinterface (the mini image) requires the literal 'UTC' zone
+        aware = frame.with_columns(pl.col("datetime").dt.replace_time_zone("UTC"))
+        return fi.InputSeries(unit=unit, data=aware)
 
 
 def station_inputs(
@@ -125,7 +146,10 @@ def station_inputs(
         spatial = spec.data[fi.SpatialRepresentation.BASIN_AVERAGE]
         past_cols, fut_cols = legs[td]
         past = {
-            prod: {n: series(fi, v.unit, n, past_cols[n]) for n, v in vs.items()}
+            prod: {
+                n: series(fi, v.unit, n, past_cols[n], td if n == "discharge" else None)
+                for n, v in vs.items()
+            }
             for prod, vs in spatial.past_known.items()
         }
         fut = {
