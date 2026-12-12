@@ -1,5 +1,6 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: M-T1 only (stored shape, Python apply, SQL parity incl. grants and bootstrap-roles, 12th evidence field for linear_time, tests, docs). Write routes, suggestion, UI are NOT READY. Implementation needs independent Claude AND Codex patch reviews (SECURITY DEFINER functions) and owner PR approval. READY set by orchestrator 2026-12-12 after two independent Claude reviews.
 created: 2026-12-12
 parent: docs/plans/2026-12-10-level-correction-stage2.md
 related: docs/plans/2026-12-09-level-correction-alignment.md
@@ -88,7 +89,7 @@ CLI already say `linear`).
 
 For a `linear_time` record, at measurement instant `at` with `valid_from <= at < valid_to`:
 
-    t = (at - valid_from) / (valid_to - valid_from)        # seconds, 0 <= t < 1
+    t = (at - valid_from) / (valid_to - valid_from)        # float8 total_seconds() exactly as pinned under Tests; 0 <= t < 1
     residual = clamp(offset_m + (offset_end_m - offset_m) * t, -1, +1)
 
 Independent of stage: no range flag (always WITHIN), the inverse (`remove_level_correction`)
