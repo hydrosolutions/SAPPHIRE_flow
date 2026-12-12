@@ -91,21 +91,26 @@ Fixed mapping (`value_source`):
 | `MANUAL_IMPORT` | null | `manual_import` |
 | `MEASURED` | any | `measured_feed` |
 | `COMPONENT_DERIVED` | any | `component_derived` |
+| several distinct rows in one resampled step | any | `mixed` (plus the `sources` column listing the distinct values) |
 
 ## Design (minimum)
 
 `DatasetProvenance` row (frozen dataclass, `types/`, pure mapping from
 `Observation`): `value_source` (Literal above), `delivery_id`, `rating_curve_id`,
-`rating_curve_version` (looked up from the curve id so it is readable),
+`rating_curve_version` (read with `RatingCurveStore.fetch_curve_by_id`,
+`store/rating_curve_store.py:60`, batched once per distinct curve id; null when the
+curve row is missing),
 `correction_version` (nullable; always empty until M-D).
 
 - **A. Training.** Add `target_provenance: pl.DataFrame | None = None` to
   `StationTrainingData` (`types/model.py:87`; keyword default, no constructor or
   model contract changes). Columns: `timestamp`, `value_source`, `delivery_id`,
-  `rating_curve_id`, `rating_curve_version`, `correction_version`. Built in
+  `sources`, `rating_curve_id`, `rating_curve_version`, `correction_version`. The A1
+  frame is per station; a group's provenance is a dict of those frames keyed by
+  station id. Built in
   `assemble_station_training_data` from the same `observations` list (:450) before
   `_observations_to_dataframe` (:425) drops the fields, resampled to the same grid;
-  a step with several distinct sources is `mixed` and lists them. `past_targets` is
+  a step with several distinct sources is `mixed` (see table). `past_targets` is
   never changed and models never see the frame.
 - **A2. Storage.** `model_artifact_store.py:52-106` writes only `<id>.bin` and a
   `model_artifacts` row (with sha256); there is no metadata JSON. Decision, no
@@ -114,13 +119,10 @@ Fixed mapping (`value_source`):
   the training service (`services/training.py:279` and `flows/train_models.py:415`,
   `flows/onboard_model.py:394`) AFTER `store_artifact` returns. Failure rule: the
   sidecar is best-effort and log-loud (a failed write never fails training; the
-  artifact simply has no provenance, and the API says `unavailable`). On a later
-  artifact-row rollback the store unlinks only the `.bin` (:103), so the training
-  service also unlinks the sidecar in its own rollback path; an orphan sidecar is
-  harmless and ignored. Group training: ONE sidecar per artifact, with a top-level
-  object keyed by station id, each holding that station's rows.
-  Alternative (not chosen): a `provenance` column plus migration; heavier, and
-  provenance is derived data. Owner may choose it instead.
+  artifact simply has no provenance, and the API says `unavailable`). A rollback
+  leaves an orphan sidecar, which is harmless and ignored. Group training: ONE
+  sidecar per artifact, a top-level object keyed by station id, each holding that
+  station's frame rows.
 - **B. Forecast observation inputs.** Insertion points in
   `services/operational_inputs.py`: the observation reads at :1342 (target
   parameters), :1408 and :1540 (`discharge` for rating merge and rejected-measured),
@@ -129,23 +131,19 @@ Fixed mapping (`value_source`):
   `snapshot_consumed_input` for each observation that reaches `past_targets` and put
   them in `ForecastInputLineage.snapshots`. ⚠️ `ForecastInputLineage.content` includes
   snapshots (`types/forecast_lineage.py:336`), so the digest changes.
-  Decision: digests of already-stored forecasts are never recomputed or rewritten;
-  `forecast_retry.py:96-98` compares fingerprints only for `EXPIRED_RATING_TEST`
-  (provisional/rating) rows, so a re-run at the same issue time of a PRE-change
-  provisional forecast would return `INPUT_LINEAGE_DIFFERS`. Mitigation: snapshots
-  are added only to lineage built after the change, and the retry comparison ignores
-  `snapshots` when the stored lineage has none (explicit rule plus test). Station and
-  group paths: `run_group_forecast.py:735/815/898/1015` read the same lineage; both
-  must pass through unchanged for rating lineage.
-  Size bound (number): one snapshot per consumed observation, deduplicated by
-  observation id. Daily models, lookback ~30 days: about 30 rows per station and
-  forecast, so about 6,000 rows per cycle at 200 stations; sub-daily 10-minute
-  lookback of 7 days is about 1,000 rows per station, about 200,000 per cycle at 200
-  stations, which exceeds the budget. Hard cap: 400 snapshots per forecast; above it
-  store ONE digest snapshot per parameter (hash of the consumed rows) and log
-  `snapshots_digest_only`. Measure at M-B on the real cycle before enabling.
-- **C. API.** `ProvisionalMetadata` (`api/schemas.py:348-358`) `rating_curves` becomes
-  new fields beside the old ones (see Contract section: the old fixed values stay); `rating-input-history` days gain `value_source` and an
+  Decision: stored digests are never rewritten. `forecast_retry.py:96-98` compares
+  `.fingerprint` (`types/forecast_lineage.py:352`), which is derived from `content`
+  (:336), and `content` includes snapshots, only for `EXPIRED_RATING_TEST` rows. A
+  re-run of a PRE-change stored row would therefore differ. Rule: when the stored
+  lineage has no snapshots, the comparison rebuilds the RECOMPUTED lineage with
+  `snapshots=()` before taking its fingerprint (the snapshot-free content of the
+  stored side is what was stored); otherwise it compares as today. Group paths
+  (`run_group_forecast.py:735/815/898/1015`) read the same lineage.
+  Size bound: one snapshot per consumed observation (deduplicated by id), capped at
+  400 per forecast (about 80,000 rows per cycle at 200 stations); measure at M-B.
+- **C. API.** `ProvisionalMetadata` (`api/schemas.py:348-358`) gains new fields
+  BESIDE the old ones (see Contract section: `rating_curves=[]` and `not_exposed`
+  stay unchanged); `rating-input-history` days gain `value_source` and an
   optional `level_correction` object (id, method, version) from the frozen evidence
   key; observation snapshots from B appear as `consumed_observations`. Read-only,
   same reviewer/admin and station/tenant gate.
@@ -154,8 +152,8 @@ Fixed mapping (`value_source`):
 
 | M | In | Out |
 |---|---|---|
-| M-A1 | `DatasetProvenance`, mapping table, `target_provenance` in `assemble_station_training_data`, MIXED rule, tests | Sidecar, group |
-| M-A2 | Sidecar write/unlink in station and group training and onboarding; counts and hash; Training touchpoint map | Corrected values |
+| M-A1 | `DatasetProvenance`, mapping table, `target_provenance` per station in `assemble_station_training_data`, `mixed` rule, tests | Sidecar |
+| M-A2 | Sidecar write in station and group training and onboarding (group = dict of per-station frames); counts and hash; Training touchpoint map | Corrected values |
 | M-B | Red test (no snapshots today); wiring at the named points; cap; retry-compat rule; measurement | Weather snapshots, contributors |
 | M-C-api | Schema, route, OpenAPI regeneration, contract bump (below), SQL check | Public/consumer roles |
 | M-D (later) | Correction in training, correction version per value | Waits for level-correction M6b+/M6c |
@@ -168,21 +166,21 @@ Order: M-A1, M-A2, M-B in parallel; M-C-api after M-B.
   mapping table; mixed step; **reproducibility: `past_targets`/`past_dynamic`/static
   frames and the serialised artifact bytes are byte-identical before and after the
   change for a fixed seed fixture**; sidecar hash stable on re-run; sidecar failure
-  does not fail training; rollback removes the sidecar; group sidecar keyed per
-  station.
+  does not fail training; group sidecar keyed per station.
 - B: one snapshot per consumed observation; same inputs give identical content; a
-  changed value changes it; no `qc_read_token` fields; cap path gives the digest
-  snapshot; **re-run of a pre-change provisional forecast at the same issue time is
-  not `INPUT_LINEAGE_DIFFERS`; rating lineage (`run_group_forecast.py:735/815`)
-  fingerprint unchanged when no snapshots**.
-- C: curve list and `exposed`; unauthorised and cross-tenant callers keep 403/404;
+  changed value changes it; no `qc_read_token` fields; cap respected; **one
+  test: a pre-change stored row (no snapshots) vs a recomputed lineage WITH snapshots
+  gives `IDENTICAL`, not `INPUT_LINEAGE_DIFFERS`**; rating lineage fingerprint is
+  unchanged when there are no snapshots (one line, group path).
+- C: new fields present and `provenance_status` = `exposed`, old fields unchanged; unauthorised and cross-tenant callers keep 403/404;
   correction present vs `null`; OpenAPI drift and map-contract tests.
 - Mutate the changed line in each milestone.
 
 ## Risks
 
 - Lineage digest change (B) and retry behaviour: handled by the retry rule and tests.
-- API contract: see below. Provisional route is reviewer/admin only.
+- API contract: see below. Provenance exports (sidecar, history route) are gated
+  reviewer/admin with station and tenant scope, like the provisional route.
 - Lineage size and the history function's 5 s timeout: measure at 160/200 stations.
 - Frame drift from the target frame: both built from the one `observations` list.
 - Honesty gap until M-D: correction column empty and stated so.
@@ -204,14 +202,15 @@ following the 0108 pattern; resolve this first in M-C-api.
 New optional field `delivered_data_provider: str | None = None` on the deployment
 settings class beside `default_display_timezone` (`config/deployment.py:354`), set
 in the host's deployment TOML like every other deployment setting (the Nepal host
-sets `"CHWRR"`); add it to `_PREVIEW_FIELDS` in `config/deployment_profile.py:~608`
-only if the profile preview should show it (check in M-A1). Unset or blank means the
+sets `"CHWRR"`); add it to `_PREVIEW_FIELDS` in `config/deployment_profile.py:605`
+(decided: yes, the label is operator-visible). Unset or blank means the
 label `delivered file`. The label is resolved at display/export time from the
 setting (not stored per row), always shown with `delivery_id`. Data from other
 hydromets is never labelled CHWRR because the label comes only from the host's own
 setting. Tests (`tests/unit/config/test_deployment.py` pattern): default is
 `delivered file`; a configured value appears in the training sidecar and the API;
-blank string falls back to the default; a deployment without the setting never
+a TOML round-trip loads `"CHWRR"`; a field validator strips whitespace and maps blank
+or whitespace-only to `None`, tested; a deployment without the setting never
 yields "CHWRR".
 
 ## Contract and OpenAPI impact
