@@ -475,11 +475,14 @@ basins: 6 seen gauges median ratio 1.03, 29 not seen 0.82 (no sign of a boost fr
 past discharge, BAFU's lead counts from its own older run (median age 1 h, mild advantage to the model); the past weather is a
 stitched forecast; only one gauge (2215) is far worse than BAFU (ratio 3.5). Owner decides.
 
-**Correction to the M3 result (2026-12-12, found by the Plan 805 B0 equality check).** M3 ran on the local aquacast
-clone checked out at an old unmerged feature-branch commit (`2aa099f`, 2026-08-15 lineage, 770 files away from the
-pinned revision), not on the revision SAP3 pins (`fc772226`, also in the mini image). The same inputs, checkpoint
-and runner on `fc772226` give clearly different forecasts at the large gauge 2009 (0 to 24 h MAE 71.8 against
-33.7, bias −66 against −5 m3/s) and small differences at 2056 (4.8 against 3.6). So the M3 table is **not yet
-evidence for what the pinned code would issue**. Cause not yet identified (suspect: how the newer code reads the
-daily branch's day alignment or the checkpoint's missing `time_convention`); to be settled with the modeller. The
-frozen bar is unchanged; M3 is to be re-run on the pinned revision once the input contract is clarified.
+**Correction to the M3 result (2026-12-12, found by the Plan 805 B0 equality check; resolved the same day).** M3 ran
+on the local aquacast clone at an old unmerged commit (`2aa099f`), not on the revision SAP3 pins (`fc772226`, also in the
+mini image). On the pinned revision the same inputs gave clearly different forecasts at the large gauge 2009 (0 to 24 h MAE
+71.8 against 33.7, bias −66 against −5 m3/s). **Cause (independent diagnosis): the pinned aquacast silently sets every
+observed series to missing unless it carries an `available_at_us` column** (UTC epoch microseconds at which the value
+became known); without it the model forecasts with no observed discharge and no error. It is not a time-zone or
+day-alignment difference. With the column added (our runner, PR #786) the mini image reproduces the M3 table (mean
+|dq50| 1.1 m3/s at 2009 and 0.11 at 2056, the level of sampling noise), so **the M3 result stands**. Still open for the
+modeller: whether training put the 3-hourly bins on a CET clock (his statement: local time everywhere; our bins are UTC
+with CET days for the daily branch, unchanged from M3) and the future `time_convention` key. Any SAP3 adapter that feeds
+the pinned aquacast must pass `available_at_us` for observed discharge (Plan 805 Track A).

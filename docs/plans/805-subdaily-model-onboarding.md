@@ -117,10 +117,10 @@ at the issue time (the M3 rule already did, with at most 12 h lead); the future 
 21 members: **no fallback to an older cycle for the future leg** (reason `late_icon_cycle`, after waiting up to 45 min
 past the usual delivery time, measured from `weather_forecasts` ingest timestamps in B2).
 
-B0 (2026-12-12 status: **gate failed, escalated**; on the pinned aquacast `fc772226` the mini image's output differs from the M3 table because M3 ran on an old unmerged local clone, see the correction at the end of Plan 800 M3; B1 onward wait for the modeller's answer on the input contract) Environment and equality check, before anything else. On the mini, in the aquacast image, run `m3_run_model.py`
+B0 (2026-12-12 status: **passed with a corrected gate**; the mini image reproduces the M3 table once observed discharge carries `available_at_us` and the series are tz-aware UTC, runner PR #786; mean |dq50| 1.1 m3/s at 2009, 0.11 at 2056; the first failure was a silent aquacast behaviour, see Plan 800 M3 correction) Environment and equality check, before anything else. On the mini, in the aquacast image, run `m3_run_model.py`
 on three archived M3 bundles (gauge 2009 at issue 2026-11-13 12Z; one issue at a month seam, 2026-11-01 00Z or
 2026-10-01 00Z; one issue at gauge 2056) and compare with the stored M3 output (path and SHA-256 recorded here):
-**Gate:** q50/q25/q75 within 1e-5 m3/s of M3. This settles by measurement whether the image's aquacast revision
+**Gate (as corrected after the sampling-noise measurement: the pooled forecast uses random draws, 1e-5 cannot hold):** per gauge, mean |q50 − M3| at most 2 % of the gauge's mean flow and the 0 to 24 h MAE against observations within 2 % of M3's. This settles by measurement whether the image's aquacast revision
 (one commit behind the clone used in M3, horizon semantics) matters; if it does not match, stop and escalate. Also
 here: the checkpoint copy and hashes (D3), and the `icon_filled_days` replay above.
 B1 Shadow runner `scripts/subdaily_shadow_run.py` (operator script, `uv run`/in the image, structlog); the M3 logic
