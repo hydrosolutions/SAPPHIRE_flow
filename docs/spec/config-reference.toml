@@ -115,6 +115,11 @@ enable_skill_generations = false
 # is provisional and does not satisfy the required deployment choice.
 default_display_timezone = "Europe/Zurich"
 
+# Optional provider name shown for delivered-file discharge in dataset provenance
+# (e.g. "CHWRR" on the Nepal host). Unset or blank means "delivered file"; the
+# delivery id is always shown beside it. Never set for hosts without such a file.
+# delivered_data_provider = "CHWRR"
+
 # Fixed daily boundary in UTC, strict HH:MM; independent of display timezone.
 # Shipped configurations explicitly declare today's UTC execution. Nonzero values
 # are rejected until the coordinated time-grid/model cutover (M2e activation gate).

@@ -789,6 +789,7 @@ class TestGenericDefaults:
 
         expected = {
             "calendar",
+            "delivered_data_provider",
             "enable_forecast_alerts",
             "enable_observation_alerts",
             "enable_pipeline_alerts",

@@ -596,6 +596,7 @@ def _check_ambient(
 NEUTRAL_DEFAULT_FIELDS = frozenset(
     {
         "calendar",
+        "delivered_data_provider",
         "enable_forecast_alerts",
         "enable_observation_alerts",
         "enable_pipeline_alerts",
@@ -607,6 +608,7 @@ _PREVIEW_FIELDS = (
     "daily_grid_origin_overrides",
     "default_display_timezone",
     "calendar",
+    "delivered_data_provider",
     "weather_hot_days",
     "forecast_hot_days",
     "max_retention_days",
@@ -754,6 +756,8 @@ def _safe_setting_value(field: str, value: object) -> str | int | float | bool |
         except (OSError, ValueError, ZoneInfoNotFoundError):
             return None
         return value
+    if field == "delivered_data_provider":
+        return value if len(value) <= 64 and value.isprintable() else None
     allowed = {
         "calendar": {"gregorian", "bikram_sambat"},
         "reanalysis_source": {"single", "hybrid", "era5_land", "recap_era5_land"},

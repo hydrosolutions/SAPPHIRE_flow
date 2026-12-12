@@ -92,6 +92,8 @@ class StationTrainingData:
     time_step: timedelta
     val_start: UtcDatetime | None
     time_grid: ModelTimeGrid | None = None
+    # Dataset provenance rides beside the target frame; models never see it.
+    target_provenance: pl.DataFrame | None = None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -142,6 +144,7 @@ class GroupTrainingData:
     time_step: timedelta
     val_start: UtcDatetime | None
     time_grid: ModelTimeGrid | None = None
+    target_provenance: dict[StationId, pl.DataFrame] | None = None
 
     def for_station(self, station_id: StationId) -> StationTrainingData:
         """Extract single-station slices from stacked DataFrames."""
@@ -166,6 +169,7 @@ class GroupTrainingData:
             time_step=self.time_step,
             val_start=self.val_start,
             time_grid=self.time_grid,
+            target_provenance=(self.target_provenance or {}).get(station_id),
         )
 
 
