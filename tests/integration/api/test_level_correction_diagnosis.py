@@ -231,6 +231,47 @@ class TestDiagnosis:
         assert all(r["difference_m3s"] > 0 for r in effect["rows"])
         assert any(g["code"] == "binding_not_read" for g in body["gaps"])
 
+    def test_gauge_link_is_null_without_a_location_and_adds_nothing_else(
+        self, client: TestClient, db_connection: sa.Connection, seeded: StationId
+    ) -> None:
+        headers = _token(db_connection, seeded)
+        before = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=headers
+        ).json()
+        assert before.pop("gauge_link") is None
+        db_connection.execute(
+            sa.text(
+                """
+                WITH l AS (
+                    INSERT INTO gauge_locations (tenant_id, station_id)
+                    SELECT tenant_id, id FROM stations WHERE id = :s RETURNING id)
+                INSERT INTO gauge_zero_points (location_id, gauge_kind,
+                    zero_point_masl, datum_status, feed_offset_m, updated_by,
+                    updated_at)
+                SELECT l.id, k, 12.5, st, f, 'test', now()
+                FROM l, (VALUES ('automatic', 'assumed', 0.25::float8),
+                                ('manual', 'confirmed', NULL::float8)) v(k, st, f)
+                """
+            ),
+            {"s": seeded},
+        )
+        after = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=headers
+        ).json()
+        link = after.pop("gauge_link")
+        assert after == before
+        assert link["automatic"] == {
+            "zero_point_masl": 12.5,
+            "datum_status": "assumed",
+            "feed_offset_m": 0.25,
+        }
+        assert link["manual"] == {
+            "zero_point_masl": 12.5,
+            "datum_status": "confirmed",
+            "feed_offset_m": None,
+        }
+        assert link["location_id"]
+
     def test_the_request_writes_no_data_and_only_stamps_the_token(
         self, client: TestClient, db_connection: sa.Connection, seeded: StationId
     ) -> None:

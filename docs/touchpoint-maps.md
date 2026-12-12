@@ -3421,6 +3421,22 @@ M6b. Verify `tests/integration/store/test_level_correction_evidence.py`,
 `tests/integration/db/test_migration_0108_level_correction_evidence.py`, the role-bootstrap and
 forecast-rating-history role tests.
 
+### Gauge link and zero points (gauge-link plan M1; read-only)
+
+Migration 0109 adds `gauge_locations` (one per station; composite FK `(station_id, tenant_id)` to
+`stations`) and `gauge_zero_points` (one row per `automatic`/`manual` gauge: zero point, `assumed`/`confirmed`
+status, `feed_offset_m` on the automatic row only, `|offset| <= 1`). The SQL backfill is idempotent: a location for
+every station with a datum or any manual reading; the automatic row copies `stations.water_level_datum_masl`
+(`assumed`, offset NULL); the manual row copies it too and is `confirmed` only with at least one current reading and
+every current label `confirmed_same_as_rating`. The tables are NOT protected storage (elevations and labels only), so
+the bootstrap blanket SELECT gives `sapphire_api` and `sapphire_worker` read access; PUBLIC is revoked and NOBODY
+holds a write grant, guard trigger or writer role until M4 (add them then, per the new-table checklist above). The only
+reader is `store/gauge_link_store.py` (Protocol `protocols/gauge_link.py`), used by the diagnosis field `gauge_link`
+(null without a location). Must not change: QC datum, rating conversion, suggestion, diagnosis provisional/assumption
+text, forecasting, training; the station column stays the rating datum. Verify
+`tests/integration/db/test_migration_0109_gauge_link.py`, `tests/integration/api/test_level_correction_diagnosis.py`
+and the drift test for `docs/api/level-correction-openapi.json`.
+
 ### Bounded skill windows and grid persistence
 
 Migration0100, `types/skill_evaluation.py` and `store/skill_period_codec.py` retain
