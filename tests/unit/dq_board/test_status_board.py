@@ -209,3 +209,14 @@ def test_import_boundary() -> None:
         else:
             for name, _ in _imports(path):
                 assert not name.startswith("sapphire_flow.dq_board"), path
+
+
+def test_settings_reject_empty_token() -> None:
+    import pytest
+
+    from sapphire_flow.dq_board.settings import BoardSettings
+
+    with pytest.raises(ValueError, match="api_token"):
+        BoardSettings.from_env(
+            {"DQ_API_BASE_URL": "http://x", "DQ_API_TOKEN": "", "DQ_NETWORK": "n"}
+        )

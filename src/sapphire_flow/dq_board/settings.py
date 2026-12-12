@@ -10,6 +10,8 @@ class BoardSettings:
     overnight_cutoff_hours: float = 12.0
 
     def __post_init__(self) -> None:
+        if not self.api_token.strip():
+            raise ValueError("api_token must not be empty")
         if self.overnight_cutoff_hours <= 0:
             raise ValueError("overnight_cutoff_hours must be positive")
 

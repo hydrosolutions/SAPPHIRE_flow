@@ -88,6 +88,7 @@ Single VM deployment. All services in one `docker-compose.yml`. Swiss v0 targets
 | `caddy` | `caddy:2` | api | TCP check on 443 | `unless-stopped` | v0+v1 |
 | `init` | custom (sapphire-flow) | postgres (healthy) | — | `no` (one-shot) | v0+v1 |
 | `operator` | sapphire-flow (same tag as `init`; defined ONLY in `docker-compose.operator.yml`, profile `operator`, so a plain `up` never starts it) | postgres (healthy) | — | `no` (`run --rm`) | **Plan 510** — DHM delivery import as `sapphire_operator`; § Operator role for delivery replacement |
+| `dq-board` | sapphire-flow (same tag as `api`; defined ONLY in `docker-compose.dq-board.yml`, profile `dq-board`, so a plain `up` never starts it) | api (healthy) | `urlopen http://localhost:8001/` | `unless-stopped` | MVP staging — level-1 station status board; § Station status board |
 
 ### Custom image
 
@@ -1296,6 +1297,17 @@ If deeper live validation is needed (e.g., before a major adapter
 change), temporarily raise `max_files` on a branch and run `gh
 workflow run integration-nightly.yml --ref <branch>` per the ritual
 above — revert before merging.
+
+## Station status board
+
+Optional read-only board (`src/sapphire_flow/dq_board/`, plan `docs/plans/2026-12-11-data-quality-tool.md`). MVP, staging host, internal network only.
+
+- **Access control**: the board has no auth of its own. The `Caddyfile` host block `http://${DQ_BOARD_HOST}` (default `dq-board.internal.invalid`, so inert until set) accepts only private source IPs (`remote_ip private_ranges`), only `GET`, and only the routes `/` and `/board`; everything else is 404. The proxy/IP restriction IS the control. The service has no published port and sits on `frontend` only (it reaches `api` there; `api` is on both networks), so Caddy gains no backend access.
+- **Mint the reviewer token** (GET-only, tenant-bound): `docker compose exec api /entrypoint.sh python -m sapphire_flow.cli.access_tokens create-reviewer --name dq-board --tenant <tenant>`. Save the printed token (shown once) to `./secrets/dq_api_token` (root-owned; mode 600 on the mac-mini, 644 inside a 750 directory on Linux hosts, see `security.md` `./secrets/` permissions; no trailing text). The container reads it as a Docker secret file, so it is not in the compose `environment` or the image config (it is in the container process environment). The entrypoint exits non-zero if the file is unreadable or empty (root has no DAC_OVERRIDE under `cap_drop ALL`).
+- **Enable**: set `DQ_NETWORK` (required), optionally `DQ_OVERNIGHT_CUTOFF_HOURS` (default 12) and `DQ_BOARD_HOST` in `.env`, then `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml --profile dq-board up -d dq-board`. Browse to `http://<DQ_BOARD_HOST>/` from the internal network (name must resolve to the host).
+- **Verify the restriction**: after enabling, request the board from OUTSIDE the private range and confirm it is rejected (404). Do not add Caddy `trusted_proxies` without re-checking this block. Behind a load balancer, NAT or the Docker userland proxy every client may look private; then replace `private_ranges` with the actual CIDR.
+- **Roll back**: `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml stop dq-board` (revoke the token with the CLI `revoke` verb if it should no longer work).
+- The shared entrypoint is overridden (it demands a DB password): a shell reads the secret as root, then `gosu app` drops privileges.
 
 ## Config overlays
 
