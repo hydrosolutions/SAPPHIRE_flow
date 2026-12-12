@@ -61,6 +61,10 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
+# Display-only settings stay out of the evidence snapshot so adding or changing
+# them never changes a forecast's snapshot digest.
+_DISPLAY_ONLY_CONFIG_FIELDS = {"delivered_data_provider"}
+
 
 @lru_cache(maxsize=1)
 def _dependency_versions() -> dict[str, str]:
@@ -355,9 +359,13 @@ def capture_station_evidence(
             "rng_state": rng_state,
             "data_requirements": getattr(model, "data_requirements", None),
             "config_sha256": hashlib.sha256(
-                config.model_dump_json().encode("utf-8")
+                config.model_dump_json(exclude=_DISPLAY_ONLY_CONFIG_FIELDS).encode(
+                    "utf-8"
+                )
             ).hexdigest(),
-            "deployment_config": config.model_dump(mode="json"),
+            "deployment_config": config.model_dump(
+                mode="json", exclude=_DISPLAY_ONLY_CONFIG_FIELDS
+            ),
             "forecast_qc_rules": qc_rules,
             "forecast_qc_overrides": qc_overrides,
             "forecast_qc_baselines": baselines,
@@ -454,9 +462,13 @@ def capture_group_evidence(
             "rng_state": rng_state,
             "data_requirements": getattr(model, "data_requirements", None),
             "config_sha256": hashlib.sha256(
-                config.model_dump_json().encode("utf-8")
+                config.model_dump_json(exclude=_DISPLAY_ONLY_CONFIG_FIELDS).encode(
+                    "utf-8"
+                )
             ).hexdigest(),
-            "deployment_config": config.model_dump(mode="json"),
+            "deployment_config": config.model_dump(
+                mode="json", exclude=_DISPLAY_ONLY_CONFIG_FIELDS
+            ),
             "forecast_qc_rules": qc_rules,
             "forecast_qc_overrides": qc_overrides,
             "forecast_qc_baselines_by_station": baselines_by_station,
