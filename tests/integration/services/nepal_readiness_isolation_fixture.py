@@ -5320,9 +5320,11 @@ def run_qualification_case(
         "level_corrections",
         "reference_daily_discharge",
         "reference_discharge_deliveries",
+        "gauge_locations",
+        "gauge_zero_points",
     ]
     names = [*unchanged_tables, "stations"]
-    assert len(names) == len(set(names)) == 79
+    assert len(names) == len(set(names)) == 81
     assert set(names) == set(db.metadata.tables)
     shared = assert_shared_requirements()
     original_assembler = nepal_onboarding.assemble_station_training_data
