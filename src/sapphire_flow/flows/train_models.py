@@ -66,6 +66,7 @@ if TYPE_CHECKING:
         StationGroupStore,
         StationStore,
     )
+    from sapphire_flow.services.dataset_provenance import CurveByIdReader
     from sapphire_flow.services.fine_tuning import FineTuningScope
     from sapphire_flow.store.audited_writer import AuditedWriter
     from sapphire_flow.types.datetime import UtcDatetime
@@ -168,7 +169,7 @@ def _assemble_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
-            rating_curve_store=rating_curve_store,
+            rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
         )
     else:
         group = group_store.fetch_group(unit.group_id)
@@ -184,7 +185,7 @@ def _assemble_data_task(
             obs_store=obs_store,
             basin_store=basin_store,
             station_store=station_store,
-            rating_curve_store=rating_curve_store,
+            rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
         )
 
 
@@ -1081,7 +1082,7 @@ def train_models_flow(
                 basin_store=basin_store,
                 station_store=station_store,
                 group_store=group_store,
-                rating_curve_store=rating_curve_store,
+                rating_curve_store=cast("CurveByIdReader | None", rating_curve_store),
             )
 
             if data is None:
