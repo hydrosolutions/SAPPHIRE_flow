@@ -6,6 +6,7 @@ import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -431,7 +432,7 @@ class TestReadOnly:
         session = sr.ReadOnlySession(conn)
         station = {"id": "sid", "area_km2": 1.0, "attributes": {}}
         sr.fetch_raw(session, station, "2009", ISSUE, tmp_path)
-        sr.issuing_cycle_members(session, "sid", ISSUE)
+        sr.stations_with_full_cycle(session, ["2009"], ISSUE)
         assert conn.statements[0] == "SET TRANSACTION READ ONLY"
         assert len(conn.statements) > 4
         assert all(
@@ -618,7 +619,7 @@ class TestRun:
         )
         assert list((tmp_path / "other").iterdir()) == []
 
-    def test_issue_older_than_six_hours_is_recorded_missed_and_not_run(
+    def test_issue_older_than_twelve_hours_is_recorded_missed_and_not_run(
         self, tmp_path: Path
     ) -> None:
         result = self.run(tmp_path / "out", now=ISSUE + timedelta(hours=12, minutes=5))
@@ -639,8 +640,9 @@ class TestRun:
             connect=connect,
             make_predict=lambda: (fake_predict, ""),
         )
-        assert result.status == "database_unavailable"
+        assert result.status == "infrastructure_failure"
         assert len(result.failures) == len(CODES)
+        assert not (tmp_path / "out" / "heartbeat.parquet").exists()
 
     def test_model_refusal_of_the_batch_falls_back_to_one_gauge_at_a_time(
         self, tmp_path: Path
@@ -659,3 +661,284 @@ class TestRun:
         assert table["station_code"].unique().to_list() == ["2009"]
         assert failures["2011"].reason is sc.Reason.MODEL_FAILURE
         assert set(table["icon_filled_days"].unique()) == {0}
+
+
+def _clock(start: datetime, step: timedelta = timedelta(0)) -> Any:
+    state = {"t": start}
+
+    def now() -> datetime:
+        t = state["t"]
+        state["t"] = t + step
+        return t
+
+    return now
+
+
+def _connect_counting(counter: list[int]) -> Any:
+    @contextmanager
+    def connect():  # noqa: ANN202
+        counter.append(1)
+        yield FakeEngineConnection()
+
+    return connect
+
+
+class TestInfrastructureFailures:
+    def _run(self, out: Path, clock: Any, connect: Any, **over: Any) -> sr.RunResult:
+        return sr.run(
+            cfg(out, CODES, **over),
+            clock=clock,
+            connect=connect,
+            make_predict=lambda: (fake_predict, ""),
+        )
+
+    def test_database_down_writes_no_heartbeat_so_auto_retries(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        def down() -> Any:
+            raise sa.exc.OperationalError("connect", {}, Exception("refused"))
+
+        out = tmp_path / "out"
+        now = ISSUE + timedelta(hours=7)
+        first = self._run(out, _clock(now), down, issue=None, auto=True)
+        assert first.status == "infrastructure_failure"
+        assert not (out / "heartbeat.parquet").exists()
+        again = self._run(
+            out, _clock(now), _connect_counting([]), issue=None, auto=True
+        )
+        assert again.status != "skipped"  # the next 15-minute start tries again
+
+    def test_database_error_inside_a_gauge_query_is_routed_the_same_way(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def boom(*_a: Any, **_k: Any) -> Any:
+            raise sa.exc.OperationalError("select", {}, Exception("server closed"))
+
+        monkeypatch.setattr(sr, "load_station", boom)
+        got = self._run(tmp_path / "out", _clock(ISSUE), _connect_counting([]))
+        assert got.status == "infrastructure_failure"
+        assert not (tmp_path / "out" / "heartbeat.parquet").exists()
+
+    def test_every_gauge_raising_is_infrastructure_not_data(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sr, "load_station", lambda _c, code: {"id": code})
+        monkeypatch.setattr(sr, "statics_row", lambda code, _s: {"station_code": code})
+
+        def raises(*_a: Any, **_k: Any) -> Any:
+            raise RuntimeError("transaction aborted")
+
+        monkeypatch.setattr(sr, "fetch_raw", raises)
+        got = self._run(tmp_path / "out", _clock(ISSUE), _connect_counting([]))
+        assert got.status == "infrastructure_failure"
+        assert not (tmp_path / "out" / "heartbeat.parquet").exists()
+
+    def test_past_the_cutoff_the_failure_is_recorded_with_a_heartbeat(
+        self, tmp_path: Path
+    ) -> None:
+        def down() -> Any:
+            raise sa.exc.OperationalError("connect", {}, Exception("refused"))
+
+        clock = _clock(ISSUE + timedelta(hours=11, minutes=55), timedelta(minutes=10))
+        got = self._run(tmp_path / "out", clock, down)
+        assert got.status == "infrastructure_failure"
+        beat = pl.read_parquet(tmp_path / "out" / "heartbeat.parquet")
+        assert beat["status"].to_list() == ["infrastructure_failure"]
+
+    def test_missing_database_url_is_a_clear_failure_not_a_key_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        with pytest.raises(sa.exc.SQLAlchemyError, match="DATABASE_URL"):
+            sr._connect()
+
+    def test_main_exits_non_zero_on_infrastructure_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        code = sr.main(
+            [
+                "--out",
+                str(tmp_path / "out"),
+                "--issue",
+                "2026-11-13T12:00Z",
+                "--allow-missed",
+                "--gauges",
+                "2009",
+            ]
+        )
+        assert code == 1
+
+
+class TestRerunAndRoster:
+    def test_rerun_without_forecasts_removes_the_old_forecast_rows(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        TestRun().run(out)
+        assert pl.read_parquet(out / "forecasts.parquet").height > 0
+        monkeypatch.setattr(
+            sr, "fetch_raw", lambda *_a, **_k: raw(future=future().clear())
+        )
+        again = TestRun().run(out)
+        assert again.forecasts is None
+        assert pl.read_parquet(out / "forecasts.parquet").is_empty()
+
+    def test_no_gauge_is_both_forecast_and_failed(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        TestRun().run(out)
+        done = set(pl.read_parquet(out / "forecasts.parquet")["station_code"])
+        failed = set(pl.read_parquet(out / "failures.parquet")["station_code"])
+        assert done and failed
+        assert done.isdisjoint(failed)
+
+    def test_roster_is_the_40_gauges_without_the_litre_per_second_stations(
+        self,
+    ) -> None:
+        assert len(sr.GAUGES) == 40
+        assert set(sr.GAUGES).isdisjoint({"2251", "2252", "2206", "2414"})
+
+
+class TestLockAndWait:
+    def test_a_second_concurrent_run_does_nothing(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        import fcntl
+
+        out = tmp_path / "out"
+        out.mkdir()
+        with (out / ".lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            got = TestRun().run(out)
+        assert got.status == "locked"
+        assert not (out / "heartbeat.parquet").exists()
+
+    def test_late_icon_cycle_after_the_wait_and_no_transaction_during_sleeps(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        opened: list[int] = []
+        open_during_sleep: list[int] = []
+        depth = {"n": 0}
+
+        @contextmanager
+        def connect():  # noqa: ANN202
+            depth["n"] += 1
+            opened.append(1)
+            try:
+                yield FakeEngineConnection()
+            finally:
+                depth["n"] -= 1
+
+        t = {"now": ISSUE + timedelta(hours=7)}
+
+        def sleep(seconds: float) -> None:
+            open_during_sleep.append(depth["n"])
+            t["now"] += timedelta(seconds=seconds)
+
+        got = sr.run(
+            cfg(tmp_path / "out", ["2016"], wait_icon=timedelta(minutes=45)),
+            clock=lambda: t["now"],
+            connect=connect,
+            make_predict=lambda: (fake_predict, ""),
+            sleep=sleep,
+        )
+        assert got.failures["2016"].reason is sc.Reason.LATE_ICON_CYCLE
+        assert len(open_during_sleep) >= 40  # polled about once a minute
+        assert set(open_during_sleep) == {0}
+        assert len(opened) > len(open_during_sleep)  # one connection per poll + gather
+
+
+class TestPastCycleBoundary:
+    def test_cycle_at_issue_minus_6h_is_used_cycle_at_issue_is_not(self) -> None:
+        six = timedelta(hours=6)
+        rows = [
+            (ISSUE - six, ISSUE - 3 * H, 1.0, 1.0),
+            (ISSUE, ISSUE - 3 * H, 9.0, 9.0),
+            (ISSUE - 5 * H, ISSUE - 3 * H, 8.0, 8.0),
+        ]
+        cp = pl.DataFrame(
+            rows,
+            schema={
+                "cycle_time": core.TS,
+                "valid_time": core.TS,
+                "precip": pl.Float64,
+                "t2m": pl.Float64,
+            },
+            orient="row",
+        )
+        cut = sc.cut_at_issue(raw(control_past=cp), ISSUE)
+        assert cut.control_past["precip"].to_list() == [1.0]
+
+
+class TestModelInputs:
+    def test_valid_time_is_the_step_end(self) -> None:
+        z = np.ones(core.FUTURE_STEPS)
+        got = core.long_rows(
+            model="m",
+            station_code="2009",
+            issue=ISSUE,
+            start_stamps=core.bin_starts_from(ISSUE),
+            q25=z,
+            q50=z,
+            q75=z,
+            q_min=z,
+            q_max=z,
+        )
+        assert got["valid_time_utc"][0] == ISSUE + timedelta(hours=3)
+        assert got["lead_hours"][0] == 3.0
+
+    def test_observed_discharge_carries_available_at_not_after_the_issue(self) -> None:
+        import m3_run_model as mrm
+
+        seen: dict[str, pl.DataFrame] = {}
+
+        class Series:
+            def __init__(self, unit: Any, data: pl.DataFrame) -> None:
+                self.data = data
+
+        class FakeFi:
+            class SpatialRepresentation:
+                BASIN_AVERAGE = "ba"
+
+            @staticmethod
+            def InputSeries(unit: Any, data: pl.DataFrame) -> Series:  # noqa: N802
+                seen[f"{len(seen)}:{data.columns[1]}"] = data
+                return Series(unit, data)
+
+            SpatialInputs = staticmethod(lambda data: data)
+            DynamicInputs = staticmethod(lambda past_known, future_known: None)
+            StationInputs = staticmethod(lambda static, dynamic: dynamic)
+
+        v = SimpleNamespace(unit="u")
+        spec = SimpleNamespace(
+            data={
+                "ba": SimpleNamespace(
+                    past_known={"p": {"discharge": v, "precipitation": v}},
+                    future_known={"f": {"precipitation": v}},
+                )
+            }
+        )
+        req = SimpleNamespace(
+            dynamic={timedelta(hours=3): spec, timedelta(days=1): spec}, static=[]
+        )
+        got = sc.assemble_gauge("2009", raw(), ISSUE)
+        assert isinstance(got, sc.GaugeInputs)
+        mrm.station_inputs(
+            FakeFi,
+            req,
+            statics={},
+            area_km2=100.0,
+            issue=ISSUE,
+            past3=got.past3h,
+            pastd=got.past_daily,
+            fut3=got.future3h.filter(pl.col("member_id") == 0),
+            futd=got.future_daily.filter(pl.col("member_id") == 0),
+        )
+        discharge = [d for k, d in seen.items() if k.endswith("discharge")]
+        assert len(discharge) == 2  # the 3-hourly and the daily leg
+        for frame in discharge:
+            avail = frame["available_at_us"].max()
+            assert datetime.fromtimestamp(avail / 1e6, UTC) <= ISSUE
+            assert frame["available_at_us"].null_count() == 0

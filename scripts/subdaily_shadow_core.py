@@ -12,6 +12,7 @@ fetched, so a run late by hours cannot see data the nominal issue could not.
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -407,6 +408,46 @@ FORECAST_COLUMNS = [
     "q_max",
     "icon_filled_days",
 ]
+
+
+def empty_forecasts() -> pl.DataFrame:
+    """Typed empty table, so a rerun with no forecasts still replaces old rows."""
+    return pl.DataFrame(
+        schema={
+            "source": pl.String,
+            "model": pl.String,
+            "station_code": pl.String,
+            "issue_time_utc": core.TS,
+            "valid_time_utc": core.TS,
+            "lead_hours": pl.Float64,
+            "q25": pl.Float64,
+            "q50": pl.Float64,
+            "q75": pl.Float64,
+            "q_min": pl.Float64,
+            "q_max": pl.Float64,
+            "icon_filled_days": pl.Int64,
+        }
+    )
+
+
+INFRASTRUCTURE_REASONS = frozenset({Reason.INTERNAL_ERROR, Reason.MODEL_FAILURE})
+
+
+def is_infrastructure_failure(
+    gauges: list[str], n_forecast: int, failures: dict[str, GaugeFailure]
+) -> bool:
+    """Nothing forecast and every gauge failed for a reason that is a fault of the
+    run (database, raised exception, model refusal), not of the data."""
+    return (
+        n_forecast == 0
+        and bool(gauges)
+        and all(
+            g in failures and failures[g].reason in INFRASTRUCTURE_REASONS
+            for g in gauges
+        )
+    )
+
+
 FAILURE_SCHEMA = {
     "issue_time_utc": core.TS,
     "station_code": pl.String,
@@ -450,6 +491,6 @@ def append_for_issue(path: Path, new: pl.DataFrame, issue: datetime) -> None:
         old = pl.read_parquet(path).filter(pl.col("issue_time_utc") != issue)
         new = pl.concat([old, new.select(old.columns).cast(old.schema)])
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".parquet.tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     new.sort("issue_time_utc").write_parquet(tmp)
     tmp.replace(path)
