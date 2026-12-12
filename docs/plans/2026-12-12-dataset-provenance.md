@@ -80,14 +80,14 @@ that training reads is written by `cli/import_dhm_delivery.py:376-378` as
 `types/dhm_delivery.py:3`). Other manual imports (`cli/load_station_observations.py`)
 use the same enum value, so the enum alone cannot prove "from CHWRR". Therefore the
 label is derived from `(source, delivery_id)`, with `delivery_id` carried verbatim so
-a reader can check it. Open owner question 1.
+a reader can check it. Owner decision 3 (below) settles the label.
 
 Fixed mapping (`value_source`):
 
 | `ObservationSource` | `delivery_id` | `value_source` |
 |---|---|---|
 | `RATING_CURVE_DERIVED` | any | `calculated_from_level` |
-| `MANUAL_IMPORT` | set | `delivered` (shown as CHWRR if the owner confirms question 1) |
+| `MANUAL_IMPORT` | set | `delivered`; display label = the deployment's provider name, default `delivered file` |
 | `MANUAL_IMPORT` | null | `manual_import` |
 | `MEASURED` | any | `measured_feed` |
 | `COMPONENT_DERIVED` | any | `component_derived` |
@@ -145,8 +145,7 @@ Fixed mapping (`value_source`):
   store ONE digest snapshot per parameter (hash of the consumed rows) and log
   `snapshots_digest_only`. Measure at M-B on the real cycle before enabling.
 - **C. API.** `ProvisionalMetadata` (`api/schemas.py:348-358`) `rating_curves` becomes
-  a list of `{curve_id, version, digest, days}` and `rating_provenance_status` the
-  Literal `"exposed"`; `rating-input-history` days gain `value_source` and an
+  new fields beside the old ones (see Contract section: the old fixed values stay); `rating-input-history` days gain `value_source` and an
   optional `level_correction` object (id, method, version) from the frozen evidence
   key; observation snapshots from B appear as `consumed_observations`. Read-only,
   same reviewer/admin and station/tenant gate.
@@ -200,25 +199,43 @@ RETURNS the key must be read in the function body in M-C-api before coding). If 
 does not, a replacement needs a NEW migration numbered 0110 or later (0109 is head),
 following the 0108 pattern; resolve this first in M-C-api.
 
+## Provider label setting
+
+New optional field `delivered_data_provider: str | None = None` on the deployment
+settings class beside `default_display_timezone` (`config/deployment.py:354`), set
+in the host's deployment TOML like every other deployment setting (the Nepal host
+sets `"CHWRR"`); add it to `_PREVIEW_FIELDS` in `config/deployment_profile.py:~608`
+only if the profile preview should show it (check in M-A1). Unset or blank means the
+label `delivered file`. The label is resolved at display/export time from the
+setting (not stored per row), always shown with `delivery_id`. Data from other
+hydromets is never labelled CHWRR because the label comes only from the host's own
+setting. Tests (`tests/unit/config/test_deployment.py` pattern): default is
+`delivered file`; a configured value appears in the training sidecar and the API;
+blank string falls back to the default; a deployment without the setting never
+yields "CHWRR".
+
 ## Contract and OpenAPI impact
 
-`MAP_CONTRACT_VERSION` is "3.23" (`api/map_contract.py:30`). Changing the Literal
-`"not_exposed"` to `"exposed"` is breaking for a consumer that pinned it; adding
-fields is additive. Decision: treat as a MAJOR bump (4.0) because a pinned Literal
-changes; if the owner prefers additive, keep the old value for the legacy field and
-add a new field instead (minor 3.24). Either way: regenerate
+Decision 4: ADDITIVE. `MAP_CONTRACT_VERSION` ("3.23", `api/map_contract.py:30`)
+gets a minor bump. The old field `rating_provenance_status: "not_exposed"` and
+`rating_curves: []` stay exactly as they are so existing readers keep working; new
+fields sit beside them (`provenance_status: "exposed"`, `rating_provenance`: list of
+`{curve_id, version, digest, days}`, `consumed_observations`). This replaces the
+`api/schemas.py:356-357` Literal-change idea in design C. Regenerate
 `docs/spec/api-v1-map.openapi.json` with `tools/generate_map_contract.py`, satisfy
-`tools/check_map_contract_version.py`, update the text at `map_contract.py:~560`.
-Notice to the flow-map consumers: a "Contract change" section in the PR description
-and a GitHub issue in this repo titled with the contract version, linked from the
-PR, before merge. No change to ForecastInterface or model inputs.
+`tools/check_map_contract_version.py`, and update the text at `map_contract.py:~560`.
+The flow-map owner gets a notice only (a "Contract change" section in the PR
+description and a linked GitHub issue), no coordination gate. No change to
+ForecastInterface or model inputs.
 
-## Questions for the owner
+## Owner decisions (4, all settled 2026-12-12)
 
-1. Is every delivered discharge value (manual import with a delivery id, today the
-   DHM deliveries) to be labelled "CHWRR discharge" in the datasets? The code cannot
-   prove it per value; it only knows the delivery. Recommendation: yes for the
-   Nepal host, always showing the delivery id beside the label so it can be checked.
-2. Contract change: major bump (cleaner, forces the map to look) or additive
-   (old field kept, new field added)? Recommendation: additive, since the only
-   consumer is internal and an additive change avoids a forced release.
+1. Dataset provenance is shown on reviewer/admin routes only for now (the only
+   roles that see provisional values).
+2. The training sidecar is kept for the life of its artifact.
+3. Delivered-file discharge is labelled with the deployment's configured provider
+   name (`CHWRR` on the Nepal host); default `delivered file`; delivery id always
+   shown beside it; other hydromets are never labelled CHWRR.
+4. The API change is additive; no major bump; flow-map owner is notified only.
+
+No open owner questions.
