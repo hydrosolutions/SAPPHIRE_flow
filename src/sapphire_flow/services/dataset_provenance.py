@@ -55,6 +55,10 @@ def _join(values: Sequence[str | None]) -> str | None:
     return ",".join(distinct) if distinct else None
 
 
+def _join_numeric(values: set[int | None]) -> str | None:
+    return ",".join(str(v) for v in sorted(v for v in values if v is not None)) or None
+
+
 def observation_provenance(
     obs: Observation, curve_versions: Mapping[RatingCurveId, int]
 ) -> DatasetProvenance:
@@ -122,7 +126,7 @@ def build_target_provenance(
                         for p in group
                     ]
                 ),
-                "rating_curve_version": _join([str(v) for v in versions]),
+                "rating_curve_version": _join_numeric(versions),
                 "correction_version": None,
             }
         )

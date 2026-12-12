@@ -184,6 +184,7 @@ Order: M-A1, M-A2, M-B in parallel; M-C-api after M-B.
   reviewer/admin with station and tenant scope, like the provisional route.
 - Lineage size and the history function's 5 s timeout: measure at 160/200 stations.
 - Frame drift from the target frame: both built from the one `observations` list.
+- Sidecar size: sub-daily, multi-year groups make it very large (about 12M rows for hourly, 10 years x 138 stations); run-length encoding is a later follow-up before sub-daily training uses this.
 - Honesty gap until M-D: correction column empty and stated so.
 - Sidecar and artifact can disagree after manual file moves; the hash in the sidecar
   makes that detectable.

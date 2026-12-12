@@ -588,13 +588,21 @@ def assemble_station_training_data(
         aggregation_methods=aggregation_methods,
     )
 
-    target_provenance = build_target_provenance(
-        station_id=station_id,
-        observations=observations,
-        target_timestamps=past_targets_df["timestamp"].to_list(),
-        bucket_of=lambda ts: floor_to_time_step(ts, time_step),
-        rating_curve_store=rating_curve_store,
-    )
+    try:
+        target_provenance: pl.DataFrame | None = build_target_provenance(
+            station_id=station_id,
+            observations=observations,
+            target_timestamps=past_targets_df["timestamp"].to_list(),
+            bucket_of=lambda ts: floor_to_time_step(ts, time_step),
+            rating_curve_store=rating_curve_store,
+        )
+    except Exception as exc:  # noqa: BLE001 — provenance must never fail training
+        log.error(
+            "dataset_provenance.frame_failed",
+            station_id=str(station_id),
+            error=str(exc),
+        )
+        target_provenance = None
 
     return StationTrainingData(
         past_targets=past_targets_df,

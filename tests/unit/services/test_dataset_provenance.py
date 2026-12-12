@@ -338,3 +338,51 @@ class TestSidecar:
         assert group_bytes == train_group_model(
             FakeGroupForecastModel(), stripped, {}, random.Random(3)
         )
+
+
+class _RaisingCurveStore:
+    def fetch_curve_by_id(self, station_id, curve_id, *, include_dated=False):
+        raise RuntimeError("curve store down")
+
+
+class TestProvenanceNeverFailsTraining:
+    def test_raising_curve_store_leaves_model_inputs_unchanged(self) -> None:
+        sid = StationId(uuid4())
+        curve = RatingCurveId(uuid4())
+        obs = [
+            _obs(sid, h, ObservationSource.RATING_CURVE_DERIVED, curve_id=curve)
+            for h in range(6)
+        ]
+        baseline = _assemble(sid, obs, None)
+        failing = _assemble(sid, obs, _RaisingCurveStore())
+        assert baseline is not None and failing is not None
+        assert failing.target_provenance is None
+        assert baseline.target_provenance is not None
+        for name in ("past_targets", "past_dynamic", "future_dynamic"):
+            assert getattr(failing, name).equals(getattr(baseline, name))
+        assert failing.static == baseline.static or failing.static.equals(
+            baseline.static
+        )
+        model = FakeStationForecastModel()
+        assert train_station_model(
+            model, failing, {}, random.Random(1)
+        ) == train_station_model(model, baseline, {}, random.Random(1))
+
+    def test_sidecar_failure_leaves_artifact_intact(self, tmp_path: Path) -> None:
+        sid = StationId(uuid4())
+        data = _assemble(sid, [_obs(sid, 0)])
+        artifact = tmp_path / "a.bin"
+        artifact.write_bytes(b"model-bytes")
+        missing_dir = tmp_path / "gone" / "a.bin"
+        assert (
+            write_training_sidecar(
+                _ArtifactStore(missing_dir), ArtifactId(uuid4()), data, sid, None
+            )
+            is None
+        )
+        assert artifact.read_bytes() == b"model-bytes"
+        ok = write_training_sidecar(
+            _ArtifactStore(artifact), ArtifactId(uuid4()), data, sid, None
+        )
+        assert ok == tmp_path / "a.provenance.json" and ok.exists()
+        assert artifact.read_bytes() == b"model-bytes"

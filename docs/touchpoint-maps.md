@@ -1296,8 +1296,10 @@ byte-identical (`tests/unit/services/test_dataset_provenance.py`). The sidecar
 `<artifact_id>.provenance.json` (per-station hash + per-source counts, one file per
 station or group artifact) is written best-effort AFTER `store_artifact` in
 `flows/train_models.py` and `flows/onboard_model.py`; a failure only logs
-`dataset_provenance.sidecar_failed`. Not wired: `services/model_onboarding.py`,
-`store_and_promote_artifact` callers outside the flows, forecast-side lineage, API.
+`dataset_provenance.sidecar_failed`. `services/model_onboarding.py::onboard_model` (caller: `services/onboarding.py`)
+writes the sidecar too, but `onboarding.py` does not pass a rating curve store yet, so curve
+versions are null on that path. Not wired: `store_and_promote_artifact` callers outside the
+flows, forecast-side lineage, API.
 The `correction_version` column is empty until level-correction M-D. The "delivered"
 label comes only from `delivered_data_provider` in the deployment config (default
 `delivered file`); never hard-code a provider name.
