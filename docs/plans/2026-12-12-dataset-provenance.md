@@ -1,5 +1,6 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: M-A1 and M-A2 only (per-timestamp source frame, sidecar, delivered_data_provider setting). M-B, M-C-api and M-D are NOT READY. READY set by orchestrator 2026-12-12 after two independent Claude reviews, edits applied.
 created: 2026-12-12
 parent: docs/plans/2026-12-10-level-correction-stage2.md
 related: docs/plans/2026-12-09-level-correction-alignment.md
