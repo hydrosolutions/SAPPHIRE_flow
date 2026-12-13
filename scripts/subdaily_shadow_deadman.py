@@ -5,7 +5,10 @@ Reads `<out>/heartbeat.parquet` (one row per issue the runner finished, even a
 
   * every nominal issue (00/06/12/18Z) that is at least 12 h old, not older
     than 48 h and not before the first heartbeat ever has a heartbeat row, and
-  * the newest heartbeat was finished no more than 12 h + one cycle (18 h) ago.
+  * the newest heartbeat was finished no more than 12 h + one cycle (18 h) ago, and
+  * the two newest due issues are not both bad (status missed /
+    infrastructure_failure / database_unavailable, or zero forecast gauges): a
+    single hiccup is tolerated.
 
 Healthy: pings the off-box Healthchecks URL (a stopped or dead host then stops
 pinging and alerts). Unhealthy: pings `<url>/fail` with the verdict text. The URL
@@ -32,6 +35,7 @@ CYCLE = timedelta(hours=6)
 DUE_AFTER = timedelta(hours=12)
 WINDOW = timedelta(hours=48)
 MAX_BEAT_AGE = DUE_AFTER + CYCLE
+BAD_STATUSES = frozenset({"missed", "infrastructure_failure", "database_unavailable"})
 DEFAULT_URL_FILE = Path.home() / "SAPPHIRE_flow" / "secrets" / "subdaily_deadman_url"
 
 
@@ -40,6 +44,17 @@ class Beat:
     issue: datetime
     finished: datetime
     n_forecast_gauges: int
+    status: str
+
+    @property
+    def bad(self) -> bool:
+        return self.status in BAD_STATUSES or self.n_forecast_gauges == 0
+
+    def describe(self) -> str:
+        return (
+            f"{self.issue:%Y-%m-%d %H}Z {self.status}, "
+            f"{self.n_forecast_gauges} forecast gauges"
+        )
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -49,8 +64,12 @@ class Verdict:
     newest_beat_age: timedelta | None
     newest_issue: datetime | None
     newest_gauges: int | None
+    bad_issues: tuple[str, ...] = ()
+    unreadable: str | None = None
 
     def text(self) -> str:
+        if self.unreadable is not None:
+            return f"FAIL: heartbeat unreadable: {self.unreadable}"
         info = (
             f"newest issue {self.newest_issue:%Y-%m-%d %H}Z "
             f"forecast {self.newest_gauges} gauges"
@@ -72,6 +91,8 @@ class Verdict:
             reasons.append(
                 f"newest heartbeat is {hours:.1f} h old (limit 18 h): schedule stopped"
             )
+        if self.bad_issues:
+            reasons.append("two newest issues bad: " + " | ".join(self.bad_issues))
         return "FAIL: " + "; ".join(reasons) + f"; {info}"
 
 
@@ -94,8 +115,19 @@ def evaluate(beats: list[Beat], now: datetime) -> Verdict:
     newest = max(beats, key=lambda b: b.finished, default=None)
     age = now - newest.finished if newest else None
     newest_issue = max(beats, key=lambda b: b.issue, default=None)
+    due = set(due_issues(now))
+    last_two = sorted((b for b in beats if b.issue in due), key=lambda b: b.issue)[-2:]
+    bad_issues = (
+        tuple(b.describe() for b in last_two)
+        if len(last_two) == 2 and all(b.bad for b in last_two)
+        else ()
+    )
     return Verdict(
-        healthy=not missing and age is not None and age <= MAX_BEAT_AGE,
+        healthy=not missing
+        and not bad_issues
+        and age is not None
+        and age <= MAX_BEAT_AGE,
+        bad_issues=bad_issues,
         missing=missing,
         newest_beat_age=age,
         newest_issue=newest_issue.issue if newest_issue else None,
@@ -109,11 +141,12 @@ def read_beats(path: Path) -> list[Beat]:
     if not path.exists():
         return []
     df = pl.read_parquet(
-        path, columns=["issue_time_utc", "run_finished_utc", "n_forecast_gauges"]
+        path,
+        columns=["issue_time_utc", "run_finished_utc", "n_forecast_gauges", "status"],
     )
     return [
-        Beat(issue=_utc(i), finished=_utc(f), n_forecast_gauges=int(n))
-        for i, f, n in df.iter_rows()
+        Beat(issue=_utc(i), finished=_utc(f), n_forecast_gauges=int(n), status=str(st))
+        for i, f, n, st in df.iter_rows()
     ]
 
 
@@ -128,24 +161,41 @@ def read_url(path: Path) -> str:
         return ""
 
 
-def report(verdict: Verdict, url: str, post: Callable[[str, str], None]) -> None:
-    """Healthy pings `url`, unhealthy pings `url/fail` with the verdict text."""
+def report(verdict: Verdict, url: str, post: Callable[[str, str], bool]) -> bool:
+    """Healthy pings `url`, unhealthy `url/fail`, both with the verdict text as body.
+
+    Returns False only when a ping was attempted and failed."""
     if not url:
-        return
-    if verdict.healthy:
-        post(url, "")
-    else:
-        post(url + "/fail", verdict.text())
+        return True
+    return post(url if verdict.healthy else url + "/fail", verdict.text())
 
 
-def _post(url: str, body: str) -> None:
+def _post(url: str, body: str) -> bool:
     import httpx
 
     try:
         httpx.post(url, content=body.encode(), timeout=10).raise_for_status()
-    except httpx.HTTPError as exc:
-        # never print the URL: it is a capability secret
-        print(f"dead-man ping failed ({type(exc).__name__})", file=sys.stderr)
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        # never print the URL or the exception text: it can carry the secret
+        print(f"ping error ({type(exc).__name__})", file=sys.stderr)
+        return False
+    return True
+
+
+def _verdict(path: Path, now: datetime) -> Verdict:
+    import polars as pl
+
+    try:
+        return evaluate(read_beats(path), now)
+    except (OSError, pl.exceptions.PolarsError) as exc:
+        return Verdict(
+            healthy=False,
+            missing=(),
+            newest_beat_age=None,
+            newest_issue=None,
+            newest_gauges=None,
+            unreadable=type(exc).__name__,
+        )
 
 
 def main(
@@ -162,10 +212,17 @@ def main(
         if args.now
         else (clock or (lambda: datetime.now(UTC)))()
     )
-    verdict = evaluate(read_beats(args.out / "heartbeat.parquet"), now)
+    verdict = _verdict(args.out / "heartbeat.parquet", now)
     print(f"{now:%Y-%m-%dT%H:%MZ} {verdict.text()}")
+    ping_ok = True
     if not args.no_ping:
-        report(verdict, read_url(args.url_file), _post)
+        url = read_url(args.url_file)
+        if not url:
+            print("no ping URL configured: log only")
+        ping_ok = report(verdict, url, _post)
+    if not ping_ok:
+        print("ping failed", file=sys.stderr)
+        return 2
     return 0 if verdict.healthy else 1
 
 

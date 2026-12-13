@@ -5,7 +5,17 @@ The shadow runner writes one heartbeat row per nominal issue (00/06/12/18Z) to
 
 **Healthy** = every nominal issue that is 12 to 48 h old has a heartbeat row, and the newest heartbeat
 finished no more than 18 h ago (12 h + one cycle). Otherwise it is red and names the missing issues.
-The gauge count of the newest issue is printed for information only; it never alerts.
+It is also red when the two newest due issues are both bad: status `missed`, `infrastructure_failure` or
+`database_unavailable`, or zero forecast gauges. One bad issue is tolerated. A low but non-zero gauge count
+never alerts. An unreadable or corrupt heartbeat file is red (`heartbeat unreadable: <type>`).
+
+The success ping carries the verdict text as its body. If a ping fails the job logs `ping failed` (never the
+URL) and exits 2; exit 1 is red, 0 is green. With no URL file it logs `no ping URL configured`.
+
+**How long red lasts:** a heartbeat that never arrives for an issue keeps the check red for up to 36 h
+(until that issue is 48 h old and leaves the window). A single missed run therefore stays red for a day and a half
+unless the runner is rerun for that issue. In a failing run there is one extra flap at +12 h: the check can turn green when the
+newest issue has just become due and only one bad issue is in the last two, then red again once the next also fails.
 
 Healthy: pings the off-box Healthchecks URL. Unhealthy: pings `<url>/fail` with the verdict text. A dead
 mini sends no ping, so Healthchecks alerts on silence. No URL file means log only. The URL is never logged.
