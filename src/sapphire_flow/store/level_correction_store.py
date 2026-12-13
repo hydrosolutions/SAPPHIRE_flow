@@ -53,6 +53,7 @@ def _record(row: Any) -> LevelCorrection:
         ended_by=row.ended_by,
         ended_at=utc_or_none(row.ended_at),
         end_reason=row.end_reason,
+        offset_end_m=row.offset_end_m,
     )
 
 
@@ -115,6 +116,11 @@ class PgLevelCorrectionStore:
         current = self.fetch(record_id)
         if current is None:
             raise ValueError("unknown level correction")
+        if current.method == "linear_time":
+            raise ValueError(
+                "a time-linear correction has a fixed period and cannot be ended "
+                "early; add a new correction instead"
+            )
         if current.valid_to is not None:
             raise ValueError("the level correction is already ended or closed")
         if valid_to <= current.valid_from:

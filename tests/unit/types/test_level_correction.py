@@ -7,8 +7,10 @@ import pytest
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.ids import LevelCorrectionId, StationId
 from sapphire_flow.types.level_correction import (
+    FrozenLevelCorrection,
     LevelCorrection,
     RangeFlag,
+    _residual,
     apply_level_correction,
     remove_level_correction,
 )
@@ -193,8 +195,8 @@ class TestInvariants:
 
     def test_a_stage_distance_below_the_minimum_counts_as_zero(self) -> None:
         rec = linear(offset_m=0.1, slope=0.2, pivot_stage_m=2.0)
-        assert rec.residual_at(2.0 + 1e-13)[0] == rec.residual_at(2.0)[0]
-        assert rec.residual_at(2.0 + 1e-6)[0] > rec.residual_at(2.0)[0]
+        assert rec.residual_at(2.0 + 1e-13, T0)[0] == rec.residual_at(2.0, T0)[0]
+        assert rec.residual_at(2.0 + 1e-6, T0)[0] > rec.residual_at(2.0, T0)[0]
 
     def test_an_estimated_record_forbids_survey_fields(self) -> None:
         with pytest.raises(ValueError, match="surveyed datum only"):
@@ -217,3 +219,172 @@ class TestInvariants:
     def test_replace_revalidates(self) -> None:
         with pytest.raises(ValueError, match="offset"):
             replace(record(), offset_m=5.0)
+
+
+def drift(**overrides: object) -> LevelCorrection:
+    return record(
+        **{
+            "method": "linear_time",
+            "offset_m": 0.10,
+            "offset_end_m": 0.40,
+            "range_min_m": None,
+            "range_max_m": None,
+            **overrides,
+        }
+    )
+
+
+class TestLinearTime:
+    def test_endpoints_midpoint_and_independence_of_stage(self) -> None:
+        rec = drift()
+        mid = T0 + (T1 - T0) / 2
+        assert rec.residual_at(2.0, T0) == (pytest.approx(0.10), RangeFlag.WITHIN)
+        assert rec.residual_at(2.0, mid)[0] == pytest.approx(0.25)
+        assert rec.residual_at(-50.0, mid) == rec.residual_at(50.0, mid)
+        assert rec.residual_at(2.0, T1 - timedelta(microseconds=1))[0] == (
+            pytest.approx(0.40)
+        )
+
+    def test_descending_and_sign_changing_drift(self) -> None:
+        down = drift(offset_m=0.4, offset_end_m=0.1)
+        crossing = drift(offset_m=-0.2, offset_end_m=0.2)
+        mid = T0 + (T1 - T0) / 2
+        assert down.residual_at(1.0, mid)[0] == pytest.approx(0.25)
+        assert crossing.residual_at(1.0, mid)[0] == pytest.approx(0.0, abs=1e-12)
+        assert (
+            crossing.residual_at(1.0, T0)[0]
+            < 0
+            < crossing.residual_at(1.0, T1 - timedelta(hours=1))[0]
+        )
+
+    def test_the_interpolation_is_pinned(self) -> None:
+        rec = drift(offset_m=0.1, offset_end_m=0.7)
+        at = T0 + timedelta(hours=7, microseconds=3)
+        t = (at - T0).total_seconds() / (T1 - T0).total_seconds()
+        assert rec.residual_at(0.0, at)[0] == 0.1 + (0.7 - 0.1) * t
+
+    def test_the_clamp_is_a_safety_net(self) -> None:
+        residual, flag = _residual(
+            offset_m=0.9,
+            slope=0.0,
+            pivot_stage_m=None,
+            range_min_m=None,
+            range_max_m=None,
+            stage_m=1.0,
+            at=T1 - timedelta(seconds=1),
+            valid_from=T0,
+            valid_to=T1,
+            offset_end_m=5.0,
+        )
+        assert (residual, flag) == (1.0, RangeFlag.WITHIN)
+
+    def test_nothing_applies_outside_the_period(self) -> None:
+        rec = drift()
+        for at in (T0 - timedelta(seconds=1), T1, T1 + timedelta(days=1)):
+            applied = apply_level_correction(2.0, at, [rec])
+            assert (applied.value_m, applied.record_id) == (2.0, None)
+
+    def test_the_inverse_round_trips(self) -> None:
+        rec = drift()
+        at = T0 + timedelta(days=3, hours=5)
+        applied = apply_level_correction(2.0, at, [rec])
+        assert applied.value_m == pytest.approx(2.0 + 0.1 + 0.3 * (3 + 5 / 24) / 10)
+        assert remove_level_correction(applied.value_m, at, [rec]) == (
+            pytest.approx(2.0, abs=1e-9)
+        )
+
+    def test_a_surveyed_time_linear_record_has_no_range(self) -> None:
+        rec = surveyed(method="linear_time", offset_end_m=0.3)
+        assert rec.basis == "surveyed_datum"
+        with pytest.raises(ValueError, match="no stage range"):
+            surveyed(
+                method="linear_time", offset_end_m=0.3, range_min_m=0.0, range_max_m=1.0
+            )
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            ({"valid_to": None}, "end date"),
+            ({"offset_end_m": None}, "offset_end_m"),
+            ({"slope": 0.05}, "no slope or pivot"),
+            ({"pivot_stage_m": 1.0}, "no slope or pivot"),
+            ({"range_min_m": 1.0, "range_max_m": 2.0}, "no stage range"),
+            ({"offset_end_m": 1.5}, "at most"),
+            ({"offset_end_m": float("nan")}, "finite"),
+            ({"offset_end_m": float("inf")}, "finite"),
+            ({"basis": "estimated_from_pairs", "fit_start": None}, "fit period"),
+        ],
+    )
+    def test_matrix_rules_refuse(
+        self, overrides: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            drift(**overrides)
+
+    @pytest.mark.parametrize("method", ["constant", "linear"])
+    def test_offset_end_belongs_to_time_linear_only(self, method: str) -> None:
+        extra = {"slope": 0.1, "pivot_stage_m": 2.0} if method == "linear" else {}
+        with pytest.raises(ValueError, match="time-linear correction only"):
+            record(method=method, offset_end_m=0.2, **extra)
+
+    def test_surveyed_linear_states_its_stage_range(self) -> None:
+        ok = surveyed(
+            method="linear",
+            slope=0.1,
+            pivot_stage_m=2.0,
+            range_min_m=1.0,
+            range_max_m=3.0,
+        )
+        assert ok.range_min_m == 1.0
+        with pytest.raises(ValueError, match="checked range"):
+            surveyed(method="linear", slope=0.1, pivot_stage_m=2.0)
+
+    def test_surveyed_constant_still_has_no_range(self) -> None:
+        with pytest.raises(ValueError, match="no range"):
+            surveyed(range_min_m=1.0, range_max_m=2.0)
+
+
+class TestLinearTimeEvidence:
+    def test_twelve_fields_for_time_linear_and_eleven_otherwise(self) -> None:
+        frozen = drift().freeze(0.0)
+        assert frozen.offset_end_m == 0.40
+        document = frozen.to_evidence()
+        assert len(document) == 12 and document["offset_end_m"] == 0.40
+        assert FrozenLevelCorrection.from_evidence(document) == frozen
+        assert len(record().freeze(0.0).to_evidence()) == 11
+        assert "offset_end_m" not in linear().freeze(0.0).to_evidence()
+
+    def test_frozen_matches_the_live_record(self) -> None:
+        rec = drift()
+        at = T0 + timedelta(days=2, seconds=11)
+        assert rec.freeze(0.0).residual_at(1.0, at) == rec.residual_at(1.0, at)
+
+    @pytest.mark.parametrize(
+        ("mutate", "message"),
+        [
+            (lambda d: d.pop("offset_end_m"), "fields"),
+            (lambda d: d.update(extra=1) or d.pop("offset_end_m"), "fields"),
+            (lambda d: d.update(method="constant"), "fields"),
+            (lambda d: d.update(method="cubic"), "method"),
+            (lambda d: d.update(offset_end_m="0.3"), "number"),
+            (lambda d: d.update(valid_to=None), "end date"),
+            (lambda d: d.update(slope=0.1), "slope"),
+            (lambda d: d.update(pivot_stage_m=1.0), "slope or pivot"),
+            (lambda d: d.update(range_min_m=0.0, range_max_m=1.0), "stage range"),
+        ],
+    )
+    def test_strictness(self, mutate: object, message: str) -> None:
+        document = drift().freeze(0.0).to_evidence()
+        mutate(document)  # type: ignore[operator]
+        with pytest.raises(ValueError, match=message):
+            FrozenLevelCorrection.from_evidence(document)
+
+    def test_a_constant_with_an_offset_end_field_is_refused(self) -> None:
+        document = record().freeze(0.0).to_evidence()
+        document["offset_end_m"] = 0.1
+        with pytest.raises(ValueError, match="fields"):
+            FrozenLevelCorrection.from_evidence(document)
+
+    def test_the_slope_floor_and_caps_still_hold_for_linear(self) -> None:
+        with pytest.raises(ValueError, match="at least"):
+            linear(slope=1e-13, range_min_m=0.0, range_max_m=1.0).freeze(0.0)

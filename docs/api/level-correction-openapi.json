@@ -582,10 +582,22 @@
           "method": {
             "enum": [
               "constant",
-              "linear"
+              "linear",
+              "linear_time"
             ],
             "title": "Method",
             "type": "string"
+          },
+          "offset_end_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset End M"
           },
           "offset_m": {
             "title": "Offset M",
@@ -690,6 +702,7 @@
           "station_id",
           "method",
           "offset_m",
+          "offset_end_m",
           "slope",
           "pivot_stage_m",
           "range_min_m",

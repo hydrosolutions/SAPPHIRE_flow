@@ -17,8 +17,9 @@ class LevelCorrectionRecord(BaseModel):
 
     id: str
     station_id: str
-    method: Literal["constant", "linear"]
+    method: Literal["constant", "linear", "linear_time"]
     offset_m: float
+    offset_end_m: float | None
     slope: float
     pivot_stage_m: float | None
     range_min_m: float | None
@@ -54,6 +55,7 @@ def to_record(record: LevelCorrection) -> LevelCorrectionRecord:
         station_id=str(record.station_id),
         method=record.method,
         offset_m=record.offset_m,
+        offset_end_m=record.offset_end_m,
         slope=record.slope,
         pivot_stage_m=record.pivot_stage_m,
         range_min_m=record.range_min_m,

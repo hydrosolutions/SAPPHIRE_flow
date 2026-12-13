@@ -4117,6 +4117,7 @@ level_corrections = sa.Table(
     sa.Column("ended_by", sa.Text, nullable=True),
     sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
     sa.Column("end_reason", sa.Text, nullable=True),
+    sa.Column("offset_end_m", sa.Double, nullable=True),
     sa.Index(
         "uq_level_corrections_open",
         "station_id",
@@ -4129,7 +4130,8 @@ level_corrections = sa.Table(
         "series = 'automatic_water_level'", name="ck_level_corrections_series"
     ),
     sa.CheckConstraint(
-        "method IN ('constant', 'linear')", name="ck_level_corrections_method"
+        "method IN ('constant', 'linear', 'linear_time')",
+        name="ck_level_corrections_method",
     ),
     sa.CheckConstraint(
         "basis IN ('estimated_from_pairs', 'surveyed_datum')",
@@ -4140,18 +4142,23 @@ level_corrections = sa.Table(
         "AND slope NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) "
         + " ".join(
             f"AND {c} IS DISTINCT FROM '{v}'::float8"
-            for c in ("pivot_stage_m", "range_min_m", "range_max_m")
+            for c in ("pivot_stage_m", "range_min_m", "range_max_m", "offset_end_m")
             for v in ("NaN", "Infinity", "-Infinity")
         ),
         name="ck_level_corrections_finite",
     ),
     sa.CheckConstraint(
-        "abs(offset_m) <= 1.0 AND abs(slope) <= 0.2 AND slope > -1",
+        "abs(offset_m) <= 1.0 AND abs(slope) <= 0.2 AND slope > -1 "
+        "AND (offset_end_m IS NULL OR abs(offset_end_m) <= 1.0)",
         name="ck_level_corrections_bounds",
     ),
     sa.CheckConstraint(
-        "(method = 'constant' AND slope = 0 AND pivot_stage_m IS NULL) "
-        "OR (method = 'linear' AND pivot_stage_m IS NOT NULL)",
+        "(method = 'constant' AND slope = 0 AND pivot_stage_m IS NULL "
+        "AND offset_end_m IS NULL) "
+        "OR (method = 'linear' AND pivot_stage_m IS NOT NULL "
+        "AND offset_end_m IS NULL) "
+        "OR (method = 'linear_time' AND slope = 0 AND pivot_stage_m IS NULL "
+        "AND offset_end_m IS NOT NULL AND valid_to IS NOT NULL)",
         name="ck_level_corrections_shape",
     ),
     sa.CheckConstraint(
@@ -4159,15 +4166,21 @@ level_corrections = sa.Table(
         name="ck_level_corrections_interval",
     ),
     sa.CheckConstraint(
-        "(basis = 'estimated_from_pairs' AND range_min_m IS NOT NULL "
-        "AND range_max_m IS NOT NULL AND range_min_m <= range_max_m "
-        "AND fit_start IS NOT NULL AND fit_end IS NOT NULL AND fit_start < fit_end) "
-        "OR (basis = 'surveyed_datum' AND range_min_m IS NULL "
-        "AND range_max_m IS NULL)",
+        "(basis = 'estimated_from_pairs' "
+        "AND fit_start IS NOT NULL AND fit_end IS NOT NULL AND fit_start < fit_end "
+        "AND ((method IN ('constant', 'linear') AND range_min_m IS NOT NULL "
+        "AND range_max_m IS NOT NULL AND range_min_m <= range_max_m) "
+        "OR (method = 'linear_time' AND range_min_m IS NULL "
+        "AND range_max_m IS NULL))) "
+        "OR (basis = 'surveyed_datum' "
+        "AND ((method IN ('constant', 'linear_time') AND range_min_m IS NULL "
+        "AND range_max_m IS NULL) "
+        "OR (method = 'linear' AND range_min_m IS NOT NULL "
+        "AND range_max_m IS NOT NULL AND range_min_m <= range_max_m)))",
         name="ck_level_corrections_range",
     ),
     sa.CheckConstraint(
-        "(basis = 'surveyed_datum' AND method = 'constant' "
+        "(basis = 'surveyed_datum' "
         "AND surveyed_by IS NOT NULL AND length(btrim(surveyed_by)) > 0 "
         "AND survey_date IS NOT NULL) "
         "OR (basis = 'estimated_from_pairs' "

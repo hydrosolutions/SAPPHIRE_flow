@@ -69,7 +69,7 @@ def test_level_correction_helpers_are_callable_by_the_worker_only(
     result = role_harness.run_bootstrap("api-fixture", "worker-fixture")
     assert result.returncode == 0, result.stderr
     helpers = (
-        "public.level_correction_apply(float8,jsonb)",
+        "public.level_correction_apply(float8,jsonb,timestamptz)",
         "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)",
     )
     with role_harness.owner_engine.connect() as conn, conn.begin():

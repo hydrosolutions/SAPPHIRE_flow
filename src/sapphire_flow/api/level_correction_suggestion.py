@@ -5,7 +5,7 @@ overlap pairs, nothing is stored or activated."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from sapphire_flow.api.level_correction_diagnosis import (
     ASSUMPTION_FEED_OFFSET_ZERO,
@@ -18,10 +18,12 @@ from sapphire_flow.api.level_correction_diagnosis import (
 from sapphire_flow.services import level_correction_diagnosis as core
 from sapphire_flow.services import level_correction_suggestion as rule
 from sapphire_flow.types.datetime import UtcDatetime
+from sapphire_flow.types.level_correction import StageCorrectionMethod
 
 if TYPE_CHECKING:
     from sapphire_flow.api.level_correction_diagnosis import DiagnosisReader
     from sapphire_flow.types.ids import StationId
+    from sapphire_flow.types.level_correction import LevelCorrection
 
 SUGGESTION_NOTICE = (
     "Advisory only: computed on request, nothing is stored and nothing is applied."
@@ -42,7 +44,7 @@ class WindowOut(OffsetEstimateOut):
 
 
 class ProposedRecord(DiagnosisBase):
-    method: Literal["constant", "linear"]
+    method: StageCorrectionMethod
     offset_m: float
     slope: float
     pivot_stage_m: float | None
@@ -77,6 +79,24 @@ class LevelCorrectionSuggestion(DiagnosisBase):
     assumptions: list[str]
     inputs: SuggestionInputs
     gaps: list[Gap]
+
+
+def _proposed(record: LevelCorrection) -> ProposedRecord:
+    method = record.method
+    if method == "linear_time":
+        raise ValueError("a suggestion never proposes a time-linear correction")
+    return ProposedRecord(
+        method=method,
+        offset_m=record.offset_m,
+        slope=record.slope,
+        pivot_stage_m=record.pivot_stage_m,
+        range_min_m=record.range_min_m,
+        range_max_m=record.range_max_m,
+        valid_from=record.valid_from,
+        fit_start=record.fit_start,
+        fit_end=record.fit_end,
+        basis=record.basis,
+    )
 
 
 def build_suggestion(
@@ -158,22 +178,7 @@ def build_suggestion(
             )
             for w in suggestion.windows
         ],
-        proposal=(
-            None
-            if record is None
-            else ProposedRecord(
-                method=record.method,
-                offset_m=record.offset_m,
-                slope=record.slope,
-                pivot_stage_m=record.pivot_stage_m,
-                range_min_m=record.range_min_m,
-                range_max_m=record.range_max_m,
-                valid_from=record.valid_from,
-                fit_start=record.fit_start,
-                fit_end=record.fit_end,
-                basis=record.basis,
-            )
-        ),
+        proposal=(None if record is None else _proposed(record)),
         pairs_missing=suggestion.pairs_missing,
         provisional=True,
         assumptions=[ASSUMPTION_FEED_OFFSET_ZERO],

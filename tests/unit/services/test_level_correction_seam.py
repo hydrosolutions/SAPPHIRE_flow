@@ -373,7 +373,7 @@ class TestClampedResidualInverse:
         record = fixed_linear(curve)
         frozen = record.freeze(0.0)
         for stage in (0.5, 1.2, 1.8, 3.0):
-            assert frozen.residual_at(stage) == record.residual_at(stage)
+            assert frozen.residual_at(stage, NOW) == record.residual_at(stage, NOW)
 
     def test_evidence_round_trip(self, curve) -> None:
         frozen = fixed_linear(curve).freeze(0.25)

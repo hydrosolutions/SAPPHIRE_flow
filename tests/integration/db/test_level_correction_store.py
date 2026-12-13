@@ -303,6 +303,40 @@ class TestEndOnly:
         assert outcome.refused_by_guard
 
 
+_TIME_LINEAR = (
+    "INSERT INTO level_corrections (station_id, method, offset_m, offset_end_m, "
+    "valid_from, valid_to, basis, reason, requested_by, created_at, fit_start, "
+    "fit_end) VALUES (:s447, 'linear_time', 0.1, 0.4, '2026-01-01', '2026-02-01', "
+    "'estimated_from_pairs', 'r', 'someone', now(), '2025-01-01', '2025-06-01')"
+)
+
+
+class TestTimeLinearRecordsAreNotEndedEarly:
+    def test_the_operator_can_add_one(self, db: OperatorDb, clean: None) -> None:  # noqa: F811
+        assert db.attempt([_TIME_LINEAR]).ok
+
+    def test_the_operator_cannot_end_one_early(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+    ) -> None:
+        end = (
+            "UPDATE level_corrections SET valid_to = '2026-01-15', ended_by = 'op', "
+            "ended_at = now(), end_reason = 'x'"
+        )
+        assert db.attempt([_TIME_LINEAR, end]).refused_by_guard
+
+    def test_the_operator_cannot_change_its_end_offset(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+    ) -> None:
+        with db.owner.begin() as conn:
+            conn.execute(sa.text(_TIME_LINEAR), db.ids)
+        outcome = db.attempt(["UPDATE level_corrections SET offset_end_m = 0.9"])
+        assert outcome.permission_denied
+
+
 class TestStoreAndServiceAsTheOperator:
     def test_add_end_and_change_round_trip(
         self,

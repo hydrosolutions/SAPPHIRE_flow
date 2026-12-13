@@ -304,8 +304,14 @@ class TestApplyFunction:
     @staticmethod
     def sql(conn: sa.Connection, level: float, key: dict[str, Any] | None) -> Any:
         return conn.scalar(
-            sa.text("SELECT public.level_correction_apply(:level, CAST(:lc AS jsonb))"),
-            {"level": level, "lc": None if key is None else json.dumps(key)},
+            sa.text(
+                "SELECT public.level_correction_apply(:level, CAST(:lc AS jsonb), :at)"
+            ),
+            {
+                "level": level,
+                "lc": None if key is None else json.dumps(key),
+                "at": _NOW,
+            },
         )
 
     @pytest.mark.parametrize(
@@ -414,7 +420,7 @@ class TestApplyFunction:
         self, db_connection: sa.Connection, level: float, parameters: dict[str, Any]
     ) -> None:
         record = record_for(StationId(uuid4()), **parameters)
-        expected = level + record.residual_at(level)[0]
+        expected = level + record.residual_at(level, _NOW)[0]
         got = self.sql(db_connection, level, record.freeze(0.0).to_evidence())
         assert got == pytest.approx(expected, rel=1e-12, abs=1e-300)
 

@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 
     from sapphire_flow.types.datetime import UtcDatetime
 
-CorrectionMethod = Literal["constant", "linear"]
+CorrectionMethod = Literal["constant", "linear", "linear_time"]
+StageCorrectionMethod = Literal["constant", "linear"]
+"""The stage-based methods: what diagnosis and suggestion can propose. `linear` is
+linear in STAGE; `linear_time` drifts over TIME and is never proposed."""
 CorrectionBasis = Literal["estimated_from_pairs", "surveyed_datum"]
 
 MAX_OFFSET_M = 1.0
@@ -64,7 +67,21 @@ def _residual(
     range_min_m: float | None,
     range_max_m: float | None,
     stage_m: float,
+    at: datetime,
+    valid_from: datetime,
+    valid_to: datetime | None,
+    offset_end_m: float | None,
 ) -> tuple[float, RangeFlag]:
+    if offset_end_m is not None:
+        if valid_to is None or not valid_from <= at < valid_to:
+            raise ValueError(
+                "a time-linear correction needs its instant inside its period"
+            )
+        fraction = (at - valid_from).total_seconds() / (
+            valid_to - valid_from
+        ).total_seconds()
+        drift = offset_m + (offset_end_m - offset_m) * fraction
+        return max(-MAX_RESIDUAL_M, min(MAX_RESIDUAL_M, drift)), RangeFlag.WITHIN
     flag = RangeFlag.WITHIN
     held = stage_m
     if range_min_m is not None and range_max_m is not None:
@@ -76,6 +93,32 @@ def _residual(
     distance = held - pivot
     residual = offset_m + slope * (0.0 if abs(distance) < MIN_NONZERO else distance)
     return max(-MAX_RESIDUAL_M, min(MAX_RESIDUAL_M, residual)), flag
+
+
+def _check_shape(
+    *,
+    method: CorrectionMethod,
+    slope: float,
+    pivot_stage_m: float | None,
+    offset_end_m: float | None,
+    valid_to: datetime | None,
+) -> None:
+    match method:
+        case "constant":
+            if slope != 0.0 or pivot_stage_m is not None:
+                raise ValueError("a constant correction has no slope or pivot")
+        case "linear":
+            if pivot_stage_m is None:
+                raise ValueError("a linear correction needs a pivot stage")
+        case "linear_time":
+            if slope != 0.0 or pivot_stage_m is not None:
+                raise ValueError("a time-linear correction has no slope or pivot")
+            if offset_end_m is None:
+                raise ValueError("a time-linear correction needs offset_end_m")
+            if valid_to is None:
+                raise ValueError("a time-linear correction needs an end date")
+    if offset_end_m is not None and method != "linear_time":
+        raise ValueError("offset_end_m belongs to a time-linear correction only")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -105,6 +148,9 @@ class LevelCorrection:
     ended_by: str | None = None
     ended_at: UtcDatetime | None = None
     end_reason: str | None = None
+    offset_end_m: float | None = None
+    """`linear_time` only: the offset at `valid_to` (`offset_m` is the one at
+    `valid_from`)."""
 
     def __post_init__(self) -> None:
         if not _finite(
@@ -113,34 +159,51 @@ class LevelCorrection:
             self.pivot_stage_m,
             self.range_min_m,
             self.range_max_m,
+            self.offset_end_m,
         ):
             raise ValueError("level correction numbers must be finite")
-        if abs(self.offset_m) > MAX_OFFSET_M:
+        if abs(self.offset_m) > MAX_OFFSET_M or (
+            self.offset_end_m is not None and abs(self.offset_end_m) > MAX_OFFSET_M
+        ):
             raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
         if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
-        if self.method == "constant":
-            if self.slope != 0.0 or self.pivot_stage_m is not None:
-                raise ValueError("a constant correction has no slope or pivot")
-        elif self.pivot_stage_m is None:
-            raise ValueError("a linear correction needs a pivot stage")
+        _check_shape(
+            method=self.method,
+            slope=self.slope,
+            pivot_stage_m=self.pivot_stage_m,
+            offset_end_m=self.offset_end_m,
+            valid_to=self.valid_to,
+        )
         has_range = self.range_min_m is not None or self.range_max_m is not None
+        if self.method == "linear_time" and has_range:
+            raise ValueError("a time-linear correction has no stage range")
         if self.basis == "surveyed_datum":
-            if has_range or self.method != "constant":
-                raise ValueError("a surveyed datum is constant and has no range")
+            if self.method == "constant" and has_range:
+                raise ValueError("a surveyed constant correction has no range")
             if not (self.surveyed_by and self.survey_date):
                 raise ValueError("a surveyed datum needs surveyed_by and survey_date")
         else:
             if self.surveyed_by is not None or self.survey_date is not None:
                 raise ValueError("survey fields belong to a surveyed datum only")
-            if self.range_min_m is None or self.range_max_m is None:
-                raise ValueError("an estimated correction needs a checked range")
-            if self.range_min_m > self.range_max_m:
-                raise ValueError("checked range minimum exceeds its maximum")
             if self.fit_start is None or self.fit_end is None:
                 raise ValueError("an estimated correction needs its fit period")
             if self.fit_start >= self.fit_end:
                 raise ValueError("fit period must start before it ends")
+        if (
+            self.method != "linear_time"
+            and (self.basis == "estimated_from_pairs" or self.method == "linear")
+            and (self.range_min_m is None or self.range_max_m is None)
+        ):
+            raise ValueError("this correction needs a checked range")
+        if (
+            self.range_min_m is not None
+            and self.range_max_m is not None
+            and self.range_min_m > self.range_max_m
+        ):
+            raise ValueError("checked range minimum exceeds its maximum")
+        if (self.range_min_m is None) != (self.range_max_m is None):
+            raise ValueError("checked range needs both bounds or neither")
         if self.valid_to is not None and self.valid_to <= self.valid_from:
             raise ValueError("valid_to must be after valid_from")
         if not self.reason.strip() or not self.requested_by.strip():
@@ -160,7 +223,7 @@ class LevelCorrection:
         """Half-open validity: valid_from <= at < valid_to."""
         return self.valid_from <= at and (self.valid_to is None or at < self.valid_to)
 
-    def residual_at(self, stage_m: float) -> tuple[float, RangeFlag]:
+    def residual_at(self, stage_m: float, at: datetime) -> tuple[float, RangeFlag]:
         return _residual(
             offset_m=self.offset_m,
             slope=self.slope,
@@ -168,6 +231,10 @@ class LevelCorrection:
             range_min_m=self.range_min_m,
             range_max_m=self.range_max_m,
             stage_m=stage_m,
+            at=at,
+            valid_from=self.valid_from,
+            valid_to=self.valid_to,
+            offset_end_m=self.offset_end_m,
         )
 
     def freeze(self, effective_offset_m: float) -> FrozenLevelCorrection:
@@ -183,6 +250,7 @@ class LevelCorrection:
             valid_from=self.valid_from,
             valid_to=self.valid_to,
             effective_offset_m=effective_offset_m,
+            offset_end_m=self.offset_end_m,
         )
 
 
@@ -204,6 +272,9 @@ _EVIDENCE_FIELDS = frozenset(
         "effective_offset_m",
     }
 )
+_TIME_LINEAR_EVIDENCE_FIELDS = _EVIDENCE_FIELDS | {"offset_end_m"}
+"""Only `linear_time` evidence carries the 12th field, so every frozen row and
+fingerprint written for `constant` and `linear` stays byte-identical."""
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -224,6 +295,7 @@ class FrozenLevelCorrection:
     valid_from: UtcDatetime
     valid_to: UtcDatetime | None
     effective_offset_m: float
+    offset_end_m: float | None = None
 
     def __post_init__(self) -> None:
         if not _finite(
@@ -233,9 +305,12 @@ class FrozenLevelCorrection:
             self.range_min_m,
             self.range_max_m,
             self.effective_offset_m,
+            self.offset_end_m,
         ):
             raise ValueError("level correction numbers must be finite")
-        if abs(self.offset_m) > MAX_OFFSET_M:
+        if abs(self.offset_m) > MAX_OFFSET_M or (
+            self.offset_end_m is not None and abs(self.offset_end_m) > MAX_OFFSET_M
+        ):
             raise ValueError(f"|offset| must be at most {MAX_OFFSET_M} m")
         if abs(self.slope) > MAX_SLOPE or self.slope <= -1.0:
             raise ValueError(f"|slope| must be at most {MAX_SLOPE} (and above -1)")
@@ -246,13 +321,19 @@ class FrozenLevelCorrection:
             for v in (self.pivot_stage_m, self.range_min_m, self.range_max_m)
         ):
             raise ValueError(f"pivot and range must be within {MAX_STAGE_M} m")
-        if self.method == "constant":
-            if self.slope != 0.0 or self.pivot_stage_m is not None:
-                raise ValueError("a constant correction has no slope or pivot")
-        elif self.method != "linear" or self.pivot_stage_m is None:
-            raise ValueError("a linear correction needs a pivot stage")
-        elif self.range_min_m is None:
+        _check_shape(
+            method=self.method,
+            slope=self.slope,
+            pivot_stage_m=self.pivot_stage_m,
+            offset_end_m=self.offset_end_m,
+            valid_to=self.valid_to,
+        )
+        if self.method == "linear" and self.range_min_m is None:
             raise ValueError("a linear correction needs a checked range")
+        if self.method == "linear_time" and (
+            self.range_min_m is not None or self.range_max_m is not None
+        ):
+            raise ValueError("a time-linear correction has no stage range")
         if (self.range_min_m is None) != (self.range_max_m is None):
             raise ValueError("checked range needs both bounds or neither")
         if (
@@ -267,7 +348,7 @@ class FrozenLevelCorrection:
     def covers(self, at: datetime) -> bool:
         return self.valid_from <= at and (self.valid_to is None or at < self.valid_to)
 
-    def residual_at(self, stage_m: float) -> tuple[float, RangeFlag]:
+    def residual_at(self, stage_m: float, at: datetime) -> tuple[float, RangeFlag]:
         return _residual(
             offset_m=self.offset_m,
             slope=self.slope,
@@ -275,10 +356,14 @@ class FrozenLevelCorrection:
             range_min_m=self.range_min_m,
             range_max_m=self.range_max_m,
             stage_m=stage_m,
+            at=at,
+            valid_from=self.valid_from,
+            valid_to=self.valid_to,
+            offset_end_m=self.offset_end_m,
         )
 
     def to_evidence(self) -> dict[str, object]:
-        return {
+        document: dict[str, object] = {
             "record_id": str(self.id),
             "station_id": str(self.station_id),
             "method": self.method,
@@ -293,14 +378,22 @@ class FrozenLevelCorrection:
             else self.valid_to.astimezone(UTC).isoformat(),
             "effective_offset_m": self.effective_offset_m,
         }
+        if self.method == "linear_time":
+            document["offset_end_m"] = self.offset_end_m
+        return document
 
     @classmethod
     def from_evidence(cls, document: Mapping[str, object]) -> FrozenLevelCorrection:
-        if frozenset(document) != _EVIDENCE_FIELDS:
-            raise ValueError("level correction evidence fields are not as expected")
-        method = document["method"]
-        if method not in ("constant", "linear"):
+        method = document.get("method")
+        if method not in ("constant", "linear", "linear_time"):
             raise ValueError("level correction evidence method is unknown")
+        expected = (
+            _TIME_LINEAR_EVIDENCE_FIELDS
+            if method == "linear_time"
+            else _EVIDENCE_FIELDS
+        )
+        if frozenset(document) != expected:
+            raise ValueError("level correction evidence fields are not as expected")
         valid_to = document["valid_to"]
         return cls(
             id=LevelCorrectionId(UUID(str(document["record_id"]))),
@@ -314,6 +407,9 @@ class FrozenLevelCorrection:
             valid_from=ensure_utc(_parse_time(document["valid_from"])),
             valid_to=None if valid_to is None else ensure_utc(_parse_time(valid_to)),
             effective_offset_m=_number(document["effective_offset_m"]),
+            offset_end_m=(
+                _number(document["offset_end_m"]) if method == "linear_time" else None
+            ),
         )
 
 
@@ -357,7 +453,7 @@ def apply_level_correction(
             value_m=stage_m, record_id=None, range_flag=RangeFlag.WITHIN
         )
     record = covering[0]
-    residual, flag = record.residual_at(stage_m)
+    residual, flag = record.residual_at(stage_m, at)
     return AppliedLevelCorrection(
         value_m=stage_m + residual, record_id=record.id, range_flag=flag
     )
@@ -380,7 +476,7 @@ def remove_level_correction(
     low, high = corrected_m - MAX_RESIDUAL_M, corrected_m + MAX_RESIDUAL_M
     for _ in range(80):
         mid = (low + high) / 2.0
-        if mid + record.residual_at(mid)[0] < corrected_m:
+        if mid + record.residual_at(mid, at)[0] < corrected_m:
             low = mid
         else:
             high = mid

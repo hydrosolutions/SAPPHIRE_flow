@@ -61,6 +61,7 @@ def _record(
         station_id=station_id,
         method=args.method,
         offset_m=args.offset_m,
+        offset_end_m=args.offset_end_m,
         slope=args.slope,
         pivot_stage_m=args.pivot_stage_m,
         range_min_m=args.range_min_m,
@@ -150,6 +151,12 @@ def _record_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--method", required=True, choices=get_args(CorrectionMethod))
     parser.add_argument("--basis", required=True, choices=get_args(CorrectionBasis))
     parser.add_argument("--offset-m", required=True, type=float)
+    parser.add_argument(
+        "--offset-end-m",
+        type=float,
+        help="linear_time only: the offset at --valid-to (--offset-m is the one "
+        "at --valid-from)",
+    )
     parser.add_argument("--slope", type=float, default=0.0)
     parser.add_argument("--pivot-stage-m", type=float)
     parser.add_argument("--range-min-m", type=float)
