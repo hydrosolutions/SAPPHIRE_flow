@@ -258,10 +258,13 @@ class TestLinearTime:
         )
 
     def test_the_interpolation_is_pinned(self) -> None:
+        """A sample where `timedelta / timedelta` and the pinned `total_seconds()`
+        division differ in the last bit (the SQL side computes the latter)."""
         rec = drift(offset_m=0.1, offset_end_m=0.7)
-        at = T0 + timedelta(hours=7, microseconds=3)
-        t = (at - T0).total_seconds() / (T1 - T0).total_seconds()
-        assert rec.residual_at(0.0, at)[0] == 0.1 + (0.7 - 0.1) * t
+        at = T0 + timedelta(microseconds=71999863749)
+        pinned = (at - T0).total_seconds() / (T1 - T0).total_seconds()
+        assert pinned != (at - T0) / (T1 - T0)
+        assert rec.residual_at(0.0, at)[0] == 0.1 + (0.7 - 0.1) * pinned
 
     def test_the_clamp_is_a_safety_net(self) -> None:
         residual, flag = _residual(

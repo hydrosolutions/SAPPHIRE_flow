@@ -37,8 +37,16 @@ _KEYS = (
     "'record_id','station_id','method','offset_m','slope','pivot_stage_m',"
     "'range_min_m','range_max_m','valid_from','valid_to','effective_offset_m'"
 )
-_TIME = (
+_OLD_TIME = (
     "'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    "([.][0-9]{1,6})?(Z|[+]00:00)$'"
+)
+# Python's `datetime.fromisoformat` is the reference: no hour 24, no second 60, no
+# month 13, no day 31 in a 30-day month (a non-leap 29 February is left to the cast).
+_TIME = (
+    "'^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])"
+    "|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))"
+    "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     "([.][0-9]{1,6})?(Z|[+]00:00)$'"
 )
 # 11 stored fields; `linear_time` evidence carries a 12th, `offset_end_m`.
@@ -153,10 +161,18 @@ LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS $$
                 AND at < (lc->>'valid_to')::timestamptz) IS NOT TRUE THEN NULL
             ELSE level + greatest(-1::float8, least(1::float8,
                 (lc->>'offset_m')::float8
-                + ((lc->>'offset_end_m')::float8 - (lc->>'offset_m')::float8)
-                * (extract(epoch FROM at - (lc->>'valid_from')::timestamptz)::float8
-                    / extract(epoch FROM (lc->>'valid_to')::timestamptz
-                        - (lc->>'valid_from')::timestamptz)::float8)))
+                + (CASE
+                    -- A product below about 1e-100 m is zero (PostgreSQL raises on a
+                    -- float8 product that underflows; the instant fraction is at
+                    -- least ~1e-19, so a larger difference cannot underflow).
+                    WHEN abs((lc->>'offset_end_m')::float8
+                        - (lc->>'offset_m')::float8) < 1e-100 THEN 0::float8
+                    ELSE ((lc->>'offset_end_m')::float8 - (lc->>'offset_m')::float8)
+                        * (extract(epoch FROM at - (lc->>'valid_from')::timestamptz)
+                            ::float8 / extract(epoch FROM
+                            (lc->>'valid_to')::timestamptz
+                            - (lc->>'valid_from')::timestamptz)::float8)
+                    END)))
             END)
         WHEN NOT lc ?& ARRAY['offset_m','slope','pivot_stage_m','range_min_m',
             'range_max_m'] THEN NULL
@@ -238,13 +254,13 @@ BEGIN
     (lc->'range_max_m'='null'::jsonb)
    OR (lc->'range_min_m'<>'null'::jsonb
     AND (lc->>'range_min_m')::float8>(lc->>'range_max_m')::float8)
-   OR NOT (lc->>'valid_from' ~ {_TIME}) IS TRUE
-   OR (lc->>'valid_to' IS NOT NULL AND NOT (lc->>'valid_to' ~ {_TIME}))
+   OR NOT (lc->>'valid_from' ~ {_OLD_TIME}) IS TRUE
+   OR (lc->>'valid_to' IS NOT NULL AND NOT (lc->>'valid_to' ~ {_OLD_TIME}))
    OR NOT ((lc->>'valid_from')::timestamptz<=at
     AND ((lc->>'valid_to') IS NULL OR at<(lc->>'valid_to')::timestamptz)) IS TRUE
    OR jsonb_typeof(cv) IS DISTINCT FROM 'object'
-   OR NOT (cv->>'valid_from' ~ {_TIME}) IS TRUE
-   OR (cv->>'valid_to' IS NOT NULL AND NOT (cv->>'valid_to' ~ {_TIME}))
+   OR NOT (cv->>'valid_from' ~ {_OLD_TIME}) IS TRUE
+   OR (cv->>'valid_to' IS NOT NULL AND NOT (cv->>'valid_to' ~ {_OLD_TIME}))
    OR NOT ((cv->>'valid_from')::timestamptz<=at
     AND ((cv->>'valid_to') IS NULL OR at<(cv->>'valid_to')::timestamptz)) IS TRUE
    OR (lc->>'effective_offset_m')::float8 IS DISTINCT FROM (CASE WHEN

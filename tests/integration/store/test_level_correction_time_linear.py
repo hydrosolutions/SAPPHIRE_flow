@@ -267,6 +267,7 @@ class TestSqlApplyParity:
             START + span / 3,
             START + span / 2,
             START + timedelta(hours=7, microseconds=3),
+            START + timedelta(microseconds=71999863749),
             END - timedelta(microseconds=1),
         ]
         for at in instants:
@@ -318,6 +319,46 @@ class TestSqlApplyParity:
         key = drift_for(StationId(uuid4())).freeze(0.0).to_evidence()
         del key["offset_end_m"]
         assert TestApplyFunction.sql(db_connection, 0.5, key) is None
+
+    @pytest.mark.parametrize(
+        ("start", "end"), [(0.0, 1e-315), (1e-315, 0.0), (0.0, 5e-324), (0.0, 1e-200)]
+    )
+    def test_a_vanishing_drift_underflows_to_zero_as_in_python(
+        self, db_connection: sa.Connection, start: float, end: float
+    ) -> None:
+        record = drift_for(StationId(uuid4()), offset_m=start, offset_end_m=end)
+        frozen = record.freeze(0.0)
+        at = START + timedelta(microseconds=1)
+        expected = apply_level_correction(0.5, at, [frozen]).value_m
+        got = db_connection.scalar(
+            sa.text(
+                "SELECT public.level_correction_apply(0.5, CAST(:lc AS jsonb), :at)"
+            ),
+            {"lc": json.dumps(frozen.to_evidence()), "at": at},
+        )
+        assert got == pytest.approx(expected, abs=1e-12)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "2026-09-27T24:00:00+00:00",
+            "2026-09-27T23:60:00+00:00",
+            "2026-09-27T23:59:60+00:00",
+            "2026-13-01T00:00:00+00:00",
+            "2026-04-31T00:00:00+00:00",
+            "2026-02-30T00:00:00+00:00",
+            "2026-00-10T00:00:00+00:00",
+        ],
+    )
+    def test_an_impossible_time_is_refused_not_raised(
+        self, db_connection: sa.Connection, text: str
+    ) -> None:
+        for field in ("valid_from", "valid_to"):
+            key = drift_for(StationId(uuid4())).freeze(0.0).to_evidence()
+            key[field] = text
+            assert TestApplyFunction.sql(db_connection, 0.5, key) is None
+        with pytest.raises(ValueError):
+            datetime.fromisoformat(text)
 
     def test_the_clamp_holds_in_sql(self, db_connection: sa.Connection) -> None:
         key = drift_for(StationId(uuid4())).freeze(0.0).to_evidence()
@@ -399,6 +440,22 @@ class TestValidationParity:
         sql_accepts = self.accepted(db_connection, lambda d: self._with(d, changes))
         assert python_accepts is False
         assert sql_accepts is False
+
+    @pytest.mark.parametrize(
+        "text",
+        ["2026-10-05T24:00:00+00:00", "2026-13-01T00:00:00+00:00"],
+    )
+    def test_a_time_python_rejects_is_refused_by_the_stored_row_check(
+        self, db_connection: sa.Connection, text: str
+    ) -> None:
+        changes = {"valid_to": text}
+        document = {
+            **drift_for(StationId(uuid4())).freeze(0.0).to_evidence(),
+            **changes,
+        }
+        with pytest.raises(ValueError):
+            FrozenLevelCorrection.from_evidence(document)
+        assert not self.accepted(db_connection, lambda d: self._with(d, changes))
 
     @pytest.mark.parametrize(
         "changes",
@@ -495,6 +552,29 @@ class TestProtectedCallersRecomputeTheCorrectedLevel:
             sample["discharge"]
         )
 
+    def test_the_drift_is_taken_at_the_observation_not_the_forecast_instant(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """Offset 0.05 m at the observation (10% into the period), 0.10 m at the
+        forecast issue time one day later. Raw 0.02 m is inside the curve
+        (0.0 to 0.1 m) at the first and above it at the second."""
+        _, parent = native_pair(
+            db_connection,
+            level=0.02,
+            correction=lambda sid: drift_for(
+                sid,
+                offset_m=0.0,
+                offset_end_m=0.5,
+                valid_from=_NOW - timedelta(days=1),
+                valid_to=_NOW + timedelta(days=9),
+            ),
+            open_curve=True,
+        )
+        store(db_connection, parent)
+        sample = forecast_history(db_connection, parent)["samples"][0]
+        assert sample["discharge"] == pytest.approx(2.0 + 0.07 * 10, abs=1e-9)
+        assert not any(w.startswith("extrapolated") for w in sample["warnings"])
+
     def test_a_tampered_end_offset_changes_the_extrapolation_check(
         self, db_connection: sa.Connection
     ) -> None:
@@ -511,14 +591,20 @@ class TestProtectedCallersRecomputeTheCorrectedLevel:
         with pytest.raises(sa.exc.DBAPIError, match="rating history extrapolation"):
             forecast_history(db_connection, parent)
 
+    @pytest.mark.parametrize(
+        ("value", "tampered_end"),
+        [(0.95, 0.0), (1.85, 1.0)],
+        ids=["below-the-curve", "above-the-curve"],
+    )
     def test_the_provisional_trigger_range_checks_the_drifted_level(
-        self, db_connection: sa.Connection
+        self, db_connection: sa.Connection, value: float, tampered_end: float
     ) -> None:
-        """Raw 0.95 m is below the curve (1.0 m); the drifted offset at the
-        observation instant (0.10 m) puts it inside, the offset at the period start
-        (0.0 m) would not."""
+        """The observation sits 20% into the period, where the drift is 0.10 m: raw
+        0.95 m (below the curve at 1.0 m) and 1.85 m (inside, up to 2.0 m) end up
+        inside. Evidence claiming another end offset puts the recomputed level just
+        outside either endpoint and the trigger refuses it."""
         obs, curve, feed, proof = seed(
-            db_connection, observed_at=BEFORE_EXPIRY, value=0.95
+            db_connection, observed_at=BEFORE_EXPIRY, value=value
         )
         permit_fixture(db_connection, feed.tenant_id)
         record = fixed_correction(
@@ -539,18 +625,21 @@ class TestProtectedCallersRecomputeTheCorrectedLevel:
             at=PROVISIONAL_NOW,
             correction=record,
         )
-        assert corrected.discharge == pytest.approx(10.5)
+        assert corrected.discharge == pytest.approx(10.0 + (value + 0.1 - 1.0) * 10)
         PgProvisionalDischargeStore(db_connection).store_provisional_discharge(
             corrected, captured_at=PROVISIONAL_NOW, correction=record
         )
         document = json.loads(corrected.content)
-        document["level_correction"]["offset_end_m"] = 0.0
+        document["level_correction"]["offset_end_m"] = tampered_end
         content = canonical_content(document)
         values = raw_values(corrected) | {
             "content": content,
             "fingerprint": content_digest(content),
         }
-        with pytest.raises(sa.exc.DBAPIError), db_connection.begin_nested():
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="reference disagreement"),
+            db_connection.begin_nested(),
+        ):
             db_connection.execute(
                 sa.insert(provisional_discharges).values(
                     **values, captured_at=PROVISIONAL_NOW

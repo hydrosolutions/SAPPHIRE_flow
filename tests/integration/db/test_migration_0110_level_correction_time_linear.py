@@ -4,6 +4,7 @@ the new three-argument apply has no PUBLIC EXECUTE."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,10 +13,21 @@ from alembic.config import Config
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
+from sapphire_flow.services.provisional_discharge import convert_provisional_discharge
+from sapphire_flow.store.provisional_discharge_store import PgProvisionalDischargeStore
 from sapphire_flow.types.ids import StationId
 from tests.integration.store.test_level_correction_evidence import record_for
 from tests.integration.store.test_level_correction_time_linear import drift_for
 from tests.integration.store.test_native_rating_forecasts import native_pair
+from tests.integration.store.test_provisional_discharge_store import (
+    NOW,
+    permit_fixture,
+    seed,
+)
+from tests.unit.services.level_correction_seam_support import (
+    BEFORE_EXPIRY,
+    fixed_correction,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -223,6 +235,46 @@ def test_downgrade_refuses_while_a_surveyed_non_constant_record_exists(
                     "'surveyed_datum', 'r', 'x', now(), 'surveyor', '2025-12-31')"
                 ),
                 {"s": sid},
+            )
+    finally:
+        engine.dispose()
+    downgrade_refuses(url, "downgrade refused")
+
+
+def test_downgrade_refuses_while_provisional_evidence_carries_a_time_linear_key(
+    container: tuple[PostgresContainer, str],
+) -> None:
+    _, url = container
+    command.upgrade(Config("alembic.ini"), "0110")
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as conn:
+            obs, curve, feed, proof = seed(conn, observed_at=BEFORE_EXPIRY, value=0.95)
+            permit_fixture(conn, feed.tenant_id)
+            record = fixed_correction(
+                curve,
+                method="linear_time",
+                offset_m=0.0,
+                offset_end_m=0.5,
+                range_min_m=None,
+                range_max_m=None,
+                valid_from=BEFORE_EXPIRY - timedelta(days=2),
+                valid_to=BEFORE_EXPIRY + timedelta(days=8),
+            )
+            corrected = convert_provisional_discharge(
+                observation=obs,
+                curves=[curve],
+                feed_evidence=feed,
+                reference_proof=proof,
+                at=NOW,
+                correction=record,
+            )
+            PgProvisionalDischargeStore(conn).store_provisional_discharge(
+                corrected, captured_at=NOW, correction=record
+            )
+            assert (
+                conn.scalar(sa.text("SELECT count(*) FROM rating_derived_discharge"))
+                == 0
             )
     finally:
         engine.dispose()
