@@ -84,7 +84,8 @@ def test_level_correction_helpers_are_callable_by_the_worker_only(
         for helper in helpers:
             acl = conn.scalar(
                 sa.text(
-                    "SELECT proacl::text FROM pg_proc WHERE oid = :f::regprocedure"
+                    "SELECT proacl::text FROM pg_proc "
+                    "WHERE oid = CAST(:f AS regprocedure)"
                 ),
                 {"f": helper},
             )
