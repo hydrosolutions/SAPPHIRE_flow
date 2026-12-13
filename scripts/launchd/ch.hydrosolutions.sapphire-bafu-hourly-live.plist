@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plan 805 B1: daily refresh of the current month's open BAFU hourly discharge
+  into ~/bafu_hourly_live (separate from the Plan 802 store). launchd uses LOCAL
+  time: 05:15 here is 04:15 UTC in winter (CET) and 03:15 UTC in summer (CEST);
+  the job is daily and idempotent, so the one-hour shift does not matter.
+  Not part of install-launchd.sh; install by hand after review:
+    cp scripts/launchd/ch.hydrosolutions.sapphire-bafu-hourly-live.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ch.hydrosolutions.sapphire-bafu-hourly-live.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ch.hydrosolutions.sapphire-bafu-hourly-live</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/sapphire/SAPPHIRE_flow/scripts/launchd/run-subdaily-shadow.sh</string>
+        <string>refresh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>15</integer>
+    </dict>
+    <key>UserName</key>
+    <string>sapphire</string>
+    <key>StandardOutPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-bafu-hourly-live.launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-bafu-hourly-live.launchd.log</string>
+</dict>
+</plist>
