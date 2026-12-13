@@ -22,6 +22,12 @@ Protected functions (SECURITY DEFINER callers patched in place, as 0106 and 0108
   and `provisional_discharge_insert`) are patched to the new one. `constant` and
   `linear` branches are textually unchanged.
 
+Known edges: `level_correction_apply` can still raise (instead of returning NULL) on
+a hand-edited non-leap 29 February in `valid_from`/`valid_to`; the store path refuses
+such evidence in `level_correction_validate`. The tightened timestamp regex (no hour
+24, no year 0000, ...) could in theory reject legacy evidence that used them; none
+exists (no writer role yet).
+
 The downgrade refuses (before any restore) while any `linear_time` row or evidence, an
 `offset_end_m` value, or a surveyed non-constant record exists.
 """
@@ -42,9 +48,11 @@ _OLD_TIME = (
     "([.][0-9]{1,6})?(Z|[+]00:00)$'"
 )
 # Python's `datetime.fromisoformat` is the reference: no hour 24, no second 60, no
-# month 13, no day 31 in a 30-day month (a non-leap 29 February is left to the cast).
+# year 0000, month 13, no day 31 in a 30-day month (a non-leap 29 February is left
+# to the cast).
 _TIME = (
-    "'^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])"
+    "'^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})"
+    "-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])"
     "|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))"
     "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     "([.][0-9]{1,6})?(Z|[+]00:00)$'"
@@ -162,11 +170,12 @@ LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog, pg_temp AS $$
             ELSE level + greatest(-1::float8, least(1::float8,
                 (lc->>'offset_m')::float8
                 + (CASE
-                    -- A product below about 1e-100 m is zero (PostgreSQL raises on a
+                    -- A difference below 1e-280 m is zero (PostgreSQL raises on a
                     -- float8 product that underflows; the instant fraction is at
-                    -- least ~1e-19, so a larger difference cannot underflow).
+                    -- least ~1e-19 even over the widest timestamptz span, so a
+                    -- larger difference keeps the product above ~1e-299).
                     WHEN abs((lc->>'offset_end_m')::float8
-                        - (lc->>'offset_m')::float8) < 1e-100 THEN 0::float8
+                        - (lc->>'offset_m')::float8) < 1e-280 THEN 0::float8
                     ELSE ((lc->>'offset_end_m')::float8 - (lc->>'offset_m')::float8)
                         * (extract(epoch FROM at - (lc->>'valid_from')::timestamptz)
                             ::float8 / extract(epoch FROM

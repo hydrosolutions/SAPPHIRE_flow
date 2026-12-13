@@ -338,6 +338,23 @@ class TestSqlApplyParity:
         )
         assert got == pytest.approx(expected, abs=1e-12)
 
+    def test_a_small_drift_above_the_underflow_guard_is_kept(
+        self, db_connection: sa.Connection
+    ) -> None:
+        frozen = drift_for(
+            StationId(uuid4()), offset_m=0.0, offset_end_m=-1e-101
+        ).freeze(0.0)
+        at = START + (END - START) / 2
+        expected = apply_level_correction(0.0, at, [frozen]).value_m
+        assert expected == pytest.approx(-5e-102, rel=1e-12, abs=0)
+        got = db_connection.scalar(
+            sa.text(
+                "SELECT public.level_correction_apply(0.0, CAST(:lc AS jsonb), :at)"
+            ),
+            {"lc": json.dumps(frozen.to_evidence()), "at": at},
+        )
+        assert got == pytest.approx(expected, rel=1e-12, abs=0)
+
     @pytest.mark.parametrize(
         "text",
         [
@@ -348,6 +365,7 @@ class TestSqlApplyParity:
             "2026-04-31T00:00:00+00:00",
             "2026-02-30T00:00:00+00:00",
             "2026-00-10T00:00:00+00:00",
+            "0000-01-01T00:00:00+00:00",
         ],
     )
     def test_an_impossible_time_is_refused_not_raised(

@@ -1336,7 +1336,7 @@ with no PUBLIC EXECUTE, granted to `sapphire_worker` only (the guard runs as the
 Migration 0110 (time-linear method) replaces `level_correction_apply(float8, jsonb)` by the STABLE
 `level_correction_apply(float8, jsonb, timestamptz)` (a new object, so it revokes PUBLIC EXECUTE and
 grants `sapphire_worker` again), patches the two callers, widens `level_correction_validate` in place
-and adds the column `offset_end_m` to `level_corrections`;
+and adds the column `offset_end_m` to `level_corrections`; `level_correction_apply` can still raise on a hand-edited non-leap 29 February (the store path refuses it), and the stricter timestamp check could in theory reject legacy 24:00 or year-0000 evidence (none exists: no writer role yet);
 `docker/bootstrap-roles.sql` re-narrows them after a restore. Migration 0108 itself changed no table, column or trigger. The table is not
 restricted DHM data, but it carries free-text reasons and names (`requested_by`, `surveyed_by`), so it follows the
 manual-stage pattern: excluded from the blanket runtime `SELECT` and from the admin table browser
