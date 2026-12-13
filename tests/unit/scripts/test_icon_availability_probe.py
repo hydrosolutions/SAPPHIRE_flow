@@ -1,0 +1,174 @@
+"""Pure-logic tests for scripts/icon_availability_probe.py (no network)."""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sapphire_flow.adapters.meteoswiss_nwp import PARAM_GROUPS
+
+_PATH = Path(__file__).parents[3] / "scripts" / "icon_availability_probe.py"
+_spec = importlib.util.spec_from_file_location("icon_availability_probe", _PATH)
+assert _spec is not None and _spec.loader is not None
+probe = importlib.util.module_from_spec(_spec)
+sys.modules["icon_availability_probe"] = probe
+_spec.loader.exec_module(probe)
+
+REF = datetime(2026, 12, 11, 18, tzinfo=UTC)
+
+
+def _feature(
+    token: str,
+    step: int,
+    variant: str,
+    created_min: float,
+    ref: datetime = REF,
+) -> dict[str, Any]:
+    created = ref + timedelta(minutes=created_min)
+    return {
+        "id": f"{ref:%d%m%Y}-{ref:%H%M}-{step}-{token}-{variant}-abc",
+        "properties": {
+            "forecast:reference_datetime": ref.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "forecast:horizon": f"P{step // 24}DT{step % 24:02d}H00M00S",
+            "forecast:perturbed": variant == "perturbed",
+            "created": created.strftime("%Y-%m-%dT%H:%M:%S.123456Z"),
+            "updated": (created + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "expires": (created + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+    }
+
+
+def _infos(features: list[dict[str, Any]]) -> list[Any]:
+    return [p[1] for f in features if (p := probe.parse_item(f)) is not None]
+
+
+class TestVendoredConstants:
+    def test_tokens_match_adapter_allowlist(self) -> None:
+        assert tuple(row[0] for row in PARAM_GROUPS) == probe.ALLOWLIST_TOKENS
+
+    def test_expected_set_is_484_items(self) -> None:
+        assert len(probe.expected_keys()) == 484
+
+
+class TestParseItem:
+    def test_parses_allowlisted_item(self) -> None:
+        parsed = probe.parse_item(_feature("t_2m", 30, "perturbed", 170))
+        assert parsed is not None
+        ref, info = parsed
+        assert ref == REF
+        assert info.key == ("t_2m", 30, "perturbed")
+        assert info.created - REF == timedelta(minutes=170, microseconds=123456)
+
+    def test_ignores_variable_outside_allowlist(self) -> None:
+        assert probe.parse_item(_feature("alb_dif", 0, "ctrl", 160)) is None
+
+    def test_horizon_parsing(self) -> None:
+        assert probe.parse_horizon_hours("P4DT23H00M00S") == 119
+        assert probe.parse_horizon_hours("P0DT00H30M00S") is None
+
+
+class TestSnapshotCycle:
+    def _full(self, created_min: float = 165) -> list[dict[str, Any]]:
+        return [
+            _feature(t, s, v, created_min + s * 0.1)
+            for (t, s, v) in sorted(probe.expected_keys())
+        ]
+
+    def test_complete_cycle(self) -> None:
+        taken = REF + timedelta(minutes=190)
+        snap = probe.snapshot_cycle(_infos(self._full()), probe.expected_keys(), taken)
+        assert (snap.present, snap.expected, snap.missing) == (484, 484, ())
+        assert snap.last_item == ("t_2m", 120, "perturbed") or snap.last_item[1] == 120
+        assert snap.expires_minus_created_h == 24.0
+
+    def test_missing_items_are_named(self) -> None:
+        feats = [f for f in self._full() if "-t_2m-perturbed-" not in f["id"]]
+        snap = probe.snapshot_cycle(
+            _infos(feats), probe.expected_keys(), REF + timedelta(minutes=180)
+        )
+        assert snap.present == 484 - 121
+        assert ("t_2m", 5, "perturbed") in snap.missing
+
+    def test_duplicates_counted_once(self) -> None:
+        feats = self._full()
+        snap = probe.snapshot_cycle(
+            _infos(feats + feats[:10]), probe.expected_keys(), REF
+        )
+        assert snap.present == 484
+
+
+class TestBuildRow:
+    def test_first_seen_row_with_checkpoints(self) -> None:
+        feats = [
+            _feature("tot_prec", s, v, 165 + s * 0.1)
+            for s in range(121)
+            for v in probe.VARIANTS
+        ]
+        first = probe.snapshot_cycle(
+            _infos(feats), probe.expected_keys(), REF + timedelta(minutes=170)
+        )
+        full = [_feature(t, s, v, 175) for (t, s, v) in sorted(probe.expected_keys())]
+        later = probe.snapshot_cycle(
+            _infos(full), probe.expected_keys(), REF + timedelta(minutes=200)
+        )
+        row = probe.build_row(
+            REF,
+            REF + timedelta(minutes=170),
+            {0: first, 15: later, 30: later},
+            REF - timedelta(hours=20),
+        )
+        assert row["status"] == "first_seen"
+        assert row["first_listed_delay_min"] == "170.0"
+        assert (row["present_first"], row["present_15"], row["present_30"]) == (
+            "242",
+            "484",
+            "484",
+        )
+        assert row["created_last_delay_min"] == "175.0"
+        assert set(row) == set(probe.CSV_COLUMNS)
+
+    def test_startup_row_has_no_first_listing(self) -> None:
+        snap = probe.snapshot_cycle(
+            _infos([_feature("t_2m", 0, "ctrl", 160)]),
+            probe.expected_keys(),
+            REF + timedelta(hours=2, minutes=50),
+        )
+        row = probe.build_row(REF, None, {"startup": snap}, None)
+        assert row["status"] == "startup"
+        assert row["first_listed_poll_utc"] == ""
+        assert row["present_15"] == ""
+
+
+class TestScheduling:
+    def test_recent_slots_newest_first(self) -> None:
+        now = datetime(2026, 12, 12, 7, 5, tzinfo=UTC)
+        slots = probe.recent_slots(now)
+        assert [s.hour for s in slots] == [6, 0, 18, 12]
+        assert slots[0] == datetime(2026, 12, 12, 6, tzinfo=UTC)
+
+    def test_cursor_encodes_item_id_prefix(self) -> None:
+        raw = base64.b64decode(probe.cycle_cursor(REF)).decode()
+        assert raw == "p=11122026-1800-"
+
+    @pytest.mark.parametrize(
+        ("minutes_after", "done", "expected"),
+        [
+            (0, [], [0]),
+            (10, [0], []),
+            (16, [0], [15]),
+            (31, [0, 15], [30]),
+            (31, [0, 15, 30], []),
+        ],
+    )
+    def test_due_checkpoints(
+        self, minutes_after: int, done: list[int], expected: list[int]
+    ) -> None:
+        first = datetime(2026, 12, 12, 3, 5, tzinfo=UTC)
+        now = first + timedelta(minutes=minutes_after)
+        assert probe.due_checkpoints(first, done, now) == expected

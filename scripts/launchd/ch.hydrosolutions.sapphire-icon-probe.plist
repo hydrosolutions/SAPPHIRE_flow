@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plan 2026-12-12-forecast-cycle-schedule T2: read-only ICON-CH2-EPS
+  availability probe (STAC catalogue reads only). Standalone: the script is
+  copied to ~/icon_probe/ (NOT run from the git checkout) and run with uv's
+  ad-hoc httpx. Install by hand (not part of install-launchd.sh):
+    cp scripts/icon_availability_probe.py ~/icon_probe/
+    cp scripts/launchd/ch.hydrosolutions.sapphire-icon-probe.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ch.hydrosolutions.sapphire-icon-probe.plist
+  Remove after the 14-day measurement: launchctl bootout gui/$(id -u)/ch.hydrosolutions.sapphire-icon-probe
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ch.hydrosolutions.sapphire-icon-probe</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/sapphire/.local/bin/uv</string>
+        <string>run</string>
+        <string>--no-project</string>
+        <string>--with</string>
+        <string>httpx</string>
+        <string>python</string>
+        <string>/Users/sapphire/icon_probe/icon_availability_probe.py</string>
+        <string>--out</string>
+        <string>/Users/sapphire/icon_probe</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>300</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>UserName</key>
+    <string>sapphire</string>
+    <key>StandardOutPath</key>
+    <string>/Users/sapphire/icon_probe/probe.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sapphire/icon_probe/probe.err.log</string>
+</dict>
+</plist>
