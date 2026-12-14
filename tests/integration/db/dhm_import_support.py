@@ -223,3 +223,33 @@ def run_level_correction(conn: sa.Connection) -> None:
         valid_to=ensure_utc(datetime(2026, 6, 1, tzinfo=UTC)),
         reason="ended",
     )
+
+
+def run_gauge_zero_point(conn: sa.Connection) -> None:
+    """Gauge-link M2a: create the location and row, then confirm it (an UPDATE)."""
+    from sapphire_flow.services.gauge_zero_points import (
+        GaugeZeroPointContext,
+        ZeroPointRequest,
+        set_zero_point,
+    )
+    from sapphire_flow.store.gauge_link_store import PgGaugeLinkStore, PgGaugeLinkWriter
+
+    ctx = GaugeZeroPointContext(
+        identity=CHWRR,
+        tenant_code="chwrr",
+        network="dhm",
+        station_code="447",
+        operator="op",
+        now=NOW,
+    )
+    wiring = {
+        "tenants": PgTenantStore(conn),
+        "stations": PgStationStore(conn),
+        "reader": PgGaugeLinkStore(conn),
+        "writer": PgGaugeLinkWriter(conn),
+        "audit": PgAuditLogStore(conn),
+    }
+    first = ZeroPointRequest(gauge_kind="manual", zero_point_masl=1200.0)
+    second = ZeroPointRequest(gauge_kind="manual", datum_status="confirmed")
+    for request in (first, second):
+        set_zero_point(ctx, **wiring, request=request, apply=True)  # type: ignore[arg-type]

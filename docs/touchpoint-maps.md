@@ -3440,7 +3440,7 @@ M6b. Verify `tests/integration/store/test_level_correction_evidence.py`,
 `tests/integration/db/test_migration_0108_level_correction_evidence.py`, the role-bootstrap and
 forecast-rating-history role tests.
 
-### Gauge link and zero points (gauge-link plan M1; read-only)
+### Gauge link and zero points (gauge-link plan M1 read side; M2a operator command)
 
 Migration 0109 adds `gauge_locations` (one per station; composite FK `(station_id, tenant_id)` to
 `stations`) and `gauge_zero_points` (one row per `automatic`/`manual` gauge: zero point, `assumed`/`confirmed`
@@ -3449,12 +3449,31 @@ every station with a datum or any manual reading; the automatic row copies `stat
 (`assumed`, offset NULL); the manual row copies it too and is `confirmed` only with at least one current reading and
 every current label `confirmed_same_as_rating`. The tables are NOT protected storage (elevations and labels only), so
 the bootstrap blanket SELECT gives `sapphire_api` and `sapphire_worker` read access; PUBLIC is revoked and NOBODY
-holds a write grant, guard trigger or writer role until M4 (add them then, per the new-table checklist above). The only
+holds a write grant except the operator command (M2a, below); there is no route and no writer role other than the operator. The only
 reader is `store/gauge_link_store.py` (Protocol `protocols/gauge_link.py`), used by the diagnosis field `gauge_link`
 (null without a location). Must not change: QC datum, rating conversion, suggestion, diagnosis provisional/assumption
 text, forecasting, training; the station column stays the rating datum. Verify
 `tests/integration/db/test_migration_0109_gauge_link.py`, `tests/integration/api/test_level_correction_diagnosis.py`
 and the drift test for `docs/api/level-correction-openapi.json`.
+
+M2a (migration 0111, `cli/gauge_zero_points.py` `set` over `services/gauge_zero_points.py` and
+`PgGaugeLinkWriter` in `store/gauge_link_store.py`, Protocol `GaugeLinkWriter`): the operator sets or confirms a
+zero point or the feed offset (dry run unless `--apply`, one SYSTEM `gauge_zero_point_set` audit row with old and new
+values and the operator handle; the row is inserted when none exists for that kind, otherwise updated; a missing
+location is created). Grants (`docker/bootstrap-roles.sql`, inside the `operator_guard_ok` gate, `to_regclass` and
+guard-function guarded): `SELECT, INSERT` on both tables, table `UPDATE` on `gauge_zero_points` only; no DELETE,
+TRUNCATE or UPDATE on `gauge_locations`. Guard triggers (`WHEN (session_user = 'sapphire_operator')`): insert and
+update on both tables refuse a station outside tenant `chwrr`; an update may not change `id`, `location_id`,
+`gauge_kind` (zero points) or `id`, `station_id`, `tenant_id` (locations); `BEFORE TRUNCATE` via the shared
+`operator_guard_truncate`. The bootstrap count is 10 + 3 + 3 + 4 + 6 (the six gauge guards are expected while
+`operator_guard_gauge_zero_point_row()` exists, so a downgrade of 0111 does not leave the unguarded tables expected to
+carry guards). Rules: `confirmed` needs a zero point; the feed offset is for `--kind automatic` only and `|x| <= 1.0`;
+confirming an automatic zero point that differs from `stations.water_level_datum_masl` (or a station without a datum)
+needs `--note`. Must not change: any consumer (the diagnosis still always assumes offset 0 until M2b), QC datum,
+rating conversion, `check_stacks_on_proof_offset` (not wired). Verify `tests/unit/services/test_gauge_zero_points.py`,
+`tests/unit/cli/test_gauge_zero_points.py`, `tests/integration/db/test_gauge_zero_point_operator.py`,
+`tests/integration/db/test_migration_0111_gauge_zero_point_guard.py`, `test_operator_grant_matrix.py` and
+`test_operator_role.py` (guard counts 26 triggers, 8 functions).
 
 ### Bounded skill windows and grid persistence
 

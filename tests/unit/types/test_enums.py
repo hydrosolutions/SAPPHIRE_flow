@@ -103,9 +103,10 @@ class TestAuditEventType:
         station_weather_source_bound.
         The Nepal persistence comparison adds skill_comparison_published.
         Plan 545 M1 adds level_correction_added and level_correction_ended.
+        Gauge-link M2a adds gauge_zero_point_set.
         """
         audit_event_type = _require_audit_event_type()
-        assert len(audit_event_type) == 36
+        assert len(audit_event_type) == 37
 
     def test_values_match_spec_plus_additive_members(self) -> None:
         audit_event_type = _require_audit_event_type()
@@ -146,6 +147,7 @@ class TestAuditEventType:
             "skill_comparison_published",
             "level_correction_added",
             "level_correction_ended",
+            "gauge_zero_point_set",
         }
         assert {e.value for e in audit_event_type} == expected
 

@@ -122,7 +122,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0106 appends the dated native rating selection register.
 # Migration 0109 adds the gauge-link tables (gauge-link plan M1).
 # Migration 0110 adds the time-linear level-correction method (plan M-T1).
-_RELEASE_B_HEAD = "0110"
+# Migration 0111 adds the operator guards for the gauge-link tables (plan M2a).
+_RELEASE_B_HEAD = "0111"
 
 
 def _down_revisions() -> dict[str, str | None]:

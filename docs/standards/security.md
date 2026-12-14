@@ -1313,6 +1313,18 @@ operator `SELECT, INSERT`, same tenant guard function), binds each delivery id t
 already stored. A cross-tenant refusal writes no audit row: the import is one transaction that the refusal rolls back, so a
 row written there would vanish (the same reason `import_manual_stage` passes no audit store to the isolation check).
 
+**Gauge zero points (gauge-link plan M2a, migration `0111`).** `gauge_locations` and `gauge_zero_points` are not
+protected storage (elevations, status and a short note; the runtime logins read them through the blanket SELECT and
+cannot write). The operator holds `SELECT, INSERT` on both and table `UPDATE` on `gauge_zero_points` only (no DELETE,
+no TRUNCATE, no sequence), inside the `operator_guard_ok` block. Row triggers (`SECURITY INVOKER`, `WHEN (session_user =
+'sapphire_operator')`, pinned `search_path`; functions `operator_guard_gauge_location_row` and
+`operator_guard_gauge_zero_point_row`) refuse a station outside tenant `chwrr` on INSERT and UPDATE of either table and
+an UPDATE that changes `id`, `location_id` or `gauge_kind` (zero points) or `id`, `station_id`, `tenant_id` (locations);
+`BEFORE TRUNCATE` uses the shared `operator_guard_truncate`. The bootstrap counts the six triggers (26 in all). Values
+are set on the hydrologist's written instruction (the `--note`); `updated_by` is the free-text operator handle, not a
+verified person. Roles outside the operator (superuser, migrator) are not limited by the guards. No route writes these
+tables.
+
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
 `operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers
