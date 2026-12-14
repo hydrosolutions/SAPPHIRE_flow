@@ -4,10 +4,14 @@
     python -m $M extract bafu --archive-path P --start S --end E --output a.parquet
     python -m $M extract sap3 --start S --end E --output b.parquet
     python -m $M extract observations --start S --end E --output truth.parquet
+    python -m $M extract shadow --shadow-dir D --output shadow.parquet
+    python -m $M extract hourly-files --hourly-dir H [--hourly-dir LIVE] \\
+        --start S --end E --output truth.parquet
     python -m $M extract levels --truth truth.parquet --window-start S \\
         --output levels.parquet
     python -m $M score --forecasts a.parquet --forecasts b.parquet \\
-        --truth truth.parquet --levels levels.parquet --output-dir out/
+        --truth truth.parquet --levels levels.parquet --output-dir out/ \\
+        [--shadow-failures D/failures.parquet]
     python -m $M report --scores out/scores.parquet
 
 Read-only. `extract sap3` / `extract observations` need the deployment database.
@@ -25,8 +29,10 @@ import polars as pl
 import structlog
 
 from sapphire_flow.services.scoreboard import align, extract, metrics
+from sapphire_flow.services.scoreboard import shadow as shadow_view
 from sapphire_flow.services.scoreboard.report import render_markdown
 from sapphire_flow.services.scoreboard.schema import (
+    ModelConfig,
     load_model_configs,
     parse_forecast_table,
 )
@@ -67,6 +73,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             e.add_argument("--archive-path", type=Path, default=None)
         if name == "sap3":
             e.add_argument("--model-id", action="append", default=[])
+    sh = ex.add_parser("shadow")
+    sh.add_argument("--shadow-dir", required=True, type=Path)
+    sh.add_argument("--output", required=True, type=Path)
+    hf = ex.add_parser("hourly-files")
+    hf.add_argument("--hourly-dir", required=True, type=Path, action="append")
+    hf.add_argument("--start", required=True, type=_utc)
+    hf.add_argument("--end", required=True, type=_utc)
+    hf.add_argument("--station-code", action="append", default=[])
+    hf.add_argument("--output", required=True, type=Path)
     lv = ex.add_parser("levels")
     lv.add_argument("--truth", required=True, type=Path)
     lv.add_argument("--window-start", required=True, type=_utc)
@@ -81,6 +96,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sc.add_argument("--config", type=Path, default=None)
     sc.add_argument("--grid-origin-hours", type=int, default=0)
     sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
+    sc.add_argument("--shadow-failures", type=Path, default=None)
+    sc.add_argument("--shadow-heartbeat", type=Path, default=None)
+    sc.add_argument("--window-start", type=_utc, default=None)
+    sc.add_argument("--window-end", type=_utc, default=None)
     sc.add_argument("--output-dir", type=Path, required=True)
 
     rp = sub.add_parser("report")
@@ -152,6 +171,33 @@ def _run_extract_db(args: argparse.Namespace) -> None:
         )
 
 
+def _run_extract_shadow(args: argparse.Namespace) -> None:
+    table = extract.shadow_forecasts_to_long(
+        pl.read_parquet(args.shadow_dir / "forecasts.parquet")
+    )
+    table.write_parquet(args.output)
+    log.info(
+        "scoreboard.extract_shadow",
+        rows=table.height,
+        issues=table["issue_time_utc"].n_unique(),
+        models=sorted(table["model"].unique().to_list()),
+    )
+
+
+def _run_extract_hourly_files(args: argparse.Namespace) -> None:
+    dirs: list[Path] = args.hourly_dir
+    codes = args.station_code or sorted(
+        {p.name for d in dirs for p in (d / "q_hourly").iterdir() if p.is_dir()}
+    )
+    years = range(args.start.year, args.end.year + 1)
+    truth = extract.hourly_files_to_truth(dirs, codes, years).filter(
+        (pl.col("valid_time_utc") >= args.start)
+        & (pl.col("valid_time_utc") <= args.end)
+    )
+    truth.write_parquet(args.output)
+    log.info("scoreboard.extract_hourly_files", rows=truth.height, gauges=len(codes))
+
+
 def _run_levels(args: argparse.Namespace) -> None:
     hourly = pl.read_parquet(args.truth)
     parts: list[pl.DataFrame] = []
@@ -187,7 +233,8 @@ def _run_levels(args: argparse.Namespace) -> None:
 
 
 def _run_score(args: argparse.Namespace) -> None:
-    tables = [parse_forecast_table(pl.read_parquet(p)) for p in args.forecasts]
+    raw_tables = [pl.read_parquet(p) for p in args.forecasts]
+    tables = [parse_forecast_table(t) for t in raw_tables]
     truth = pl.read_parquet(args.truth)
     levels = pl.read_parquet(args.levels)
     assert_levels_precede_issues(levels, tables)
@@ -230,7 +277,98 @@ def _run_score(args: argparse.Namespace) -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     scores.write_parquet(args.output_dir / "scores.parquet")
     (args.output_dir / "scores.md").write_text(render_markdown(scores))
+    _shadow_report(args, raw_tables, [int(g) for g in grids], models, truth, levels)
     log.info("scoreboard.scored", rows=scores.height, output_dir=str(args.output_dir))
+
+
+def _shadow_report(
+    args: argparse.Namespace,
+    raw_tables: list[pl.DataFrame],
+    grids: list[int],
+    models: dict[str, ModelConfig],
+    truth: pl.DataFrame,
+    levels: pl.DataFrame,
+) -> None:
+    """Icon-filled split and failure counts, only when a shadow table is scored."""
+    with_icon = [
+        parse_forecast_table(t).with_columns(t[extract.ICON_COLUMN])
+        if extract.ICON_COLUMN in t.columns
+        else parse_forecast_table(t)
+        for t in raw_tables
+    ]
+    shadow = [t for t in with_icon if extract.ICON_COLUMN in t.columns]
+    if not shadow:
+        return
+    model = shadow_view.pick_shadow_model(shadow)
+    heartbeat = (
+        pl.read_parquet(args.shadow_heartbeat) if args.shadow_heartbeat else None
+    )
+    first, last = shadow_view.issue_window(
+        [*shadow, *([heartbeat] if heartbeat is not None else [])]
+    )
+    start = args.window_start or first
+    end = args.window_end or last
+    # only the shadow tables are cut to the window; BAFU runs issued before it are
+    # still needed to pair with the first shadow issues
+    in_window = [
+        t.filter(
+            (pl.col("issue_time_utc") >= start) & (pl.col("issue_time_utc") <= end)
+        )
+        if extract.ICON_COLUMN in t.columns
+        else t
+        for t in with_icon
+    ]
+    forecast_gauge_issues = sum(
+        t.filter(pl.col("model") == model)
+        .select("station_code", "issue_time_utc")
+        .unique()
+        .height
+        for t in in_window
+        if extract.ICON_COLUMN in t.columns
+    )
+    raw_failures = (
+        pl.read_parquet(args.shadow_failures) if args.shadow_failures else None
+    )
+    sections: list[tuple[int, list[shadow_view.IconGroup]]] = []
+    for g in grids:
+        lv = {
+            r["station_code"]: r["level_m3s"]
+            for r in levels.filter(pl.col("grid_hours") == g).iter_rows(named=True)
+        }
+        cfg = ScoreConfig(
+            grid_hours=g,
+            grid_origin_hours=args.grid_origin_hours,
+            max_bafu_age_hours=args.max_bafu_age_hours,
+            models=models,
+        )
+        sections.append(
+            (g, shadow_view.icon_split(cfg, in_window, truth, lv, shadow_model=model))
+        )
+    text = shadow_view.render_shadow_report(
+        sections,
+        icon_counts=shadow_view.icon_values(in_window, model),
+        failures=None
+        if raw_failures is None
+        else shadow_view.failure_counts(
+            raw_failures, start, end, forecast_gauge_issues=forecast_gauge_issues
+        ),
+        denominator=0
+        if raw_failures is None
+        else shadow_view.failure_denominator(
+            raw_failures, start, end, forecast_gauge_issues
+        ),
+        heartbeat_line=None
+        if heartbeat is None
+        else shadow_view.heartbeat_line(heartbeat, start, end),
+        window=(start, end),
+        n_issues=max(
+            t["issue_time_utc"].n_unique()
+            for t in in_window
+            if extract.ICON_COLUMN in t.columns and t.height
+        ),
+    )
+    (args.output_dir / "shadow_report.md").write_text(text)
+    sys.stdout.write(text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -262,6 +400,10 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 case "levels":
                     _run_levels(args)
+                case "shadow":
+                    _run_extract_shadow(args)
+                case "hourly-files":
+                    _run_extract_hourly_files(args)
                 case _:
                     _run_extract_db(args)
         case "score":
