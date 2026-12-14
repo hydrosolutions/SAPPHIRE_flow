@@ -468,6 +468,7 @@ class AuditEventType(Enum):     # Plan 147 Slice B: promoted from design-intent 
     SKILL_COMPARISON_PUBLISHED = "skill_comparison_published"  # paired Nepal generations
     LEVEL_CORRECTION_ADDED = "level_correction_added"  # Plan 545 M1, operator CLI
     LEVEL_CORRECTION_ENDED = "level_correction_ended"  # Plan 545 M1, operator CLI
+    GAUGE_ZERO_POINT_SET = "gauge_zero_point_set"  # gauge-link M2a, operator CLI
     OPERATIONAL_WEATHER_REFRESH = "operational_weather_refresh"  # cache tenant rejection
     STATION_INGEST_PAUSE_CHANGED = "station_ingest_pause_changed"  # #501 ingest switch
     STATION_TARGETS_DECLARED = "station_targets_declared"  # onboarding-targets plan T1

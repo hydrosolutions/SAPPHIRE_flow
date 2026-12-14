@@ -1101,7 +1101,7 @@ RESET lock_timeout;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_operator;
 GRANT USAGE ON SCHEMA public TO sapphire_operator;
 
--- Every guard trigger of migrations 0067, 0103, 0104 and 0105, by table, name, function and
+-- Every guard trigger of migrations 0067, 0103, 0104, 0105 and 0111, by table, name, function and
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
@@ -1110,14 +1110,20 @@ GRANT USAGE ON SCHEMA public TO sapphire_operator;
 -- The three manual_stage_readings guards (migration 0103) and the three
 -- level_corrections guards (migration 0104) and the two reference_daily_discharge
 -- guards (migration 0105) are expected only while their table exists, so a
--- downgrade past any of those migrations leaves the check meaningful.
+-- downgrade past any of those migrations leaves the check meaningful. The six
+-- gauge-link guards (migration 0111, three on each of gauge_locations and
+-- gauge_zero_points) are expected while their guard function exists: the tables
+-- outlive a downgrade of 0111 (they belong to 0109), so keying on the table would
+-- leave the unguarded tables expected to carry guards.
 SELECT count(*) = 10
     + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
            THEN 0 ELSE 3 END
     + CASE WHEN to_regclass('public.level_corrections') IS NULL
            THEN 0 ELSE 3 END
     + CASE WHEN to_regclass('public.reference_daily_discharge') IS NULL
-           THEN 0 ELSE 4 END AS operator_guard_ok
+           THEN 0 ELSE 4 END
+    + CASE WHEN to_regprocedure('public.operator_guard_gauge_zero_point_row()') IS NULL
+           THEN 0 ELSE 6 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
         'operator_guard_delivery_row', 7),
@@ -1162,6 +1168,18 @@ FROM (VALUES
         'operator_guard_reference_discharge_row', 7),
     ('reference_discharge_deliveries',
         'trg_reference_discharge_deliveries_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('gauge_locations', 'trg_gauge_locations_operator_guard_insert',
+        'operator_guard_gauge_location_row', 7),
+    ('gauge_locations', 'trg_gauge_locations_operator_guard_update',
+        'operator_guard_gauge_location_row', 19),
+    ('gauge_locations', 'trg_gauge_locations_operator_guard_truncate',
+        'operator_guard_truncate', 34),
+    ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_insert',
+        'operator_guard_gauge_zero_point_row', 7),
+    ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_update',
+        'operator_guard_gauge_zero_point_row', 19),
+    ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_truncate',
         'operator_guard_truncate', 34)
 ) AS expected(rel, trigger_name, function_name, trigger_type)
 JOIN pg_catalog.pg_trigger t
@@ -1178,6 +1196,11 @@ JOIN pg_catalog.pg_proc p
    AND p.pronamespace = 'public'::regnamespace
    AND p.proname = expected.function_name
    AND NOT p.prosecdef
+-- The gauge rows count only while their guard function exists, so a surviving
+-- gauge TRUNCATE trigger (it uses the shared function) cannot offset a missing
+-- older guard.
+WHERE expected.rel NOT IN ('gauge_locations', 'gauge_zero_points')
+   OR to_regprocedure('public.operator_guard_gauge_zero_point_row()') IS NOT NULL
 \gset
 
 \if :operator_guard_ok
@@ -1221,6 +1244,18 @@ JOIN pg_catalog.pg_proc p
             GRANT SELECT, INSERT ON public.reference_daily_discharge
                 TO sapphire_operator;
             GRANT SELECT, INSERT ON public.reference_discharge_deliveries
+                TO sapphire_operator;
+        END IF;
+    END $$;
+    -- Gauge-link plan M2a: zero points and the location row they hang on (insert
+    -- and update of zero points only; no DELETE, TRUNCATE, or UPDATE on locations).
+    -- Guarded by the migration 0111 guard function, as the count above.
+    DO $$ BEGIN
+        IF to_regclass('public.gauge_zero_points') IS NOT NULL
+           AND to_regprocedure('public.operator_guard_gauge_zero_point_row()')
+               IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.gauge_locations TO sapphire_operator;
+            GRANT SELECT, INSERT, UPDATE ON public.gauge_zero_points
                 TO sapphire_operator;
         END IF;
     END $$;

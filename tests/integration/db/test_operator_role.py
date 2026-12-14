@@ -815,6 +815,9 @@ class TestBootstrapConvergesToTheSafeStateWhenTheGuardIsBroken:
             "trg_rating_curves_operator_guard_update",
             "trg_stations_operator_guard_insert",
             "trg_stations_operator_guard_truncate",
+            "trg_gauge_locations_operator_guard_insert",
+            "trg_gauge_zero_points_operator_guard_update",
+            "trg_gauge_zero_points_operator_guard_truncate",
         ],
     )
     def test_a_disabled_guard_trigger_revokes_what_the_operator_held(
@@ -933,7 +936,7 @@ class TestBootstrapConvergesToTheSafeStateWhenTheGuardIsBroken:
             db.scalar(
                 "SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%operator_guard%'"
             )
-            == 20
+            == 26
         )
 
 
@@ -1793,5 +1796,5 @@ class TestCurrentHeadDowngradeRefusal:
         with pytest.raises(RuntimeError, match="0095 retains.*downgrade refused"):
             _alembic("downgrade", "0066")
         assert snapshot() == before
-        assert _guard_object_counts(db) == (20, 6)
+        assert _guard_object_counts(db) == (26, 8)
         assert _dml_privileges(db)

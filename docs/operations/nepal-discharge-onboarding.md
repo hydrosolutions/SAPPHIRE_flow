@@ -154,3 +154,21 @@ only records the acknowledgement; the CLI does not look up the effective offset 
 rating-reference offset in Stage 1 (that belongs to Stage 2, M2/M4a, decision 9). An end time in the past is
 accepted in Stage 1. Run the CLI with the default READ COMMITTED isolation.
 Intervals are half-open `[valid_from, valid_to)` and may not overlap for a station.
+
+## Gauge zero points (operator command, gauge-link plan M2a)
+
+Records the zero point (elevation, `assumed` or `confirmed`) of the automatic or manual gauge of one station, and the
+automatic gauge's confirmed sensor-to-curve offset. Set only on the hydrologist's written instruction; put it in
+`--note`. Nothing reads the values to change an output yet. Run as the operator role; dry run unless `--apply`.
+
+```sh
+uv run python -m sapphire_flow.cli.gauge_zero_points \
+  --config /etc/sapphire/config.toml --tenant chwrr --station 450 \
+  --operator <handle> [--apply] set --kind automatic --zero-point-masl 1234.56 \
+  --status confirmed --feed-offset-m 0.04 --note "<instruction>"
+```
+
+A field left out keeps the stored value; a missing row is created `assumed`. `confirmed` needs a zero point;
+`--feed-offset-m` is for `--kind automatic` only and at most 1 m either way; confirming an automatic zero point that
+differs from the station's datum needs `--note`. Nothing is deleted; each change writes one audit row with the old and
+new values.

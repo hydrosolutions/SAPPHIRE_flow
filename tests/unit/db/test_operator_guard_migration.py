@@ -85,10 +85,16 @@ class TestBootstrapExpectsExactlyTheMigrationsTriggers:
             for table in ("reference_daily_discharge", "reference_discharge_deliveries")
             for event in ("insert", "truncate")
         }
+        # Migration 0111: the gauge-link guards.
+        created |= {
+            f"trg_{table}_operator_guard_{event}"
+            for table in ("gauge_locations", "gauge_zero_points")
+            for event in ("insert", "update", "truncate")
+        }
         sql = _BOOTSTRAP_SQL.read_text()
         named = set(re.findall(r"'(trg_[a-z_]+_operator_guard_[a-z]+)'", sql))
         assert named == created
-        assert len(created) == 20
+        assert len(created) == 26
 
     def test_the_bootstrap_names_the_role_the_guard_watches(self) -> None:
         module = _load()

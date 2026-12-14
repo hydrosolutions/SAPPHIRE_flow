@@ -455,6 +455,7 @@ class AuditEventType(Enum):
     SKILL_COMPARISON_PUBLISHED = "skill_comparison_published"
     LEVEL_CORRECTION_ADDED = "level_correction_added"
     LEVEL_CORRECTION_ENDED = "level_correction_ended"
+    GAUGE_ZERO_POINT_SET = "gauge_zero_point_set"
 
 
 class ProvisionalIfsTailMode(Enum):

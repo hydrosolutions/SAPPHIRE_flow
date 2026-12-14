@@ -29,6 +29,7 @@ from testcontainers.postgres import PostgresContainer
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.ids import TenantId
 from tests.integration.db.dhm_import_support import (
+    run_gauge_zero_point,
     run_level_correction,
     run_manual_stage,
     run_qc,
@@ -50,6 +51,7 @@ class Command(Enum):
     MANUAL_STAGE = "manual_stage"
     LEVEL_CORRECTION = "level_correction"
     REFERENCE_DISCHARGE = "reference_discharge"
+    GAUGE_ZERO_POINT = "gauge_zero_point"
 
 
 _ALL = frozenset(Command)
@@ -59,6 +61,7 @@ _ONLY_REPLACE = frozenset({Command.REPLACE})
 _ONLY_MANUAL = frozenset({Command.MANUAL_STAGE})
 _ONLY_LEVEL = frozenset({Command.LEVEL_CORRECTION})
 _ONLY_REFERENCE = frozenset({Command.REFERENCE_DISCHARGE})
+_ONLY_GAUGE = frozenset({Command.GAUGE_ZERO_POINT})
 _ONLY_STATIONS = frozenset({Command.STATIONS})
 
 
@@ -196,6 +199,31 @@ MATRIX: tuple[Grant, ...] = (
         commands=_ONLY_REFERENCE,
         denied_on="table reference_discharge_deliveries",
     ),
+    Grant(
+        sql="GRANT SELECT ON gauge_locations TO {role}",
+        commands=_ONLY_GAUGE,
+        denied_on="table gauge_locations",
+    ),
+    Grant(
+        sql="GRANT INSERT ON gauge_locations TO {role}",
+        commands=_ONLY_GAUGE,
+        denied_on="table gauge_locations",
+    ),
+    Grant(
+        sql="GRANT SELECT ON gauge_zero_points TO {role}",
+        commands=_ONLY_GAUGE,
+        denied_on="table gauge_zero_points",
+    ),
+    Grant(
+        sql="GRANT INSERT ON gauge_zero_points TO {role}",
+        commands=_ONLY_GAUGE,
+        denied_on="table gauge_zero_points",
+    ),
+    Grant(
+        sql="GRANT UPDATE ON gauge_zero_points TO {role}",
+        commands=_ONLY_GAUGE,
+        denied_on="table gauge_zero_points",
+    ),
 )
 
 
@@ -210,6 +238,7 @@ _RUNNERS: dict[Command, Callable[[sa.Connection], None]] = {
     Command.MANUAL_STAGE: run_manual_stage,
     Command.LEVEL_CORRECTION: run_level_correction,
     Command.REFERENCE_DISCHARGE: run_reference_discharge,
+    Command.GAUGE_ZERO_POINT: run_gauge_zero_point,
 }
 
 _WIPE_CHWRR_ROWS = (

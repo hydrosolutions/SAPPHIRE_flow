@@ -1733,7 +1733,9 @@ composite FK `(station_id, tenant_id)` to `stations(id, tenant_id)`) and `gauge_
 `gauge_kind` automatic|manual, `zero_point_masl` NULL = unknown, `datum_status` assumed|confirmed,
 `feed_offset_m` automatic row only and within 1 m, `note`, `updated_by`, `updated_at`; UNIQUE
 `(location_id, gauge_kind)`; finite CHECKs). Backfilled from `stations.water_level_datum_masl` and
-`manual_stage_readings`; both stay authoritative. Read-only for the runtime logins, no write path yet.
+`manual_stage_readings`; both stay authoritative. Read-only for the runtime logins. The only write path is the
+operator command `cli/gauge_zero_points` (migration 0111 guards: tenant `chwrr`, immutable `location_id` / `gauge_kind`,
+no DELETE or TRUNCATE; UPDATE on `gauge_zero_points` only).
 
 ## Level corrections (level correction Stage 1, M1)
 
