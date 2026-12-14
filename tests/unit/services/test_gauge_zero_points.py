@@ -167,6 +167,7 @@ class TestStationLock:
             ZeroPointRequest(gauge_kind="manual", zero_point_masl=1.0), apply=apply
         )
         assert world.link.locked == [world.station.id]
+        assert world.link.calls.index("lock") < world.link.calls.index("read")
 
 
 class TestDryRun:
@@ -294,6 +295,31 @@ class TestDatumParity:
             )
         )
         assert world.stored("manual") is not None
+
+    @pytest.mark.parametrize("datum", [float("nan"), float("inf")])
+    def test_a_non_finite_station_datum_counts_as_different(self, datum: float) -> None:
+        world = World()
+        world.stations.store_station(
+            replace(world.station, water_level_datum_masl=datum)
+        )
+        with pytest.raises(ConfigurationError, match="--note"):
+            self._confirm(world, DATUM, None)
+
+    def test_only_a_status_on_a_discrepant_row_needs_a_note(self) -> None:
+        world = World()
+        world.run(ZeroPointRequest(gauge_kind="automatic", zero_point_masl=DATUM + 1))
+        with pytest.raises(ConfigurationError, match="--note"):
+            world.run(
+                ZeroPointRequest(gauge_kind="automatic", datum_status="confirmed")
+            )
+
+    def test_only_a_zero_point_on_a_confirmed_row_needs_a_note(self) -> None:
+        world = World()
+        self._confirm(world, DATUM, None)
+        with pytest.raises(ConfigurationError, match="--note"):
+            world.run(
+                ZeroPointRequest(gauge_kind="automatic", zero_point_masl=DATUM + 1)
+            )
 
     def test_a_station_without_a_datum_counts_as_different(self) -> None:
         world = World()

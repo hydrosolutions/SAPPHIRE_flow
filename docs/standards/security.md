@@ -1325,6 +1325,11 @@ are set on the hydrologist's written instruction (the `--note`); `updated_by` is
 verified person. Roles outside the operator (superuser, migrator) are not limited by the guards. No route writes these
 tables.
 
+Known limits of the gauge-zero-point guards (MVP, accepted): the bootstrap guard count can in theory be offset by a
+reference-table guard set that is absent together with a surviving trigger (not a reachable state); the bootstrap's
+check-then-grant is not atomic (it is operator-run during maintenance); the station advisory lock used by the command
+assumes the default READ COMMITTED isolation.
+
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
 `operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers

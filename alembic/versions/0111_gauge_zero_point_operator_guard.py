@@ -8,6 +8,12 @@ change a zero point's `id`, `location_id` or `gauge_kind`, nor a location's `id`
 `operator_guard_truncate`) covers both tables. The grants (SELECT, INSERT on both,
 UPDATE on `gauge_zero_points` only; no DELETE or TRUNCATE) are in
 `docker/bootstrap-roles.sql`, behind the `operator_guard_ok` gate. No column change.
+
+Known limits (MVP, accepted): the bootstrap guard count still passes if a
+reference-table guard set is absent together with an offsetting surviving trigger
+(not a reachable state); the check-then-grant in the bootstrap is not atomic (the
+bootstrap is operator-run during maintenance); the command's station advisory lock
+assumes the default READ COMMITTED isolation.
 """
 
 from alembic import op

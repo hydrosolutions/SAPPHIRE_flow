@@ -20,8 +20,10 @@ class FakeGaugeLink:
         self.notes: dict[tuple[UUID, str], str | None] = {}
         self.writes: list[str] = []
         self.locked: list[StationId] = []
+        self.calls: list[str] = []
 
     def fetch_for_station(self, station_id: StationId) -> GaugeLink | None:
+        self.calls.append("read")
         location_id = self.locations.get(station_id)
         if location_id is None:
             return None
@@ -33,6 +35,7 @@ class FakeGaugeLink:
 
     def lock_station(self, station_id: StationId) -> None:
         self.locked.append(station_id)
+        self.calls.append("lock")
 
     def create_location(self, *, tenant_id: TenantId, station_id: StationId) -> UUID:
         self.writes.append("create_location")

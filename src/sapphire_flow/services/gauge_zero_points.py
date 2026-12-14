@@ -124,6 +124,7 @@ def _check_rules(
         raise ConfigurationError("a confirmed row needs a zero point")
     differs_from_datum = new.zero_point_masl is not None and (
         station_datum is None
+        or not math.isfinite(station_datum)
         or abs(new.zero_point_masl - station_datum) > _DATUM_TOLERANCE_M
     )
     if (
