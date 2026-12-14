@@ -190,6 +190,18 @@ class OverviewComparatorResponse(OverviewSchema):
     detail_url: str | None = None
 
 
+class ManualGaugeCheckResponse(OverviewSchema):
+    latest_manual_at: datetime
+    difference_m: FiniteFloat | None = Field(
+        description=(
+            "Sensor minus manual gauge, after the confirmed feed offset when one "
+            "applies; null when no measured reading lies within the pairing window."
+        )
+    )
+    pair_gap_minutes: FiniteFloat | None
+    datum_state: Literal["explained", "unexplained"]
+
+
 class OverviewStationResponse(OverviewSchema):
     station_id: str
     code: str
@@ -207,6 +219,14 @@ class OverviewStationResponse(OverviewSchema):
     bafu_comparison: OverviewComparatorResponse | None = None
     forecasts: tuple[OverviewForecastResponse, ...]
     forecast_availability: Literal["no_forecast", "outputs"]
+    manual_gauge_check: ManualGaugeCheckResponse | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Reviewer only. Present when the station has a manual gauge with a "
+            "reading in the last seven days."
+        ),
+    )
 
 
 class NetworkOverviewResponse(OverviewSchema):

@@ -13,6 +13,7 @@ ALLOWED = {
     "manual_stage_readings": {
         "db/metadata.py",
         "store/manual_stage_store.py",
+        "store/manual_check_store.py",  # reviewer-only overview check (plan M3)
         "services/manual_stage_import.py",  # docstring: the writer
         "api/level_correction_diagnosis.py",
         "api/routes/tables.py",

@@ -57,10 +57,14 @@ def create_app(
         try:
             result = api.fetch(cache["etag"])
             if result.payload is not None:
-                rows = classify_network(result.payload, clock(), cutoff)
+                rows = classify_network(
+                    result.payload, clock(), cutoff, settings.manual_diff_limit_m
+                )
                 cache.update(etag=result.etag, payload=result.payload)
             else:
-                rows = classify_network(cache["payload"], clock(), cutoff)
+                rows = classify_network(
+                    cache["payload"], clock(), cutoff, settings.manual_diff_limit_m
+                )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             log.error("dq_board_api_unavailable", error=type(exc).__name__)
             return HTMLResponse("<p>Status data is unavailable.</p>", status_code=503)

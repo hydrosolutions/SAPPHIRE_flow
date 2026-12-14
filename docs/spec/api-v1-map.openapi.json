@@ -4299,6 +4299,55 @@
         "title": "LegacyThresholdContextPayload",
         "type": "object"
       },
+      "ManualGaugeCheckResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "datum_state": {
+            "enum": [
+              "explained",
+              "unexplained"
+            ],
+            "title": "Datum State",
+            "type": "string"
+          },
+          "difference_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sensor minus manual gauge, after the confirmed feed offset when one applies; null when no measured reading lies within the pairing window.",
+            "title": "Difference M"
+          },
+          "latest_manual_at": {
+            "format": "date-time",
+            "title": "Latest Manual At",
+            "type": "string"
+          },
+          "pair_gap_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pair Gap Minutes"
+          }
+        },
+        "required": [
+          "latest_manual_at",
+          "difference_m",
+          "pair_gap_minutes",
+          "datum_state"
+        ],
+        "title": "ManualGaugeCheckResponse",
+        "type": "object"
+      },
       "MissingSkillDiagram": {
         "properties": {
           "diagram_type": {
@@ -5759,6 +5808,17 @@
           "longitude": {
             "title": "Longitude",
             "type": "number"
+          },
+          "manual_gauge_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualGaugeCheckResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reviewer only. Present when the station has a manual gauge with a reading in the last seven days."
           },
           "measured_parameters": {
             "items": {
@@ -11432,7 +11492,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.23"
+    "version": "3.24"
   },
   "openapi": "3.1.0",
   "paths": {

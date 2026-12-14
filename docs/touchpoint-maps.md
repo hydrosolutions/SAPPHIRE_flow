@@ -2915,6 +2915,9 @@ same store boundary, not copy a private predicate into the API.
 
 Preserve daily whole-summary/publication-before-value authority, scoped native
 lineage, consumer protected-delivery exclusion, all old routes and frozen evidence.
+Reviewer-only `manual_gauge_check` (map contract 3.24): `store/manual_check_store.py`
+reads `manual_stage_readings` and the gauge link in one extra statement, skipped for
+non-reviewers; the board (`dq_board/status.py`) reads it from the overview JSON only.
 Run network overview unit/native API/store tests, daily-reader parity, security/CORS
 and map-contract drift tests. Native capacity tests measure21/160/200 admitted
 nonempty shapes; performance receipts do not authorize deployment or live reads.
@@ -3353,8 +3356,10 @@ it holds only routes that exist, so every milestone that adds a route regenerate
 `api/routes/api_level_correction.py` (REVIEW class, `require_reviewer`) calls
 `api/level_correction_diagnosis.py` (bounded reads as `sapphire_api`, response models) over the
 pure `services/level_correction_diagnosis.py` (pairing, median / Theil-Sen, proposal, discharge
-preview and comparison). It is the only reader of `manual_stage_readings` and
-`reference_daily_discharge` (`tests/unit/test_restricted_reference_readers.py`). Must-not-change:
+preview and comparison). It is the only reader of `reference_daily_discharge`, and the
+only reader of `manual_stage_readings` apart from the reviewer-only overview check
+(`store/manual_check_store.py`, plan M3: one batched read, never for consumers)
+(`tests/unit/test_restricted_reference_readers.py`). Must-not-change:
 it writes nothing and stores nothing; `apply_level_correction` (M1) is used only on an in-memory
 preview record; nothing in forecasting, rating conversion, training, QC, polling or readers may
 call the diagnosis or read either table. CHWRR daily discharge is the training truth, so the

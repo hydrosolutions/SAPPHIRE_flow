@@ -84,6 +84,61 @@ class TestClassify:
         assert row.colour is Colour.RED
 
 
+def check(
+    difference: float | None = 0.2,
+    age_days: float = 1,
+    state: str = "explained",
+) -> dict[str, Any]:
+    return {
+        "latest_manual_at": (NOW - timedelta(days=age_days)).isoformat(),
+        "difference_m": difference,
+        "pair_gap_minutes": 5.0,
+        "datum_state": state,
+    }
+
+
+class TestManualGaugeRow:
+    def row(self, manual: dict[str, Any] | None, **kw: Any) -> Any:
+        it = item(**kw)
+        if manual is not None:
+            it["manual_gauge_check"] = manual
+        return classify_station(it, NOW, CUT)
+
+    def test_above_limit_is_yellow_with_reason(self) -> None:
+        row = self.row(check(-0.2))
+        assert row.colour is Colour.YELLOW
+        assert "sensor differs from manual gauge by 0.20 m" in row.reason
+        assert "zero points" not in row.reason
+
+    def test_exactly_at_limit_is_green(self) -> None:
+        assert self.row(check(0.10)).colour is Colour.GREEN
+
+    def test_configurable_limit(self) -> None:
+        row = classify_station(
+            {**item(), "manual_gauge_check": check(0.2)}, NOW, CUT, 0.5
+        )
+        assert row.colour is Colour.GREEN
+
+    def test_old_manual_reading_shows_no_row(self) -> None:
+        assert self.row(check(0.5, age_days=8)).colour is Colour.GREEN
+
+    def test_absent_field_or_no_pair_shows_no_row(self) -> None:
+        assert self.row(None).colour is Colour.GREEN
+        assert self.row(check(None)).colour is Colour.GREEN
+
+    def test_unexplained_zero_points_mentioned_only_over_limit(self) -> None:
+        assert self.row(check(0.05, state="unexplained")).colour is Colour.GREEN
+        assert (
+            "zero points not confirmed"
+            in self.row(check(0.2, state="unexplained")).reason
+        )
+
+    def test_never_overrides_red(self) -> None:
+        row = self.row(check(0.5), wl=obs(None, newer_failed=None))
+        assert row.colour is Colour.RED
+        assert "manual" not in row.reason
+
+
 class FakeClient:
     def __init__(self, fail: Exception | bool = False, payload: Any = None) -> None:
         self.payload = payload

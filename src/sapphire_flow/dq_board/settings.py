@@ -8,12 +8,15 @@ class BoardSettings:
     api_token: str
     network: str
     overnight_cutoff_hours: float = 12.0
+    manual_diff_limit_m: float = 0.10
 
     def __post_init__(self) -> None:
         if not self.api_token.strip():
             raise ValueError("api_token must not be empty")
         if self.overnight_cutoff_hours <= 0:
             raise ValueError("overnight_cutoff_hours must be positive")
+        if self.manual_diff_limit_m <= 0:
+            raise ValueError("manual_diff_limit_m must be positive")
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "BoardSettings":
@@ -23,4 +26,5 @@ class BoardSettings:
             api_token=e["DQ_API_TOKEN"],
             network=e["DQ_NETWORK"],
             overnight_cutoff_hours=float(e.get("DQ_OVERNIGHT_CUTOFF_HOURS", "12")),
+            manual_diff_limit_m=float(e.get("DQ_MANUAL_DIFF_LIMIT_M", "0.10")),
         )

@@ -37,6 +37,24 @@ fetching QC rules. The value retains existing `water_level_datum_masl` semantics
 no vertical reference system or threshold/sensor compatibility is inferred.
 Observation values are not transformed by this metadata projection.
 
+`manual_gauge_check` (contract 3.24, additive) is reviewer/admin only and omitted
+for consumers and for stations without a manual gauge row or without a current
+manual reading in the last seven days. Fields: `latest_manual_at`, `difference_m`
+(measured sensor minus manual stage, plus the confirmed feed offset when the
+automatic zero point is confirmed and carries one; null when no measured reading
+lies within 60 minutes), `pair_gap_minutes`, and `datum_state`
+(`explained`/`unexplained`, from `services/gauge_link_datum.py`, the same rule as
+the level-correction suggestion). It is one extra batched statement
+(`store/manual_check_store.py`), issued only for reviewers/admins. The response also
+carries the sensor value, so a reviewer can derive the manual reading from it; this
+is accepted for reviewers. The Swiss overview schema does not carry the field.
+Speed: measured +0.34 s per request at 21 stations (0.35 s to 0.71 s, `view=summary`,
+local); not measured to scale. At 100 stations the statement exceeded the 2 s
+statement timeout (`QueryCanceled`), so the field is dropped for that request rather
+than failing the overview (the statement runs in a savepoint and a database error
+logs `overview_manual_check_unavailable`). Owner accepted this on 2026-12-14; no
+query tuning, since only 21 stations are onboarded.
+
 Both fields participate in the semantic ETag. Frontend issue
 [SAPPHIRE-flow-map#111](https://github.com/hydrosolutions/SAPPHIRE-flow-map/issues/111)
 owns replacing detail/QC fan-out and adding temporary Worker thresholds where the
