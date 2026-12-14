@@ -18,6 +18,7 @@ from sapphire_flow.api.network_overview_schemas import (
     DisclosedWaterLevelDatumResponse,
     ForecastGapResponse,
     ForecastPointResponse,
+    ManualGaugeCheckResponse,
     NetworkOverviewResponse,
     ObservationSampleResponse,
     ObservationSlotResponse,
@@ -48,6 +49,10 @@ from sapphire_flow.services.evaluation_forecasts import (
     daily_day_available,
     retained_source,
 )
+from sapphire_flow.services.gauge_link_datum import (
+    applied_feed_offset,
+    zero_points_unexplained,
+)
 from sapphire_flow.services.network_overview import (
     compact_forecast_series,
     compact_observation_slots,
@@ -61,6 +66,7 @@ from sapphire_flow.store.forecast_store import (
     MAX_BOUNDED_FORECAST_HEADERS,
     PgForecastStore,
 )
+from sapphire_flow.store.manual_check_store import PgManualCheckStore
 from sapphire_flow.store.model_store import PgModelStore
 from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.store.station_store import PgStationStore
@@ -373,6 +379,7 @@ class NetworkOverviewReader:
             for sid, entries in output.items()
         }
         comparators = self._comparators(network, roster, tenants, as_of)
+        manual_checks = self._manual_checks(ids, as_of)
         items = tuple(
             OverviewStationResponse(
                 station_id=str(row["id"]),
@@ -414,6 +421,7 @@ class NetworkOverviewReader:
                 forecast_availability="outputs"
                 if any(item.forecast_id is not None for item in output[row["id"]])
                 else "no_forecast",
+                manual_gauge_check=manual_checks.get(StationId(row["id"])),
             )
             for row in roster
         )
@@ -425,6 +433,29 @@ class NetworkOverviewReader:
             station_count=len(items),
             items=items,
         )
+
+    def _manual_checks(
+        self, ids: list[StationId], as_of: UtcDatetime
+    ) -> dict[StationId, ManualGaugeCheckResponse]:
+        if not self.principal.can_review:
+            return {}
+        checks: dict[StationId, ManualGaugeCheckResponse] = {}
+        for sid, row in PgManualCheckStore(self.conn).fetch(ids, as_of).items():
+            offset = applied_feed_offset(row.link) or 0.0
+            paired = row.sensor_value_m is not None
+            checks[sid] = ManualGaugeCheckResponse(
+                latest_manual_at=row.manual_at,
+                difference_m=(
+                    row.sensor_value_m + offset - row.manual_stage_m
+                    if row.sensor_value_m is not None
+                    else None
+                ),
+                pair_gap_minutes=row.pair_gap_minutes if paired else None,
+                datum_state=(
+                    "unexplained" if zero_points_unexplained(row.link) else "explained"
+                ),
+            )
+        return checks
 
     def _active_artifact_keys(
         self, ids: list[StationId]

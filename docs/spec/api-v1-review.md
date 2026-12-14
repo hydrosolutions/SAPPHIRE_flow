@@ -664,6 +664,11 @@ entitlement, compact series and private conditional polling. Configured threshol
 are batched; datum metadata retains reviewer/admin-only disclosure. Threshold
 imports and alert activation remain separate deliveries.
 
+Sensor vs manual gauge (contract 3.24, additive). Reviewer/admin station items may
+carry `manual_gauge_check` (difference between the measured sensor and the latest
+manual reading within seven days, with `datum_state`); it is omitted for consumers
+and for stations without a manual gauge. See the overview contract for the fields.
+
 Retained result (contract 3.12, issue #581 T2). The daily CMAL forecast of a
 station whose authoritative same-day attempt did not produce it (the member is
 present but failed or integrity rejected) shows the newest earlier attempt of the
