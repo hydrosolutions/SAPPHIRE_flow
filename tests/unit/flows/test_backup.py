@@ -1260,6 +1260,20 @@ class TestKeycloakDumpInTheSameJob:
             dump_database_task.fn(str(backup_dir))
         assert list(backup_dir.glob("keycloak_*")) == []
 
+    def test_failing_keycloak_dump_fails_the_run_but_keeps_the_sapphire_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 1
+
     def test_retention_prunes_keycloak_dumps_independently(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -36,6 +36,15 @@
   ],
   "clients": [
     {
+      "clientId": "admin-cli",
+      "name": "admin-cli (disabled: password grants)",
+      "enabled": false,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "sapphire-dashboard",
       "name": "SAPPHIRE dashboard",
       "enabled": true,
@@ -45,8 +54,12 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}/"],
-      "webOrigins": ["${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}"],
+      "redirectUris": [
+        "${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}/"
+      ],
+      "webOrigins": [
+        "${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}/"
@@ -79,6 +92,19 @@
             "introspection.token.claim": "false"
           }
         }
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "roles",
+        "profile",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "microprofile-jwt"
       ]
     }
   ]

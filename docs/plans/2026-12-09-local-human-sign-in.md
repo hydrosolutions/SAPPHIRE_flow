@@ -507,7 +507,7 @@ negative path test (R2), the grant matrix (R3).
 
 #### M2 implementation notes (2026-12-14; branch feat/sign-in-m2-idp-container)
 
-What shipped: `docker-compose.keycloak.yml` (Keycloak 26.4.7 by digest, wrapper-read
+What shipped: `docker-compose.keycloak.yml` (Keycloak 26.6.4 by digest after the review found 26.4.7 affected by CVE-2026-7507, wrapper-read
 secrets, loopback-only admin port, management-port health check, `KEYCLOAK_HOST`/`_PORT`
 driving `KC_HOSTNAME`, the API issuer/JWKS URL and the Caddy alias), the Caddy block
 (allowlist, then 404), `scripts/idp_ca_bundle.sh`, the realm import
@@ -538,6 +538,11 @@ Findings that differ from, or add to, the plan text (all tried for real):
 - Deviation: the Keycloak dump reuses the existing read-only `sapphire_backup` role
   (it already has `pg_read_all_data` and no write access) instead of a second backup
   role; a separate role would add a secret for no extra read restriction.
+- Review follow-up: Keycloak is 26.6.4 (26.4.7 is affected by CVE-2026-7507; the upstream
+  fix is 26.6.2, there is no patched upstream 26.4.x). The browser admin console cannot work
+  (see `security.md`): admin tasks run through `scripts/idp_admin.py`, so the earlier
+  "admin console reachable through a tested SSH tunnel" acceptance is met for the admin
+  API only. Realm closes `admin-cli` and `offline_access`.
 - Not done here: `Caddyfile.nepal` has no IdP block (cloud-host activation step);
   `read_only` container filesystem (Keycloak builds on first start); own network.
 

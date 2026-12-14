@@ -5,9 +5,10 @@
 #   1. Start the BASE stack (no overlay), e.g. `docker compose up -d`. Caddy creates its CA.
 #   2. scripts/idp_ca_bundle.sh   -> ./certs/idp-ca-bundle.pem (system CAs + the proxy root.crt,
 #      copied out of the caddy_data volume as ONE file; the volume is never mounted elsewhere).
-#   3. Create ./secrets/keycloak_db_password and ./secrets/keycloak_admin_password (never in env
-#      files), set KEYCLOAK_HOST and SAPPHIRE_HUMAN_DASHBOARD_ORIGIN in .env, then:
+#   3. Create ./secrets/keycloak_db_password (ALPHANUMERIC ONLY, e.g. `openssl rand -hex 24`: Keycloak
+#      expands `${...}` in config values) and ./secrets/keycloak_admin_password (never in env files), set KEYCLOAK_HOST and SAPPHIRE_HUMAN_DASHBOARD_ORIGIN in .env, then:
 #      docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+#      Host disk encryption (FileVault/LUKS) is REQUIRED on any host running this overlay.
 #   4. Trust the proxy root on the viewing computer (docs/standards/security.md § Local human sign-in).
 # Roll back: docker compose -f docker-compose.yml -f docker-compose.keycloak.yml stop keycloak
 #            and drop this -f from the next deploy (the API then has no human sign-in settings).
@@ -18,13 +19,15 @@
 # machine): set KEYCLOAK_PORT, and publish it in an untracked local override, because Caddy
 # listens on that port inside the container too:
 #   services: { caddy: { ports: ["18443:18443"] } }
-# Admin console: never routed by Caddy. SSH tunnel to the loopback-only port below, e.g.
-#   ssh -L 8180:localhost:8180 user@host     then   http://localhost:8180
+# Admin: never routed by Caddy. The browser admin console does NOT work (it logs in through the
+# public login host, where master is a 404 by design); use the admin REST API on the loopback-only
+# port below through scripts/idp_admin.py, e.g.
+#   ssh -L 8180:localhost:8180 user@host     then   scripts/idp_admin.py --admin NAME list-users
 # `./secrets/keycloak_admin_password` is the one-time bootstrap admin: create two named
 # administrators, delete the bootstrap admin, then remove this secret mount (M3 runbook).
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    image: quay.io/keycloak/keycloak:26.6.4@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
     # Secrets are read by the shell and exported for the Keycloak process only (never via
     # `environment:`), the wrapper pattern of docker-compose.dq-board.yml.
     entrypoint:

@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import yaml
 
@@ -217,7 +218,8 @@ class TestCaddyBlock:
 
 class TestCommittedRealm:
     def test_only_the_dashboard_client_without_wildcards_or_direct_access(self) -> None:
-        (client,) = _realm()["clients"]
+        clients = _realm()["clients"]
+        (client,) = [c for c in clients if c["enabled"]]
         assert client["clientId"] == "sapphire-dashboard"
         assert client["publicClient"] is True
         assert client["directAccessGrantsEnabled"] is False
@@ -228,7 +230,7 @@ class TestCommittedRealm:
             assert "*" not in uri
 
     def test_audience_and_static_nbf_mappers_are_on_the_access_token_only(self) -> None:
-        (client,) = _realm()["clients"]
+        (client,) = [c for c in _realm()["clients"] if c["enabled"]]
         mappers = {m["name"]: m for m in client["protocolMappers"]}
         audience = mappers["sapphire-flow-api-audience"]["config"]
         assert audience["included.custom.audience"] == "${SAPPHIRE_HUMAN_OIDC_AUDIENCE}"
@@ -250,3 +252,34 @@ class TestCommittedRealm:
         text = (_root() / "config/keycloak/sapphire-realm.json").read_text().lower()
         for word in ("secret", "credentials", 'password":'):
             assert word not in text.replace("passwordpolicy", "")
+
+
+class TestRealmClosesTheBackDoors:
+    def test_admin_cli_password_grant_client_is_disabled(self) -> None:
+        clients = {c["clientId"]: c for c in _realm()["clients"]}
+        assert clients["admin-cli"]["enabled"] is False
+        assert clients["admin-cli"]["directAccessGrantsEnabled"] is False
+
+    def test_dashboard_cannot_ask_for_offline_tokens(self) -> None:
+        clients = {c["clientId"]: c for c in _realm()["clients"]}
+        dashboard = clients["sapphire-dashboard"]
+        scopes = dashboard["defaultClientScopes"] + dashboard["optionalClientScopes"]
+        assert "offline_access" not in scopes
+        assert dashboard["defaultClientScopes"]
+
+
+class TestOffboardingListFormat:
+    def test_header_names_the_local_user_uuid_the_cli_takes(self) -> None:
+        text = (_root() / "docs/runbooks/sign-in-offboarding-list.txt").read_text()
+        assert "disable <local user UUID>" in text
+        assert "<local user UUID> | <IdP user id (sub)>" in text
+
+    def test_entries_have_five_columns_with_uuid_third(self) -> None:
+        text = (_root() / "docs/runbooks/sign-in-offboarding-list.txt").read_text()
+        for line in text.splitlines():
+            body = line.removeprefix("# 2026").removeprefix("2026")
+            if "|" not in line or "Format:" in line or not body.strip():
+                continue
+            columns = [c.strip() for c in line.lstrip("# ").split("|")]
+            assert len(columns) == 5, line
+            UUID(columns[2])

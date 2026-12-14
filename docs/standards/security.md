@@ -262,7 +262,7 @@ before any external exposure.
 
 ### Local human sign-in (Keycloak overlay, plan 2026-12-09-local-human-sign-in, M2)
 
-Opt-in overlay `docker-compose.keycloak.yml`: a digest-pinned Keycloak 26.4.7 container on
+Opt-in overlay `docker-compose.keycloak.yml`: a digest-pinned Keycloak 26.6.4 container (26.4.7 was dropped: CVE-2026-7507, login-restart session fixation, is fixed upstream only from 26.6.2; the 26.4.12 fix is a Red Hat build, no upstream 26.4.x tag exists past 26.4.7) on
 `backend` + `frontend` (it needs postgres and Caddy), `cap_drop: ALL`, `no-new-privileges`,
 1 GB memory ceiling, DB and bootstrap-admin passwords as Docker secrets read by a shell
 wrapper (never `environment:`). Hardening deferred by the plan: `read_only` filesystem,
@@ -277,8 +277,12 @@ own network segment. Internal network only; second factor off (owner decision 20
   `/realms/sapphire/login-actions/*`, `/realms/sapphire/.well-known/*` and `/resources/*`
   are proxied. The admin console, master realm, account console, client registration,
   health and metrics are never routed. Health/metrics are on Keycloak's management port
-  9000 (not published). The admin console is reached through a loopback-only published
-  port over an SSH tunnel (`KC_HOSTNAME_ADMIN=http://localhost:<KEYCLOAK_ADMIN_PORT>`).
+  9000 (not published). Administration uses a loopback-only published port over an SSH
+  tunnel (`KC_HOSTNAME_ADMIN=http://localhost:<KEYCLOAK_ADMIN_PORT>`). The browser admin
+  console does NOT work there (tried in headless Chrome: its login and 3p-cookie check go
+  to the public login host, where the proxy answers 404 for `master`), so admin tasks use
+  the admin REST API through `scripts/idp_admin.py` (list-users, create-user,
+  set-password, disable-user, create-admin, delete-user; passwords never in argv).
   `tests/integration/test_idp_proxy_allowlist.py` runs the real Caddyfile against an echo
   upstream and asserts allowed paths reach it and 20 unwanted or traversal paths get 404.
 - **One host name, one issuer (R1).** `KEYCLOAK_HOST` (and optional `KEYCLOAK_PORT`) feed
@@ -332,7 +336,45 @@ own network segment. Internal network only; second factor off (owner decision 20
   password policy. `VERIFY_PROFILE` is disabled because hydrologists have no email (no
   email reset in the MVP). The TOTP flow arrives with M3.
 - **First admin.** `./secrets/keycloak_admin_password` bootstraps `bootstrap-admin` once;
-  create two named administrators, delete it, remove the secret mount (M3 runbook).
+  with `scripts/idp_admin.py` run `create-admin` twice for two named administrators,
+  `delete-user --realm master bootstrap-admin`, then remove the secret mount (M3 runbook).
+  Create a hydrologist with `create-user`; its printed id is the `sub` for
+  `hydrologists create --subject`. Offboarding: the CLI `disable <local user UUID>` first,
+  then `disable-user`; record both ids in the offboarding list.
+- **Realm back doors closed.** The built-in `admin-cli` client (password grants on the
+  public token endpoint) is disabled in the `sapphire` realm, and the dashboard's default
+  and optional scopes exclude `offline_access` (no offline tokens that outlive the 12 h
+  session). The M3 lint must therefore allow disabled built-in clients.
+- **Nightly dump failure mode.** With the overlay on but the `keycloak` database not yet
+  initialised (init has not run with the secret), the Keycloak dump validation fails loudly
+  AFTER the `sapphire` dump is published; the Prefect run fails, the sapphire dump stays.
+- **Deploy note: PUBLIC CONNECT revoke.** The unconditional `REVOKE CONNECT ON DATABASE
+  sapphire FROM PUBLIC` locks out any hand-created role on any host, and any role merged
+  before this change needs its own `GRANT CONNECT` in `bootstrap-roles.sql` (this PR's
+  matrix test fails on an unknown role). Check hosts for hand-made roles before deploying.
+
+#### Known limits of the Keycloak overlay (MVP, internal network only)
+
+- **Host disk encryption is REQUIRED** on any host running the overlay (FileVault on the
+  Mac mini, LUKS on Linux). The Keycloak dump is a raw `pg_dump` archive on the ordinary
+  backups volume: it holds password hashes, TOTP seeds and the realm signing key, and
+  nothing else encrypts it.
+- **Backup credential reuse (deviation from R4's own backup role).** `sapphire_backup`
+  now also reads the `keycloak` database. Accepted for the MVP by the orchestrator (2026-12-14 review round);
+  the owner confirms or rejects in the PR. Revisit (own role, own secret) before any
+  exposure.
+- The `keycloak` role keeps the default `CONNECT` on the stock `postgres` and `template1`
+  databases (catalog metadata only, no application data). The DB password appears in the
+  psql argument list and statement logs inside the short-lived `init` container (existing
+  pattern for every role). Generate it alphanumeric only (`openssl rand -hex 24`):
+  verified, Keycloak expands `${...}` inside config values (`KC_*=a${HOME}b` became
+  `a/opt/keycloakb`), so a password containing `${` would be corrupted.
+- The watchdog only checks `sapphire_*.dump`; a failing Keycloak dump is visible in Prefect
+  only. With a retention of two, two failed IdP nights can prune the last good pair.
+- After rebuilding `certs/idp-ca-bundle.pem` the API container must be recreated
+  (`docker compose up -d --force-recreate api`): the single-file bind mount keeps the old
+  inode.
+- Keycloak 26.6.4 (digest-pinned) replaces 26.4.7, which is affected by CVE-2026-7507.
 
 ### API key authentication (external consumers)
 

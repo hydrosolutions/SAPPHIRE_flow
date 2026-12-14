@@ -4,9 +4,10 @@
 # Kept outside the database on purpose: restoring an older `sapphire` dump would otherwise
 # reactivate someone disabled after the dump. After ANY restore: start the API with
 # SAPPHIRE_HUMAN_OIDC_* unset, replay every line below through
-#   python -m sapphire_flow.cli.hydrologists --operator <handle> disable ...
-# and only then reopen human sign-in.
+#   python -m sapphire_flow.cli.hydrologists --operator <handle> disable <local user UUID>
+# (the CLI takes the LOCAL user UUID from the `users` table, column 3; the IdP subject is
+# only extra evidence) and only then reopen human sign-in.
 #
-# Format: <UTC time, ISO 8601> | <person / username> | <IdP user id (sub)> | <operator handle>
+# Format: <UTC time, ISO 8601> | <person / username> | <local user UUID> | <IdP user id (sub)> | <operator handle>
 # Example (delete this line when the first real entry is added):
-# 2026-01-01T00:00:00Z | example.person | 00000000-0000-0000-0000-000000000000 | operator-handle
+# 2026-01-01T00:00:00Z | example.person | 00000000-0000-0000-0000-000000000001 | 00000000-0000-0000-0000-000000000002 | operator-handle
