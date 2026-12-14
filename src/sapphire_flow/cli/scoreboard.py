@@ -274,7 +274,7 @@ def _run_score(args: argparse.Namespace) -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     scores.write_parquet(args.output_dir / "scores.parquet")
     (args.output_dir / "scores.md").write_text(render_markdown(scores))
-    _shadow_report(args, raw_tables, grids, models, truth, levels)
+    _shadow_report(args, raw_tables, [int(g) for g in grids], models, truth, levels)
     log.info("scoreboard.scored", rows=scores.height, output_dir=str(args.output_dir))
 
 
@@ -304,7 +304,7 @@ def _shadow_report(
             schema={"reason": pl.String, "issue_time_utc": pl.Datetime("us", "UTC")}
         )
     )
-    sections = []
+    sections: list[tuple[int, list[shadow_view.IconGroup]]] = []
     for g in grids:
         lv = {
             r["station_code"]: r["level_m3s"]
