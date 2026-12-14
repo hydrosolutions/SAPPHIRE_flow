@@ -7288,3 +7288,17 @@ explicitly unsupported. No FI protocol change or model-specific execution bypass
 is introduced.
 
 Declared `SkillEvaluationContext.source_periods` is nonempty and unique by station/source/parameter, canonically ordered. Boundary storage derives and verifies `source_periods_sha256`; natural indexes use the fixed-size digest, while rows and generation contexts retain the full catalogue. FI requirement admission refuses unsupported effective variable labels. Declared eligibility uses each variable window, and declared skill writes require generation publication enabled.
+
+## Level corrections (`types/level_correction.py`)
+
+`CorrectionMethod = Literal["constant", "linear", "linear_time"]`. `linear` is linear in STAGE
+(slope times distance from a pivot); `linear_time` drifts over TIME: the residual at instant `at`
+in `[valid_from, valid_to)` is `clamp(offset_m + (offset_end_m - offset_m) * t, -1, +1)` with
+`t = (at - valid_from).total_seconds() / (valid_to - valid_from).total_seconds()`, independent of
+stage (always `RangeFlag.WITHIN`), and the bisection inverse stays exact.
+`StageCorrectionMethod = Literal["constant", "linear"]` types the diagnosis and suggestion
+sites: they never propose a time-linear record. `LevelCorrection` and `FrozenLevelCorrection`
+gain `offset_end_m: float | None = None` (non-None only for `linear_time`; matrix rules in
+`__post_init__`); `residual_at(stage_m, at)` takes the instant. Frozen evidence has exactly 11 fields for
+`constant` and `linear` (unchanged, so existing fingerprints are byte-identical) and exactly 12 for
+`linear_time` (the extra field is `offset_end_m`). The CLI has `--offset-end-m`.

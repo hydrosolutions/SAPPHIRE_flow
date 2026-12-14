@@ -3416,11 +3416,11 @@ parameters, validity, and `effective_offset_m`. It carries no free text or names
 (`types/level_correction.py::FrozenLevelCorrection`). The frozen state is what the peak inverse must read
 (`services/level_correction_apply.py::frozen_correction_from_content`); ending or changing the live record later
 cannot change it. Migration 0108 teaches three protected functions the key, all through ONE stored-row validation,
-`public.level_correction_validate(...)` (exactly the 11 fields, also in the raw text; float8 and bounds; slope 0 or at
-least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; validity and the embedded rating both cover the measurement instant; station;
+`public.level_correction_validate(...)` (exactly the 11 fields, or 12 for `linear_time` which adds `offset_end_m`, also in the raw text; float8 and bounds; slope 0 or at
+least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; `linear_time` needs slope 0, no pivot or range, a `valid_to` and `offset_end_m` within +-1; validity and the embedded rating both cover the measurement instant; station;
 effective offset equal to the bound reference): the insert guard `native_rating_capture_guard()`, the SECURITY DEFINER
 reader `forecast_rating_input_history(uuid)` (every sample, also rejected ones; then recomputes the corrected level
-through `level_correction_apply(float8, jsonb)`; vocabulary gains `correction_rating_gap`) and the 0073 provisional
+through `level_correction_apply(float8, jsonb, timestamptz)` (migration 0110 added the instant for the time-linear method); vocabulary gains `correction_rating_gap`) and the 0073 provisional
 trigger `provisional_discharge_insert()` (same validation, and the corrected level is range-checked). The two helpers
 have no PUBLIC EXECUTE (worker only; `docker/bootstrap-roles.sql` re-narrows after a restore). `station_rating_history(...)`
 (0085) is NOT patched: it never reads the level and projects `correction_rating_gap` as `conversion_rejected`; shape is

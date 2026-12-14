@@ -142,6 +142,7 @@ class TestRecords:
             "station_id": str(station),
             "method": "constant",
             "offset_m": 0.03,
+            "offset_end_m": None,
             "slope": 0.0,
             "pivot_stage_m": None,
             "range_min_m": None,

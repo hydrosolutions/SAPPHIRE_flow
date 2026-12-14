@@ -23,8 +23,8 @@ from sapphire_flow.types.ids import LevelCorrectionId
 from sapphire_flow.types.level_correction import (
     MAX_OFFSET_M,
     MAX_SLOPE,
-    CorrectionMethod,
     LevelCorrection,
+    StageCorrectionMethod,
     apply_level_correction,
 )
 
@@ -183,7 +183,7 @@ class TheilSenFit:
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class Candidate:
-    method: CorrectionMethod
+    method: StageCorrectionMethod
     offset_m: float
     slope: float
     pivot_stage_m: float | None
@@ -207,7 +207,7 @@ class StageDiagnosis:
     constant: Candidate | None
     linear: Candidate | None
     linear_unavailable_reason: str | None
-    recommended: CorrectionMethod | None
+    recommended: StageCorrectionMethod | None
     recommendation_note: str
     share_recent_above_range: float | None
     share_recent_below_range: float | None
@@ -308,7 +308,7 @@ def diagnose_stage(
     if count < MIN_PAIRS_CONSTANT:
         reason = f"fewer than {MIN_PAIRS_CONSTANT} pairs"
         note = f"Too few pairs ({count} < {MIN_PAIRS_CONSTANT}): no record proposed."
-        recommended: CorrectionMethod | None = None
+        recommended: StageCorrectionMethod | None = None
     else:
         ok, bounds_note = _bounds(median, 0.0)
         constant = Candidate(

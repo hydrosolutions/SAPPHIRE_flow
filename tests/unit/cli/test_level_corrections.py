@@ -1,6 +1,11 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
 import pytest
 
-from sapphire_flow.cli.level_corrections import _parser
+from sapphire_flow.cli.level_corrections import _parser, _record
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.ids import StationId
 
 BASE = ["--tenant", "chwrr", "--station", "447", "--operator", "op"]
 RECORD = [
@@ -50,3 +55,50 @@ class TestParser:
         with pytest.raises(SystemExit):
             _parser().parse_args([*BASE, "add", "--help"])
         assert "verified person" in " ".join(capsys.readouterr().out.split())
+
+
+class TestTimeLinear:
+    ARGS = [
+        "--method",
+        "linear_time",
+        "--basis",
+        "estimated_from_pairs",
+        "--offset-m",
+        "0.019",
+        "--offset-end-m",
+        "0.041",
+        "--valid-from",
+        "2026-01-01T00:00:00+00:00",
+        "--valid-to",
+        "2026-02-01T00:00:00+00:00",
+        "--fit-start",
+        "2025-01-01T00:00:00+00:00",
+        "--fit-end",
+        "2025-06-01T00:00:00+00:00",
+        "--reason",
+        "drift",
+        "--requested-by",
+        "free text",
+    ]
+
+    def record(self, args: list[str]) -> object:
+        parsed = _parser().parse_args([*BASE, "add", *args])
+        return _record(parsed, StationId(uuid4()), ensure_utc(datetime.now(UTC)))
+
+    def test_the_end_offset_reaches_the_record(self) -> None:
+        record = self.record(self.ARGS)
+        assert record.offset_end_m == 0.041  # type: ignore[attr-defined]
+
+    def test_an_open_ended_time_linear_record_is_refused(self) -> None:
+        without_end = [*self.ARGS]
+        at = without_end.index("--valid-to")
+        del without_end[at : at + 2]
+        with pytest.raises(ValueError, match="end date"):
+            self.record(without_end)
+
+    def test_the_end_offset_is_required_for_it(self) -> None:
+        without = [*self.ARGS]
+        at = without.index("--offset-end-m")
+        del without[at : at + 2]
+        with pytest.raises(ValueError, match="offset_end_m"):
+            self.record(without)

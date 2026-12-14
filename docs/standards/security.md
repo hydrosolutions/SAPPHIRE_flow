@@ -1332,8 +1332,12 @@ yet (M6b). Migration 0108 lets three protected functions (the derived-evidence i
 frozen rating-history reader and the 0073 provisional insert trigger) accept an optional `level_correction` evidence
 key through one shared validation function; they are patched in place, so SECURITY DEFINER, `search_path`, owner and
 existing grants are untouched. It adds two helper functions (`level_correction_validate`, `level_correction_apply`)
-with no PUBLIC EXECUTE, granted to `sapphire_worker` only (the guard runs as the inserting role);
-`docker/bootstrap-roles.sql` re-narrows them after a restore. No table, column or trigger changed. The table is not
+with no PUBLIC EXECUTE, granted to `sapphire_worker` only (the guard runs as the inserting role).
+Migration 0110 (time-linear method) replaces `level_correction_apply(float8, jsonb)` by the STABLE
+`level_correction_apply(float8, jsonb, timestamptz)` (a new object, so it revokes PUBLIC EXECUTE and
+grants `sapphire_worker` again), patches the two callers, widens `level_correction_validate` in place
+and adds the column `offset_end_m` to `level_corrections`; `level_correction_apply` can still raise on a hand-edited non-leap 29 February (the store path refuses it), and the stricter timestamp check could in theory reject legacy 24:00 or year-0000 evidence (none exists: no writer role yet);
+`docker/bootstrap-roles.sql` re-narrows them after a restore. Migration 0108 itself changed no table, column or trigger. The table is not
 restricted DHM data, but it carries free-text reasons and names (`requested_by`, `surveyed_by`), so it follows the
 manual-stage pattern: excluded from the blanket runtime `SELECT` and from the admin table browser
 (`_PROTECTED_INPUT_TABLES`); `sapphire_api` has one named `SELECT` and `sapphire_worker` none (Stage 2 grants a

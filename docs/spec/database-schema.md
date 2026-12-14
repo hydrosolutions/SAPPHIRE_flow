@@ -1758,3 +1758,17 @@ together. Also added to `stations` and used only by Stage 2: `discharge_source`
 table browser (free-text names and reasons); only `sapphire_api` has a named SELECT. The operator insert
 trigger requires READ COMMITTED isolation. `surveyed_by`/`survey_date` are required for `surveyed_datum` and
 forbidden otherwise (explicit NULL tests in the CHECK).
+
+Migration 0110 (time-linear level correction, plan M-T1) adds the method `linear_time` and the
+nullable column `offset_end_m`: the offset is interpolated linearly in time from `offset_m` at
+`valid_from` to `offset_end_m` at `valid_to` (`valid_to` required; nothing applies outside the
+half-open period; a pure time shift with no slope, pivot or stage range, clamped at +-1 m;
+`linear` stays linear in STAGE). `basis` describes the evidence, not the shape. The CHECKs
+`method`, `finite`, `bounds`, `shape`, `range` and `survey` follow this matrix (everything else is
+invalid): `constant` and `linear` estimated need a checked range and the fit period;
+`constant` surveyed has no range; `linear` surveyed states its stage range; `linear_time` has no
+range in either basis, needs the fit period when estimated, `surveyed_by` and `survey_date` when
+surveyed, and a non-NULL `offset_end_m` within +-1; `offset_end_m` is NULL for the other methods.
+A record that has a `valid_to` can never be ended by the operator (the update guard), so a
+time-linear record cannot be ended early: add a new correction instead. Downgrade refuses while
+any `linear_time` row or evidence, or a surveyed non-constant row, exists.

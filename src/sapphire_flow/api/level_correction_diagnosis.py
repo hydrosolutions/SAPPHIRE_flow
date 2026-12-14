@@ -27,6 +27,7 @@ from sapphire_flow.store.gauge_link_store import PgGaugeLinkStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import ObservationSource, QcStatus
+from sapphire_flow.types.level_correction import StageCorrectionMethod
 
 if TYPE_CHECKING:
     from sapphire_flow.types.gauge_link import GaugeLink
@@ -89,7 +90,7 @@ class TheilSenOut(DiagnosisBase):
 
 
 class CandidateOut(DiagnosisBase):
-    method: Literal["constant", "linear"]
+    method: StageCorrectionMethod
     offset_m: float
     slope: float
     pivot_stage_m: float | None
@@ -112,7 +113,7 @@ class StageOut(DiagnosisBase):
     constant: CandidateOut | None
     linear: CandidateOut | None
     linear_unavailable_reason: str | None
-    recommended: Literal["constant", "linear"] | None
+    recommended: StageCorrectionMethod | None
     recommendation_note: str
     share_recent_above_range: float | None
     share_recent_below_range: float | None

@@ -66,17 +66,30 @@ def test_level_correction_helpers_are_callable_by_the_worker_only(
     from sapphire_flow.types.rating_reference import canonical_content, content_digest
     from tests.integration.store.test_level_correction_evidence import record_for
 
-    result = role_harness.run_bootstrap("api-fixture", "worker-fixture")
-    assert result.returncode == 0, result.stderr
     helpers = (
-        "public.level_correction_apply(float8,jsonb)",
+        "public.level_correction_apply(float8,jsonb,timestamptz)",
         "public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid)",
     )
+    # A restore with --no-acl leaves the default PUBLIC EXECUTE; the bootstrap must
+    # take it away again.
+    with role_harness.owner_engine.begin() as conn:
+        for helper in helpers:
+            conn.execute(sa.text(f"GRANT EXECUTE ON FUNCTION {helper} TO PUBLIC"))
+    result = role_harness.run_bootstrap("api-fixture", "worker-fixture")
+    assert result.returncode == 0, result.stderr
     with role_harness.owner_engine.connect() as conn, conn.begin():
         native_pair(
             conn, level=0.05, open_curve=True, correction=lambda sid: record_for(sid)
         )
         for helper in helpers:
+            acl = conn.scalar(
+                sa.text(
+                    "SELECT proacl::text FROM pg_proc "
+                    "WHERE oid = CAST(:f AS regprocedure)"
+                ),
+                {"f": helper},
+            )
+            assert not any(e.startswith("=") for e in acl.strip("{}").split(",")), acl
             assert conn.scalar(
                 sa.text(
                     "SELECT has_function_privilege('sapphire_worker', :f, 'EXECUTE')"

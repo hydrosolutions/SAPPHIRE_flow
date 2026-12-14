@@ -121,7 +121,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0105 stores the CHWRR daily-discharge reference table (M0b).
 # Migration 0106 appends the dated native rating selection register.
 # Migration 0109 adds the gauge-link tables (gauge-link plan M1).
-_RELEASE_B_HEAD = "0109"
+# Migration 0110 adds the time-linear level-correction method (plan M-T1).
+_RELEASE_B_HEAD = "0110"
 
 
 def _down_revisions() -> dict[str, str | None]:
