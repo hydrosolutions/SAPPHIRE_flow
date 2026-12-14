@@ -17,8 +17,13 @@ checkpoint. Writes only under --out: `forecasts.parquet` (Plan 804 long table,
 valid time = step END, plus `icon_filled_days`), `failures.parquet` (one row per
 gauge without a forecast, with a reason code) and `heartbeat.parquet` (one row
 per run). Anticipated problems are failure rows, never exceptions. A rerun of
-the same issue replaces that issue's rows. An issue older than 12 h at start is
-recorded `missed` and not run (`--allow-missed` replays old issues, for tests).
+the same issue is refused (exit 3, nothing written) unless `--replace` is given.
+Any manual run is a replay (`run_mode = replay` in its heartbeat; only `--auto`
+writes `live`); a replay of an issue with rows merges per gauge and never reduces
+what the issue has (exit 3 and nothing written if it forecast nothing). A manual
+run that cannot take the lock exits 4. An issue older than 12 h at start is
+recorded `missed` and not run (`--allow-missed` runs old issues, for tests);
+`missed` never overwrites rows.
 """
 
 from __future__ import annotations
@@ -58,6 +63,8 @@ log = structlog.get_logger("subdaily_shadow_run")
 TRUTH_QC = ("qc_passed", "qc_suspect", "qc_unchecked")
 PAST_FETCH_DAYS = core.PAST_DAYS + 5
 DEFAULT_HOME = Path.home() / "subdaily_shadow"
+EXIT_REFUSED = 3  # manual run refused, or a replay that would only reduce the rows
+EXIT_LOCKED = 4  # manual run could not take the lock (--auto exits 0 on lock)
 
 
 class ReadOnlyViolationError(Exception):
@@ -170,7 +177,9 @@ def make_predictor(model_dir: Path, out: Path, device: str) -> tuple[Predict, st
         statics: pl.DataFrame,
         issue: datetime,
     ) -> tuple[list[pl.DataFrame], str | None]:
-        return run_issue(fi, model, artifact, grid, issue, bundle, statics)
+        return run_issue(
+            fi, model, artifact, grid, issue, bundle, statics, require_all_members=True
+        )
 
     return predict, sha
 
@@ -191,6 +200,12 @@ def to_bundle(
         }
         for code, g in ready.items()
     }
+
+
+NO_OUTPUT_DETAIL = (
+    "model returned no forecast for the gauge (empty result, or fewer member "
+    "outputs than the 21 inputs)"
+)
 
 
 def forecast_gauges(
@@ -231,13 +246,22 @@ def forecast_gauges(
             for c in ready
         }
     if not tables:
+        failures.update(
+            {
+                c: sc.GaugeFailure(
+                    reason=sc.Reason.MODEL_FAILURE, detail=NO_OUTPUT_DETAIL
+                )
+                for c in ready
+                if c not in failures
+            }
+        )
         return None, failures
     table = pl.concat(tables).filter(pl.col("model") == MODEL)
     got = set(table["station_code"].unique().to_list())
     for code in ready:
         if code not in got and code not in failures:
             failures[code] = sc.GaugeFailure(
-                reason=sc.Reason.MODEL_FAILURE, detail="model returned no output"
+                reason=sc.Reason.MODEL_FAILURE, detail=NO_OUTPUT_DETAIL
             )
     filled = pl.DataFrame(
         {
@@ -270,6 +294,7 @@ class RunConfig:
     allow_missed: bool
     missed_after: timedelta
     device: str
+    replace: bool = False
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -289,6 +314,8 @@ def write_outputs(
     finished: datetime,
     status: str,
     checkpoint_sha: str,
+    run_mode: str = sc.RUN_LIVE,
+    kept_failures: pl.DataFrame | None = None,
 ) -> None:
     """The only writes of the run; every path is under `out`."""
     sc.append_for_issue(
@@ -296,9 +323,10 @@ def write_outputs(
         sc.empty_forecasts() if forecasts is None else forecasts,
         issue,
     )
-    sc.append_for_issue(
-        out / "failures.parquet", sc.failure_rows(issue, failures, finished), issue
-    )
+    failure_table = sc.failure_rows(issue, failures, finished)
+    if kept_failures is not None:
+        failure_table = pl.concat([failure_table, kept_failures])
+    sc.append_for_issue(out / "failures.parquet", failure_table, issue)
     beat = pl.DataFrame(
         [
             {
@@ -309,13 +337,21 @@ def write_outputs(
                 "n_forecast_gauges": (
                     forecasts["station_code"].n_unique() if forecasts is not None else 0
                 ),
-                "n_failed_gauges": len(failures),
+                "n_failed_gauges": failure_table["station_code"].n_unique(),
                 "checkpoint_sha256": checkpoint_sha,
+                "run_mode": run_mode,
             }
         ],
         schema=sc.HEARTBEAT_SCHEMA,
     )
     sc.append_for_issue(out / "heartbeat.parquet", beat, issue)
+
+
+def rerun_hint(issue: datetime) -> str:
+    return (
+        f"rerun by hand with: subdaily_shadow_run.py --issue "
+        f"{issue:%Y-%m-%dT%H:%MZ} --replace --allow-missed (see the runbook)"
+    )
 
 
 def already_produced(out: Path, issue: datetime) -> bool:
@@ -343,7 +379,7 @@ def run(
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log.info("shadow.locked_by_another_run")
+            log.warning("shadow.locked_by_another_run", auto=cfg.auto)
             return RunResult(
                 issue=cfg.issue or sc.latest_nominal_cycle(clock()),
                 status="locked",
@@ -371,6 +407,19 @@ def _run_locked(
         log.info("shadow.already_produced", issue=issue.isoformat())
         return RunResult(issue=issue, status="skipped", forecasts=None, failures={})
     codes = cfg.gauges
+    existing = sc.issue_has_rows(cfg.out, issue)
+    refused = RunResult(issue=issue, status="refused", forecasts=None, failures={})
+    if existing and not cfg.replace and not cfg.auto:
+        # `--auto` may heal forecast rows left without a heartbeat by a crash;
+        # a manual run never touches an issue that already has rows
+        log.error(
+            "shadow.issue_has_rows_use_replace",
+            issue=issue.isoformat(),
+            fix=rerun_hint(issue),
+        )
+        return refused
+    # only the scheduled `--auto` path writes live; any manual run is a replay
+    run_mode = sc.RUN_LIVE if cfg.auto else sc.RUN_REPLAY
 
     def finish(
         status: str,
@@ -381,14 +430,40 @@ def _run_locked(
         n_forecast = 0 if forecasts is None else forecasts["station_code"].n_unique()
         if sc.is_infrastructure_failure(codes, n_forecast, failures):
             status = "infrastructure_failure"
-            if not sc.is_missed(issue, clock(), cfg.missed_after):
-                # no heartbeat: the scheduled mode must retry this issue
+            if (run_mode == sc.RUN_REPLAY and existing) or not sc.is_missed(
+                issue, clock(), cfg.missed_after
+            ):
+                # no heartbeat: the scheduled mode must retry this issue; a failed
+                # replay never overwrites the rows it was meant to replace
                 log.error("shadow.infrastructure_failure_will_retry")
                 return RunResult(
                     issue=issue, status=status, forecasts=None, failures=failures
                 )
+        kept_failures: pl.DataFrame | None = None
+        if run_mode == sc.RUN_REPLAY and existing:
+            if n_forecast == 0 or forecasts is None:
+                log.error(
+                    "shadow.replay_forecast_nothing_nothing_written",
+                    issue=issue.isoformat(),
+                )
+                return RunResult(
+                    issue=issue, status="refused", forecasts=None, failures=failures
+                )
+            forecasts, failures, kept_failures = sc.merge_replay(
+                cfg.out, issue, forecasts, failures, codes
+            )
+            n_forecast = forecasts["station_code"].n_unique()
         write_outputs(
-            cfg.out, issue, forecasts, failures, started, clock(), status, sha
+            cfg.out,
+            issue,
+            forecasts,
+            failures,
+            started,
+            clock(),
+            status,
+            sha,
+            run_mode,
+            kept_failures,
         )
         log.info(
             "shadow.issue_done",
@@ -405,9 +480,17 @@ def _run_locked(
         failure = sc.GaugeFailure(
             reason=sc.Reason.INTERNAL_ERROR, detail=f"database: {str(exc)[:200]}"
         )
-        return finish("database_unavailable", None, dict.fromkeys(codes, failure))
+        return finish("infrastructure_failure", None, dict.fromkeys(codes, failure))
 
     if sc.is_missed(issue, started, cfg.missed_after) and not cfg.allow_missed:
+        if existing:
+            # `missed` carries no forecasts: it must never replace existing rows
+            log.error(
+                "shadow.missed_would_overwrite",
+                issue=issue.isoformat(),
+                fix=rerun_hint(issue),
+            )
+            return refused
         failure = sc.GaugeFailure(
             reason=sc.Reason.MISSED,
             detail=f"cycle older than {cfg.missed_after} at {started}",
@@ -556,6 +639,14 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
     ap.add_argument("--wait-icon-minutes", type=float, default=0.0)
     ap.add_argument("--allow-missed", action="store_true")
     ap.add_argument(
+        "--replace",
+        action="store_true",
+        help="allow a run for an issue that already has rows. Any manual run is a "
+        "replay (heartbeat run_mode replay: excluded from the scoreboard, ignored by "
+        "the dead-man's freshness check); a replay keeps the rows of gauges it does "
+        "not forecast again. Without it such a run is refused.",
+    )
+    ap.add_argument(
         "--missed-after-hours",
         type=float,
         default=sc.MISSED_AFTER.total_seconds() / 3600,
@@ -573,6 +664,7 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
         issue=sc.parse_issue(a.issue) if a.issue else None,
         wait_icon=timedelta(minutes=a.wait_icon_minutes),
         allow_missed=a.allow_missed,
+        replace=a.replace,
         missed_after=timedelta(hours=a.missed_after_hours),
         device=a.device,
     )
@@ -604,6 +696,15 @@ def main(argv: list[str] | None = None) -> int:
     for code, f in sorted(result.failures.items()):
         print(f"  {code}: {f.reason.value}: {f.detail}")
     print(CAVEAT)
+    if result.status == "refused":
+        print(
+            "refused, nothing written: the issue already has rows and --replace was "
+            "not given, or the replay forecast nothing (see the log)"
+        )
+        return EXIT_REFUSED
+    if result.status == "locked" and not cfg.auto:
+        print("locked: the scheduled job is running, nothing was done; retry later")
+        return EXIT_LOCKED
     return 1 if result.status == "infrastructure_failure" else 0
 
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -76,6 +76,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sh = ex.add_parser("shadow")
     sh.add_argument("--shadow-dir", required=True, type=Path)
     sh.add_argument("--output", required=True, type=Path)
+    sh.add_argument(
+        "--include-replays",
+        action="store_true",
+        help="keep issues whose heartbeat run_mode is replay (default: excluded)",
+    )
     hf = ex.add_parser("hourly-files")
     hf.add_argument("--hourly-dir", required=True, type=Path, action="append")
     hf.add_argument("--start", required=True, type=_utc)
@@ -98,8 +103,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
     sc.add_argument("--shadow-failures", type=Path, default=None)
     sc.add_argument("--shadow-heartbeat", type=Path, default=None)
-    sc.add_argument("--window-start", type=_utc, default=None)
-    sc.add_argument("--window-end", type=_utc, default=None)
+    sc.add_argument(
+        "--window-start",
+        type=_utc,
+        default=None,
+        help="first shadow issue scored (scores.parquet and the shadow report); "
+        "default: first shadow or heartbeat issue",
+    )
+    sc.add_argument(
+        "--window-end",
+        type=_utc,
+        default=None,
+        help="last shadow issue scored; default: last shadow or heartbeat issue",
+    )
     sc.add_argument("--output-dir", type=Path, required=True)
 
     rp = sub.add_parser("report")
@@ -172,14 +188,25 @@ def _run_extract_db(args: argparse.Namespace) -> None:
 
 
 def _run_extract_shadow(args: argparse.Namespace) -> None:
+    frame = pl.read_parquet(args.shadow_dir / "forecasts.parquet")
+    heartbeat_path = args.shadow_dir / "heartbeat.parquet"
+    replays = (
+        []
+        if args.include_replays or not heartbeat_path.exists()
+        else shadow_view.replay_issues(pl.read_parquet(heartbeat_path))
+    )
+    excluded = frame.filter(pl.col("issue_time_utc").is_in(replays))
     table = extract.shadow_forecasts_to_long(
-        pl.read_parquet(args.shadow_dir / "forecasts.parquet")
+        frame.filter(~pl.col("issue_time_utc").is_in(replays))
     )
     table.write_parquet(args.output)
+    n_excluded = excluded["issue_time_utc"].n_unique()
+    sys.stdout.write(f"replay issues excluded: {n_excluded}\n")
     log.info(
         "scoreboard.extract_shadow",
         rows=table.height,
         issues=table["issue_time_utc"].n_unique(),
+        replay_issues_excluded=n_excluded,
         models=sorted(table["model"].unique().to_list()),
     )
 
@@ -189,7 +216,8 @@ def _run_extract_hourly_files(args: argparse.Namespace) -> None:
     codes = args.station_code or sorted(
         {p.name for d in dirs for p in (d / "q_hourly").iterdir() if p.is_dir()}
     )
-    years = range(args.start.year, args.end.year + 1)
+    # end-stamped hours: the first hour of a year sits in the previous year's file
+    years = range((args.start - timedelta(hours=1)).year, args.end.year + 1)
     truth = extract.hourly_files_to_truth(dirs, codes, years).filter(
         (pl.col("valid_time_utc") >= args.start)
         & (pl.col("valid_time_utc") <= args.end)
@@ -232,8 +260,20 @@ def _run_levels(args: argparse.Namespace) -> None:
     pl.concat(parts).write_parquet(args.output)
 
 
+def _cut_shadow_window(table: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
+    """An explicit `--window-start/--window-end` cuts the shadow tables only (BAFU
+    runs issued before the window are still needed to pair)."""
+    if extract.ICON_COLUMN not in table.columns:
+        return table
+    if args.window_start is not None:
+        table = table.filter(pl.col("issue_time_utc") >= args.window_start)
+    if args.window_end is not None:
+        table = table.filter(pl.col("issue_time_utc") <= args.window_end)
+    return table
+
+
 def _run_score(args: argparse.Namespace) -> None:
-    raw_tables = [pl.read_parquet(p) for p in args.forecasts]
+    raw_tables = [_cut_shadow_window(pl.read_parquet(p), args) for p in args.forecasts]
     tables = [parse_forecast_table(t) for t in raw_tables]
     truth = pl.read_parquet(args.truth)
     levels = pl.read_parquet(args.levels)
@@ -281,6 +321,13 @@ def _run_score(args: argparse.Namespace) -> None:
     log.info("scoreboard.scored", rows=scores.height, output_dir=str(args.output_dir))
 
 
+def _write_empty_shadow_report(args: argparse.Namespace, why: str) -> None:
+    text = f"{shadow_view.LATENCY_CAVEAT}\n\n{why}; no shadow report.\n"
+    (args.output_dir / "shadow_report.md").write_text(text)
+    sys.stdout.write(text)
+    log.warning("scoreboard.shadow_report_empty", why=why)
+
+
 def _shadow_report(
     args: argparse.Namespace,
     raw_tables: list[pl.DataFrame],
@@ -298,6 +345,11 @@ def _shadow_report(
     ]
     shadow = [t for t in with_icon if extract.ICON_COLUMN in t.columns]
     if not shadow:
+        return
+    if not any(t.height for t in shadow):
+        _write_empty_shadow_report(
+            args, "No shadow forecasts in the input or the window"
+        )
         return
     model = shadow_view.pick_shadow_model(shadow)
     heartbeat = (
@@ -318,6 +370,16 @@ def _shadow_report(
         else t
         for t in with_icon
     ]
+    shadow_in_window = [
+        t for t in in_window if extract.ICON_COLUMN in t.columns and t.height
+    ]
+    if not shadow_in_window:
+        _write_empty_shadow_report(
+            args,
+            "No shadow forecasts fall in the window "
+            f"{start:%Y-%m-%d %H}Z to {end:%Y-%m-%d %H}Z",
+        )
+        return
     forecast_gauge_issues = sum(
         t.filter(pl.col("model") == model)
         .select("station_code", "issue_time_utc")
@@ -329,6 +391,9 @@ def _shadow_report(
     raw_failures = (
         pl.read_parquet(args.shadow_failures) if args.shadow_failures else None
     )
+    replays = shadow_view.replay_issues(heartbeat) if heartbeat is not None else []
+    if raw_failures is not None and replays:
+        raw_failures = raw_failures.filter(~pl.col("issue_time_utc").is_in(replays))
     sections: list[tuple[int, list[shadow_view.IconGroup]]] = []
     for g in grids:
         lv = {
@@ -361,11 +426,8 @@ def _shadow_report(
         if heartbeat is None
         else shadow_view.heartbeat_line(heartbeat, start, end),
         window=(start, end),
-        n_issues=max(
-            t["issue_time_utc"].n_unique()
-            for t in in_window
-            if extract.ICON_COLUMN in t.columns and t.height
-        ),
+        n_issues=max(t["issue_time_utc"].n_unique() for t in shadow_in_window),
+        replays_excluded=sum(start <= r <= end for r in replays),
     )
     (args.output_dir / "shadow_report.md").write_text(text)
     sys.stdout.write(text)

@@ -19,8 +19,12 @@ A cycle already listed when the probe first sees it gets a row with status
 Needs only httpx (stdlib otherwise). The few adapter constants are vendored
 (allowlist tokens, 120 h horizon, 1 h step); a unit test pins the tokens to the
 adapter's PARAM_GROUPS. Items ordered by id: the walk jumps to a cycle with a
-crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end; it falls
-back to the adapter-style `datetime` range walk if that is rejected.
+crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end. There is no
+fallback: if the catalogue rejects the cursor the HTTP error propagates and the poll
+fails (message on stderr, exit 1). A reference slot at least 8 h old, inside the
+catalogue's range, with zero listed items gets ONE `ERROR` event line per slot
+(remembered in the state file; stderr, exit 1 only on the poll that logs it). The
+8 h threshold sits above the ~6.5 h at which the database holds a cycle.
 """
 
 from __future__ import annotations
@@ -57,6 +61,8 @@ MAX_PAGES = 400
 REQUEST_PAUSE_S = 0.2
 
 MAX_POLL_GAP = timedelta(minutes=20)
+UNLISTED_ERROR_AFTER = timedelta(hours=8)
+ERROR_PREFIX = "ERROR "
 CSV_NAME = "icon_probe_cycles.csv"
 STATE_NAME = "icon_probe_state.json"
 CSV_COLUMNS: tuple[str, ...] = (
@@ -326,7 +332,23 @@ class Stac:
 
 
 def load_state(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text()) if path.exists() else {"cycles": {}}
+    """The state file; an unreadable part falls back to empty (one stderr line)."""
+    if not path.exists():
+        return {"cycles": {}}
+    try:
+        state = json.loads(path.read_text())
+    except ValueError:
+        state = None
+    if not isinstance(state, dict):
+        print(f"state file unreadable ({path.name}): starting empty", file=sys.stderr)
+        return {"cycles": {}}
+    if not isinstance(state.get("cycles"), dict):
+        state["cycles"] = {}
+    errors = state.get("unlisted_errors", [])
+    if not isinstance(errors, list):
+        print("state unlisted_errors unreadable: reset", file=sys.stderr)
+        state["unlisted_errors"] = []
+    return state
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
@@ -387,6 +409,7 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
         not cycles or last_poll is None or now - parse_ts(last_poll) > MAX_POLL_GAP
     )
     expected = expected_keys()
+    errored: set[str] = set(state.get("unlisted_errors", []))
     oldest = stac.oldest_reference()
     events: list[str] = [
         f"poll now={fmt_ts(now)} catalogue_oldest_ref={oldest and fmt_ts(oldest)}"
@@ -399,6 +422,18 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
             continue
         if entry is None:
             if not stac.is_listed(ref):
+                if (
+                    now - ref >= UNLISTED_ERROR_AFTER
+                    and key not in errored
+                    and (oldest is None or ref >= oldest)
+                ):
+                    errored.add(key)
+                    age_h = (now - ref).total_seconds() / 3600
+                    events.append(
+                        f"{ERROR_PREFIX}no items listed for ref={key}, "
+                        f"{age_h:.1f} h old (catalogue oldest ref="
+                        f"{oldest and fmt_ts(oldest)})"
+                    )
                 continue
             entry = cycles[key] = {
                 "first_listed": None if first_run else fmt_ts(now),
@@ -437,6 +472,7 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
     # forget finished cycles beyond the 4-slot window to keep the state small
     window = {fmt_ts(r) for r in recent_slots(now, 8)}
     state["cycles"] = {k: v for k, v in cycles.items() if k in window or not v["done"]}
+    state["unlisted_errors"] = sorted(errored & window)
     state["last_poll"] = fmt_ts(now)
     save_state(state_path, state)
     return events
@@ -453,9 +489,14 @@ def main(argv: list[str] | None = None) -> int:
         except httpx.HTTPError as exc:
             print(f"{fmt_ts(now)} poll failed: {exc!r}", file=sys.stderr)
             return 1
+    errors = [e for e in events if e.startswith(ERROR_PREFIX)]
     for e in events:
-        print(f"{fmt_ts(now)} {e}", flush=True)
-    return 0
+        print(
+            f"{fmt_ts(now)} {e}",
+            file=sys.stderr if e in errors else sys.stdout,
+            flush=True,
+        )
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

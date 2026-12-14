@@ -5,9 +5,10 @@ Reads `<out>/heartbeat.parquet` (one row per issue the runner finished, even a
 
   * every nominal issue (00/06/12/18Z) that is at least 12 h old, not older
     than 48 h and not before the first heartbeat ever has a heartbeat row, and
-  * the newest heartbeat was finished no more than 12 h + one cycle (18 h) ago, and
+  * the newest live heartbeat was finished no more than 12 h + one cycle (18 h) ago
+    (a `run_mode` replay row fills its issue but never counts for freshness), and
   * the two newest due issues are not both bad (status missed /
-    infrastructure_failure / database_unavailable, or zero forecast gauges): a
+    infrastructure_failure, or zero forecast gauges): a
     single hiccup is tolerated.
 
 Healthy: pings the off-box Healthchecks URL (a stopped or dead host then stops
@@ -35,7 +36,8 @@ CYCLE = timedelta(hours=6)
 DUE_AFTER = timedelta(hours=12)
 WINDOW = timedelta(hours=48)
 MAX_BEAT_AGE = DUE_AFTER + CYCLE
-BAD_STATUSES = frozenset({"missed", "infrastructure_failure", "database_unavailable"})
+BAD_STATUSES = frozenset({"missed", "infrastructure_failure"})
+REPLAY = "replay"
 DEFAULT_URL_FILE = Path.home() / "SAPPHIRE_flow" / "secrets" / "subdaily_deadman_url"
 
 
@@ -45,6 +47,7 @@ class Beat:
     finished: datetime
     n_forecast_gauges: int
     status: str
+    run_mode: str = "live"
 
     @property
     def bad(self) -> bool:
@@ -112,7 +115,12 @@ def evaluate(beats: list[Beat], now: datetime) -> Verdict:
     missing = tuple(
         t for t in due_issues(now) if t not in have and first is not None and t >= first
     )
-    newest = max(beats, key=lambda b: b.finished, default=None)
+    # a replay (manual `--replace` rerun) must not mask a stopped schedule
+    newest = max(
+        (b for b in beats if b.run_mode != REPLAY),
+        key=lambda b: b.finished,
+        default=None,
+    )
     age = now - newest.finished if newest else None
     newest_issue = max(beats, key=lambda b: b.issue, default=None)
     due = set(due_issues(now))
@@ -140,13 +148,18 @@ def read_beats(path: Path) -> list[Beat]:
 
     if not path.exists():
         return []
-    df = pl.read_parquet(
-        path,
-        columns=["issue_time_utc", "run_finished_utc", "n_forecast_gauges", "status"],
-    )
+    columns = ["issue_time_utc", "run_finished_utc", "n_forecast_gauges", "status"]
+    has_mode = "run_mode" in pl.scan_parquet(path).collect_schema().names()
+    df = pl.read_parquet(path, columns=[*columns, *(["run_mode"] if has_mode else [])])
     return [
-        Beat(issue=_utc(i), finished=_utc(f), n_forecast_gauges=int(n), status=str(st))
-        for i, f, n, st in df.iter_rows()
+        Beat(
+            issue=_utc(row[0]),
+            finished=_utc(row[1]),
+            n_forecast_gauges=int(row[2]),
+            status=str(row[3]),
+            run_mode=str(row[4]) if len(row) > 4 and row[4] else "live",
+        )
+        for row in df.iter_rows()
     ]
 
 
