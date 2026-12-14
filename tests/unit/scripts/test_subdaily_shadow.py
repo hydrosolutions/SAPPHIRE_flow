@@ -771,18 +771,23 @@ class TestInfrastructureFailures:
 
 
 class TestRerunAndRoster:
-    def test_rerun_without_forecasts_removes_the_old_forecast_rows(
+    def test_replay_that_forecasts_nothing_keeps_the_old_rows(
         self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         out = tmp_path / "out"
         TestRun().run(out)
-        assert pl.read_parquet(out / "forecasts.parquet").height > 0
+        before = {
+            n: pl.read_parquet(out / f"{n}.parquet")
+            for n in ("forecasts", "failures", "heartbeat")
+        }
+        assert before["forecasts"].height > 0
         monkeypatch.setattr(
             sr, "fetch_raw", lambda *_a, **_k: raw(future=future().clear())
         )
-        again = TestRun().run(out, replace=True)
-        assert again.forecasts is None
-        assert pl.read_parquet(out / "forecasts.parquet").is_empty()
+        again = TestRun().run(out, replace=True)  # data failures only
+        assert again.status == "refused"
+        for n, frame in before.items():
+            assert pl.read_parquet(out / f"{n}.parquet").equals(frame)
 
     def test_no_gauge_is_both_forecast_and_failed(
         self, tmp_path: Path, patched: None
@@ -1242,7 +1247,7 @@ class TestRefuseAndReplay:
         old.write_parquet(out / "heartbeat.parquet")
         self._go(out)
         beat = pl.read_parquet(out / "heartbeat.parquet").sort("issue_time_utc")
-        assert beat["run_mode"].to_list() == [None, "live"]
+        assert beat["run_mode"].to_list() == [None, "replay"]
         assert beat["status"].to_list() == ["ok", "ok"]
 
     def test_main_exits_nonzero_when_refused(
@@ -1255,3 +1260,131 @@ class TestRefuseAndReplay:
         )
         assert code == 3
         assert "refused" in capsys.readouterr().out
+
+
+class TestReplayMerge:
+    GAUGES = ["2009", "2011"]
+
+    def _go(self, out: Path, **over: Any) -> sr.RunResult:
+        @contextmanager
+        def connect():  # noqa: ANN202
+            yield FakeEngineConnection()
+
+        now = over.pop("now", ISSUE + timedelta(minutes=40))
+        return sr.run(
+            cfg(out, self.GAUGES, **over),
+            clock=lambda: now,
+            connect=connect,
+            make_predict=lambda: (fake_predict, "abc"),
+        )
+
+    def _fetch(self, monkeypatch: pytest.MonkeyPatch, bad: set[str]) -> None:
+        def fetch_raw(
+            _s: Any, _st: Any, code: str, _i: datetime, _d: Path, _l: Any = None
+        ) -> sc.RawGaugeData:
+            return raw(future=future().clear()) if code in bad else raw()
+
+        monkeypatch.setattr(sr, "fetch_raw", fetch_raw)
+
+    def test_replay_keeps_rows_of_gauges_it_did_not_forecast_again(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        self._fetch(monkeypatch, bad=set())
+        self._go(out)
+        first = pl.read_parquet(out / "forecasts.parquet")
+        assert set(first["station_code"]) == set(self.GAUGES)
+        self._fetch(monkeypatch, bad={"2011"})
+        got = self._go(out, replace=True)
+        assert got.status == "ok"
+        after = pl.read_parquet(out / "forecasts.parquet")
+        assert after.height == first.height  # 2011 kept, 2009 replaced
+        assert set(after["station_code"]) == set(self.GAUGES)
+        # a gauge that forecast in the original gets no failure row from the replay
+        assert pl.read_parquet(out / "failures.parquet").height == 0
+        beat = pl.read_parquet(out / "heartbeat.parquet")
+        assert beat["n_forecast_gauges"].to_list() == [2]
+        assert beat["run_mode"].to_list() == ["replay"]
+
+    def test_replay_replaces_a_gauge_it_forecasts_again(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        self._fetch(monkeypatch, bad={"2011"})
+        self._go(out)
+        assert pl.read_parquet(out / "failures.parquet")["station_code"].to_list() == [
+            "2011"
+        ]
+        self._fetch(monkeypatch, bad=set())
+        self._go(out, replace=True)
+        assert set(pl.read_parquet(out / "forecasts.parquet")["station_code"]) == set(
+            self.GAUGES
+        )
+        assert pl.read_parquet(out / "failures.parquet").height == 0
+
+
+class TestRunModeLabel:
+    def _go(self, out: Path, **over: Any) -> sr.RunResult:
+        @contextmanager
+        def connect():  # noqa: ANN202
+            yield FakeEngineConnection()
+
+        now = over.pop("now", ISSUE + timedelta(minutes=40))
+        return sr.run(
+            cfg(out, CODES, **over),
+            clock=lambda: now,
+            connect=connect,
+            make_predict=lambda: (fake_predict, "abc"),
+        )
+
+    def test_manual_backfill_without_rows_is_a_replay(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        self._go(tmp_path / "out")
+        beat = pl.read_parquet(tmp_path / "out" / "heartbeat.parquet")
+        assert beat["run_mode"].to_list() == ["replay"]
+
+    def test_replace_without_rows_is_allowed_and_a_replay(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        got = self._go(tmp_path / "out", replace=True)
+        assert got.status == "ok"
+        beat = pl.read_parquet(tmp_path / "out" / "heartbeat.parquet")
+        assert beat["run_mode"].to_list() == ["replay"]
+
+    def test_auto_missed_with_rows_and_no_heartbeat_is_refused_with_the_command(
+        self, tmp_path: Path, patched: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        (out / "heartbeat.parquet").unlink()
+        got = self._go(out, auto=True, now=ISSUE + timedelta(hours=13), issue=ISSUE)
+        assert got.status == "refused"
+        assert "--replace --allow-missed" in caplog.text
+        assert "2026-11-13T12:00Z" in caplog.text
+
+
+class TestLockExitCode:
+    def _held(self, out: Path) -> Any:
+        import fcntl
+
+        out.mkdir(parents=True, exist_ok=True)
+        held = (out / ".lock").open("w")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        return held
+
+    def test_manual_run_that_cannot_take_the_lock_exits_4(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        out = tmp_path / "out"
+        with self._held(out):
+            code = sr.main(
+                ["--out", str(out), "--issue", "2026-11-13T12:00Z", "--allow-missed"]
+            )
+        assert code == 4
+        assert "locked" in capsys.readouterr().out
+
+    def test_auto_run_that_cannot_take_the_lock_exits_0(self, tmp_path: Path) -> None:
+        out = tmp_path / "out"
+        with self._held(out):
+            assert sr.main(["--out", str(out), "--auto"]) == 0

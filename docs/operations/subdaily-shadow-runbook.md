@@ -6,7 +6,7 @@ The shadow runner writes one heartbeat row per nominal issue (00/06/12/18Z) to
 **Healthy** = every nominal issue that is 12 to 48 h old has a heartbeat row, and the newest heartbeat
 finished no more than 18 h ago (12 h + one cycle). Otherwise it is red and names the missing issues.
 It is also red when the two newest due issues are both bad: status `missed` or `infrastructure_failure`, or zero
-forecast gauges. A heartbeat row with `run_mode = replay` (a manual `--replace` rerun, see "Safe rerun") fills its
+forecast gauges. A heartbeat row with `run_mode = replay` (any manual run, see "Safe rerun") fills its
 issue but never counts for the 18 h freshness check, so a replay cannot hide a stopped schedule. Heartbeat files
 written before the `run_mode` column existed read as `live`. One bad issue is tolerated. A low but non-zero gauge count
 never alerts. An unreadable or corrupt heartbeat file is red (`heartbeat unreadable: <type>`).
@@ -64,33 +64,55 @@ Check their size now and then (`ls -lh ~/Library/Logs/sapphire-*.log`); when one
    print(pl.read_parquet(os.path.expanduser("~/subdaily_shadow/heartbeat.parquet")).tail(8))
    PY
    ```
-6. Fix the cause, then see "Safe rerun". A single hole stays red until the issue is 48 h old unless it is rerun.
+6. A repeating `shadow.missed_would_overwrite` line (every 15 minutes, exit 3) means an issue older than 12 h has forecast rows but
+   no heartbeat row (a crash between the writes). Nothing is wrong with the data: run the replay command of "Safe rerun" for that
+   issue (`--issue <that issue> --replace --allow-missed`); its heartbeat row ends the alert.
+7. ICON probe silent or noisy? Its logs are `~/icon_probe/probe.log` (events) and `~/icon_probe/probe.err.log` (stderr): a line
+   `ERROR no items listed for ref=...` is written once per reference slot that is still unlisted 8 h after nominal while the
+   catalogue's oldest reference is older (the database holds a cycle about 6.5 h after nominal, so earlier is not an error);
+   the probe exits 1 only on the poll that writes it.
+8. Fix the cause, then see "Safe rerun". A single hole stays red until the issue is 48 h old unless it is rerun.
 
 ## Safe rerun
 
-The shadow tables of one issue are replaced as a unit, so a rerun is idempotent but destructive for the issue it hits. Therefore:
+An issue's rows are never reduced by a rerun. Rules:
 
 * The scheduled `--auto` run needs nothing: while an issue has no heartbeat it is retried every 15 minutes (until 12 h after nominal).
-* A manual run for an issue that already has a heartbeat row or forecast rows is **refused** (exit code 3, nothing written).
-  This includes an old `--issue` that would otherwise be recorded `missed`: `missed` never overwrites rows.
-* To rerun on purpose add `--replace`; for an issue older than 12 h also `--allow-missed`, otherwise it is still refused. The
-  wrapper takes no extra arguments, so run the same container command by hand (as `sapphire` on the mini, `RECAP_DG_CLIENT_TOKEN`
-  exported as for any compose run there):
+  Only `--auto` writes `run_mode = live`. **Every manual run (any `--issue` run, with or without rows) is a replay**
+  (`run_mode = replay`).
+* A manual run for an issue that already has a heartbeat row or forecast rows is **refused** (exit code 3, nothing written)
+  unless `--replace` is given. This includes an old `--issue` that would otherwise be recorded `missed`: `missed` never
+  overwrites rows. `--replace` on an issue without rows is allowed and is also a replay. For an issue older than 12 h also
+  pass `--allow-missed`, otherwise it is still refused.
+* What a replay does with an issue that has rows, per gauge: a gauge the replay forecasts again is **replaced** (new forecast rows,
+  no failure row); a gauge the replay does not forecast **keeps its old forecast rows** and gets no failure row from the replay;
+  gauges without old forecasts get the replay's failure rows. The heartbeat row is replaced by the replay's (`replay`, with the
+  merged forecast-gauge count). A replay that forecasts **nothing** writes nothing and exits 3 (log
+  `shadow.replay_forecast_nothing_nothing_written`); a replay that hits an infrastructure failure also writes nothing (exit 1).
+* A replay is **excluded from the scoreboard** by default (`extract shadow` prints `replay issues excluded: N`;
+  `--include-replays` keeps them) and ignored by the dead-man's freshness check. Its forecasts may use data that arrived after the
+  nominal time, so it is not a like-for-like sample. Replaying the newest issue replaces its live heartbeat row, so the freshness
+  margin drops by up to one cycle until the next scheduled run.
+* If `--auto` finds forecast rows without a heartbeat (a crash between the writes) it redoes the issue as a normal live run, unless
+  the issue is already older than 12 h: then it refuses every 15 minutes (exit 3, the dead-man goes red, log
+  `shadow.missed_would_overwrite` with the command to run). Fix it with the replay command below.
+* Exit codes of `subdaily_shadow_run.py`: 0 done, skipped (`--auto`, already produced) or `--auto` found the lock held;
+  1 infrastructure failure; 2 bad arguments; 3 refused (see above); **4 a manual run could not take the lock** because the scheduled
+  job is running (nothing was done: retry in a few minutes).
 
-  ```bash
-  export PATH=/usr/local/bin:$PATH DOCKER_HOST=unix:///var/run/docker.sock
-  cd ~/SAPPHIRE_flow && docker compose -f docker-compose.yml -f docker-compose.macmini.yml run --rm --no-deps -T \
-    -v ~/shadow_work:/m3:ro -v ~/bafu_hourly:/bafu_hourly:ro -v ~/bafu_hourly_live:/bafu_hourly_live:ro \
-    -v ~/subdaily_shadow/model:/model:ro -v ~/subdaily_shadow:/out \
-    prefect-worker python /m3/subdaily_shadow_run.py --out /out --hourly-dir /bafu_hourly --live-dir /bafu_hourly_live \
-    --model-dir /model --issue 2026-12-12T12:00Z --replace --allow-missed
-  ```
+The replay command: the wrapper takes no extra arguments, so run the same container command by hand (as `sapphire` on the mini,
+`RECAP_DG_CLIENT_TOKEN` exported as for any compose run there):
 
-  Without `--replace` the same command is the safe way to look: it exits 3 and writes nothing if the issue already has rows.
-* The replaced issue's heartbeat records `run_mode = replay` (scheduled runs record `live`). A replay is **excluded from the
-  scoreboard** by default (`extract shadow` prints `replay issues excluded: N`; `--include-replays` keeps them) and ignored by the
-  dead-man's freshness check. Its forecasts may use data that arrived after the nominal time, so it is not a like-for-like sample.
-* If `--auto` finds forecast rows without a heartbeat (a crash between the writes) it just redoes the issue as a normal live run.
+```bash
+export PATH=/usr/local/bin:$PATH DOCKER_HOST=unix:///var/run/docker.sock
+cd ~/SAPPHIRE_flow && docker compose -f docker-compose.yml -f docker-compose.macmini.yml run --rm --no-deps -T \
+  -v ~/shadow_work:/m3:ro -v ~/bafu_hourly:/bafu_hourly:ro -v ~/bafu_hourly_live:/bafu_hourly_live:ro \
+  -v ~/subdaily_shadow/model:/model:ro -v ~/subdaily_shadow:/out \
+  prefect-worker python /m3/subdaily_shadow_run.py --out /out --hourly-dir /bafu_hourly --live-dir /bafu_hourly_live \
+  --model-dir /model --issue 2026-12-12T12:00Z --replace --allow-missed
+```
+
+Without `--replace` the same command is the safe way to look: it exits 3 and writes nothing if the issue already has rows.
 
 ## Dead-man install
 
@@ -134,9 +156,11 @@ fine here because the model's training ended before the shadow period.
 W=~/scoreboard_b3; mkdir -p $W/live $W/h802
 START=2026-12-12T00:00:00; END=2026-12-20T00:00:00      # see above
 # 1. copy the shadow files (read only) and the hourly truth files: one file per year the window touches,
-#    plus the year before START (the hour ending at 00:00 of 1 January is stored in the previous year's file)
+#    plus the year before START only when START is on 1 January (the hour ending at 00:00 of 1 January is
+#    stored in the previous year's file)
 scp sapphire@MINI:subdaily_shadow/{forecasts,failures,heartbeat}.parquet $W/
-INC=(); for Y in $(seq $((${START:0:4} - 1)) ${END:0:4}); do INC+=(--include="$Y.parquet"); done
+FIRST=${START:0:4}; [[ ${START:5:5} == 01-01 ]] && FIRST=$((FIRST - 1))
+INC=(); for Y in $(seq $FIRST ${END:0:4}); do INC+=(--include="$Y.parquet"); done
 rsync -a --include='*/' "${INC[@]}" --exclude='*' sapphire@MINI:bafu_hourly_live/q_hourly/ $W/live/q_hourly/
 rsync -a --include='*/' "${INC[@]}" --exclude='*' sapphire@MINI:bafu_hourly/q_hourly/ $W/h802/q_hourly/
 scp sapphire@MINI:bafu_hourly/event_levels.parquet $W/

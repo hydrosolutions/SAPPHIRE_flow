@@ -519,3 +519,31 @@ def issue_has_rows(out: Path, issue: datetime) -> bool:
         ):
             return True
     return False
+
+
+def merge_replay(
+    out: Path,
+    issue: datetime,
+    forecasts: pl.DataFrame,
+    failures: dict[str, GaugeFailure],
+) -> tuple[pl.DataFrame, dict[str, GaugeFailure]]:
+    """A replay never reduces what the issue already has, per gauge: a gauge the
+    replay forecast again is replaced; a gauge it did not forecast keeps its old
+    forecast rows and gets no failure row from the replay."""
+    schema = empty_forecasts().schema
+    path = out / "forecasts.parquet"
+    old = (
+        pl.read_parquet(path).filter(pl.col("issue_time_utc") == issue)
+        if path.exists()
+        else empty_forecasts()
+    )
+    again = set(forecasts["station_code"].to_list())
+    kept = old.filter(~pl.col("station_code").is_in(again))
+    merged = pl.concat(
+        [
+            kept.select(FORECAST_COLUMNS).cast(schema),
+            forecasts.select(FORECAST_COLUMNS).cast(schema),
+        ]
+    )
+    kept_gauges = set(kept["station_code"].to_list())
+    return merged, {c: f for c, f in failures.items() if c not in kept_gauges}

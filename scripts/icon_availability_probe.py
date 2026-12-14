@@ -21,8 +21,10 @@ Needs only httpx (stdlib otherwise). The few adapter constants are vendored
 adapter's PARAM_GROUPS. Items ordered by id: the walk jumps to a cycle with a
 crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end. There is no
 fallback: if the catalogue rejects the cursor the HTTP error propagates and the poll
-fails (message on stderr, exit 1). A reference slot at least 3 h old, inside the
-catalogue's range, with zero listed items gets an `ERROR` event line (stderr, exit 1).
+fails (message on stderr, exit 1). A reference slot at least 8 h old, inside the
+catalogue's range, with zero listed items gets ONE `ERROR` event line per slot
+(remembered in the state file; stderr, exit 1 only on the poll that logs it). The
+8 h threshold sits above the ~6.5 h at which the database holds a cycle.
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ MAX_PAGES = 400
 REQUEST_PAUSE_S = 0.2
 
 MAX_POLL_GAP = timedelta(minutes=20)
-UNLISTED_ERROR_AFTER = timedelta(hours=3)
+UNLISTED_ERROR_AFTER = timedelta(hours=8)
 ERROR_PREFIX = "ERROR "
 CSV_NAME = "icon_probe_cycles.csv"
 STATE_NAME = "icon_probe_state.json"
@@ -391,6 +393,7 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
         not cycles or last_poll is None or now - parse_ts(last_poll) > MAX_POLL_GAP
     )
     expected = expected_keys()
+    errored: set[str] = set(state.get("unlisted_errors", []))
     oldest = stac.oldest_reference()
     events: list[str] = [
         f"poll now={fmt_ts(now)} catalogue_oldest_ref={oldest and fmt_ts(oldest)}"
@@ -403,9 +406,12 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
             continue
         if entry is None:
             if not stac.is_listed(ref):
-                if now - ref >= UNLISTED_ERROR_AFTER and (
-                    oldest is None or ref >= oldest
+                if (
+                    now - ref >= UNLISTED_ERROR_AFTER
+                    and key not in errored
+                    and (oldest is None or ref >= oldest)
                 ):
+                    errored.add(key)
                     age_h = (now - ref).total_seconds() / 3600
                     events.append(
                         f"{ERROR_PREFIX}no items listed for ref={key}, "
@@ -450,6 +456,7 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
     # forget finished cycles beyond the 4-slot window to keep the state small
     window = {fmt_ts(r) for r in recent_slots(now, 8)}
     state["cycles"] = {k: v for k, v in cycles.items() if k in window or not v["done"]}
+    state["unlisted_errors"] = sorted(errored & window)
     state["last_poll"] = fmt_ts(now)
     save_state(state_path, state)
     return events

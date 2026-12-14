@@ -279,3 +279,25 @@ class TestPollOnce:
         assert probe.main(["--out", str(tmp_path)]) == 1
         cap = capsys.readouterr()
         assert "ERROR no items listed" in cap.err and "ERROR" not in cap.out
+
+    def test_unlisted_slot_is_reported_once_and_only_after_eight_hours(
+        self, tmp_path: Path
+    ) -> None:
+        newer = datetime(2026, 12, 14, 6, tzinfo=UTC)
+        older = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        stac = _FakeStac({older - timedelta(hours=6), newer})
+
+        def errors(now: datetime) -> list[str]:
+            events = probe.poll_once(stac, tmp_path, now)
+            return [
+                e
+                for e in events
+                if e.startswith(probe.ERROR_PREFIX) and probe.fmt_ts(older) in e
+            ]
+
+        assert errors(older + timedelta(hours=7, minutes=55)) == []
+        assert len(errors(older + timedelta(hours=8))) == 1
+        assert errors(older + timedelta(hours=8, minutes=5)) == []
+        assert errors(older + timedelta(hours=9)) == []
+        state = __import__("json").loads((tmp_path / probe.STATE_NAME).read_text())
+        assert probe.fmt_ts(older) in state["unlisted_errors"]
