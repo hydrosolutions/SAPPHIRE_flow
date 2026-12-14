@@ -1415,8 +1415,31 @@ GRANT SELECT, INSERT, UPDATE ON public.operational_weather_cache TO sapphire_wor
     ALTER DATABASE keycloak OWNER TO keycloak;
     REVOKE CONNECT ON DATABASE keycloak FROM PUBLIC;
     GRANT CONNECT ON DATABASE keycloak TO keycloak;
-    -- The existing read-only backup role (pg_read_all_data) dumps it in the same job.
-    GRANT CONNECT ON DATABASE keycloak TO sapphire_backup;
+    -- The general backup role must NOT reach it (owner 2026-12-14): converge an in-place upgrade.
+    REVOKE CONNECT ON DATABASE keycloak FROM sapphire_backup;
+\endif
+
+-- Dedicated read-only login for the keycloak dump (own secret, optional, overlay-only).
+-- It needs the keycloak database (above), so it is provisioned only when both secrets exist.
+\if :{?keycloak_password}
+\if :{?keycloak_backup_password}
+    SELECT format('ALTER ROLE sapphire_keycloak_backup PASSWORD %L', :'keycloak_backup_password')
+    WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_keycloak_backup')
+    UNION ALL
+    SELECT format(
+        'CREATE ROLE sapphire_keycloak_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+        'INHERIT NOREPLICATION PASSWORD %L',
+        :'keycloak_backup_password'
+    )
+    WHERE NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_keycloak_backup'
+    )
+    \gexec
+    ALTER ROLE sapphire_keycloak_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT
+        NOREPLICATION NOBYPASSRLS;
+    GRANT pg_read_all_data TO sapphire_keycloak_backup;
+    GRANT CONNECT ON DATABASE keycloak TO sapphire_keycloak_backup;
+\endif
 \endif
 
 -- PUBLIC keeps CONNECT by default, so `REVOKE ... FROM keycloak` alone would do nothing:

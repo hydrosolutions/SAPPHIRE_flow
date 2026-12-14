@@ -30,8 +30,8 @@ _ALL_SAPPHIRE = {
 # role -> databases it may CONNECT to once Keycloak is provisioned
 EXPECTED = {
     **{r: {"sapphire"} for r in _ALL_SAPPHIRE},
-    "sapphire_backup": {"sapphire", "keycloak"},
     "keycloak": {"keycloak"},
+    "sapphire_keycloak_backup": {"keycloak"},
 }
 DATABASES = ("sapphire", "prefect", "keycloak")
 
@@ -67,6 +67,7 @@ def with_keycloak(role_harness: _RoleBootstrapHarness) -> _RoleBootstrapHarness:
         "backup-pw-1",
         operator_password="operator-pw-1",
         keycloak_password="keycloak-pw-1",
+        keycloak_backup_password="kcbackup-pw-1",
     )
     assert result.returncode == 0, result.stderr
     return role_harness
@@ -112,6 +113,17 @@ class TestConnectMatrixWithKeycloak:
         assert h.denied(
             h.role_url("sapphire_api", "api-pw-1", dbname="keycloak"), "SELECT 1"
         )
+        assert h.denied(
+            h.role_url("sapphire_backup", "backup-pw-1", dbname="keycloak"),
+            "SELECT 1",
+        )
+        assert not h.denied(
+            h.role_url("sapphire_keycloak_backup", "kcbackup-pw-1", dbname="keycloak"),
+            "SELECT 1",
+        )
+        assert h.denied(
+            h.role_url("sapphire_keycloak_backup", "kcbackup-pw-1"), "SELECT 1"
+        )
 
     def test_keycloak_role_is_a_plain_database_owner(
         self, with_keycloak: _RoleBootstrapHarness
@@ -147,9 +159,19 @@ class TestConnectMatrixWithKeycloak:
             h.role_url("keycloak", "keycloak-pw-2", dbname="keycloak"), "SELECT 1"
         )
 
-    def test_backup_role_can_dump_the_keycloak_database(
+    def test_keycloak_backup_role_can_dump_keycloak_but_not_write_it(
         self, with_keycloak: _RoleBootstrapHarness
     ) -> None:
         h = with_keycloak
-        result = h.dump_as_backup_role("backup-pw-1", database="keycloak")
+        result = h.dump_as_backup_role(
+            "kcbackup-pw-1", database="keycloak", role="sapphire_keycloak_backup"
+        )
         assert result.returncode == 0, result.stderr
+        url = h.role_url("sapphire_keycloak_backup", "kcbackup-pw-1", dbname="keycloak")
+        assert h.denied(url, "CREATE TABLE public.x (i int)")
+
+    def test_general_backup_role_cannot_dump_keycloak(
+        self, with_keycloak: _RoleBootstrapHarness
+    ) -> None:
+        result = with_keycloak.dump_as_backup_role("backup-pw-1", database="keycloak")
+        assert result.returncode != 0

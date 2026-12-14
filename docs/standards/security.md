@@ -321,9 +321,10 @@ own network segment. Internal network only; second factor off (owner decision 20
   seeds and the realm signing key. The backup job (`flows/backup.py`) dumps it in the same
   run as `sapphire`, when the overlay sets `SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE`, to
   `keycloak_<timestamp>_<id>.dump` on the same (encrypted, separately mounted) backup
-  volume with its own retention, using the existing read-only `sapphire_backup` role (a
-  deviation from "own backup role": it already has `pg_read_all_data` and no write
-  access). A restored `sapphire` database can reactivate someone disabled since the dump,
+  volume with its own retention, using its OWN read-only login `sapphire_keycloak_backup`
+  (`pg_read_all_data`, `CONNECT` on `keycloak` only, own secret `keycloak_backup_db_password`,
+  provisioned only when the overlay supplies it). `sapphire_backup` cannot connect to
+  `keycloak`, and the new role cannot connect to `sapphire` (connect-matrix test). A restored `sapphire` database can reactivate someone disabled since the dump,
   so `docs/runbooks/sign-in-offboarding-list.txt` records every offboarding (person, time,
   operator) outside the database. Restore: restore both databases, start the API with
   `SAPPHIRE_HUMAN_OIDC_*` unset (human sign-in answers 503), replay the list through the
@@ -359,10 +360,6 @@ own network segment. Internal network only; second factor off (owner decision 20
   Mac mini, LUKS on Linux). The Keycloak dump is a raw `pg_dump` archive on the ordinary
   backups volume: it holds password hashes, TOTP seeds and the realm signing key, and
   nothing else encrypts it.
-- **Backup credential reuse (deviation from R4's own backup role).** `sapphire_backup`
-  now also reads the `keycloak` database. Accepted for the MVP by the orchestrator (2026-12-14 review round);
-  the owner confirms or rejects in the PR. Revisit (own role, own secret) before any
-  exposure.
 - The `keycloak` role keeps the default `CONNECT` on the stock `postgres` and `template1`
   databases (catalog metadata only, no application data). The DB password appears in the
   psql argument list and statement logs inside the short-lived `init` container (existing

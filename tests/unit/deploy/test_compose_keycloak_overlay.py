@@ -162,18 +162,34 @@ class TestDatabaseProvisioningAndBackup:
     def test_init_gets_the_password_file_and_secret_only_from_the_overlay(self) -> None:
         init = _overlay()["services"]["init"]
         assert init["environment"] == {
-            "SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE": "/run/secrets/keycloak_db_password"
+            "SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE": "/run/secrets/keycloak_db_password",
+            "SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE": (
+                "/run/secrets/keycloak_backup_db_password"
+            ),
         }
-        assert init["secrets"] == ["keycloak_db_password"]
+        assert init["secrets"] == [
+            "keycloak_db_password",
+            "keycloak_backup_db_password",
+        ]
 
     def test_backup_worker_dumps_the_keycloak_database_too(self) -> None:
         backup = _overlay()["services"]["prefect-worker-backup"]["environment"]
         assert backup["SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE"] == "keycloak"
+        assert backup["SAPPHIRE_BACKUP_KEYCLOAK_PGUSER"] == "sapphire_keycloak_backup"
+        assert (
+            backup["SAPPHIRE_BACKUP_KEYCLOAK_DB_PASSWORD_FILE"]
+            == "/run/secrets/keycloak_backup_db_password"
+        )
+        service = _overlay()["services"]["prefect-worker-backup"]
+        assert service["secrets"] == ["keycloak_backup_db_password"]
 
     def test_secrets_are_host_files_not_env(self) -> None:
         secrets = _overlay()["secrets"]
         assert secrets["keycloak_db_password"] == {
             "file": "./secrets/keycloak_db_password"
+        }
+        assert secrets["keycloak_backup_db_password"] == {
+            "file": "./secrets/keycloak_backup_db_password"
         }
         assert secrets["keycloak_admin_password"] == {
             "file": "./secrets/keycloak_admin_password"

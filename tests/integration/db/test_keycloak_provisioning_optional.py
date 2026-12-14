@@ -23,7 +23,10 @@ class TestWithoutKeycloakSecret:
         assert result.returncode == 0, result.stderr
         with role_harness.owner_engine.connect() as conn:
             roles = conn.execute(
-                sa.text("SELECT count(*) FROM pg_roles WHERE rolname = 'keycloak'")
+                sa.text(
+                    "SELECT count(*) FROM pg_roles "
+                    "WHERE rolname IN ('keycloak', 'sapphire_keycloak_backup')"
+                )
             ).scalar_one()
             dbs = conn.execute(
                 sa.text("SELECT count(*) FROM pg_database WHERE datname = 'keycloak'")
