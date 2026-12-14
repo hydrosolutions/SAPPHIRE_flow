@@ -2219,6 +2219,27 @@ separately exercise station/group ordinary-input consumption. The later bounded
 skill checks are routed below; components/onboarding/calibration and T1c/T3 remain held. Separate [mixed restore canaries](standards/security.md#mixed-backup-restore-canaries)
 cover local preservation/publication-health proof, not off-box recovery.
 
+### Local human sign-in (Keycloak overlay)
+
+Touches `docker-compose.keycloak.yml`, the `KEYCLOAK_*` Caddy env in `docker-compose.yml`,
+the `{$KEYCLOAK_HOST...}` block in `Caddyfile` (the Nepal cloud `Caddyfile.nepal` has none
+yet), `config/keycloak/sapphire-realm.json`, `scripts/idp_ca_bundle.sh`, the Keycloak
+section of `docker/bootstrap-roles.sql`/`.sh` plus the unconditional
+`REVOKE CONNECT ON DATABASE sapphire FROM PUBLIC`, and the Keycloak dump in
+`flows/backup.py`. Must not change: the base stack needs no Keycloak secret and `init`
+skips the role/database when the password file is unset; the Caddy block allowlists realm
+paths and answers 404 to everything else (admin console, master realm, account console,
+registration, health, metrics never routed); `caddy_data` is mounted only into `caddy`
+(the API gets ONE bundle file); issuer, `KC_HOSTNAME`, JWKS URL and the Caddy alias come
+from one host name; a new database role that must reach `sapphire` gets an explicit
+`GRANT CONNECT`. Verify: `tests/unit/deploy/test_compose_keycloak_overlay.py`,
+`tests/integration/test_idp_proxy_allowlist.py`,
+`tests/integration/db/test_sapphire_connect_matrix.py`,
+`tests/integration/db/test_keycloak_provisioning_optional.py`, the whole
+`tests/integration/db` directory (the PUBLIC revoke touches every role) and
+`tests/unit/flows/test_backup.py`. Docs: `standards/security.md` § Local human sign-in,
+`standards/cicd.md` § Local human sign-in (Keycloak), `conventions.md` service users.
+
 ### Mixed backup and publication-health isolation
 
 Follow the [mixed restore canary contract](standards/security.md#mixed-backup-restore-canaries).

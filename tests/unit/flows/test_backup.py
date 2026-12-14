@@ -1187,6 +1187,96 @@ class TestDumpDatabaseTask:
 # ---------------------------------------------------------------------------
 
 
+_TOC_KEYCLOAK = """;
+217; 1259 24610 TABLE public user_entity keycloak
+3421; 0 24610 TABLE DATA public user_entity keycloak
+"""
+
+
+def _fake_run_by_database(
+    *, keycloak_toc: str = _TOC_KEYCLOAK
+) -> tuple[MagicMock, list[str]]:
+    """pg_dump writes its target; pg_restore --list answers per file prefix."""
+    dumped_databases: list[str] = []
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "pg_dump":
+            env = kwargs["env"]
+            assert isinstance(env, dict)
+            dumped_databases.append(env["PGDATABASE"])
+            for arg in cmd:
+                if arg.startswith("--file="):
+                    Path(arg.split("=", 1)[1]).write_bytes(b"fake dump bytes")
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
+        toc = (
+            keycloak_toc
+            if Path(cmd[-1]).name.startswith("keycloak_")
+            else _TOC_WITH_ACCESS_TOKENS
+        )
+        return subprocess.CompletedProcess(cmd, returncode=0, stdout=toc, stderr="")
+
+    return MagicMock(side_effect=_fake_run), dumped_databases
+
+
+class TestKeycloakDumpInTheSameJob:
+    def test_not_dumped_when_the_overlay_env_is_unset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.delenv(backup_mod.KEYCLOAK_DATABASE_ENV, raising=False)
+        mock_run, dumped = _fake_run_by_database()
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(tmp_path / "backups"))
+        assert dumped == ["sapphire"]
+        assert list((tmp_path / "backups").glob("keycloak_*")) == []
+
+    def test_dumped_to_its_own_file_next_to_the_sapphire_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        mock_run, dumped = _fake_run_by_database()
+        backup_dir = tmp_path / "backups"
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(backup_dir))
+        assert dumped == ["sapphire", "keycloak"]
+        keycloak_files = list(backup_dir.glob("keycloak_*.dump"))
+        assert len(keycloak_files) == 1
+        assert stat.S_IMODE(keycloak_files[0].stat().st_mode) == 0o600
+        assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 1
+        assert list(backup_dir.glob("*.tmp")) == []
+
+    def test_dump_without_the_users_table_is_not_published(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(BackupValidationError, match="user_entity"),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert list(backup_dir.glob("keycloak_*")) == []
+
+    def test_retention_prunes_keycloak_dumps_independently(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        backup_dir = tmp_path / "backups"
+        backup_dir.mkdir()
+        for i in range(3):
+            old = backup_dir / f"keycloak_2026010{i + 1}_000000_0000000{i}.dump"
+            old.write_bytes(b"x")
+            os.utime(old, (1000 + i, 1000 + i))
+        mock_run, _ = _fake_run_by_database()
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(backup_dir), keep_count=2)
+        assert len(list(backup_dir.glob("keycloak_*.dump"))) == 2
+
+
 class TestCleanupOldBackupsTask:
     def _create_dumps(self, tmp_path: Path, count: int) -> list[Path]:
         files = []

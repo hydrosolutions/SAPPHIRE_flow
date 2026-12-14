@@ -366,8 +366,9 @@ Binding on the milestones below; where they conflict, this section wins, EXCEPT 
   not only the discovery document; the admin console is reachable only through
   a tested SSH tunnel (the cloud default for HTTPS is now the local CA, see R1).
 - **Browser contract, explicit:** transaction-bound S256 PKCE, `state` checked,
-  callback rejection tested; the API verifier has no token-type check, so a test
-  proves ID and refresh tokens are refused at the API (also with MFA off).
+  callback rejection tested; the API verifier already refuses any token whose `typ`
+  is not `Bearer` (shipped in #762, `human_auth.py` ~:166), so ID and refresh tokens are
+  refused in both MFA modes; the M4 test re-asserts it through the browser flow.
 - **Offboarding and restore order:** disable locally first (CLI), assert 401 with
   an unexpired bearer, then disable at the IdP. Back up the IdP database
   explicitly with the application database. After any restore, reconcile
@@ -503,6 +504,42 @@ pass. Exit check: `docker compose config` passes the existing lint/trivy gates; 
 admin console returns 404 and the discovery document 200 over HTTPS; the API starts
 with `SAPPHIRE_HUMAN_OIDC_*` set to this realm. Tests: compose structural tests, the
 negative path test (R2), the grant matrix (R3).
+
+#### M2 implementation notes (2026-12-14; branch feat/sign-in-m2-idp-container)
+
+What shipped: `docker-compose.keycloak.yml` (Keycloak 26.4.7 by digest, wrapper-read
+secrets, loopback-only admin port, management-port health check, `KEYCLOAK_HOST`/`_PORT`
+driving `KC_HOSTNAME`, the API issuer/JWKS URL and the Caddy alias), the Caddy block
+(allowlist, then 404), `scripts/idp_ca_bundle.sh`, the realm import
+`config/keycloak/sapphire-realm.json`, the `keycloak` role/database in
+`bootstrap-roles.sql` (skipped unless the overlay supplies the password), PUBLIC CONNECT
+revoked on `keycloak` and, on EVERY host, on `sapphire` (all-roles matrix test), the
+same-job Keycloak dump in `flows/backup.py` and
+`docs/runbooks/sign-in-offboarding-list.txt`. Documented in `security.md` and `cicd.md`.
+
+Findings that differ from, or add to, the plan text (all tried for real):
+
+- The healthcheck as planned works: the management port 9000 answers `/health/ready`
+  through bash `/dev/tcp` (no curl in the image); the container reports healthy.
+- Keycloak drops `:443` from `iss`, so the port is only in the issuer when it is not 443
+  (`KEYCLOAK_PORT`, empty by default). A dev Mac that already uses 80/443 (the owner's
+  does) needs a non-443 port: set `KEYCLOAK_PORT` and publish it in a local override.
+- New users without an email hit the `VERIFY_PROFILE` required action at the first login
+  and the browser flow stalls. The realm disables that action (no email reset in the MVP).
+- Caddy's CA exists as soon as the base stack loads the host block, so first run needs no
+  special start order beyond "base stack first, then extract the root". Its log line
+  "failed to install root certificate" is expected inside a container. Port 80 answers
+  308 to the HTTPS host (checked).
+- `docker compose run api` cannot be used to read the system CAs once the overlay is on
+  (it needs the very bundle being built); the script reads them from the api image.
+- The `aud` claim also carries `account` (Keycloak's roles scope); the verifier accepts
+  a list that includes the API audience. Access tokens carry `typ: Bearer`, `nbf: 0`,
+  no `amr`/`acr` meaning (MFA off), `iat`/`exp` 300 s apart.
+- Deviation: the Keycloak dump reuses the existing read-only `sapphire_backup` role
+  (it already has `pg_read_all_data` and no write access) instead of a second backup
+  role; a separate role would add a secret for no extra read restriction.
+- Not done here: `Caddyfile.nepal` has no IdP block (cloud-host activation step);
+  `read_only` container filesystem (Keycloak builds on first start); own network.
 
 ### M3. Realm lint, operator runbook, restore rehearsal (HIGH RISK: security configuration)
 

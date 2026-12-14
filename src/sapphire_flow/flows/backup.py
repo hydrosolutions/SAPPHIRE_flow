@@ -154,8 +154,6 @@ def build_pg_child_env() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 FINAL_NAME_GLOB = "sapphire_*.dump"
-_FINAL_NAME_RE = re.compile(r"^sapphire_\d{8}_\d{6}_[0-9a-f]{8}\.dump$")
-TEMP_NAME_GLOB = "sapphire_*.dump.tmp"
 LOCK_FILENAME = ".backup.lock"
 
 DUMP_TIMEOUT_S = 7200.0  # Default 2 h ceiling; a deployment may raise it via env
@@ -173,6 +171,15 @@ HEADROOM_MULTIPLIER = 2  # require >= 2x the last valid artifact's size free
 # fix actually works, not merely that pg_dump exited 0.
 _ACCESS_TOKENS_TOC_RE = re.compile(
     r"^\d+;\s+\d+\s+\d+\s+TABLE DATA\s+public\s+access_tokens\s", re.MULTILINE
+)
+
+# Local human sign-in (R4): the IdP database is dumped by the same job when the
+# overlay sets this. It holds password hashes, TOTP seeds and the realm signing key,
+# so it lands on the same (encrypted) backup volume, never in the sapphire dump.
+KEYCLOAK_DATABASE_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE"
+KEYCLOAK_PREFIX = "keycloak"
+_KEYCLOAK_USERS_TOC_RE = re.compile(
+    r"^\d+;\s+\d+\s+\d+\s+TABLE DATA\s+public\s+user_entity\s", re.MULTILINE
 )
 
 
@@ -235,14 +242,22 @@ def _backup_lock(backup_dir: Path, *, timeout_s: float) -> Iterator[None]:
         os.close(fd)
 
 
+def _final_name_re(prefix: str) -> re.Pattern[str]:
+    return re.compile(rf"^{prefix}_\d{{8}}_\d{{6}}_[0-9a-f]{{8}}\.dump$")
+
+
 def _sweep_stale_temps(
-    backup_dir: Path, *, older_than_s: float, now_ts: float
+    backup_dir: Path,
+    *,
+    older_than_s: float,
+    now_ts: float,
+    prefix: str = "sapphire",
 ) -> list[Path]:
     """Remove leftover dump temps from a crashed prior run, before this run
     consumes any space of its own. Never touches a file matching the
     published glob."""
     swept: list[Path] = []
-    for entry in backup_dir.glob(TEMP_NAME_GLOB):
+    for entry in backup_dir.glob(f"{prefix}_*.dump.tmp"):
         try:
             entry_stat = entry.lstat()
         except OSError:
@@ -257,7 +272,9 @@ def _sweep_stale_temps(
     return swept
 
 
-def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
+def _valid_published_artifacts(
+    backup_dir: Path, *, prefix: str = "sapphire"
+) -> list[Path]:
     """Only a name-matching REGULAR file with size > 0, checked via
     ``lstat()`` + ``stat.S_ISREG`` (never ``Path.is_file()``, which follows
     symlinks), counts as a valid published artifact — mirrors the exact
@@ -267,8 +284,9 @@ def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
     the last genuine dump, and must never itself be treated as "the
     artifact to keep"."""
     entries: list[tuple[Path, float]] = []
-    for p in backup_dir.glob(FINAL_NAME_GLOB):
-        if not _FINAL_NAME_RE.match(p.name):
+    name_re = _final_name_re(prefix)
+    for p in backup_dir.glob(f"{prefix}_*.dump"):
+        if not name_re.match(p.name):
             continue
         try:
             entry_stat = p.lstat()
@@ -282,10 +300,12 @@ def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
     return [p for p, _ in sorted(entries, key=lambda item: item[1])]
 
 
-def _prune_retention(backup_dir: Path, *, keep_count: int) -> list[Path]:
+def _prune_retention(
+    backup_dir: Path, *, keep_count: int, prefix: str = "sapphire"
+) -> list[Path]:
     """Prune BEFORE consuming space for a new dump, always preserving at
     least one valid artifact — local retention must never reach zero."""
-    dumps = _valid_published_artifacts(backup_dir)
+    dumps = _valid_published_artifacts(backup_dir, prefix=prefix)
     keep = max(keep_count, 1)
     removed: list[Path] = []
     while len(dumps) > keep:
@@ -353,7 +373,13 @@ def _dump_to_temp(*, temp_path: Path, env: dict[str, str], timeout_s: float) -> 
     os.chmod(temp_path, 0o600)
 
 
-def _validate_dump(temp_path: Path, *, timeout_s: float) -> None:
+def _validate_dump(
+    temp_path: Path,
+    *,
+    timeout_s: float,
+    required_toc: re.Pattern[str] = _ACCESS_TOKENS_TOC_RE,
+    required_label: str = "TABLE DATA public access_tokens",
+) -> None:
     """``pg_restore --list`` must show an anchored, schema-qualified
     ``TABLE DATA public access_tokens`` entry — direct evidence T1's
     privilege fix worked, not merely that pg_dump exited 0."""
@@ -376,10 +402,10 @@ def _validate_dump(temp_path: Path, *, timeout_s: float) -> None:
         )
         raise BackupValidationError(msg)
 
-    if not _ACCESS_TOKENS_TOC_RE.search(result.stdout):
+    if not required_toc.search(result.stdout):
         msg = (
             "pg_restore --list did not report a schema-qualified "
-            "'TABLE DATA public access_tokens' entry — the dump is not "
+            f"'{required_label}' entry — the dump is not "
             "trusted as complete"
         )
         raise BackupValidationError(msg)
@@ -448,6 +474,49 @@ def _publish(
     # --- commit point: the directory fsync above proves final_path's
     # directory entry is durable.
     return PublishedBackup(path=final_path, size_bytes=size)
+
+
+def _dump_keycloak_database(
+    *,
+    backup_dir: Path,
+    env: dict[str, str],
+    database: str,
+    timestamp: str,
+    suffix: str,
+    keep_count: int,
+    timeout_s: float,
+) -> PublishedBackup:
+    """Second dump of the same job, under the same lock: the IdP database, with its own
+    name prefix, validation (``user_entity`` data present) and retention."""
+    final_path = backup_dir / f"{KEYCLOAK_PREFIX}_{timestamp}_{suffix}.dump"
+    temp_path = backup_dir / f"{KEYCLOAK_PREFIX}_{timestamp}_{suffix}.dump.tmp"
+    _sweep_stale_temps(
+        backup_dir,
+        older_than_s=STALE_TEMP_AGE_S,
+        now_ts=time.time(),
+        prefix=KEYCLOAK_PREFIX,
+    )
+    _prune_retention(
+        backup_dir, keep_count=max(keep_count - 1, 1), prefix=KEYCLOAK_PREFIX
+    )
+    try:
+        _dump_to_temp(
+            temp_path=temp_path,
+            env={**env, "PGDATABASE": database},
+            timeout_s=timeout_s,
+        )
+        _validate_dump(
+            temp_path,
+            timeout_s=VALIDATE_TIMEOUT_S,
+            required_toc=_KEYCLOAK_USERS_TOC_RE,
+            required_label="TABLE DATA public user_entity",
+        )
+        return _publish(
+            backup_dir=backup_dir, temp_path=temp_path, final_path=final_path
+        )
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
 
 
 def _resolve_dump_db_task_run_name() -> str:
@@ -549,6 +618,23 @@ def dump_database_task(
             temp_path.unlink(missing_ok=True)
             raise
         end = time.perf_counter()
+
+        keycloak_database = os.environ.get(KEYCLOAK_DATABASE_ENV, "")
+        if keycloak_database:
+            keycloak = _dump_keycloak_database(
+                backup_dir=backup_path,
+                env=env,
+                database=keycloak_database,
+                timestamp=timestamp,
+                suffix=suffix,
+                keep_count=keep_count,
+                timeout_s=dump_timeout_s,
+            )
+            log.info(
+                "backup.keycloak_completed",
+                file=str(keycloak.path),
+                size_mb=round(keycloak.size_bytes / (1024 * 1024), 3),
+            )
 
     log.info(
         "backup.completed",

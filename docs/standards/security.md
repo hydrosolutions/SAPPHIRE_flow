@@ -251,18 +251,88 @@ A separate principal kind — distinct from the three HTTP read roles above.
 
 ### Session-based authentication (human users)
 
-- OAuth2 password flow via FastAPI
-- MFA: TOTP is required for all human roles (org admin, IT admin, model admin, forecaster) in this deferred in-API design.
-  The shipped path verifies IdP-issued RS256/ES256 tokens; there the IdP enforces TOTP and
-  `SAPPHIRE_HUMAN_REQUIRE_MFA` only controls whether the API validates the `amr`/`acr` claim
-  (see above). Keep it `true` before any external exposure.
-- Access tokens: JWT, short-lived (30 min). Signed with HS256 using `SECRET_KEY`.
-- Refresh tokens: opaque, 7-day expiry, stored hashed (SHA-256) in `refresh_tokens` table. HttpOnly, Secure, SameSite=Strict cookies — never in localStorage.
-- Token refresh: POST /api/v1/auth/refresh. Issues new access token if refresh token is valid. Refresh token rotation: each use invalidates the old token and issues a new one.
-- Concurrent sessions: deployment-configurable maximum active refresh tokens per user (`max_sessions_per_user`, default 5). When the limit is reached, the oldest active refresh token is revoked on new login. Supports multiple devices (desktop, phone) without unbounded token accumulation.
-- Session invalidation: password change or account deactivation revokes all refresh tokens for that user. Active JWTs expire naturally (30 min maximum exposure window).
-- Token cleanup: a scheduled Prefect task (daily, low priority) deletes expired and revoked refresh tokens older than 30 days.
-- Logout: DELETE /api/v1/auth/session. Invalidates refresh token server-side.
+Human sign-in is NOT implemented inside the API: there are no in-API passwords, TOTP
+seeds, HS256 session tokens, refresh cookies or `refresh_tokens` table (the earlier draft
+of this section described them; it was removed 2026-12-14 because it contradicted the
+shipped verifier). The API only verifies IdP-issued RS256/ES256 bearer tokens (see
+"CHWRR named-human foundation" above); passwords, lockout, refresh and logout belong to
+the identity provider. The MVP provider is Keycloak (§ Local human sign-in below). The
+second-factor policy is the `SAPPHIRE_HUMAN_REQUIRE_MFA` switch above: keep it `true`
+before any external exposure.
+
+### Local human sign-in (Keycloak overlay, plan 2026-12-09-local-human-sign-in, M2)
+
+Opt-in overlay `docker-compose.keycloak.yml`: a digest-pinned Keycloak 26.4.7 container on
+`backend` + `frontend` (it needs postgres and Caddy), `cap_drop: ALL`, `no-new-privileges`,
+1 GB memory ceiling, DB and bootstrap-admin passwords as Docker secrets read by a shell
+wrapper (never `environment:`). Hardening deferred by the plan: `read_only` filesystem,
+own network segment. Internal network only; second factor off (owner decision 2026-12-14).
+
+- **HTTPS on its own host name.** The Caddyfile has a separate site block
+  `{$KEYCLOAK_HOST}:{$KEYCLOAK_PORT:443}` with `tls internal` (Caddy's built-in local CA),
+  gzip, and no CSP of the default site (Keycloak sets its own). The default host is the
+  inert `keycloak.internal.invalid`, so with the overlay off nothing can reach it. Port 80
+  only redirects. Cookies are `Secure` and `HttpOnly`; Keycloak issues `SameSite=None`.
+- **Allowlist, then 404 (R2).** Only `/realms/sapphire/protocol/openid-connect/*`,
+  `/realms/sapphire/login-actions/*`, `/realms/sapphire/.well-known/*` and `/resources/*`
+  are proxied. The admin console, master realm, account console, client registration,
+  health and metrics are never routed. Health/metrics are on Keycloak's management port
+  9000 (not published). The admin console is reached through a loopback-only published
+  port over an SSH tunnel (`KC_HOSTNAME_ADMIN=http://localhost:<KEYCLOAK_ADMIN_PORT>`).
+  `tests/integration/test_idp_proxy_allowlist.py` runs the real Caddyfile against an echo
+  upstream and asserts allowed paths reach it and 20 unwanted or traversal paths get 404.
+- **One host name, one issuer (R1).** `KEYCLOAK_HOST` (and optional `KEYCLOAK_PORT`) feed
+  `KC_HOSTNAME`, `SAPPHIRE_HUMAN_OIDC_ISSUER`, the JWKS URL and the Caddy network alias,
+  so `iss` cannot drift. Keycloak drops `:443` from `iss`; any other port is part of it.
+  `KC_HTTP_ENABLED=true`, `KC_PROXY_HEADERS=xforwarded`, `KC_HOSTNAME_STRICT=true`.
+- **API trusts the proxy CA through one file (R1).** The verifier fetches the JWKS with
+  `PyJWKClient` over urllib, so only `SSL_CERT_FILE` works, and it REPLACES the system
+  bundle. `scripts/idp_ca_bundle.sh` copies only the public `root.crt` out of the
+  `caddy_data` volume (which holds the CA and TLS private keys and is never mounted
+  anywhere else) and writes `./certs/idp-ca-bundle.pem` = system CAs + root. The overlay
+  bind-mounts that single file with `create_host_path: false` (a missing file fails
+  loudly instead of becoming a directory). If `caddy_data` is lost the root changes:
+  re-run the script and re-trust it on every viewing computer.
+- **First run order.** (1) start the base stack: Caddy creates its CA on first load (its
+  "failed to install root certificate" log line is expected inside a container); (2) run
+  `scripts/idp_ca_bundle.sh`; (3) create `./secrets/keycloak_db_password` and
+  `./secrets/keycloak_admin_password`, set `KEYCLOAK_HOST` and
+  `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, and start with
+  `-f docker-compose.yml -f docker-compose.keycloak.yml`; `init` provisions the database
+  role, the API gets the human-auth settings; (4) trust the root on the viewing computer.
+  Dev Mac (trust once, system-wide, needs an administrator password; the owner runs it):
+  `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/idp-ca-bundle-root.crt`.
+  `*.localhost` names resolve to the local machine in browsers; use `idp.localhost`.
+- **Own database role (R3).** `bootstrap-roles.sql` (run by `init` on every deploy, also on
+  existing volumes) creates a non-superuser `keycloak` role owning only the `keycloak`
+  database, only when the overlay supplies `SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE`; without
+  it nothing is provisioned and nothing fails. PUBLIC `CONNECT` is revoked on `keycloak`
+  and, **unconditionally on every host**, on `sapphire` (it already was on `prefect`), with
+  explicit `GRANT CONNECT` to `sapphire_api`, `sapphire_worker`, `sapphire_backup`,
+  `sapphire_operator`, `sapphire_publication_health` and `sapphire_bafu_maintenance`
+  (the owner is a superuser). A new role that must reach `sapphire` needs its own grant;
+  `tests/integration/db/test_sapphire_connect_matrix.py` walks every non-system role and
+  fails on an unknown one.
+- **Backup and restore order (R4).** The `keycloak` database holds password hashes, TOTP
+  seeds and the realm signing key. The backup job (`flows/backup.py`) dumps it in the same
+  run as `sapphire`, when the overlay sets `SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE`, to
+  `keycloak_<timestamp>_<id>.dump` on the same (encrypted, separately mounted) backup
+  volume with its own retention, using the existing read-only `sapphire_backup` role (a
+  deviation from "own backup role": it already has `pg_read_all_data` and no write
+  access). A restored `sapphire` database can reactivate someone disabled since the dump,
+  so `docs/runbooks/sign-in-offboarding-list.txt` records every offboarding (person, time,
+  operator) outside the database. Restore: restore both databases, start the API with
+  `SAPPHIRE_HUMAN_OIDC_*` unset (human sign-in answers 503), replay the list through the
+  CLI `disable`, only then reopen. A restore rolls the signing key back. The rehearsal is M3.
+- **Realm.** `config/keycloak/sapphire-realm.json` is imported only when the realm does not
+  exist yet (`--import-realm`, IGNORE_EXISTING): the dashboard client only (public, code +
+  PKCE S256, exact redirect and web origin from `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, no
+  direct-access grants), audience mapper, static `nbf` mapper (Keycloak emits none; the
+  `iat`/`exp` window still binds), 300 s access tokens, brute-force lockout, 12-character
+  password policy. `VERIFY_PROFILE` is disabled because hydrologists have no email (no
+  email reset in the MVP). The TOTP flow arrives with M3.
+- **First admin.** `./secrets/keycloak_admin_password` bootstraps `bootstrap-admin` once;
+  create two named administrators, delete it, remove the secret mount (M3 runbook).
 
 ### API key authentication (external consumers)
 

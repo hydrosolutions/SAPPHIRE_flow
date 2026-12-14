@@ -1389,3 +1389,42 @@ REVOKE ALL ON public.operational_weather_cache FROM PUBLIC, sapphire_api;
 REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.operational_weather_cache
     FROM sapphire_worker;
 GRANT SELECT, INSERT, UPDATE ON public.operational_weather_cache TO sapphire_worker;
+
+-- ── Local human sign-in M2 (R3): Keycloak role + database, PUBLIC CONNECT ─────
+-- Optional: provisioned only when bootstrap-roles.sh passes -v keycloak_password
+-- (the overlay docker-compose.keycloak.yml mounts the secret). A host without the
+-- overlay provisions nothing and never fails here.
+\if :{?keycloak_password}
+    SELECT format('ALTER ROLE keycloak PASSWORD %L', :'keycloak_password')
+    WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'keycloak')
+    UNION ALL
+    SELECT format(
+        'CREATE ROLE keycloak LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+        'NOINHERIT NOREPLICATION PASSWORD %L',
+        :'keycloak_password'
+    )
+    WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'keycloak')
+    \gexec
+    -- Converge a pre-existing role (in-place upgrade) to the same attributes.
+    ALTER ROLE keycloak LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
+        NOREPLICATION NOBYPASSRLS;
+    -- CREATE DATABASE cannot run in a DO block or a transaction: \gexec.
+    SELECT 'CREATE DATABASE keycloak OWNER keycloak'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = 'keycloak')
+    \gexec
+    ALTER DATABASE keycloak OWNER TO keycloak;
+    REVOKE CONNECT ON DATABASE keycloak FROM PUBLIC;
+    GRANT CONNECT ON DATABASE keycloak TO keycloak;
+    -- The existing read-only backup role (pg_read_all_data) dumps it in the same job.
+    GRANT CONNECT ON DATABASE keycloak TO sapphire_backup;
+\endif
+
+-- PUBLIC keeps CONNECT by default, so `REVOKE ... FROM keycloak` alone would do nothing:
+-- revoke it from PUBLIC and keep explicit grants for every role that uses `sapphire`
+-- (the owner is a superuser and needs none). UNCONDITIONAL, on every host. Kept at the
+-- END of the file so each role's own `GRANT CONNECT` above has already run (no window
+-- in which a role loses access mid-bootstrap). The all-roles matrix test
+-- (tests/integration/db/test_sapphire_connect_matrix.py) is the safety net.
+REVOKE CONNECT ON DATABASE sapphire FROM PUBLIC;
+GRANT CONNECT ON DATABASE sapphire TO sapphire_api, sapphire_worker, sapphire_backup,
+    sapphire_operator, sapphire_publication_health, sapphire_bafu_maintenance;

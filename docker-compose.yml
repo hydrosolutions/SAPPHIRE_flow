@@ -373,6 +373,10 @@ services:
       - "443:443"
     environment:
       DQ_BOARD_HOST: ${DQ_BOARD_HOST:-dq-board.internal.invalid}
+      # Local human sign-in (docker-compose.keycloak.yml): the login host. The default is an
+      # inert `.invalid` name that nobody can reach; the overlay requires a real value.
+      KEYCLOAK_HOST: ${KEYCLOAK_HOST:-keycloak.internal.invalid}
+      KEYCLOAK_PORT: ${KEYCLOAK_PORT:-443}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - caddy_data:/data

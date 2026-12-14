@@ -36,3 +36,30 @@ http://{$DQ_BOARD_HOST:dq-board.internal.invalid} {
         respond 404
     }
 }
+
+# Local human sign-in login page (optional docker-compose.keycloak.yml). Own host name, HTTPS
+# only (port 80 just redirects), certificate from Caddy's built-in local CA (`tls internal`;
+# the root is trusted once on the viewing computer and extracted for the API, see
+# docs/standards/security.md § Local human sign-in). Inert while the overlay is off: the
+# default `.invalid` name is unreachable and nothing answers 502 for a real request.
+# ALLOWLIST THEN 404: only the realm paths a real login needs are proxied. The admin console,
+# the master realm, the account console, client registration, health and metrics are never
+# routed (admin console: SSH tunnel to the loopback-published port). A separate site block
+# inherits nothing from the default site, so Keycloak sets its own CSP and frame headers.
+{$KEYCLOAK_HOST:keycloak.internal.invalid}:{$KEYCLOAK_PORT:443} {
+    tls internal
+    encode gzip zstd
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    @login_paths path /realms/sapphire/protocol/openid-connect/* /realms/sapphire/login-actions/* /realms/sapphire/.well-known/* /resources/*
+    handle @login_paths {
+        reverse_proxy keycloak:8080 {
+            header_up X-Forwarded-Port {http.request.port}
+        }
+    }
+    handle {
+        respond 404
+    }
+}

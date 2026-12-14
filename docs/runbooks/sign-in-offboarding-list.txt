@@ -1,0 +1,12 @@
+# Sign-in offboarding list (plan docs/plans/2026-12-09-local-human-sign-in.md, R4)
+#
+# One line per person whose access ended, appended IN THE SAME STEP as the CLI `disable`.
+# Kept outside the database on purpose: restoring an older `sapphire` dump would otherwise
+# reactivate someone disabled after the dump. After ANY restore: start the API with
+# SAPPHIRE_HUMAN_OIDC_* unset, replay every line below through
+#   python -m sapphire_flow.cli.hydrologists --operator <handle> disable ...
+# and only then reopen human sign-in.
+#
+# Format: <UTC time, ISO 8601> | <person / username> | <IdP user id (sub)> | <operator handle>
+# Example (delete this line when the first real entry is added):
+# 2026-01-01T00:00:00Z | example.person | 00000000-0000-0000-0000-000000000000 | operator-handle
