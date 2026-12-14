@@ -73,3 +73,6 @@ DFL_*.txt
 RT_*.txt
 !docs/requirements/DFL_Dummy Station A.txt
 !docs/requirements/RT_Dummy Station A.txt
+
+# Local human sign-in: per-host CA bundle (system CAs + the proxy local root); never committed
+certs/

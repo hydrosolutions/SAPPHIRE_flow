@@ -110,6 +110,8 @@ class _RoleBootstrapHarness:
         backup_password: str = "backup-pw-default",
         operator_password: str | None = None,
         operator_password_file: str | None = None,
+        keycloak_password: str | None = None,
+        keycloak_password_file: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """``operator_password`` mounts the overlay-only secret file (Plan 510);
         ``operator_password_file`` instead names a path without writing it (a
@@ -118,13 +120,23 @@ class _RoleBootstrapHarness:
         self._write_secret_file_in_container("/tmp/worker_password", worker_password)
         self._write_secret_file_in_container("/tmp/backup_password", backup_password)
         operator_env: list[str] = []
+        if keycloak_password is not None:
+            self._write_secret_file_in_container(
+                "/tmp/keycloak_password", keycloak_password
+            )
+            keycloak_password_file = "/tmp/keycloak_password"
+        if keycloak_password_file is not None:
+            operator_env += [
+                "-e",
+                f"SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE={keycloak_password_file}",
+            ]
         if operator_password is not None:
             self._write_secret_file_in_container(
                 "/tmp/operator_password", operator_password
             )
             operator_password_file = "/tmp/operator_password"
         if operator_password_file is not None:
-            operator_env = [
+            operator_env += [
                 "-e",
                 f"SAPPHIRE_OPERATOR_DB_PASSWORD_FILE={operator_password_file}",
             ]
@@ -150,7 +162,9 @@ class _RoleBootstrapHarness:
             timeout=40,
         )
 
-    def dump_as_backup_role(self, password: str) -> subprocess.CompletedProcess[str]:
+    def dump_as_backup_role(
+        self, password: str, database: str = "sapphire"
+    ) -> subprocess.CompletedProcess[str]:
         """Runs the REAL `pg_dump` binary (shipped in the postgis/postgis
         image, same family docker-compose.yml pins) INSIDE the container as
         `sapphire_backup` with the given password. Plan 162 T1 review fix:
@@ -172,7 +186,7 @@ class _RoleBootstrapHarness:
                 "-U",
                 "sapphire_backup",
                 "-d",
-                "sapphire",
+                database,
                 "--format=custom",
                 "--file=/tmp/rotation-check.dump",
             ],

@@ -1,0 +1,134 @@
+# Optional: local human sign-in (Keycloak) -- docs/plans/2026-12-09-local-human-sign-in.md, M2.
+# OFF by default: the base stack never starts it and needs none of its secrets.
+#
+# FIRST RUN (order matters; the proxy creates its local CA only when it first loads):
+#   1. Start the BASE stack (no overlay), e.g. `docker compose up -d`. Caddy creates its CA.
+#   2. scripts/idp_ca_bundle.sh   -> ./certs/idp-ca-bundle.pem (system CAs + the proxy root.crt,
+#      copied out of the caddy_data volume as ONE file; the volume is never mounted elsewhere).
+#   3. Create ./secrets/keycloak_db_password (ALPHANUMERIC ONLY, e.g. `openssl rand -hex 24`: Keycloak
+#      expands `${...}` in config values) and ./secrets/keycloak_admin_password (never in env files), set KEYCLOAK_HOST and SAPPHIRE_HUMAN_DASHBOARD_ORIGIN in .env, then:
+#      docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
+#      Host disk encryption (FileVault/LUKS) is REQUIRED on any host running this overlay.
+#   4. Trust the proxy root on the viewing computer (docs/standards/security.md § Local human sign-in).
+# Roll back: docker compose -f docker-compose.yml -f docker-compose.keycloak.yml stop keycloak
+#            and drop this -f from the next deploy (the API then has no human sign-in settings).
+#
+# ONE host name (and optional port) drives everything so the token `iss` cannot drift: the
+# issuer is https://${KEYCLOAK_HOST}[:${KEYCLOAK_PORT}]/realms/sapphire. Default: port 443 and
+# NO port in the issuer (Keycloak drops :443). Another port (e.g. when 443 is taken on a dev
+# machine): set KEYCLOAK_PORT, and publish it in an untracked local override, because Caddy
+# listens on that port inside the container too:
+#   services: { caddy: { ports: ["18443:18443"] } }
+# Admin: never routed by Caddy. The browser admin console does NOT work (it logs in through the
+# public login host, where master is a 404 by design); use the admin REST API on the loopback-only
+# port below through scripts/idp_admin.py, e.g.
+#   ssh -L 8180:localhost:8180 user@host     then   scripts/idp_admin.py --admin NAME list-users
+# `./secrets/keycloak_admin_password` is the one-time bootstrap admin: create two named
+# administrators, delete the bootstrap admin, then remove this secret mount (M3 runbook).
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.4@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4
+    # Secrets are read by the shell and exported for the Keycloak process only (never via
+    # `environment:`), the wrapper pattern of docker-compose.dq-board.yml.
+    entrypoint:
+      - sh
+      - -c
+      - 'p="$$(cat /run/secrets/keycloak_db_password)" && a="$$(cat /run/secrets/keycloak_admin_password)" || exit 1; [ -n "$$p" ] && [ -n "$$a" ] || exit 1; KC_DB_PASSWORD="$$p" KC_BOOTSTRAP_ADMIN_PASSWORD="$$a" exec /opt/keycloak/bin/kc.sh "$$@"'
+      - keycloak
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://${KEYCLOAK_HOST:?KEYCLOAK_HOST is required (the login page host name, e.g. idp.localhost for dev)}${KEYCLOAK_PORT:+:}${KEYCLOAK_PORT:-}
+      KC_HOSTNAME_ADMIN: http://localhost:${KEYCLOAK_ADMIN_PORT:-8180}
+      KC_HOSTNAME_STRICT: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: bootstrap-admin
+      # Realm-import placeholders (config/keycloak/sapphire-realm.json).
+      SAPPHIRE_HUMAN_OIDC_AUDIENCE: ${SAPPHIRE_HUMAN_OIDC_AUDIENCE:-sapphire-flow-api}
+      SAPPHIRE_HUMAN_DASHBOARD_ORIGIN: ${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN:?SAPPHIRE_HUMAN_DASHBOARD_ORIGIN is required (exact dashboard origin, e.g. http://localhost:3000)}
+    secrets:
+      - keycloak_db_password
+      - keycloak_admin_password
+    volumes:
+      - ./config/keycloak/sapphire-realm.json:/opt/keycloak/data/import/sapphire-realm.json:ro
+    # Management port 9000 serves health; the image has no curl, so probe it with a bash TCP check.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'exec 3<>/dev/tcp/localhost/9000 && printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && grep -q "\"status\": \"UP\"" <&3'
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    # Loopback only (admin console via SSH tunnel). The login page is reached through Caddy.
+    ports:
+      - "127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8180}:8080"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    restart: unless-stopped
+    networks: [backend, frontend]
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # Caddy answers for the login host inside Docker too, so the API fetches the JWKS over HTTPS
+  # through the proxy with the proxy's certificate.
+  caddy:
+    networks:
+      frontend:
+        aliases:
+          - ${KEYCLOAK_HOST:?KEYCLOAK_HOST is required}
+
+  # Provisions the keycloak role + database (bootstrap-roles.sql); skipped when this is absent.
+  init:
+    environment:
+      SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE: /run/secrets/keycloak_db_password
+    secrets:
+      - keycloak_db_password
+
+  # Human sign-in settings are derived from the one host name; the API trusts the proxy CA
+  # through ONE bind-mounted bundle file (system CAs + root.crt), and SSL_CERT_FILE replaces the
+  # default bundle for the urllib JWKS fetch. create_host_path:false fails loudly when the
+  # bundle was not built yet (a missing bind source would otherwise become a directory).
+  api:
+    environment:
+      SAPPHIRE_HUMAN_OIDC_ISSUER: https://${KEYCLOAK_HOST:?KEYCLOAK_HOST is required}${KEYCLOAK_PORT:+:}${KEYCLOAK_PORT:-}/realms/sapphire
+      SAPPHIRE_HUMAN_OIDC_JWKS_URL: https://${KEYCLOAK_HOST}${KEYCLOAK_PORT:+:}${KEYCLOAK_PORT:-}/realms/sapphire/protocol/openid-connect/certs
+      SAPPHIRE_HUMAN_OIDC_AUDIENCE: ${SAPPHIRE_HUMAN_OIDC_AUDIENCE:-sapphire-flow-api}
+      SAPPHIRE_HUMAN_OIDC_ALGORITHM: RS256
+      # MVP (owner 2026-12-14): second factor off; the realm has no TOTP flow until M3.
+      SAPPHIRE_HUMAN_REQUIRE_MFA: ${SAPPHIRE_HUMAN_REQUIRE_MFA:-false}
+      SSL_CERT_FILE: /etc/ssl/sapphire/idp-ca-bundle.pem
+    volumes:
+      - type: bind
+        source: ./certs/idp-ca-bundle.pem
+        target: /etc/ssl/sapphire/idp-ca-bundle.pem
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # R4: the same backup job also dumps the keycloak database (password hashes, TOTP seeds and
+  # the realm signing key live there) next to the sapphire dump, on the same backup volume.
+  prefect-worker-backup:
+    environment:
+      SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE: keycloak
+
+secrets:
+  keycloak_db_password:
+    file: ./secrets/keycloak_db_password
+  keycloak_admin_password:
+    file: ./secrets/keycloak_admin_password

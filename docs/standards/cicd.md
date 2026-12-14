@@ -89,6 +89,7 @@ Single VM deployment. All services in one `docker-compose.yml`. Swiss v0 targets
 | `init` | custom (sapphire-flow) | postgres (healthy) | — | `no` (one-shot) | v0+v1 |
 | `operator` | sapphire-flow (same tag as `init`; defined ONLY in `docker-compose.operator.yml`, profile `operator`, so a plain `up` never starts it) | postgres (healthy) | — | `no` (`run --rm`) | **Plan 510** — DHM delivery import as `sapphire_operator`; § Operator role for delivery replacement |
 | `dq-board` | sapphire-flow (same tag as `api`; defined ONLY in `docker-compose.dq-board.yml`, profile `dq-board`, so a plain `up` never starts it) | api (healthy) | `urlopen http://localhost:8001/` | `unless-stopped` | MVP staging — level-1 station status board; § Station status board |
+| `keycloak` | `quay.io/keycloak/keycloak:26.6.4` (digest-pinned; defined ONLY in `docker-compose.keycloak.yml`, no profile: present only when the overlay `-f` is given) | postgres (healthy), init (completed) | bash TCP check of `/health/ready` on management port 9000 | `unless-stopped` | MVP staging — local human sign-in; § Local human sign-in (Keycloak) |
 
 ### Custom image
 
@@ -1308,6 +1309,20 @@ Optional read-only board (`src/sapphire_flow/dq_board/`, plan `docs/plans/2026-1
 - **Verify the restriction**: after enabling, request the board from OUTSIDE the private range and confirm it is rejected (404). Do not add Caddy `trusted_proxies` without re-checking this block. Behind a load balancer, NAT or the Docker userland proxy every client may look private; then replace `private_ranges` with the actual CIDR.
 - **Roll back**: `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml stop dq-board` (revoke the token with the CLI `revoke` verb if it should no longer work).
 - The shared entrypoint is overridden (it demands a DB password): a shell reads the secret as root, then `gosu app` drops privileges.
+
+## Local human sign-in (Keycloak)
+
+Optional overlay `docker-compose.keycloak.yml` (plan `docs/plans/2026-12-09-local-human-sign-in.md`, M2). Design, trust, database and backup details: `security.md` § Local human sign-in. Operational essentials:
+
+- **Variables** (`.env`): `KEYCLOAK_HOST` (required with the overlay; dev `idp.localhost`), optional `KEYCLOAK_PORT` (default 443, absent from the issuer; set it if 443 is taken, then publish that port in an untracked local override), `KEYCLOAK_ADMIN_PORT` (loopback admin console, default 8180), `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` (required), optional `SAPPHIRE_HUMAN_OIDC_AUDIENCE` (default `sapphire-flow-api`) and `SAPPHIRE_HUMAN_REQUIRE_MFA` (overlay default `false` until M3). The base compose passes `KEYCLOAK_HOST` (default `keycloak.internal.invalid`, inert) and `KEYCLOAK_PORT` to Caddy; the Caddy host block is inert while the overlay is off.
+- **Secrets**: `./secrets/keycloak_db_password`, `./secrets/keycloak_admin_password` (only the overlay references them; hosts without the overlay need neither, and `init` skips the Keycloak role and database).
+- **First run**: base stack up (Caddy creates its CA) -> `scripts/idp_ca_bundle.sh` -> secrets and `.env` -> `docker compose -f docker-compose.yml [-f <host overlay>] -f docker-compose.keycloak.yml up -d` -> trust `certs/idp-ca-bundle-root.crt` on the viewing computer. `certs/` is git-ignored (the root differs per host).
+- **Admin**: never through Caddy; the browser console does not work (see `security.md`). `ssh -L 8180:localhost:8180 <host>`, then `scripts/idp_admin.py --admin <name> <action>` (create-user, create-admin, set-password, disable-user, delete-user, list-users).
+- **Host disk encryption (FileVault/LUKS) is REQUIRED** on any host running the overlay (raw Keycloak dump on the backups volume). Generate `keycloak_db_password` alphanumeric only. After rebuilding the CA bundle, recreate the api container. See `security.md` § Known limits of the Keycloak overlay.
+- **Create a user** (until the M3 runbook): `scripts/idp_admin.py create-user <name>` (prints the id = `sub`); then `hydrologists create/link-identity/grant` with `--issuer https://<KEYCLOAK_HOST>[:<port>]/realms/sapphire --subject <user id>`.
+- **Roll back**: `docker compose -f docker-compose.yml -f docker-compose.keycloak.yml stop keycloak`, drop the overlay `-f` and the `SAPPHIRE_HUMAN_OIDC_*` values; the `keycloak` database stays (dumped by the backup job while the overlay env is set).
+- **Nepal cloud host** (`Caddyfile.nepal`) has NO IdP block yet; add it in the cloud-host activation step.
+- `PUBLIC CONNECT` on database `sapphire` is revoked on every host by the bootstrap (explicit grants for all service roles; matrix test).
 
 ## Config overlays
 

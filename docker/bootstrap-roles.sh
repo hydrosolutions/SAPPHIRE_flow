@@ -57,4 +57,19 @@ if [ -n "${SAPPHIRE_OPERATOR_DB_PASSWORD_FILE:-}" ]; then
     fi
 fi
 
+# Plan local-human-sign-in M2 (R3): the Keycloak role/database is OPTIONAL and overlay-only
+# (docker-compose.keycloak.yml). Unset, missing or empty means "no Keycloak on this host":
+# bootstrap-roles.sql then provisions nothing for it, so hosts without Keycloak never fail.
+if [ -n "${SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE:-}" ]; then
+    if [ -r "${SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE}" ]; then
+        KEYCLOAK_PASSWORD=$(cat "${SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE}")
+    else
+        KEYCLOAK_PASSWORD=""
+        echo "bootstrap-roles.sh: SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE is set but unreadable; keycloak role/database not provisioned" >&2
+    fi
+    if [ -n "${KEYCLOAK_PASSWORD}" ]; then
+        set -- "$@" -v keycloak_password="${KEYCLOAK_PASSWORD}"
+    fi
+fi
+
 psql "$@" "${OWNER_LIBPQ_URL}" -f "${SCRIPT_DIR}/bootstrap-roles.sql"
