@@ -19,7 +19,7 @@ A cycle already listed when the probe first sees it gets a row with status
 Needs only httpx (stdlib otherwise). The few adapter constants are vendored
 (allowlist tokens, 120 h horizon, 1 h step); a unit test pins the tokens to the
 adapter's PARAM_GROUPS. Items ordered by id: the walk jumps to a cycle with a
-crafted cursor (base64 of "p=<DDMMYYYY>-<HHMM>-") and stops at its end; it falls
+crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end; it falls
 back to the adapter-style `datetime` range walk if that is rejected.
 """
 
@@ -56,6 +56,7 @@ CHECKPOINTS_MIN: tuple[int, ...] = (0, 15, 30)
 MAX_PAGES = 400
 REQUEST_PAUSE_S = 0.2
 
+MAX_POLL_GAP = timedelta(minutes=20)
 CSV_NAME = "icon_probe_cycles.csv"
 STATE_NAME = "icon_probe_state.json"
 CSV_COLUMNS: tuple[str, ...] = (
@@ -246,7 +247,7 @@ def recent_slots(now: datetime, count: int = 4) -> list[datetime]:
 
 
 def cycle_cursor(ref: datetime) -> str:
-    raw = f"p={ref:%d%m%Y}-{ref:%H%M}-"
+    raw = f"p={ref:%m%d%Y}-{ref:%H%M}-"
     return base64.b64encode(raw.encode()).decode()
 
 
@@ -379,7 +380,12 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
     state_path, csv_path = out / STATE_NAME, out / CSV_NAME
     state = load_state(state_path)
     cycles: dict[str, Any] = state["cycles"]
-    first_run = not cycles
+    # A cycle first seen after a gap in polling (or on the first run) was listed at
+    # an unknown time: record it as `startup`, not as first listed "now".
+    last_poll = state.get("last_poll")
+    first_run = (
+        not cycles or last_poll is None or now - parse_ts(last_poll) > MAX_POLL_GAP
+    )
     expected = expected_keys()
     oldest = stac.oldest_reference()
     events: list[str] = [
@@ -431,6 +437,7 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
     # forget finished cycles beyond the 4-slot window to keep the state small
     window = {fmt_ts(r) for r in recent_slots(now, 8)}
     state["cycles"] = {k: v for k, v in cycles.items() if k in window or not v["done"]}
+    state["last_poll"] = fmt_ts(now)
     save_state(state_path, state)
     return events
 
