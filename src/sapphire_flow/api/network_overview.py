@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
 
 import sqlalchemy as sa
+import structlog
 from fastapi import HTTPException
+from sqlalchemy.exc import DBAPIError
 
 from sapphire_flow.api.model_display_names import (
     load_model_display_names,
@@ -439,8 +441,17 @@ class NetworkOverviewReader:
     ) -> dict[StationId, ManualGaugeCheckResponse]:
         if not self.principal.can_review:
             return {}
+        try:
+            with self.conn.begin_nested():
+                fetched = PgManualCheckStore(self.conn).fetch(ids, as_of)
+        except DBAPIError as error:
+            # Optional reviewer extra: a timeout here must not take the overview down.
+            structlog.get_logger().warning(
+                "overview_manual_check_unavailable", error=type(error.orig).__name__
+            )
+            return {}
         checks: dict[StationId, ManualGaugeCheckResponse] = {}
-        for sid, row in PgManualCheckStore(self.conn).fetch(ids, as_of).items():
+        for sid, row in fetched.items():
             offset = applied_feed_offset(row.link) or 0.0
             paired = row.sensor_value_m is not None
             checks[sid] = ManualGaugeCheckResponse(

@@ -185,3 +185,18 @@ class TestManualGaugeCheck:
         finally:
             sa.event.remove(conn, "before_cursor_execute", record)
         assert not any("manual_stage_readings" in s for s in statements)
+
+
+def test_failing_manual_statement_degrades_to_no_field(
+    overview_case: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, client, native, _, network, _ = overview_case
+    _seed(conn, native)
+
+    def boom(self: object, ids: object, as_of: object) -> object:
+        conn.execute(sa.text("SELECT 1/0"))
+
+    monkeypatch.setattr(
+        "sapphire_flow.api.network_overview.PgManualCheckStore.fetch", boom
+    )
+    assert _check(client, network, native.station_id) is None

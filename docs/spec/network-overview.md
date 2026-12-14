@@ -48,6 +48,12 @@ the level-correction suggestion). It is one extra batched statement
 (`store/manual_check_store.py`), issued only for reviewers/admins. The response also
 carries the sensor value, so a reviewer can derive the manual reading from it; this
 is accepted for reviewers. The Swiss overview schema does not carry the field.
+Speed: measured +0.34 s per request at 21 stations (0.35 s to 0.71 s, `view=summary`,
+local); not measured to scale. At 100 stations the statement exceeded the 2 s
+statement timeout (`QueryCanceled`), so the field is dropped for that request rather
+than failing the overview (the statement runs in a savepoint and a database error
+logs `overview_manual_check_unavailable`). Owner accepted this on 2026-12-14; no
+query tuning, since only 21 stations are onboarded.
 
 Both fields participate in the semantic ETag. Frontend issue
 [SAPPHIRE-flow-map#111](https://github.com/hydrosolutions/SAPPHIRE-flow-map/issues/111)
