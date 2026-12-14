@@ -433,3 +433,25 @@ class TestUnexplainedZeroPointDifference:
         self, client: TestClient, db_connection: sa.Connection, stable: StationId
     ) -> None:
         assert not _fires(client, db_connection, stable)
+
+
+class TestConfirmedOffsetFrame:
+    def test_the_suggestion_pairs_on_the_shifted_series(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        before = _get(client, db_connection, stable).json()
+        assert before["pooled"]["offset_m"] == pytest.approx(0.10, abs=0.003)
+        _link(
+            db_connection,
+            stable,
+            auto_zero=100.0,
+            manual_zero=100.0,
+            auto_status="confirmed",
+            manual_status="confirmed",
+            offset=0.10,
+        )
+        after = _get(client, db_connection, stable).json()
+        assert after["pooled"]["offset_m"] == pytest.approx(0.0, abs=0.003)
+        assert after["pooled"]["pair_count"] == before["pooled"]["pair_count"]
+        proposal = after["proposal"]
+        assert proposal is None or abs(proposal["offset_m"]) < 0.01

@@ -37,8 +37,8 @@ def zero_point_difference_m(link: GaugeLink | None) -> float | None:
 
 def zero_points_unexplained(link: GaugeLink | None) -> bool:
     """True only when both zero points are known and differ by more than 1 cm and
-    the difference is not yet covered by a confirmed feed offset on a confirmed
-    manual row."""
+    the difference is not yet covered: the manual row is `assumed`, or the automatic
+    row is not confirmed or has no feed offset."""
     difference = zero_point_difference_m(link)
     if difference is None or link is None or link.manual is None:
         return False

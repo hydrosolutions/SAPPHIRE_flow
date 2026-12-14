@@ -13,11 +13,13 @@ from sapphire_flow.api.level_correction_diagnosis import (
     DiagnosisBase,
     Gap,
     check_window,
+    shift_to_rating_frame,
     unchecked_inputs_gap,
 )
 from sapphire_flow.services import level_correction_diagnosis as core
 from sapphire_flow.services import level_correction_suggestion as rule
 from sapphire_flow.services.gauge_link_datum import (
+    applied_feed_offset,
     zero_point_difference_m,
     zero_points_unexplained,
 )
@@ -115,6 +117,7 @@ def build_suggestion(
     automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
     manual, references, manual_nonfinite = reader.manual(station_id, start, end)
     link = reader.gauge_link(station_id)
+    automatic = shift_to_rating_frame(automatic, applied_feed_offset(link))
     unexplained = zero_points_unexplained(link)
     mixed_datums = len(references) > 1 or unexplained
     pairing = core.pair_readings(manual, automatic, window=core.DEFAULT_WINDOW)

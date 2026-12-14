@@ -416,6 +416,17 @@ def check_window(start: UtcDatetime, end: UtcDatetime) -> None:
         )
 
 
+def shift_to_rating_frame(
+    series: list[core.StagePoint], feed_offset: float | None
+) -> list[core.StagePoint]:
+    if feed_offset is None:
+        return series
+    return [
+        core.StagePoint(timestamp=p.timestamp, stage_m=p.stage_m + feed_offset)
+        for p in series
+    ]
+
+
 def build_diagnosis(
     reader: DiagnosisReader,
     station_id: StationId,
@@ -434,11 +445,7 @@ def build_diagnosis(
     automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
     link = reader.gauge_link(station_id)
     feed_offset = applied_feed_offset(link)
-    if feed_offset is not None:
-        automatic = [
-            core.StagePoint(timestamp=p.timestamp, stage_m=p.stage_m + feed_offset)
-            for p in automatic
-        ]
+    automatic = shift_to_rating_frame(automatic, feed_offset)
     frame_note = (
         RATING_FRAME_NOTE if feed_offset is None else RATING_FRAME_NOTE_CONFIRMED_OFFSET
     )
