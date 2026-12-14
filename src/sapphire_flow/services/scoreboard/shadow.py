@@ -21,8 +21,12 @@ if TYPE_CHECKING:
 LATENCY_CAVEAT = (
     "Caveat: a shadow forecast is available about 7 h after its stamped issue time "
     "(the ICON cycle is stored about 6.5 h after nominal); BAFU and persistence are "
-    "compared at the stamped issue time, not at availability."
+    "compared at the stamped issue time, not at availability. The shadow model also "
+    "sees discharge through the hour ending at the issue time, about 2 h fresher "
+    "than the persistence baseline (truth at least 2 h before issue) and than the "
+    "BAFU forecast, so short-lead skill is flattered."
 )
+REPLAY_MODE = "replay"
 DESCRIPTIVE_NOTE = (
     "Below 10 independent events every number here is descriptive, not a ranking."
 )
@@ -40,6 +44,16 @@ class IconGroup:
     n_issued: int  # shadow gauge-issues issued in the group
     n_scored_rows: int  # shadow rows that survived scoring (gauge-issue x lead)
     scores: pl.DataFrame
+
+
+def replay_issues(heartbeat: pl.DataFrame) -> list[datetime]:
+    """Issues whose heartbeat says `run_mode == replay` (a manual `--replace` rerun).
+    Older heartbeat files have no such column: nothing is a replay."""
+    if "run_mode" not in heartbeat.columns:
+        return []
+    return heartbeat.filter(pl.col("run_mode") == REPLAY_MODE)[
+        "issue_time_utc"
+    ].to_list()
 
 
 def _shadow_tables(tables: Sequence[pl.DataFrame]) -> list[pl.DataFrame]:
@@ -196,6 +210,7 @@ def render_shadow_report(
     heartbeat_line: str | None,
     window: tuple[datetime, datetime],
     n_issues: int,
+    replays_excluded: int = 0,
 ) -> str:
     """`sections`: (grid hours, icon groups) for each grid with a shadow sample."""
     counts = ", ".join(f"{k}: {v}" for k, v in icon_counts.items())
@@ -206,7 +221,9 @@ def render_shadow_report(
         DESCRIPTIVE_NOTE,
         "",
         f"Window: issues {window[0]:%Y-%m-%d %H}Z to {window[1]:%Y-%m-%d %H}Z "
-        f"({n_issues} with a shadow forecast).",
+        f"({n_issues} with a shadow forecast). scores.md / scores.parquet cover "
+        "the shadow issues of this window; BAFU runs issued before it still pair.",
+        f"Replay issues (manual --replace reruns) excluded: {replays_excluded}.",
         f"icon_filled_days values present (shadow gauge-issues issued): {counts}",
         heartbeat_line or "Heartbeat: file not given.",
         "",

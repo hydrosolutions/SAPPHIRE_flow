@@ -176,8 +176,10 @@ class TestShadowCommands:
         ).write_parquet(d / "heartbeat.parquet")
         return d
 
-    def _score(self, tmp_path: Path, *extra: str) -> tuple[int, Path]:
-        d = self._shadow_dir(tmp_path)
+    def _score(
+        self, tmp_path: Path, *extra: str, shadow_dir: Path | None = None
+    ) -> tuple[int, Path]:
+        d = shadow_dir or self._shadow_dir(tmp_path)
         shadow_pq = tmp_path / "shadow.parquet"
         scoreboard.main(
             ["extract", "shadow", "--shadow-dir", str(d), "--output", str(shadow_pq)]
@@ -238,7 +240,109 @@ class TestShadowCommands:
         assert "1: 1, 2: 1" in text
         assert "past_weather" in text and "about 7 h after" in text
         assert "expected 1, present 1" in text
-        assert (out / "shadow_report.md").read_text() == text
+        assert text.endswith((out / "shadow_report.md").read_text())
+
+    def test_report_states_the_fresher_discharge_caveat(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._score(tmp_path)
+        assert "short-lead skill is flattered" in capsys.readouterr().out
+
+    def test_extract_shadow_excludes_replay_issues_and_says_how_many(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = self._shadow_dir(tmp_path)
+        pl.concat(
+            [
+                pl.read_parquet(d / "forecasts.parquet"),
+                shadow_table(issue_h=9, n=3, station="A", icon=1, value=1.0),
+            ]
+        ).write_parquet(d / "forecasts.parquet")
+        pl.DataFrame(
+            {
+                "issue_time_utc": [at(3), at(9)],
+                "status": ["ok", "ok"],
+                "run_mode": ["live", "replay"],
+            }
+        ).with_columns(
+            pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC"))
+        ).write_parquet(d / "heartbeat.parquet")
+        out = tmp_path / "shadow.parquet"
+        args = ["extract", "shadow", "--shadow-dir", str(d), "--output", str(out)]
+        scoreboard.main(args)
+        assert pl.read_parquet(out)["issue_time_utc"].n_unique() == 1
+        assert "replay issues excluded: 1" in capsys.readouterr().out
+        scoreboard.main([*args, "--include-replays"])
+        assert pl.read_parquet(out)["issue_time_utc"].n_unique() == 2
+        assert "replay issues excluded: 0" in capsys.readouterr().out
+
+    def test_extract_shadow_with_an_old_heartbeat_without_run_mode_excludes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = self._shadow_dir(tmp_path)  # heartbeat has no run_mode column
+        out = tmp_path / "shadow.parquet"
+        scoreboard.main(
+            ["extract", "shadow", "--shadow-dir", str(d), "--output", str(out)]
+        )
+        assert "replay issues excluded: 0" in capsys.readouterr().out
+        assert pl.read_parquet(out).height > 0
+
+    def test_window_with_no_shadow_rows_is_a_message_not_a_crash(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code, out = self._score(tmp_path, "--window-start", "2027-01-01T00:00:00")
+        text = capsys.readouterr().out
+        assert code == 0
+        assert "No shadow forecasts" in text
+        assert (out / "scores.parquet").exists()
+        assert text.endswith((out / "shadow_report.md").read_text())
+
+    def test_window_cuts_the_scored_shadow_sample(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = self._shadow_dir(tmp_path)
+        pl.concat(
+            [
+                pl.read_parquet(d / "forecasts.parquet"),
+                shadow_table(issue_h=9, n=3, station="A", icon=1, value=1.0),
+            ]
+        ).write_parquet(d / "forecasts.parquet")
+        self._score(tmp_path, "--window-end", "2026-08-01T04:00:00", shadow_dir=d)
+        text = capsys.readouterr().out
+        assert "(1 with a shadow forecast)" in text
+        assert "scores.md / scores.parquet cover" in text
+
+    def test_replay_issues_do_not_count_in_failures(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = self._shadow_dir(tmp_path)
+        pl.concat(
+            [
+                pl.read_parquet(d / "forecasts.parquet"),
+                shadow_table(issue_h=9, n=3, station="A", icon=1, value=1.0),
+            ]
+        ).write_parquet(d / "forecasts.parquet")
+        pl.DataFrame(
+            {
+                "issue_time_utc": [at(3), at(9)],
+                "status": ["ok", "ok"],
+                "run_mode": ["replay", "live"],
+            }
+        ).with_columns(
+            pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC"))
+        ).write_parquet(d / "heartbeat.parquet")
+        pl.read_parquet(d / "failures.parquet").with_columns(
+            pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC"))
+        ).write_parquet(d / "failures.parquet")
+        self._score(
+            tmp_path,
+            "--shadow-failures", str(d / "failures.parquet"),
+            "--shadow-heartbeat", str(d / "heartbeat.parquet"),
+            shadow_dir=d,
+        )  # fmt: skip
+        text = capsys.readouterr().out
+        assert "past_weather" not in text
+        assert "Replay issues (manual --replace reruns) excluded: 1" in text
 
     def test_bafu_run_issued_before_the_window_still_pairs(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -321,3 +425,48 @@ class TestHourlyFilesCommand:
         # 12-20 row is outside the window
         assert got["truth"].to_list() == [1.0, 2.0, 3.0]
         assert got["valid_time_utc"].dt.hour().to_list() == [23, 0, 1]
+
+
+class TestHourlyFilesAcrossNewYear:
+    @staticmethod
+    def _write(base: Path, year: int, stamps: list[str], values: list[float]) -> None:
+        d = base / "q_hourly" / "S"
+        d.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({"raw_timestamp_utc": stamps, "value_m3s": values}).write_parquet(
+            d / f"{year}.parquet"
+        )
+
+    def _extract(self, tmp_path: Path, start: str, end: str) -> pl.DataFrame:
+        self._write(
+            tmp_path / "h",
+            2026,
+            ["2026-12-31T22:00:00Z", "2026-12-31T23:00:00Z"],
+            [1.0, 2.0],
+        )
+        self._write(
+            tmp_path / "h",
+            2027,
+            ["2027-01-01T00:00:00Z", "2027-01-01T01:00:00Z"],
+            [3.0, 4.0],
+        )
+        out = tmp_path / "truth.parquet"
+        scoreboard.main(
+            [
+                "extract", "hourly-files",
+                "--hourly-dir", str(tmp_path / "h"),
+                "--start", start, "--end", end,
+                "--output", str(out),
+            ]
+        )  # fmt: skip
+        return pl.read_parquet(out).sort("valid_time_utc")
+
+    def test_window_across_new_year_reads_both_year_files(self, tmp_path: Path) -> None:
+        got = self._extract(tmp_path, "2026-12-30T00:00:00", "2027-01-05T00:00:00")
+        assert got["truth"].to_list() == [1.0, 2.0, 3.0, 4.0]
+
+    def test_window_starting_at_new_year_still_has_the_hour_ending_at_midnight(
+        self, tmp_path: Path
+    ) -> None:
+        # the hour 23:00-24:00 of 12-31 is stamped 2027-01-01 00:00 but lives in 2026
+        got = self._extract(tmp_path, "2027-01-01T00:00:00", "2027-01-05T00:00:00")
+        assert got["truth"].to_list() == [2.0, 3.0, 4.0]

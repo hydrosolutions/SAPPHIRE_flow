@@ -17,8 +17,10 @@ checkpoint. Writes only under --out: `forecasts.parquet` (Plan 804 long table,
 valid time = step END, plus `icon_filled_days`), `failures.parquet` (one row per
 gauge without a forecast, with a reason code) and `heartbeat.parquet` (one row
 per run). Anticipated problems are failure rows, never exceptions. A rerun of
-the same issue replaces that issue's rows. An issue older than 12 h at start is
-recorded `missed` and not run (`--allow-missed` replays old issues, for tests).
+the same issue is refused (exit 3, nothing written) unless `--replace` is given;
+the replaced issue's heartbeat then carries `run_mode = replay` (scheduled runs:
+`live`). An issue older than 12 h at start is recorded `missed` and not run
+(`--allow-missed` runs old issues, for tests); `missed` never overwrites rows.
 """
 
 from __future__ import annotations
@@ -170,7 +172,9 @@ def make_predictor(model_dir: Path, out: Path, device: str) -> tuple[Predict, st
         statics: pl.DataFrame,
         issue: datetime,
     ) -> tuple[list[pl.DataFrame], str | None]:
-        return run_issue(fi, model, artifact, grid, issue, bundle, statics)
+        return run_issue(
+            fi, model, artifact, grid, issue, bundle, statics, require_all_members=True
+        )
 
     return predict, sha
 
@@ -191,6 +195,12 @@ def to_bundle(
         }
         for code, g in ready.items()
     }
+
+
+NO_OUTPUT_DETAIL = (
+    "model returned no forecast for the gauge (empty result, or fewer member "
+    "outputs than the 21 inputs)"
+)
 
 
 def forecast_gauges(
@@ -231,13 +241,22 @@ def forecast_gauges(
             for c in ready
         }
     if not tables:
+        failures.update(
+            {
+                c: sc.GaugeFailure(
+                    reason=sc.Reason.MODEL_FAILURE, detail=NO_OUTPUT_DETAIL
+                )
+                for c in ready
+                if c not in failures
+            }
+        )
         return None, failures
     table = pl.concat(tables).filter(pl.col("model") == MODEL)
     got = set(table["station_code"].unique().to_list())
     for code in ready:
         if code not in got and code not in failures:
             failures[code] = sc.GaugeFailure(
-                reason=sc.Reason.MODEL_FAILURE, detail="model returned no output"
+                reason=sc.Reason.MODEL_FAILURE, detail=NO_OUTPUT_DETAIL
             )
     filled = pl.DataFrame(
         {
@@ -270,6 +289,7 @@ class RunConfig:
     allow_missed: bool
     missed_after: timedelta
     device: str
+    replace: bool = False
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -289,6 +309,7 @@ def write_outputs(
     finished: datetime,
     status: str,
     checkpoint_sha: str,
+    run_mode: str = sc.RUN_LIVE,
 ) -> None:
     """The only writes of the run; every path is under `out`."""
     sc.append_for_issue(
@@ -311,6 +332,7 @@ def write_outputs(
                 ),
                 "n_failed_gauges": len(failures),
                 "checkpoint_sha256": checkpoint_sha,
+                "run_mode": run_mode,
             }
         ],
         schema=sc.HEARTBEAT_SCHEMA,
@@ -371,6 +393,14 @@ def _run_locked(
         log.info("shadow.already_produced", issue=issue.isoformat())
         return RunResult(issue=issue, status="skipped", forecasts=None, failures={})
     codes = cfg.gauges
+    existing = sc.issue_has_rows(cfg.out, issue)
+    refused = RunResult(issue=issue, status="refused", forecasts=None, failures={})
+    if existing and not cfg.replace and not cfg.auto:
+        # `--auto` may heal forecast rows left without a heartbeat by a crash;
+        # a manual run never touches an issue that already has rows
+        log.error("shadow.issue_has_rows_use_replace", issue=issue.isoformat())
+        return refused
+    run_mode = sc.RUN_REPLAY if existing and cfg.replace else sc.RUN_LIVE
 
     def finish(
         status: str,
@@ -381,14 +411,17 @@ def _run_locked(
         n_forecast = 0 if forecasts is None else forecasts["station_code"].n_unique()
         if sc.is_infrastructure_failure(codes, n_forecast, failures):
             status = "infrastructure_failure"
-            if not sc.is_missed(issue, clock(), cfg.missed_after):
-                # no heartbeat: the scheduled mode must retry this issue
+            if run_mode == sc.RUN_REPLAY or not sc.is_missed(
+                issue, clock(), cfg.missed_after
+            ):
+                # no heartbeat: the scheduled mode must retry this issue; a failed
+                # replay never overwrites the rows it was meant to replace
                 log.error("shadow.infrastructure_failure_will_retry")
                 return RunResult(
                     issue=issue, status=status, forecasts=None, failures=failures
                 )
         write_outputs(
-            cfg.out, issue, forecasts, failures, started, clock(), status, sha
+            cfg.out, issue, forecasts, failures, started, clock(), status, sha, run_mode
         )
         log.info(
             "shadow.issue_done",
@@ -405,9 +438,13 @@ def _run_locked(
         failure = sc.GaugeFailure(
             reason=sc.Reason.INTERNAL_ERROR, detail=f"database: {str(exc)[:200]}"
         )
-        return finish("database_unavailable", None, dict.fromkeys(codes, failure))
+        return finish("infrastructure_failure", None, dict.fromkeys(codes, failure))
 
     if sc.is_missed(issue, started, cfg.missed_after) and not cfg.allow_missed:
+        if existing:
+            # `missed` carries no forecasts: it must never replace existing rows
+            log.error("shadow.missed_would_overwrite", issue=issue.isoformat())
+            return refused
         failure = sc.GaugeFailure(
             reason=sc.Reason.MISSED,
             detail=f"cycle older than {cfg.missed_after} at {started}",
@@ -556,6 +593,13 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
     ap.add_argument("--wait-icon-minutes", type=float, default=0.0)
     ap.add_argument("--allow-missed", action="store_true")
     ap.add_argument(
+        "--replace",
+        action="store_true",
+        help="rerun an issue that already has rows; its heartbeat is recorded as "
+        "run_mode replay (excluded from the scoreboard, ignored by the dead-man's "
+        "freshness check). Without it such a run is refused.",
+    )
+    ap.add_argument(
         "--missed-after-hours",
         type=float,
         default=sc.MISSED_AFTER.total_seconds() / 3600,
@@ -573,6 +617,7 @@ def _parse_args(argv: list[str] | None) -> RunConfig:
         issue=sc.parse_issue(a.issue) if a.issue else None,
         wait_icon=timedelta(minutes=a.wait_icon_minutes),
         allow_missed=a.allow_missed,
+        replace=a.replace,
         missed_after=timedelta(hours=a.missed_after_hours),
         device=a.device,
     )
@@ -604,6 +649,9 @@ def main(argv: list[str] | None = None) -> int:
     for code, f in sorted(result.failures.items()):
         print(f"  {code}: {f.reason.value}: {f.detail}")
     print(CAVEAT)
+    if result.status == "refused":
+        print("refused: that issue already has rows; rerun with --replace to replace")
+        return 3
     return 1 if result.status == "infrastructure_failure" else 0
 
 

@@ -5,8 +5,10 @@ The shadow runner writes one heartbeat row per nominal issue (00/06/12/18Z) to
 
 **Healthy** = every nominal issue that is 12 to 48 h old has a heartbeat row, and the newest heartbeat
 finished no more than 18 h ago (12 h + one cycle). Otherwise it is red and names the missing issues.
-It is also red when the two newest due issues are both bad: status `missed`, `infrastructure_failure` or
-`database_unavailable`, or zero forecast gauges. One bad issue is tolerated. A low but non-zero gauge count
+It is also red when the two newest due issues are both bad: status `missed` or `infrastructure_failure`, or zero
+forecast gauges. A heartbeat row with `run_mode = replay` (a manual `--replace` rerun, see "Safe rerun") fills its
+issue but never counts for the 18 h freshness check, so a replay cannot hide a stopped schedule. Heartbeat files
+written before the `run_mode` column existed read as `live`. One bad issue is tolerated. A low but non-zero gauge count
 never alerts. An unreadable or corrupt heartbeat file is red (`heartbeat unreadable: <type>`).
 
 The success ping carries the verdict text as its body. If a ping fails the job logs `ping failed` (never the
@@ -20,7 +22,77 @@ newest issue has just become due and only one bad issue is in the last two, then
 Healthy: pings the off-box Healthchecks URL. Unhealthy: pings `<url>/fail` with the verdict text. A dead
 mini sends no ping, so Healthchecks alerts on silence. No URL file means log only. The URL is never logged.
 
-## Install (by hand, not part of install-launchd.sh)
+## Install the shadow runner and the hourly-file refresh (by hand, not part of install-launchd.sh)
+
+Both are LaunchAgents of the `sapphire` user on the mini. The wrapper `scripts/launchd/run-subdaily-shadow.sh` runs them in the
+worker image and expects these files in `~/shadow_work` (copy them again after every change to any of them):
+`m3_core.py m3_extract_inputs.py m3_run_model.py subdaily_shadow_core.py subdaily_shadow_run.py bafu_hourly_live_refresh.py`.
+
+```bash
+mkdir -p ~/shadow_work ~/subdaily_shadow ~/bafu_hourly_live
+cp scripts/{m3_core,m3_extract_inputs,m3_run_model,subdaily_shadow_core,subdaily_shadow_run,bafu_hourly_live_refresh}.py ~/shadow_work/
+cp scripts/launchd/ch.hydrosolutions.sapphire-subdaily-shadow.plist scripts/launchd/ch.hydrosolutions.sapphire-bafu-hourly-live.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ch.hydrosolutions.sapphire-subdaily-shadow.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ch.hydrosolutions.sapphire-bafu-hourly-live.plist
+launchctl print gui/$(id -u)/ch.hydrosolutions.sapphire-subdaily-shadow | head   # loaded?
+```
+
+Remove with `launchctl bootout gui/$(id -u)/<label>` and delete the plist. The checkpoint lives in `~/subdaily_shadow/model`.
+Logs: `~/Library/Logs/sapphire-subdaily-shadow.launchd.log` and `~/Library/Logs/sapphire-bafu-hourly-live.launchd.log`.
+
+**Log size:** launchd never rotates these files and the shadow job writes every 15 minutes (mostly "already produced" lines).
+Check their size now and then (`ls -lh ~/Library/Logs/sapphire-*.log`); when one passes about 50 MB, truncate it with
+`: > ~/Library/Logs/sapphire-subdaily-shadow.launchd.log` (safe while launchd holds it open) or add a `newsyslog` line like
+`scripts/launchd/newsyslog-sapphire-watchdog.conf`. The result tables are not logs and are never rotated.
+
+## Red alert: what to check, in order
+
+1. Read the verdict text of the alert (or `~/Library/Logs/sapphire-subdaily-deadman.log`): `missing heartbeat for <issues>`,
+   `newest heartbeat is N h old`, or `two newest issues bad`.
+2. Is the mini up and the agent loaded? `launchctl print gui/$(id -u)/ch.hydrosolutions.sapphire-subdaily-shadow`, then
+   `tail -50 ~/Library/Logs/sapphire-subdaily-shadow.launchd.log`. Look for `shadow.infrastructure_failure_will_retry`
+   (database or model fault: it retries every 15 minutes until the issue is 12 h old, then records it with a heartbeat),
+   `shadow.model_load_failed`, `shadow.database_error`, or `locked_by_another_run`.
+3. Disk space and the checkpoint: `df -h ~`, `ls ~/subdaily_shadow/model/checkpoints/best.pt`.
+4. Inputs: the ICON cycle is in the database (the ICON probe log), `~/bafu_hourly_live/refresh.json` is from today. A data outage shows
+   as failures by reason in `~/subdaily_shadow/failures.parquet` (the issue still gets an `ok` heartbeat with 0 forecasts).
+5. The state of the issues (last heartbeat rows, with status, forecast gauges and run mode):
+
+   ```bash
+   uv run --no-project --with polars python3 - <<'PY'
+   import os, polars as pl
+   print(pl.read_parquet(os.path.expanduser("~/subdaily_shadow/heartbeat.parquet")).tail(8))
+   PY
+   ```
+6. Fix the cause, then see "Safe rerun". A single hole stays red until the issue is 48 h old unless it is rerun.
+
+## Safe rerun
+
+The shadow tables of one issue are replaced as a unit, so a rerun is idempotent but destructive for the issue it hits. Therefore:
+
+* The scheduled `--auto` run needs nothing: while an issue has no heartbeat it is retried every 15 minutes (until 12 h after nominal).
+* A manual run for an issue that already has a heartbeat row or forecast rows is **refused** (exit code 3, nothing written).
+  This includes an old `--issue` that would otherwise be recorded `missed`: `missed` never overwrites rows.
+* To rerun on purpose add `--replace`; for an issue older than 12 h also `--allow-missed`, otherwise it is still refused. The
+  wrapper takes no extra arguments, so run the same container command by hand (as `sapphire` on the mini, `RECAP_DG_CLIENT_TOKEN`
+  exported as for any compose run there):
+
+  ```bash
+  export PATH=/usr/local/bin:$PATH DOCKER_HOST=unix:///var/run/docker.sock
+  cd ~/SAPPHIRE_flow && docker compose -f docker-compose.yml -f docker-compose.macmini.yml run --rm --no-deps -T \
+    -v ~/shadow_work:/m3:ro -v ~/bafu_hourly:/bafu_hourly:ro -v ~/bafu_hourly_live:/bafu_hourly_live:ro \
+    -v ~/subdaily_shadow/model:/model:ro -v ~/subdaily_shadow:/out \
+    prefect-worker python /m3/subdaily_shadow_run.py --out /out --hourly-dir /bafu_hourly --live-dir /bafu_hourly_live \
+    --model-dir /model --issue 2026-12-12T12:00Z --replace --allow-missed
+  ```
+
+  Without `--replace` the same command is the safe way to look: it exits 3 and writes nothing if the issue already has rows.
+* The replaced issue's heartbeat records `run_mode = replay` (scheduled runs record `live`). A replay is **excluded from the
+  scoreboard** by default (`extract shadow` prints `replay issues excluded: N`; `--include-replays` keeps them) and ignored by the
+  dead-man's freshness check. Its forecasts may use data that arrived after the nominal time, so it is not a like-for-like sample.
+* If `--auto` finds forecast rows without a heartbeat (a crash between the writes) it just redoes the issue as a normal live run.
+
+## Dead-man install
 
 1. Copy the script: `cp scripts/subdaily_shadow_deadman.py ~/shadow_work/`
 2. Owner: create a Healthchecks check (period 1 h, grace 2 h), then
@@ -46,7 +118,8 @@ Scores the shadow model against BAFU's own forecasts and persistence on the comm
 `icon_filled_days` (values present are printed with their counts; the split is 1 vs 2-3, because the value is 1 to 3 and
 never 0), with failure counts by reason (with share of all gauge-issues in the window) and an expected-vs-present
 check of the heartbeat (a missed cycle shows as "missing"). Everything is descriptive below 10 independent events, and a
-shadow forecast is available about 7 h after its stamped issue time (the report says so).
+shadow forecast is available about 7 h after its stamped issue time and sees discharge about 2 h fresher than persistence and
+BAFU, so short-lead skill is flattered (the report says both).
 Nothing is written on the mini except `~/scoreboard_out/b3/`. Replace `MINI` with the mini's SSH address and `W` with a
 working folder on the laptop; run from a checkout with `uv sync` done.
 
@@ -60,10 +133,12 @@ fine here because the model's training ended before the shadow period.
 ```bash
 W=~/scoreboard_b3; mkdir -p $W/live $W/h802
 START=2026-12-12T00:00:00; END=2026-12-20T00:00:00      # see above
-# 1. copy the shadow files (read only) and the hourly truth files (2026 only)
+# 1. copy the shadow files (read only) and the hourly truth files: one file per year the window touches,
+#    plus the year before START (the hour ending at 00:00 of 1 January is stored in the previous year's file)
 scp sapphire@MINI:subdaily_shadow/{forecasts,failures,heartbeat}.parquet $W/
-rsync -a --include='*/' --include='2026.parquet' --exclude='*' sapphire@MINI:bafu_hourly_live/q_hourly/ $W/live/q_hourly/
-rsync -a --include='*/' --include='2026.parquet' --exclude='*' sapphire@MINI:bafu_hourly/q_hourly/ $W/h802/q_hourly/
+INC=(); for Y in $(seq $((${START:0:4} - 1)) ${END:0:4}); do INC+=(--include="$Y.parquet"); done
+rsync -a --include='*/' "${INC[@]}" --exclude='*' sapphire@MINI:bafu_hourly_live/q_hourly/ $W/live/q_hourly/
+rsync -a --include='*/' "${INC[@]}" --exclude='*' sapphire@MINI:bafu_hourly/q_hourly/ $W/h802/q_hourly/
 scp sapphire@MINI:bafu_hourly/event_levels.parquet $W/
 # 2. BAFU forecasts: the archive is a docker volume on the mini, so extract there (outputs only under ~/scoreboard_out)
 CODES=$(uv run python -c "import polars as pl,sys;print(' '.join('--station-code '+c for c in sorted(pl.read_parquet('$W/forecasts.parquet')['station_code'].unique())))")
@@ -81,8 +156,11 @@ $SB score --forecasts $W/shadow.parquet --forecasts $W/bafu.parquet --truth $W/t
   --shadow-heartbeat $W/heartbeat.parquet --output-dir $W/out
 ```
 
-The report window is the first to the last shadow or heartbeat issue (override with `--window-start`/`--window-end`);
-failure counts and the share denominator (forecast plus failed gauge-issues) cover only that window. Without
+The report window is the first to the last shadow or heartbeat issue (override with `--window-start`/`--window-end`, which
+also cut the shadow issues scored in `scores.parquet` / `scores.md`; BAFU runs issued before the window still pair, so the
+report and the main scores cover the same shadow sample). Failure counts and the share denominator (forecast plus failed
+gauge-issues) cover only that window and leave out replay issues. A window with no shadow forecast prints a short
+"No shadow forecasts" report instead of failing. Without
 `--shadow-failures` or `--shadow-heartbeat` the report says the file was not given. `<IMAGE_TAG>` is the tag of the
 running worker image (`docker ps` on the mini). `extract shadow` refuses a table whose valid time is not the interval END or
 whose step is not 3 h. A control-only model, if the table carries one, appears as its own row; the group counts use the

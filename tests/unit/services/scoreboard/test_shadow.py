@@ -20,6 +20,7 @@ from sapphire_flow.services.scoreboard.shadow import (
     icon_values,
     pick_shadow_model,
     render_shadow_report,
+    replay_issues,
 )
 from tests.unit.services.scoreboard.frames import (
     MODEL,
@@ -248,3 +249,24 @@ class TestRenderShadowReport:
         text = self._text(failures=None)
         assert "failures file not given" in text
         assert "| reason |" not in text
+
+    def test_caveat_names_the_fresher_discharge_and_the_replay_count(self) -> None:
+        assert "2 h fresher" in LATENCY_CAVEAT and "flattered" in LATENCY_CAVEAT
+        text = self._text(replays_excluded=2)
+        assert "Replay issues (manual --replace reruns) excluded: 2" in text
+
+
+class TestReplayIssues:
+    def test_only_replay_rows_are_returned(self) -> None:
+        beat = pl.DataFrame(
+            {"issue_time_utc": [at(3), at(9)], "run_mode": ["replay", "live"]}
+        )
+        assert replay_issues(beat) == [at(3)]
+
+    def test_heartbeat_without_the_column_or_with_nulls_has_no_replays(self) -> None:
+        assert replay_issues(pl.DataFrame({"issue_time_utc": [at(3)]})) == []
+        nulls = pl.DataFrame(
+            {"issue_time_utc": [at(3)], "run_mode": [None]},
+            schema={"issue_time_utc": pl.Datetime("us", "UTC"), "run_mode": pl.String},
+        )
+        assert replay_issues(nulls) == []

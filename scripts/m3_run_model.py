@@ -214,10 +214,15 @@ def run_issue(
     issue: dt.datetime,
     bundle: dict[str, dict[str, pl.DataFrame]],
     statics: pl.DataFrame,
+    *,
+    require_all_members: bool = False,
 ) -> tuple[list[pl.DataFrame], str | None]:
+    """With `require_all_members`, a gauge that got fewer member outputs than it had
+    member inputs is left out (no forecast) instead of pooled over fewer members."""
     req = model.input_requirement
     stations: dict[str, Any] = {}
     meta: dict[str, tuple[str, int, float]] = {}
+    n_inputs: dict[str, int] = {}
     for code, data in bundle.items():
         issues = data["issues"]
         row = issues.filter((pl.col("issue") == issue) & (pl.col("reason") == "ok"))
@@ -230,6 +235,7 @@ def run_issue(
             .unique()
             .to_list()
         )
+        n_inputs[code] = len(members)
         for m in sorted(members):
             key = f"{code}|{m}"
             stations[key] = station_inputs(
@@ -265,6 +271,14 @@ def run_issue(
     tables: list[pl.DataFrame] = []
     utc_stamps = [s.replace(tzinfo=dt.UTC) for s in stamps]
     for code, members in per_gauge.items():
+        if require_all_members and len(members) < n_inputs[code]:
+            log.warning(
+                "gauge %s: %d of %d member outputs, left out",
+                code,
+                len(members),
+                n_inputs[code],
+            )
+            continue
         stack = np.stack([members[m] for m in sorted(members)])
         pooled = core.pool_member_quantiles(stack, np.asarray(OUT_LEVELS))
         control = (

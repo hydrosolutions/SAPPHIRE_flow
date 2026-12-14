@@ -596,11 +596,11 @@ class TestRun:
         assert second.status == "skipped"
         assert pl.read_parquet(out / "heartbeat.parquet").height == 1
 
-    def test_rerun_replaces_rows_of_the_same_issue(
+    def test_rerun_with_replace_replaces_rows_of_the_same_issue(
         self, tmp_path: Path, patched: None
     ) -> None:
         self.run(tmp_path / "out")
-        self.run(tmp_path / "out")
+        self.run(tmp_path / "out", replace=True)
         assert pl.read_parquet(tmp_path / "out" / "heartbeat.parquet").height == 1
         assert (
             pl.read_parquet(tmp_path / "out" / "forecasts.parquet").height
@@ -780,7 +780,7 @@ class TestRerunAndRoster:
         monkeypatch.setattr(
             sr, "fetch_raw", lambda *_a, **_k: raw(future=future().clear())
         )
-        again = TestRun().run(out)
+        again = TestRun().run(out, replace=True)
         assert again.forecasts is None
         assert pl.read_parquet(out / "forecasts.parquet").is_empty()
 
@@ -942,3 +942,316 @@ class TestModelInputs:
             avail = frame["available_at_us"].max()
             assert datetime.fromtimestamp(avail / 1e6, UTC) <= ISSUE
             assert frame["available_at_us"].null_count() == 0
+
+
+def _fail(reason: sc.Reason) -> sc.GaugeFailure:
+    return sc.GaugeFailure(reason=reason, detail="x")
+
+
+class TestInfrastructureRule:
+    def test_partial_model_failure_is_infrastructure(self) -> None:
+        failures = {
+            "a": _fail(sc.Reason.MODEL_FAILURE),
+            "b": _fail(sc.Reason.PAST_DISCHARGE),
+            "c": _fail(sc.Reason.STATICS),
+        }
+        assert sc.is_infrastructure_failure(["a", "b", "c"], 0, failures)
+
+    def test_only_data_failures_are_not_infrastructure(self) -> None:
+        failures = {
+            "a": _fail(sc.Reason.PAST_WEATHER),
+            "b": _fail(sc.Reason.LATE_ICON_CYCLE),
+        }
+        assert not sc.is_infrastructure_failure(["a", "b"], 0, failures)
+
+    def test_any_forecast_makes_it_a_normal_run(self) -> None:
+        failures = {"a": _fail(sc.Reason.INTERNAL_ERROR)}
+        assert not sc.is_infrastructure_failure(["a", "b"], 1, failures)
+
+
+class TestPartialInfrastructureRuns:
+    """About 13 % of gauges fail for data reasons; the rest (here 2009) are ready."""
+
+    def _go(
+        self,
+        out: Path,
+        make_predict: Any,
+        now: datetime,
+        step: timedelta = timedelta(0),
+        **over: Any,
+    ) -> Any:
+        @contextmanager
+        def connect():  # noqa: ANN202
+            yield FakeEngineConnection()
+
+        return sr.run(
+            cfg(out, CODES, **over),
+            clock=_clock(now, step),
+            connect=connect,
+            make_predict=make_predict,
+        )
+
+    def test_checkpoint_load_failure_is_retried_by_auto_before_the_cutoff(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        def broken() -> Any:
+            raise RuntimeError("corrupt checkpoint")
+
+        out = tmp_path / "out"
+        now = ISSUE + timedelta(hours=7)
+        kw = {"issue": None, "auto": True}
+        first = self._go(out, broken, now, **kw)
+        assert first.status == "infrastructure_failure"
+        assert first.failures["2009"].reason is sc.Reason.MODEL_FAILURE
+        assert not (out / "heartbeat.parquet").exists()
+        again = self._go(out, lambda: (fake_predict, "abc"), now, **kw)
+        assert again.status == "ok"
+        assert pl.read_parquet(out / "heartbeat.parquet")["n_forecast_gauges"][0] == 1
+
+    def test_refused_batch_is_recorded_only_after_the_cutoff(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        def refuse(*_a: Any) -> tuple[list[pl.DataFrame], str | None]:
+            return [], "ModelFailure: refused"
+
+        out = tmp_path / "out"
+        got = self._go(
+            out,
+            lambda: (refuse, "abc"),
+            ISSUE + timedelta(hours=11, minutes=55),
+            timedelta(minutes=10),
+        )
+        assert got.status == "infrastructure_failure"
+        assert (
+            pl.read_parquet(out / "heartbeat.parquet")["status"][0]
+            == "infrastructure_failure"
+        )
+
+    def test_all_data_failures_is_an_ok_heartbeat_with_zero_forecasts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            sr, "load_station", lambda _c, code: {"id": code, "attributes": {}}
+        )
+        monkeypatch.setattr(sr, "statics_row", lambda code, _s: {"station_code": code})
+        monkeypatch.setattr(
+            sr,
+            "fetch_raw",
+            lambda *_a, **_k: raw(hourly_q=hourly_q().clear()),  # input outage
+        )
+        out = tmp_path / "out"
+        got = self._go(out, lambda: (fake_predict, "abc"), ISSUE + timedelta(hours=7))
+        assert got.status == "ok"
+        beat = pl.read_parquet(out / "heartbeat.parquet")
+        assert beat["status"].to_list() == ["ok"]
+        assert beat["n_forecast_gauges"].to_list() == [0]
+
+
+class TestEmptyPredict:
+    def test_empty_result_gives_model_failure_rows_not_silence(self) -> None:
+        ready = {"2009": good_inputs(), "2011": good_inputs()}
+
+        def empty(*_a: Any) -> tuple[list[pl.DataFrame], str | None]:
+            return [], None
+
+        table, failures = sr.forecast_gauges(ready, pl.DataFrame(), ISSUE, empty)
+        assert table is None
+        assert {c: f.reason for c, f in failures.items()} == dict.fromkeys(
+            ready, sc.Reason.MODEL_FAILURE
+        )
+
+    def test_gauge_missing_from_a_partial_result_is_a_failure(self) -> None:
+        ready = {"2009": good_inputs(), "2011": good_inputs()}
+
+        def only_first(
+            bundle: dict[str, dict[str, pl.DataFrame]], s: pl.DataFrame, issue: datetime
+        ) -> tuple[list[pl.DataFrame], str | None]:
+            return fake_predict({"2009": bundle["2009"]}, s, issue)
+
+        table, failures = sr.forecast_gauges(ready, pl.DataFrame(), ISSUE, only_first)
+        assert table is not None
+        assert list(failures) == ["2011"]
+
+
+class TestShortEnsemble:
+    def _run(self, require_all: bool) -> list[pl.DataFrame]:
+        import m3_run_model as mrm
+
+        n_steps = core.FUTURE_STEPS
+        levels = np.asarray(mrm.OUT_LEVELS)
+        bundle = sr.to_bundle({"2009": good_inputs(), "2011": good_inputs()}, ISSUE)
+        statics = pl.DataFrame(
+            {"station_code": ["2009", "2011"], "area_bafu_km2": [100.0, 100.0]}
+        )
+
+        def variables() -> dict[str, Any]:
+            # gauge 2011 comes back without member 20
+            keys = [f"{c}|{m}" for c in ("2009", "2011") for m in range(21)]
+            keys.remove("2011|20")
+            return {k: {"discharge": SimpleNamespace(quantiles=object())} for k in keys}
+
+        fi = SimpleNamespace(
+            ModelInputs=lambda stations: stations,
+            ModelSuccess=SimpleNamespace,
+        )
+        model = SimpleNamespace(
+            input_requirement=None,
+            predict=lambda *_a, **_k: SimpleNamespace(
+                output=SimpleNamespace(variables=variables())
+            ),
+        )
+        mp = pytest.MonkeyPatch()
+        mp.setattr(mrm, "station_inputs", lambda *_a, **_k: None)
+        mp.setattr(
+            mrm,
+            "quantile_frame_to_array",
+            lambda _vo, _g: (
+                [ISSUE.replace(tzinfo=None) + 3 * H * k for k in range(n_steps)],
+                np.ones((n_steps, len(levels))),
+            ),
+        )
+        try:
+            tables, error = mrm.run_issue(
+                fi,
+                model,
+                None,
+                levels,
+                ISSUE,
+                bundle,
+                statics,
+                require_all_members=require_all,
+            )
+        finally:
+            mp.undo()
+        assert error is None
+        return tables
+
+    def test_gauge_with_fewer_members_than_inputs_is_left_out(self) -> None:
+        got = pl.concat(self._run(require_all=True))
+        assert set(got["station_code"]) == {"2009"}
+
+    def test_default_keeps_the_research_behaviour(self) -> None:
+        got = pl.concat(self._run(require_all=False))
+        assert set(got["station_code"]) == {"2009", "2011"}
+
+
+class TestRefuseAndReplay:
+    def _go(self, out: Path, **over: Any) -> sr.RunResult:
+        @contextmanager
+        def connect():  # noqa: ANN202
+            yield FakeEngineConnection()
+
+        now = over.pop("now", ISSUE + timedelta(minutes=40))
+        return sr.run(
+            cfg(out, CODES, **over),
+            clock=lambda: now,
+            connect=connect,
+            make_predict=lambda: (fake_predict, "abc"),
+        )
+
+    def _snapshot(self, out: Path) -> dict[str, pl.DataFrame]:
+        return {
+            n: pl.read_parquet(out / f"{n}.parquet")
+            for n in ("forecasts", "failures", "heartbeat")
+        }
+
+    def test_manual_rerun_of_an_existing_issue_is_refused_and_writes_nothing(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        before = self._snapshot(out)
+        got = self._go(out, now=ISSUE + timedelta(hours=1))
+        assert got.status == "refused"
+        after = self._snapshot(out)
+        assert all(before[n].equals(after[n]) for n in before)
+
+    def test_old_issue_with_rows_is_never_wiped_by_the_missed_path(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        before = self._snapshot(out)
+        late = ISSUE + timedelta(days=3)
+        assert self._go(out, now=late).status == "refused"
+        assert self._go(out, now=late, replace=True).status == "refused"
+        after = self._snapshot(out)
+        assert all(before[n].equals(after[n]) for n in before)
+        assert before["forecasts"].height > 0
+
+    def test_old_issue_without_rows_is_still_recorded_missed(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        got = self._go(tmp_path / "out", now=ISSUE + timedelta(days=3))
+        assert got.status == "missed"
+
+    def test_replace_reruns_and_marks_the_heartbeat_replay(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        got = self._go(out, replace=True)
+        assert got.status == "ok"
+        beat = pl.read_parquet(out / "heartbeat.parquet")
+        assert beat["run_mode"].to_list() == ["replay"]
+
+    def test_failed_replay_leaves_the_existing_rows_alone(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        before = self._snapshot(out)
+
+        def boom(*_a: Any, **_k: Any) -> Any:
+            raise sa.exc.OperationalError("select", {}, Exception("server closed"))
+
+        monkeypatch.setattr(sr, "load_station", boom)
+        got = self._go(
+            out, replace=True, allow_missed=True, now=ISSUE + timedelta(days=3)
+        )
+        assert got.status == "infrastructure_failure"
+        after = self._snapshot(out)
+        assert all(before[n].equals(after[n]) for n in before)
+
+    def test_first_runs_are_live_and_auto_is_live(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out, issue=None, auto=True, now=ISSUE + timedelta(hours=7))
+        beat = pl.read_parquet(out / "heartbeat.parquet")
+        assert beat["run_mode"].to_list() == ["live"]
+
+    def test_replace_on_an_old_heartbeat_file_without_the_column_keeps_old_rows(
+        self, tmp_path: Path, patched: None
+    ) -> None:
+        out = tmp_path / "out"
+        other = ISSUE - timedelta(hours=6)
+        old = pl.DataFrame(
+            {
+                "issue_time_utc": [other],
+                "run_started_utc": [other],
+                "run_finished_utc": [other],
+                "status": ["ok"],
+                "n_forecast_gauges": [3],
+                "n_failed_gauges": [0],
+                "checkpoint_sha256": ["x"],
+            },
+            schema={k: v for k, v in sc.HEARTBEAT_SCHEMA.items() if k != "run_mode"},
+        )
+        out.mkdir()
+        old.write_parquet(out / "heartbeat.parquet")
+        self._go(out)
+        beat = pl.read_parquet(out / "heartbeat.parquet").sort("issue_time_utc")
+        assert beat["run_mode"].to_list() == [None, "live"]
+        assert beat["status"].to_list() == ["ok", "ok"]
+
+    def test_main_exits_nonzero_when_refused(
+        self, tmp_path: Path, patched: None, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        code = sr.main(
+            ["--out", str(out), "--issue", "2026-11-13T12:00Z", "--allow-missed"]
+        )
+        assert code == 3
+        assert "refused" in capsys.readouterr().out

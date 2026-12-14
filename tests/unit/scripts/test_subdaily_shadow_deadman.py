@@ -97,9 +97,7 @@ class TestBadIssues:
             for b in beats_through(t(13, 6), t(11, 0))
         ]
 
-    @pytest.mark.parametrize(
-        "status", ["missed", "infrastructure_failure", "database_unavailable"]
-    )
+    @pytest.mark.parametrize("status", ["missed", "infrastructure_failure"])
     def test_two_consecutive_bad_statuses_are_red(self, status: str) -> None:
         v = dm.evaluate(self.bad(t(13, 0), t(13, 6), status=status), self.now)
         assert not v.healthy and status in v.text()
@@ -300,3 +298,58 @@ class TestMain:
             ["--out", str(tmp_path), "--no-ping", "--now", "2026-12-13T20:00:00"]
         )
         assert rc == 1 and "heartbeat unreadable" in capsys.readouterr().out
+
+
+class TestReplayRows:
+    now = t(13, 20)
+
+    def test_replay_row_fills_its_issue_but_never_refreshes_freshness(self) -> None:
+        # schedule stopped after the 12-0Z issue: a replay finished now must not hide it
+        beats = beats_through(t(12, 0), t(10, 0))
+        replay = dm.Beat(
+            issue=t(12, 0),
+            finished=t(13, 19),
+            n_forecast_gauges=34,
+            status="ok",
+            run_mode="replay",
+        )
+        beats = [b for b in beats if b.issue != t(12, 0)] + [replay]
+        v = dm.evaluate(beats, self.now)
+        assert not v.healthy
+        assert "schedule stopped" in v.text()
+
+    def test_replay_row_still_satisfies_the_due_issue(self) -> None:
+        beats = beats_through(t(13, 6), t(11, 0))
+        beats = [
+            replace(b, run_mode="replay") if b.issue == t(12, 6) else b for b in beats
+        ]
+        v = dm.evaluate(beats, self.now)
+        assert v.healthy and v.missing == ()
+
+    def test_only_replay_rows_is_red(self) -> None:
+        beats = [
+            replace(b, run_mode="replay") for b in beats_through(t(13, 0), t(13, 0))
+        ]
+        assert not dm.evaluate(beats, self.now).healthy
+
+
+class TestReadBeatsRunMode:
+    def _write(self, path: Path, with_mode: bool) -> None:
+        data: dict[str, list[object]] = {
+            "issue_time_utc": [t(13, 0), t(13, 6)],
+            "run_finished_utc": [t(13, 7), t(13, 13)],
+            "n_forecast_gauges": [34, 34],
+            "status": ["ok", "ok"],
+        }
+        if with_mode:
+            data["run_mode"] = ["replay", None]
+        pl.DataFrame(data).write_parquet(path)
+
+    def test_file_without_the_column_reads_as_live(self, tmp_path: Path) -> None:
+        self._write(tmp_path / "hb.parquet", with_mode=False)
+        assert {b.run_mode for b in dm.read_beats(tmp_path / "hb.parquet")} == {"live"}
+
+    def test_replay_and_null_are_read(self, tmp_path: Path) -> None:
+        self._write(tmp_path / "hb.parquet", with_mode=True)
+        got = {b.issue: b.run_mode for b in dm.read_beats(tmp_path / "hb.parquet")}
+        assert got == {t(13, 0): "replay", t(13, 6): "live"}

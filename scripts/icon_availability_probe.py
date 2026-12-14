@@ -19,8 +19,10 @@ A cycle already listed when the probe first sees it gets a row with status
 Needs only httpx (stdlib otherwise). The few adapter constants are vendored
 (allowlist tokens, 120 h horizon, 1 h step); a unit test pins the tokens to the
 adapter's PARAM_GROUPS. Items ordered by id: the walk jumps to a cycle with a
-crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end; it falls
-back to the adapter-style `datetime` range walk if that is rejected.
+crafted cursor (base64 of "p=<MMDDYYYY>-<HHMM>-") and stops at its end. There is no
+fallback: if the catalogue rejects the cursor the HTTP error propagates and the poll
+fails (message on stderr, exit 1). A reference slot at least 3 h old, inside the
+catalogue's range, with zero listed items gets an `ERROR` event line (stderr, exit 1).
 """
 
 from __future__ import annotations
@@ -57,6 +59,8 @@ MAX_PAGES = 400
 REQUEST_PAUSE_S = 0.2
 
 MAX_POLL_GAP = timedelta(minutes=20)
+UNLISTED_ERROR_AFTER = timedelta(hours=3)
+ERROR_PREFIX = "ERROR "
 CSV_NAME = "icon_probe_cycles.csv"
 STATE_NAME = "icon_probe_state.json"
 CSV_COLUMNS: tuple[str, ...] = (
@@ -399,6 +403,15 @@ def poll_once(stac: Stac, out: Path, now: datetime) -> list[str]:
             continue
         if entry is None:
             if not stac.is_listed(ref):
+                if now - ref >= UNLISTED_ERROR_AFTER and (
+                    oldest is None or ref >= oldest
+                ):
+                    age_h = (now - ref).total_seconds() / 3600
+                    events.append(
+                        f"{ERROR_PREFIX}no items listed for ref={key}, "
+                        f"{age_h:.1f} h old (catalogue oldest ref="
+                        f"{oldest and fmt_ts(oldest)})"
+                    )
                 continue
             entry = cycles[key] = {
                 "first_listed": None if first_run else fmt_ts(now),
@@ -453,9 +466,14 @@ def main(argv: list[str] | None = None) -> int:
         except httpx.HTTPError as exc:
             print(f"{fmt_ts(now)} poll failed: {exc!r}", file=sys.stderr)
             return 1
+    errors = [e for e in events if e.startswith(ERROR_PREFIX)]
     for e in events:
-        print(f"{fmt_ts(now)} {e}", flush=True)
-    return 0
+        print(
+            f"{fmt_ts(now)} {e}",
+            file=sys.stderr if e in errors else sys.stdout,
+            flush=True,
+        )
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

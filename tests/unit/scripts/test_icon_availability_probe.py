@@ -236,3 +236,46 @@ class TestPollOnce:
         entry = state["cycles"][probe.fmt_ts(ref)]
         assert entry["first_listed"] == probe.fmt_ts(now)
         assert not (tmp_path / probe.CSV_NAME).exists()
+
+    def test_old_cycle_with_zero_listed_items_is_an_error_event(
+        self, tmp_path: Path
+    ) -> None:
+        # catalogue has a newer cycle only; the 00Z cycle (inside its range) is absent
+        newer = datetime(2026, 12, 14, 6, tzinfo=UTC)
+        older = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        now = newer + timedelta(hours=4)
+        events = probe.poll_once(
+            _FakeStac({older - timedelta(hours=6), newer}), tmp_path, now
+        )
+        errors = [e for e in events if e.startswith(probe.ERROR_PREFIX)]
+        assert any(f"ref={probe.fmt_ts(older)}" in e for e in errors)
+
+    def test_cycle_younger_than_three_hours_or_before_the_catalogue_is_not_an_error(
+        self, tmp_path: Path
+    ) -> None:
+        ref = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        young = probe.poll_once(_FakeStac({ref}), tmp_path, ref + timedelta(hours=7))
+        assert not [e for e in young if e.startswith(probe.ERROR_PREFIX)]
+        # 06Z slot is 1 h old: not an error yet even though it is not listed
+        newest = ref + timedelta(hours=6)
+        events = probe.poll_once(
+            _FakeStac({ref}), tmp_path / "b", newest + timedelta(hours=1)
+        )
+        assert not [
+            e for e in events if e.startswith(probe.ERROR_PREFIX) and "06:00" in e
+        ]
+
+    def test_main_exits_nonzero_and_writes_the_error_to_stderr(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(
+            probe,
+            "poll_once",
+            lambda *_a, **_k: ["poll now=x", f"{probe.ERROR_PREFIX}no items listed"],
+        )
+        assert probe.main(["--out", str(tmp_path)]) == 1
+        cap = capsys.readouterr()
+        assert "ERROR no items listed" in cap.err and "ERROR" not in cap.out

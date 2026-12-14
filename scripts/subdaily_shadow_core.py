@@ -436,15 +436,15 @@ INFRASTRUCTURE_REASONS = frozenset({Reason.INTERNAL_ERROR, Reason.MODEL_FAILURE}
 def is_infrastructure_failure(
     gauges: list[str], n_forecast: int, failures: dict[str, GaugeFailure]
 ) -> bool:
-    """Nothing forecast and every gauge failed for a reason that is a fault of the
-    run (database, raised exception, model refusal), not of the data."""
+    """Nothing forecast and at least one gauge failed for a reason that is a fault
+    of the run (raised exception, model refusal), not of the data. About 13 % of
+    gauges fail for data reasons in a normal run, so a refused batch or an
+    unloadable checkpoint marks only the ready gauges; a run where every failure is
+    a data reason (an input outage) is not an infrastructure failure."""
     return (
         n_forecast == 0
         and bool(gauges)
-        and all(
-            g in failures and failures[g].reason in INFRASTRUCTURE_REASONS
-            for g in gauges
-        )
+        and any(f.reason in INFRASTRUCTURE_REASONS for f in failures.values())
     )
 
 
@@ -463,7 +463,10 @@ HEARTBEAT_SCHEMA = {
     "n_forecast_gauges": pl.Int64,
     "n_failed_gauges": pl.Int64,
     "checkpoint_sha256": pl.String,
+    "run_mode": pl.String,  # "live" (scheduled/first run) or "replay"; missing = live
 }
+RUN_LIVE = "live"
+RUN_REPLAY = "replay"
 
 
 def failure_rows(
@@ -486,11 +489,33 @@ def failure_rows(
 
 def append_for_issue(path: Path, new: pl.DataFrame, issue: datetime) -> None:
     """Append `new` to the parquet table at `path`, replacing earlier rows of the
-    same issue (a rerun is idempotent). Written atomically."""
+    same issue (a rerun is idempotent). Written atomically. A column the old file
+    lacks (an older schema) is added to the old rows as null."""
     if path.exists():
         old = pl.read_parquet(path).filter(pl.col("issue_time_utc") != issue)
+        old = old.with_columns(
+            pl.lit(None, dtype=dtype).alias(name)
+            for name, dtype in new.schema.items()
+            if name not in old.columns
+        )
         new = pl.concat([old, new.select(old.columns).cast(old.schema)])
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     new.sort("issue_time_utc").write_parquet(tmp)
     tmp.replace(path)
+
+
+def issue_has_rows(out: Path, issue: datetime) -> bool:
+    """True if the run directory already holds a heartbeat row or forecast rows for
+    `issue`."""
+    for name in ("heartbeat.parquet", "forecasts.parquet"):
+        path = out / name
+        if (
+            path.exists()
+            and (
+                pl.read_parquet(path, columns=["issue_time_utc"])["issue_time_utc"]
+                == issue
+            ).any()
+        ):
+            return True
+    return False
