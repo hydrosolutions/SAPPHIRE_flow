@@ -272,6 +272,68 @@ class TestDiagnosis:
         }
         assert link["location_id"]
 
+    def _set_link(
+        self,
+        conn: sa.Connection,
+        sid: StationId,
+        status: str,
+        offset: float | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                """
+                WITH l AS (
+                    INSERT INTO gauge_locations (tenant_id, station_id)
+                    SELECT tenant_id, id FROM stations WHERE id = :s RETURNING id)
+                INSERT INTO gauge_zero_points (location_id, gauge_kind,
+                    zero_point_masl, datum_status, feed_offset_m, updated_by,
+                    updated_at)
+                SELECT l.id, 'automatic', 12.5, :st, CAST(:f AS float8), 'test', now()
+                FROM l
+                """
+            ),
+            {"s": sid, "st": status, "f": offset},
+        )
+
+    def test_a_confirmed_offset_shifts_the_automatic_series_and_drops_the_assumption(
+        self, client: TestClient, db_connection: sa.Connection, seeded: StationId
+    ) -> None:
+        headers = _token(db_connection, seeded)
+        self._set_link(db_connection, seeded, "confirmed", OFFSET)
+        body = client.get(URL.format(sid=seeded), params=WINDOW, headers=headers).json()
+        assert body["stage"]["median_difference_m"] == pytest.approx(0.0, abs=1e-9)
+        assert body["assumptions"] == []
+        assert body["stage"]["provisional"] is False
+        assert all(s["provisional"] is False for s in body["discharge"]["series"])
+        (raw,) = {s["series"]: s for s in body["discharge"]["series"]}["automatic_raw"][
+            "sections"
+        ]
+        assert raw["days_differing"] == 0
+
+    @pytest.mark.parametrize(
+        ("status", "offset"), [("assumed", OFFSET), ("confirmed", None)]
+    )
+    def test_an_assumed_or_null_offset_leaves_the_output_unchanged(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        seeded: StationId,
+        status: str,
+        offset: float | None,
+    ) -> None:
+        headers = _token(db_connection, seeded)
+        before = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=headers
+        ).json()
+        self._set_link(db_connection, seeded, status, offset)
+        after = client.get(
+            URL.format(sid=seeded), params=WINDOW, headers=headers
+        ).json()
+        before.pop("gauge_link")
+        after.pop("gauge_link")
+        assert after == before
+        assert after["assumptions"] == ["feed_offset_assumed_zero"]
+
     def test_the_request_writes_no_data_and_only_stamps_the_token(
         self, client: TestClient, db_connection: sa.Connection, seeded: StationId
     ) -> None:

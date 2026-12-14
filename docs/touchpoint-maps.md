@@ -3469,7 +3469,16 @@ update on both tables refuse a station outside tenant `chwrr`; an update may not
 `operator_guard_gauge_zero_point_row()` exists, so a downgrade of 0111 does not leave the unguarded tables expected to
 carry guards; the gauge rows are counted only while that function exists, so a surviving gauge TRUNCATE guard cannot offset a missing older one). The 0111 downgrade revokes the operator's gauge-table grants before dropping the guards. The command takes a station advisory lock (namespace `0x475A5054`) before reading the row it merges into. Rules: `confirmed` needs a zero point; the feed offset is for `--kind automatic` only and `|x| <= 1.0`;
 confirming an automatic zero point that differs from `stations.water_level_datum_masl` (or a station without a datum)
-needs `--note` (an offset-only update does not). Must not change: any consumer (the diagnosis still always assumes offset 0 until M2b), QC datum,
+needs `--note` (an offset-only update does not). M2b (read use, preview only): `services/gauge_link_datum.py` is the one rule home. The diagnosis adds a
+CONFIRMED automatic row's non-null `feed_offset_m` to the automatic series (rating-frame stage = stored stage + offset,
+the same frame as `forecast_peak_comparison`: level = frame level - effective offset) before pairing and the discharge
+comparison, and then drops `feed_offset_assumed_zero`, the `provisional` flags and the offset caveat in the
+`binding_not_read` gap; an `assumed` row or a null offset leaves the output byte-identical. `build_suggestion` reads the
+link and raises `mixed_manual_datums` only for an unexplained difference (`zero_points_unexplained`: both zero points
+known, differ by more than 1 cm, and the manual row `assumed` or the automatic row not confirmed or without an offset);
+M3 reuses that helper for `datum_state`. Verify `tests/unit/services/test_gauge_link_datum.py`,
+`tests/unit/api/test_level_correction_feed_offset.py` and the diagnosis/suggestion integration tests.
+Must not change: forecasts, training, `check_stacks_on_proof_offset`, the board and the overview API (M3), QC datum,
 rating conversion, `check_stacks_on_proof_offset` (not wired). Verify `tests/unit/services/test_gauge_zero_points.py`,
 `tests/unit/cli/test_gauge_zero_points.py`, `tests/integration/db/test_gauge_zero_point_operator.py`,
 `tests/integration/db/test_migration_0111_gauge_zero_point_guard.py`, `test_operator_grant_matrix.py` and

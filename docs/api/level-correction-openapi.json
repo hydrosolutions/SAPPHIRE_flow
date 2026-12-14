@@ -268,7 +268,7 @@
       },
       "GaugeLinkOut": {
         "additionalProperties": false,
-        "description": "Read-only; nothing in this preview uses it yet.",
+        "description": "Read-only; a confirmed automatic feed offset is applied in the rating frame.",
         "properties": {
           "automatic": {
             "anyOf": [

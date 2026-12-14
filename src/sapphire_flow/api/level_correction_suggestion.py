@@ -13,10 +13,16 @@ from sapphire_flow.api.level_correction_diagnosis import (
     DiagnosisBase,
     Gap,
     check_window,
+    shift_to_rating_frame,
     unchecked_inputs_gap,
 )
 from sapphire_flow.services import level_correction_diagnosis as core
 from sapphire_flow.services import level_correction_suggestion as rule
+from sapphire_flow.services.gauge_link_datum import (
+    applied_feed_offset,
+    zero_point_difference_m,
+    zero_points_unexplained,
+)
 from sapphire_flow.types.datetime import UtcDatetime
 from sapphire_flow.types.level_correction import StageCorrectionMethod
 
@@ -110,6 +116,10 @@ def build_suggestion(
     check_window(start, end)
     automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
     manual, references, manual_nonfinite = reader.manual(station_id, start, end)
+    link = reader.gauge_link(station_id)
+    automatic = shift_to_rating_frame(automatic, applied_feed_offset(link))
+    unexplained = zero_points_unexplained(link)
+    mixed_datums = len(references) > 1 or unexplained
     pairing = core.pair_readings(manual, automatic, window=core.DEFAULT_WINDOW)
     suggestion = rule.suggest(
         pairing.pairs,
@@ -118,7 +128,7 @@ def build_suggestion(
         start=start,
         end=end,
         created_at=now,
-        mixed_datums=len(references) > 1,
+        mixed_datums=mixed_datums,
     )
     record = suggestion.proposal
 
@@ -143,12 +153,23 @@ def build_suggestion(
                 "manual readings with a NaN or infinite value were excluded.",
             )
         )
-    if len(references) > 1:
+    if mixed_datums:
+        reasons: list[str] = []
+        if len(references) > 1:
+            reasons.append(
+                "Manual readings use several stage references "
+                f"({', '.join(references)})"
+            )
+        if unexplained:
+            reasons.append(
+                "The automatic and manual gauge zero points differ by "
+                f"{zero_point_difference_m(link):.3f} m and no confirmed feed offset "
+                "explains it"
+            )
         gaps.append(
             Gap(
                 code="mixed_manual_datums",
-                detail="Manual readings use several stage references "
-                f"({', '.join(references)}); no record is proposed.",
+                detail="; ".join(reasons) + "; no record is proposed.",
             )
         )
     if (unchecked := unchecked_inputs_gap(by_status)) is not None:
