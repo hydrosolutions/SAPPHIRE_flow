@@ -97,6 +97,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sc.add_argument("--grid-origin-hours", type=int, default=0)
     sc.add_argument("--max-bafu-age-hours", type=float, default=6.0)
     sc.add_argument("--shadow-failures", type=Path, default=None)
+    sc.add_argument("--shadow-heartbeat", type=Path, default=None)
+    sc.add_argument("--window-start", type=_utc, default=None)
+    sc.add_argument("--window-end", type=_utc, default=None)
     sc.add_argument("--output-dir", type=Path, required=True)
 
     rp = sub.add_parser("report")
@@ -296,13 +299,35 @@ def _shadow_report(
     shadow = [t for t in with_icon if extract.ICON_COLUMN in t.columns]
     if not shadow:
         return
-    shadow_models = sorted({m for t in shadow for m in t["model"].unique().to_list()})
-    failures = (
-        pl.read_parquet(args.shadow_failures)
-        if args.shadow_failures
-        else pl.DataFrame(
-            schema={"reason": pl.String, "issue_time_utc": pl.Datetime("us", "UTC")}
+    model = shadow_view.pick_shadow_model(shadow)
+    heartbeat = (
+        pl.read_parquet(args.shadow_heartbeat) if args.shadow_heartbeat else None
+    )
+    first, last = shadow_view.issue_window(
+        [*shadow, *([heartbeat] if heartbeat is not None else [])]
+    )
+    start = args.window_start or first
+    end = args.window_end or last
+    # only the shadow tables are cut to the window; BAFU runs issued before it are
+    # still needed to pair with the first shadow issues
+    in_window = [
+        t.filter(
+            (pl.col("issue_time_utc") >= start) & (pl.col("issue_time_utc") <= end)
         )
+        if extract.ICON_COLUMN in t.columns
+        else t
+        for t in with_icon
+    ]
+    forecast_gauge_issues = sum(
+        t.filter(pl.col("model") == model)
+        .select("station_code", "issue_time_utc")
+        .unique()
+        .height
+        for t in in_window
+        if extract.ICON_COLUMN in t.columns
+    )
+    raw_failures = (
+        pl.read_parquet(args.shadow_failures) if args.shadow_failures else None
     )
     sections: list[tuple[int, list[shadow_view.IconGroup]]] = []
     for g in grids:
@@ -317,17 +342,30 @@ def _shadow_report(
             models=models,
         )
         sections.append(
-            (
-                g,
-                shadow_view.icon_split(
-                    cfg, with_icon, truth, lv, shadow_model=shadow_models[0]
-                ),
-            )
+            (g, shadow_view.icon_split(cfg, in_window, truth, lv, shadow_model=model))
         )
     text = shadow_view.render_shadow_report(
         sections,
-        shadow_view.failure_counts(failures),
-        n_issues=max(t["issue_time_utc"].n_unique() for t in shadow),
+        icon_counts=shadow_view.icon_values(in_window, model),
+        failures=None
+        if raw_failures is None
+        else shadow_view.failure_counts(
+            raw_failures, start, end, forecast_gauge_issues=forecast_gauge_issues
+        ),
+        denominator=0
+        if raw_failures is None
+        else shadow_view.failure_denominator(
+            raw_failures, start, end, forecast_gauge_issues
+        ),
+        heartbeat_line=None
+        if heartbeat is None
+        else shadow_view.heartbeat_line(heartbeat, start, end),
+        window=(start, end),
+        n_issues=max(
+            t["issue_time_utc"].n_unique()
+            for t in in_window
+            if extract.ICON_COLUMN in t.columns and t.height
+        ),
     )
     (args.output_dir / "shadow_report.md").write_text(text)
     sys.stdout.write(text)

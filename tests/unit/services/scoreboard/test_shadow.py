@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -12,50 +12,25 @@ from sapphire_flow.services.scoreboard.score import ScoreConfig
 from sapphire_flow.services.scoreboard.shadow import (
     DESCRIPTIVE_NOTE,
     LATENCY_CAVEAT,
+    IconGroup,
     failure_counts,
+    failure_denominator,
+    heartbeat_line,
     icon_split,
+    icon_values,
+    pick_shadow_model,
     render_shadow_report,
 )
-from tests.unit.services.scoreboard.frames import at, truth
+from tests.unit.services.scoreboard.frames import (
+    MODEL,
+    at,
+    forecast,
+    shadow_table,
+    truth,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-MODEL = "cmal_global_subdaily_PT"
-
-
-def shadow_table(
-    *,
-    issue_h: float = 3.0,
-    n: int = 6,
-    first_lead_h: float = 3.0,
-    step_h: float = 3.0,
-    icon: int = 1,
-    model: str = MODEL,
-    station: str = "A",
-    value: float = 5.0,
-) -> pl.DataFrame:
-    issue = at(issue_h)
-    valid = [issue + timedelta(hours=first_lead_h + i * step_h) for i in range(n)]
-    return pl.DataFrame(
-        {
-            "source": "shadow",
-            "model": model,
-            "station_code": station,
-            "issue_time_utc": [issue] * n,
-            "valid_time_utc": valid,
-            "lead_hours": [first_lead_h + i * step_h for i in range(n)],
-            "q25": value,
-            "q50": value,
-            "q75": value,
-            "q_min": value,
-            "q_max": value,
-            "icon_filled_days": icon,
-        }
-    ).with_columns(
-        pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC")),
-        pl.col("valid_time_utc").cast(pl.Datetime("us", "UTC")),
-    )
 
 
 class TestShadowExtract:
@@ -122,84 +97,154 @@ class TestHourlyFilesToTruth:
         }
 
 
-def _tables(icon_a: int, icon_b: int) -> tuple[list[pl.DataFrame], pl.DataFrame]:
-    obs = [1.0, 1.0, 1.0, 1.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-    sh_a = shadow_table(issue_h=3, n=3, station="A", icon=icon_a, value=1.0)
-    sh_b = shadow_table(issue_h=3, n=3, station="B", icon=icon_b, value=10.0)
-    raw = pl.concat([sh_a, sh_b])
-    truth_all = pl.concat([truth(obs, station="A"), truth(obs, station="B")])
-    return [extract.shadow_forecasts_to_long(raw)], truth_all
+OBS = [1.0, 1.0, 1.0, 1.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+LEVELS = {"A": 10.0, "B": 10.0, "C": 10.0}
+
+
+def _tables(
+    *icons: int, with_bafu: bool = False
+) -> tuple[list[pl.DataFrame], pl.DataFrame]:
+    """One shadow gauge per icon value (A, B, C), optionally a BAFU run for all."""
+    codes = "ABC"[: len(icons)]
+    raw = pl.concat(
+        [
+            shadow_table(issue_h=3, n=3, station=c, icon=i, value=1.0)
+            for c, i in zip(codes, icons, strict=True)
+        ]
+    )
+    tables = [extract.shadow_forecasts_to_long(raw)]
+    if with_bafu:
+        tables += [
+            forecast(OBS[1:], source="bafu", station=c, issue_h=1) for c in codes
+        ]
+    truth_all = pl.concat([truth(OBS, station=c) for c in codes])
+    return tables, truth_all
+
+
+def _split(*icons: int, with_bafu: bool = False) -> list[IconGroup]:
+    tables, truth_all = _tables(*icons, with_bafu=with_bafu)
+    return icon_split(
+        ScoreConfig(grid_hours=3), tables, truth_all, LEVELS, shadow_model=MODEL
+    )
 
 
 class TestIconSplit:
-    cfg = ScoreConfig(grid_hours=3)
-    levels = {"A": 10.0, "B": 10.0}
+    def test_default_groups_are_one_vs_two_to_three(self) -> None:
+        res = _split(1, 2, 3)
+        assert [g.label for g in res] == ["<=1", ">=2"]
+        assert {g.label: g.n_issued for g in res} == {"<=1": 1, ">=2": 2}
 
-    def test_each_group_is_scored_on_its_own_gauge_issues(self) -> None:
-        tables, truth_all = _tables(icon_a=0, icon_b=2)
-        res = icon_split(self.cfg, tables, truth_all, self.levels, shadow_model=MODEL)
-        assert [g.label for g in res] == ["0", ">0"]
-        n = {g.label: g.n_gauge_issues for g in res}
-        assert n == {"0": 1, ">0": 1}
-        zero = res[0].scores.filter(
-            (pl.col("source") == "shadow")
-            & (pl.col("metric") == "mae")
-            & (pl.col("lead_bucket") == "all")
-        )
-        assert zero["n"][0] > 0
+    def test_value_counts_list_every_value_present(self) -> None:
+        tables, _ = _tables(1, 1, 3)
+        assert icon_values(tables, MODEL) == {1: 2, 3: 1}
 
-    def test_empty_group_is_reported_with_zero_not_dropped(self) -> None:
-        tables, truth_all = _tables(icon_a=1, icon_b=3)
-        res = icon_split(self.cfg, tables, truth_all, self.levels, shadow_model=MODEL)
-        zero = next(g for g in res if g.label == "0")
-        assert zero.n_gauge_issues == 0 and zero.scores.is_empty()
+    def test_group_without_gauge_issues_is_reported_with_zero(self) -> None:
+        zero = next(g for g in _split(1, 1) if g.label == ">=2")
+        assert zero.n_issued == 0 and zero.scores.is_empty()
 
-    def test_persistence_is_in_each_group_on_the_same_sample(self) -> None:
-        tables, truth_all = _tables(icon_a=0, icon_b=2)
-        res = icon_split(self.cfg, tables, truth_all, self.levels, shadow_model=MODEL)
-        for g in res:
+    def test_bafu_and_persistence_share_the_sample_in_each_group(self) -> None:
+        for g in _split(1, 2, with_bafu=True):
             mae = g.scores.filter(
                 (pl.col("metric") == "mae") & (pl.col("lead_bucket") == "all")
             )
-            assert {"shadow", "persistence"} <= set(mae["source"].to_list())
+            assert {"shadow", "bafu", "persistence"} <= set(mae["source"].to_list())
             assert mae["n"].n_unique() == 1
+            assert g.n_scored_rows == mae["n"][0]
+
+    def test_bafu_rows_follow_the_group_not_the_whole_table(self) -> None:
+        g_low, g_high = _split(1, 2, with_bafu=True)
+        # one gauge each: the same number of scored rows, not double
+        assert g_low.n_scored_rows == g_high.n_scored_rows
+
+    def test_pooled_model_is_the_one_with_most_gauge_issues(self) -> None:
+        raw = pl.concat(
+            [
+                shadow_table(station="A"),
+                shadow_table(station="B"),
+                shadow_table(station="A", model="control_only"),
+            ]
+        )
+        assert pick_shadow_model([extract.shadow_forecasts_to_long(raw)]) == MODEL
 
 
 class TestFailureCounts:
-    def test_counts_by_reason_with_gauge_issues_and_issues(self) -> None:
-        f = pl.DataFrame(
-            {
-                "issue_time_utc": [at(0), at(0), at(6)],
-                "station_code": ["A", "B", "A"],
-                "reason": ["past_discharge", "past_discharge", "past_weather"],
-            }
-        )
-        out = failure_counts(f)
-        by = {
-            r["reason"]: (r["gauge_issues"], r["issues"])
-            for r in out.iter_rows(named=True)
+    failures = pl.DataFrame(
+        {
+            "issue_time_utc": [at(0), at(0), at(6), at(60)],
+            "station_code": ["A", "B", "A", "A"],
+            "reason": ["past_discharge", "past_discharge", "past_weather", "late"],
         }
-        assert by == {"past_discharge": (2, 1), "past_weather": (1, 1)}
+    )
+
+    def test_counts_share_and_denominator_inside_the_window(self) -> None:
+        out = failure_counts(self.failures, at(0), at(12), forecast_gauge_issues=6)
+        by = {r["reason"]: r for r in out.iter_rows(named=True)}
+        assert set(by) == {"past_discharge", "past_weather"}  # 'late' is outside
+        assert (
+            by["past_discharge"]["gauge_issues"],
+            by["past_discharge"]["issues"],
+        ) == (2, 1)
+        assert by["past_discharge"]["share"] == pytest.approx(2 / 9)
+
+    def test_denominator_is_forecast_plus_failed_gauge_issues(self) -> None:
+        assert failure_denominator(self.failures, at(0), at(12), 6) == 9
+
+
+class TestHeartbeat:
+    @staticmethod
+    def _hb(issues: list[int], status: str = "ok") -> pl.DataFrame:
+        return pl.DataFrame(
+            {"issue_time_utc": [at(h) for h in issues], "status": status}
+        ).with_columns(pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC")))
+
+    def test_missed_cycle_shows_as_expected_minus_present(self) -> None:
+        line = heartbeat_line(self._hb([0, 6, 18]), at(0), at(18))
+        assert "expected 4, present 3" in line and "missing: 2026-08-01 12Z" in line
+
+    def test_complete_window_has_no_missing(self) -> None:
+        line = heartbeat_line(self._hb([0, 6, 12]), at(0), at(12))
+        assert "expected 3, present 3" in line and "missing: none" in line
+
+    def test_status_counts_are_listed(self) -> None:
+        assert "ok 2" in heartbeat_line(self._hb([0, 6]), at(0), at(6))
 
 
 class TestRenderShadowReport:
-    def test_carries_labels_sample_sizes_caveat_and_failures(self) -> None:
-        tables, truth_all = _tables(icon_a=0, icon_b=2)
-        res = icon_split(
-            ScoreConfig(grid_hours=3), tables, truth_all, {"A": 10.0, "B": 10.0},
-            shadow_model=MODEL,
-        )  # fmt: skip
-        fails = failure_counts(
-            pl.DataFrame(
-                {
-                    "issue_time_utc": [at(0)],
-                    "station_code": ["A"],
-                    "reason": ["past_weather"],
-                }
-            )
-        )
-        text = render_shadow_report([(3, res)], fails, n_issues=1)
+    def _text(self, **kw: object) -> str:
+        res = _split(1, 2, with_bafu=True)
+        args: dict[str, object] = {
+            "icon_counts": {1: 1, 2: 1},
+            "failures": failure_counts(
+                pl.DataFrame(
+                    {
+                        "issue_time_utc": [at(3)],
+                        "station_code": ["C"],
+                        "reason": ["past_weather"],
+                    }
+                ),
+                at(0),
+                at(12),
+                forecast_gauge_issues=2,
+            ),
+            "denominator": 3,
+            "heartbeat_line": "Heartbeat: expected 1, present 1, missing: none",
+            "window": (at(0), at(12)),
+            "n_issues": 1,
+        }
+        args.update(kw)
+        return render_shadow_report([(3, res)], **args)  # type: ignore[arg-type]
+
+    def test_carries_labels_counts_caveat_failures_and_heartbeat(self) -> None:
+        text = self._text()
         assert LATENCY_CAVEAT in text and DESCRIPTIVE_NOTE in text
-        assert "icon_filled_days = 0" in text and "icon_filled_days > 0" in text
-        assert "past_weather" in text
-        assert "| shadow/" in text and "| persistence |" in text
+        assert "1: 1, 2: 1" in text
+        assert "icon_filled_days <= 1" in text and "icon_filled_days >= 2" in text
+        assert "issued" in text and "scored rows" in text
+        assert "past_weather" in text and "33%" in text
+        assert "Heartbeat: expected 1" in text
+        assert "| shadow/" in text and "| bafu |" in text and "| persistence |" in text
+
+    def test_missing_failures_file_is_said_not_shown_empty(self) -> None:
+        text = self._text(failures=None)
+        assert "failures file not given" in text
+        assert "| reason |" not in text

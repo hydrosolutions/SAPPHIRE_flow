@@ -53,3 +53,40 @@ def truth(
             "truth": values,
         }
     ).with_columns(pl.col("valid_time_utc").cast(pl.Datetime("us", "UTC")))
+
+
+MODEL = "cmal_global_subdaily_PT"
+
+
+def shadow_table(
+    *,
+    issue_h: float = 3.0,
+    n: int = 6,
+    first_lead_h: float = 3.0,
+    step_h: float = 3.0,
+    icon: int = 1,
+    model: str = MODEL,
+    station: str = "A",
+    value: float = 5.0,
+) -> pl.DataFrame:
+    issue = at(issue_h)
+    valid = [issue + timedelta(hours=first_lead_h + i * step_h) for i in range(n)]
+    return pl.DataFrame(
+        {
+            "source": "shadow",
+            "model": model,
+            "station_code": station,
+            "issue_time_utc": [issue] * n,
+            "valid_time_utc": valid,
+            "lead_hours": [first_lead_h + i * step_h for i in range(n)],
+            "q25": value,
+            "q50": value,
+            "q75": value,
+            "q_min": value,
+            "q_max": value,
+            "icon_filled_days": icon,
+        }
+    ).with_columns(
+        pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC")),
+        pl.col("valid_time_utc").cast(pl.Datetime("us", "UTC")),
+    )

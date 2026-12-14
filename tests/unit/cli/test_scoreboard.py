@@ -6,8 +6,9 @@ import polars as pl
 import pytest
 
 from sapphire_flow.cli import scoreboard
+from sapphire_flow.services.scoreboard.report import render_markdown
 from sapphire_flow.services.scoreboard.score import LevelLeakageError
-from tests.unit.services.scoreboard.frames import at, forecast, truth
+from tests.unit.services.scoreboard.frames import at, forecast, shadow_table, truth
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -155,13 +156,11 @@ class TestLevelLeakageGuard:
 class TestShadowCommands:
     @staticmethod
     def _shadow_dir(tmp_path: Path) -> Path:
-        from tests.unit.services.scoreboard.test_shadow import shadow_table
-
         d = tmp_path / "shadow"
         d.mkdir()
         pl.concat(
             [
-                shadow_table(issue_h=3, n=3, station="A", icon=0, value=1.0),
+                shadow_table(issue_h=3, n=3, station="A", icon=1, value=1.0),
                 shadow_table(issue_h=3, n=3, station="B", icon=2, value=1.0),
             ]
         ).write_parquet(d / "forecasts.parquet")
@@ -172,33 +171,18 @@ class TestShadowCommands:
                 "reason": ["past_weather", "past_discharge"],
             }
         ).write_parquet(d / "failures.parquet")
+        pl.DataFrame({"issue_time_utc": [at(3)], "status": ["ok"]}).with_columns(
+            pl.col("issue_time_utc").cast(pl.Datetime("us", "UTC"))
+        ).write_parquet(d / "heartbeat.parquet")
         return d
 
-    def test_extract_shadow_writes_the_long_table_with_icon_column(
-        self, tmp_path: Path
-    ) -> None:
-        d = self._shadow_dir(tmp_path)
-        out = tmp_path / "shadow.parquet"
-        assert (
-            scoreboard.main(
-                ["extract", "shadow", "--shadow-dir", str(d), "--output", str(out)]
-            )
-            == 0
-        )
-        got = pl.read_parquet(out)
-        assert got["source"].unique().to_list() == ["shadow"]
-        assert "icon_filled_days" in got.columns
-
-    def test_score_prints_split_failures_and_caveat(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def _score(self, tmp_path: Path, *extra: str) -> tuple[int, Path]:
         d = self._shadow_dir(tmp_path)
         shadow_pq = tmp_path / "shadow.parquet"
         scoreboard.main(
             ["extract", "shadow", "--shadow-dir", str(d), "--output", str(shadow_pq)]
         )
-        obs = [1.0, 1.0, 1.0, 1.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-        pl.concat([truth(obs, station="A"), truth(obs, station="B")]).write_parquet(
+        pl.concat([truth(OBS, station="A"), truth(OBS, station="B")]).write_parquet(
             tmp_path / "truth.parquet"
         )
         pl.DataFrame(
@@ -218,20 +202,71 @@ class TestShadowCommands:
                 "--truth", str(tmp_path / "truth.parquet"),
                 "--levels", str(tmp_path / "levels.parquet"),
                 "--grid-hours", "3",
-                "--shadow-failures", str(d / "failures.parquet"),
                 "--output-dir", str(out),
+                *extra,
             ]
+        )  # fmt: skip
+        return code, out
+
+    def test_extract_shadow_writes_the_long_table_with_icon_column(
+        self, tmp_path: Path
+    ) -> None:
+        d = self._shadow_dir(tmp_path)
+        out = tmp_path / "shadow.parquet"
+        assert (
+            scoreboard.main(
+                ["extract", "shadow", "--shadow-dir", str(d), "--output", str(out)]
+            )
+            == 0
+        )
+        got = pl.read_parquet(out)
+        assert got["source"].unique().to_list() == ["shadow"]
+        assert "icon_filled_days" in got.columns
+
+    def test_score_prints_split_failures_heartbeat_and_caveat(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        d = tmp_path / "shadow"
+        code, out = self._score(
+            tmp_path,
+            "--shadow-failures", str(d / "failures.parquet"),
+            "--shadow-heartbeat", str(d / "heartbeat.parquet"),
         )  # fmt: skip
         text = capsys.readouterr().out
         assert code == 0
-        assert "icon_filled_days = 0" in text and "icon_filled_days > 0" in text
+        assert "icon_filled_days <= 1" in text and "icon_filled_days >= 2" in text
+        assert "1: 1, 2: 1" in text
         assert "past_weather" in text and "about 7 h after" in text
+        assert "expected 1, present 1" in text
         assert (out / "shadow_report.md").read_text() == text
 
-    def test_score_without_shadow_table_prints_nothing_extra(
+    def test_bafu_run_issued_before_the_window_still_pairs(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        bafu = tmp_path / "bafu.parquet"
+        forecast(OBS[1:], source="bafu", station="A", issue_h=1).write_parquet(bafu)
+        forecast(OBS[1:], source="bafu", station="B", issue_h=1).write_parquet(
+            tmp_path / "bafu_b.parquet"
+        )
+        pl.concat(
+            [pl.read_parquet(bafu), pl.read_parquet(tmp_path / "bafu_b.parquet")]
+        ).write_parquet(bafu)
+        self._score(tmp_path, "--forecasts", str(bafu))
+        text = capsys.readouterr().out
+        assert "| bafu |" in text
+        assert "Window: issues 2026-08-01 03Z to 2026-08-01 03Z (1 with" in text
+
+    def test_without_failures_file_the_report_says_so(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._score(tmp_path)
+        assert "failures file not given" in capsys.readouterr().out
+
+    def test_without_a_shadow_table_nothing_extra_is_printed_or_written(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         _write_inputs(tmp_path)
+        out = tmp_path / "out"
         scoreboard.main(
             [
                 "score",
@@ -239,7 +274,50 @@ class TestShadowCommands:
                 "--truth", str(tmp_path / "truth.parquet"),
                 "--levels", str(tmp_path / "levels.parquet"),
                 "--grid-hours", "1",
-                "--output-dir", str(tmp_path / "out"),
+                "--output-dir", str(out),
             ]
         )  # fmt: skip
         assert "icon_filled_days" not in capsys.readouterr().out
+        assert not (out / "shadow_report.md").exists()
+        scores = pl.read_parquet(out / "scores.parquet")
+        assert (out / "scores.md").read_text() == render_markdown(scores)
+
+
+class TestHourlyFilesCommand:
+    def test_802_files_then_live_file_with_the_seam_and_window(
+        self, tmp_path: Path
+    ) -> None:
+        def write(base: Path, stamps: list[str], values: list[float]) -> None:
+            d = base / "q_hourly" / "S"
+            d.mkdir(parents=True)
+            pl.DataFrame(
+                {"raw_timestamp_utc": stamps, "value_m3s": values}
+            ).write_parquet(d / "2026.parquet")
+
+        write(
+            tmp_path / "h802",
+            ["2026-12-01T22:00:00Z", "2026-12-01T23:00:00Z"],
+            [1.0, 2.0],
+        )
+        # the live file repeats the last 802 hour with another value, then continues
+        write(
+            tmp_path / "live",
+            ["2026-12-01T23:00:00Z", "2026-12-02T00:00:00Z", "2026-12-20T00:00:00Z"],
+            [99.0, 3.0, 4.0],
+        )
+        out = tmp_path / "truth.parquet"
+        code = scoreboard.main(
+            [
+                "extract", "hourly-files",
+                "--hourly-dir", str(tmp_path / "h802"),
+                "--hourly-dir", str(tmp_path / "live"),
+                "--start", "2026-12-01T00:00:00", "--end", "2026-12-10T00:00:00",
+                "--output", str(out),
+            ]
+        )  # fmt: skip
+        assert code == 0
+        got = pl.read_parquet(out).sort("valid_time_utc")
+        # start stamps become end stamps (+1 h); the 802 value wins at the seam; the
+        # 12-20 row is outside the window
+        assert got["truth"].to_list() == [1.0, 2.0, 3.0]
+        assert got["valid_time_utc"].dt.hour().to_list() == [23, 0, 1]
