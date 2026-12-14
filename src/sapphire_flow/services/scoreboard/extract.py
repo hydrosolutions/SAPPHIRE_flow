@@ -17,12 +17,13 @@ from sapphire_flow.services.forecast_lab.bafu_archive import (
 from sapphire_flow.services.scoreboard.schema import (
     BAFU_SOURCE,
     empty_forecast_table,
+    native_step_hours,
     parse_forecast_table,
 )
 from sapphire_flow.types.enums import EnsembleRepresentation, QcStatus
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
     from sapphire_flow.types.datetime import UtcDatetime
@@ -178,3 +179,84 @@ def sap3_forecasts_to_long(
     if not frames:
         return empty_forecast_table()
     return parse_forecast_table(pl.concat(frames))
+
+
+SHADOW_STEP_HOURS = 3.0
+ICON_COLUMN = "icon_filled_days"
+
+
+def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
+    """The sub-daily shadow runner's long table (`forecasts.parquet`) as it is.
+
+    The runner already writes the contract columns with `valid_time_utc` as the
+    interval END. This only asserts that (3 h step, first valid time = issue + one
+    step) and keeps `icon_filled_days` next to the contract columns. Nothing is
+    restamped or filled."""
+    if ICON_COLUMN not in frame.columns:
+        raise ValueError(f"shadow table has no {ICON_COLUMN} column")
+    table = parse_forecast_table(frame)
+    if table.is_empty():
+        return table.with_columns(frame[ICON_COLUMN].cast(pl.Int64))
+    for (model,), part in table.partition_by("model", as_dict=True).items():
+        step = native_step_hours(part)
+        if step != SHADOW_STEP_HOURS:
+            raise ValueError(f"shadow model {model}: step {step} h, expected 3 h")
+    first = table.group_by("model", "station_code", "issue_time_utc").agg(
+        pl.col("lead_hours").min()
+    )
+    if (first["lead_hours"] != SHADOW_STEP_HOURS).any():
+        raise ValueError(
+            "shadow valid_time_utc must be the interval END (issue + 3 h for the "
+            "first step); found a run whose first valid time is not"
+        )
+    return parse_forecast_table(frame).with_columns(
+        frame[ICON_COLUMN].cast(pl.Int64).alias(ICON_COLUMN)
+    )
+
+
+def hourly_files_to_truth(
+    dirs: Sequence[Path], codes: Iterable[str], years: Iterable[int]
+) -> pl.DataFrame:
+    """Plan 802 style hourly files (`<dir>/q_hourly/<code>/<year>.parquet`, start-
+    stamped) as end-stamped hourly truth. The first directory wins per hour (the
+    Plan 802 files, then the live file); nothing is filled."""
+    parts: list[pl.DataFrame] = []
+    for code in codes:
+        for d in dirs:
+            for y in years:
+                path = d / "q_hourly" / code / f"{y}.parquet"
+                if not path.exists():
+                    continue
+                parts.append(
+                    pl.read_parquet(path, columns=["raw_timestamp_utc", "value_m3s"])
+                    .filter(
+                        pl.col("value_m3s").is_not_null()
+                        & pl.col("value_m3s").is_finite()
+                    )
+                    .select(
+                        pl.lit(code).alias("station_code"),
+                        (
+                            pl.col("raw_timestamp_utc").str.to_datetime(
+                                time_zone="UTC", time_unit="us"
+                            )
+                            + pl.duration(hours=1)
+                        ).alias("valid_time_utc"),
+                        pl.col("value_m3s").alias("truth"),
+                        pl.lit(len(parts)).alias("_rank"),
+                    )
+                )
+    if not parts:
+        return pl.DataFrame(
+            schema={
+                "station_code": pl.String,
+                "valid_time_utc": pl.Datetime("us", "UTC"),
+                "truth": pl.Float64,
+            }
+        )
+    return (
+        pl.concat(parts)
+        .sort("_rank")
+        .unique(subset=["station_code", "valid_time_utc"], keep="first")
+        .sort("station_code", "valid_time_utc")
+        .select("station_code", "valid_time_utc", "truth")
+    )
