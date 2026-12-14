@@ -31,28 +31,29 @@ internal network only, second factor off, hardening later, login page on HTTPS u
 all folded). READY scope is M1 (spike, throwaway profile, no live effect) and M1b
 (the MFA switch, default true) only. M2-M5 stay NOT READY until the spike result
 is recorded and the owner-commissioned security review (authentication, secrets,
-a new container) clears; its required changes are R1-R6 below. No author approves their own output, and only the
+a new container) clears; its required changes are R1-R6 below, and an independent
+review of that R1-R6 revision is itself part of the gate. No author approves their own output, and only the
 orchestrator sets READY.
 
 First consumers: lead-hydrologist corrections (level-correction plan M4b,
-`2026-12-09-level-correction-alignment.md:317`) and forecast publication
+`2026-12-09-level-correction-alignment.md:332`) and forecast publication
 (Plan 341 T3, `341-chwrr-forecast-publication-api.md:57`).
 
 ## Verified starting point
 
 | Fact | Evidence |
 |---|---|
-| The API verifies a Bearer JWT: header `alg` must equal the configured RS256/ES256 and carry a `kid`; JWKS fetch; `iss`, `aud`, `sub`, `iat`, `exp`, `nbf` required | `api/human_auth.py:105-131` |
-| Lifetime <= 30 min, skew 60 s, and an `amr` list or `acr` string from the configured accepted values | `human_auth.py:133-164` (limits, `_MAX_LIFETIME_SECONDS`/`_CLOCK_SKEW_SECONDS`) |
-| Configuration is ONE issuer, one JWKS URL, one audience. Issuer AND JWKS URL must be HTTPS | `human_auth.py:36-55`, `:63-75` |
-| The returned identity takes `issuer` from config, not from the token | `human_auth.py:131` |
-| `(issuer, sub)` resolves to a local user each request, so a disabled user or revoked grant bites on the next request | `human_auth.py:200-210`; `security.md:20-25` |
-| Tables exist: `users` (tenant, `username`, `display_name`, `role`, `is_active`), `user_external_identities` PK `(issuer, subject)`, `human_station_grants` with same-tenant composite FKs. No password or TOTP columns | `db/metadata.py:2690-2758` |
+| The API verifies a Bearer JWT: header `alg` must equal the configured RS256/ES256 and carry a `kid`; JWKS fetch; `iss`, `aud`, `sub`, `iat`, `exp`, `nbf` required | `api/human_auth.py:134-160` |
+| Lifetime <= 30 min, skew 60 s, and an `amr` list or `acr` string from the configured accepted values | `human_auth.py:162-196` (limits at `:31-32`) |
+| Configuration is ONE issuer, one JWKS URL, one audience. Issuer AND JWKS URL must be HTTPS | `human_auth.py:45-69` (HTTPS check `:56-59`) |
+| The returned identity takes `issuer` from config, not from the token | `human_auth.py:160` |
+| `(issuer, sub)` resolves to a local user each request, so a disabled user or revoked grant bites on the next request | `human_auth.py:239-244`; `security.md:16-25` |
+| Tables exist: `users` (tenant, `username`, `display_name`, `role`, `is_active`), `user_external_identities` PK `(issuer, subject)`, `human_station_grants` with same-tenant composite FKs. No password or TOTP columns | `db/metadata.py:2708-2781` |
 | Operator CLI exists: `create`, `link-identity`, `disable`, `grant`, `revoke`, each with a system-actor audit row carrying the operator handle | `cli/hydrologists.py:25-45`, `:160-186` |
-| `security.md` §Session-based authentication (`:239-251`) specifies in-API passwords, TOTP, HS256 JWTs and refresh cookies. It is marked deferred (`:77`, `:153`) and conflicts with the shipped RS256/ES256-only verifier | `security.md:239-251` |
+| `security.md` §Session-based authentication (`:252-264`) specifies in-API passwords, TOTP, HS256 JWTs and refresh cookies. It is marked deferred (`:14`, `:255`) and conflicts with the shipped RS256/ES256-only verifier | `security.md:252-264` |
 | Only `/api/v1/review/forecasts` (GET/POST) and one GET route get dashboard-origin CORS | `security.md:39-47`; `ScopedCorsMiddleware` |
 | The dashboard is a separate repository (`sapphire-flow-map`) | Plan 341 `:26`, `:59` |
-| Compose has `postgres` (also hosts a separate `prefect` database), `api` (on `backend`+`frontend`), `caddy` (80/443, `frontend`) | `docker-compose.yml:25-33`, `:61`, `:352`, `:368-397` |
+| Compose has `postgres` (also hosts a separate `prefect` database), `api` (on `backend`+`frontend`), `caddy` (80/443, `frontend`) | `docker-compose.yml:25-50`, `:61`, `:353`, `:369-400` |
 
 Unverified: the claim set a stock Keycloak token carries (M1 spike).
 
@@ -67,10 +68,9 @@ fallback if the M1 spike fails; our own issuer (a) is a last resort only.**
 | (a) Own issuer in SAPPHIRE | `human_auth.py` unchanged; no new container | We write and maintain passwords, TOTP, lockout, PKCE, redirects, key rotation: most custom security code. Last resort, needs a new security review |
 | **Keycloak** (pick) | Mature; local users, enforced TOTP (when required), brute-force lockout, admin console, identity brokering (SAML/OIDC), realm export as code | Java, heavy (about 0.5-1 GB RAM, unverified); large admin surface; `amr`/`nbf` need configuration (unverified) |
 | Zitadel (fallback) | Lighter Go binary; local users, TOTP, OIDC and SAML federation; event audit trail | Younger; own Postgres schema; instance config as code less established (unverified) |
-| Authentik | Local users, MFA, federation, friendly UI | Python app plus worker; needs checking for Redis and token-claim control (unverified) |
-| Dex | Tiny; good broker | No local users or TOTP: it forwards to another IdP, so cannot be the first login. Rejected |
-| Authelia | Light; TOTP | A forward-auth proxy for web apps, not a general API token issuer. Rejected |
-| (c) Session cookie in API | None over (a) | Same custom code as (a), CSRF exposure, bypasses the bearer-only verifier (`security.md:645`). Rejected |
+| (c) Session cookie in API | None over (a) | Same custom code as (a), CSRF exposure, bypasses the bearer-only verifier (`security.md:642-646`). Rejected |
+
+Authentik, Dex and Authelia were also considered and rejected (extra moving parts, no local-user TOTP issuer, or not a general token issuer).
 
 **Why a broker.** SAPPHIRE trusts exactly ONE issuer, the IdP. Institutional
 login (a CHWRR or national SAML/OIDC provider) is later added INSIDE the IdP as
@@ -80,7 +80,7 @@ limit of `human_auth.py` (one issuer from config, `:36-55`, `:131`) as a
 problem: no code change for SSO, only IdP configuration.
 
 **The `sub` rule that keeps swap cheap.** A SAPPHIRE user is linked by
-`(issuer, sub)` in `user_external_identities` (`metadata.py:2720-2734`), where
+`(issuer, sub)` in `user_external_identities` (`metadata.py:2738-2752`), where
 `issuer` is always the IdP's and `sub` is the IdP's stable user id. When a
 person with a local account later signs in through their institution, the IdP
 links the federated login to the SAME IdP user (account linking), so `sub` and
@@ -96,7 +96,7 @@ Keycloak's account-linking flow keeps `sub` stable for an existing local user
 ### Cost of (b), stated honestly
 
 - One new long-running container (Java, order of 0.5-1 GB RAM) on the `backend`
-  and `frontend` networks, digest-pinned, `cap_drop: ALL`, non-root. Unverified:
+  and `frontend` networks for the MVP (own network deferred), digest-pinned, `cap_drop: ALL`, non-root. Unverified:
   fits the current staging host's memory headroom; measure in M1.
 - One new database (`keycloak`) in the existing postgres with its OWN non-superuser
   role (R3; do NOT copy the `prefect` precedent, which connects as the owner at
@@ -155,11 +155,11 @@ internal-only, so we recommend an explicit setting: second factor OFF for the
 internal MVP, ON automatically required if the service is ever reachable from
 outside. Today the verifier always demands the assurance claim, so this needs a
 small separate code change: a `SAPPHIRE_HUMAN_REQUIRE_MFA` setting (default
-true), a test for both values, and an update of `security.md:242`. The spike
+true), a test for both values, and an update of `security.md:255`. The spike
 still proves the claim so switching it on later is a configuration change, not
 a project. Everything below about TOTP applies when the setting is on.
 
-**MFA when required (`security.md:242`).** TOTP is a required action and the
+**MFA when required (`security.md:255`).** TOTP is a required action and the
 browser flow has a conditional OTP step that cannot be skipped. The token must
 carry the assurance the verifier demands. Keycloak does not emit `amr` by
 default and `acr` needs level-of-assurance mapping (unverified for the pinned
@@ -180,7 +180,7 @@ must not lose a preview or force a surprise sign-in; both are spike criteria.
 
 **Session, refresh, logout.** The IdP browser session cookie is `Secure`,
 `HttpOnly`, `SameSite`. The dashboard keeps the access token in memory only (not
-localStorage, per `security.md:243-244` intent) and renews it through the
+localStorage, per the `security.md:252-264` intent) and renews it through the
 authorization-code flow with the IdP session (silent redirect), or through
 rotating refresh tokens if the dashboard library requires them. Idle session
 about 30 minutes, maximum about 12 hours (owner inputs), so a lead signs in once
@@ -194,14 +194,14 @@ created by `hydrologists create --issuer <realm issuer URL> --subject <sub>`
 (`cli/hydrologists.py:166-170`), which sets tenant and display name. Grants stay
 in `human_station_grants`, managed only by the CLI. Tenant isolation is local:
 a user belongs to one tenant (`users.tenant_id`) and grants are bound to
-same-tenant stations by composite FK (`metadata.py:2750-2758`). The IdP carries
+same-tenant stations by composite FK (`metadata.py:2754-2781`). The IdP carries
 no tenant or role claims and nothing in the token is trusted for authorization
 beyond `(iss, sub)`. Because one realm could contain users of several tenants,
 the realm is per deployment (one deployment = one tenant today); if a deployment
 becomes multi-tenant, open a separate decision.
 
 **API configuration.** The verifier needs an HTTPS issuer AND an HTTPS JWKS URL
-(`human_auth.py:44-49`) and the issuer string must equal the token `iss`
+(`human_auth.py:45-69`) and the issuer string must equal the token `iss`
 exactly. The API container fetches the JWKS through Caddy at the HTTPS login host
 and trusts its CA (R1); plain `http://keycloak:8080` is rejected by `OidcConfig`.
 Never weaken the HTTPS check. Set Keycloak's frontend/hostname URL so `iss` is stable and equals
@@ -212,7 +212,7 @@ client library, holds the token in memory, and sends
 `Authorization: Bearer <token>`. CORS stays as today: exact dashboard origin,
 GET/POST only on the review prefix, GET on the named GET route, no wildcard, the
 header is explicit and credentials are not used (the middleware permits them, `cors.py:54,68`) (`security.md:133`,
-`:645`). Plans 341 T3 and the correction plan add their routes to the scoped CORS
+`:642-646`). Plans 341 T3 and the correction plan add their routes to the scoped CORS
 list when they ship; this plan adds none. The IdP's own web-origin list is
 the same single origin.
 
@@ -231,7 +231,7 @@ security review needs them, an IdP event webhook is a follow-up.
 **Secrets and keys.** New Docker secrets: Keycloak admin password, Keycloak DB
 password. The realm signing keys live in the IdP database; the verifier needs no
 secret (public JWKS). Rotation: add a new key in the IdP, keep the old for the
-token lifetime plus the JWKS cache (`lifespan=300`, `human_auth.py:166-176`),
+token lifetime plus the JWKS cache (`lifespan=300`, `human_auth.py:199-211`),
 then remove it; rehearse once in M1. Secrets follow `security.md` Docker-secrets
 rules; none in env files or logs.
 
@@ -243,23 +243,35 @@ Verdict: go, with the changes below. The API verifier was checked and is sound
 (pinned algorithm, single issuer from config, audience, lifetime, `typ`; nothing in
 the token grants rights beyond `(iss, sub)`; the local `users` row is the cut-off,
 so CLI `disable` bites on the next request). MVP mode: proportionate, hardening
-later. Milestone gate: R1-R4 before M2 is accepted; R5 before corrections are
-enabled (level-correction Stage 2 write routes); R6 may follow M2.
+later. Milestone gate: R1-R4 are M2 deliverables; R5 gates enabling corrections;
+R6 is M3 (lint) and before M5 (wrapper, admins).
 
-**HTTPS source per environment (owner, 2026-12-14).** The login page has its own
-host name and is HTTPS-only (port 80 only redirects). Dev machine: the proxy's
-built-in local CA, trusted on the Mac once, and the API container trusts the same CA.
-Cloud server: a Tailscale-issued certificate (assumed reachable over Tailscale only;
-see Open questions 9). CHWRR later: a local CA installed once on staff computers, or
-Tailscale.
+**HTTPS source per environment.** The login page has its own host name and is
+HTTPS-only (port 80 only redirects). Default for dev AND cloud (changed 2026-12-14:
+Tailscale certificates cover only the node's own MagicDNS name, so they cannot give
+the login page its own host name, and need the tailscaled socket mounted into the
+proxy): the proxy's built-in local CA, root trusted once on the Mac (dev) or on staff
+computers (CHWRR later). Alternative on the cloud server: a Tailscale certificate,
+accepting a shared name on another port and the socket mount (see Open questions 9).
 
-- **R1 (M2). HTTPS login host, API trusts the CA.** Own host-name block served over
-  TLS (today's default site is plain `:80`, `Caddyfile:5`); API container (read-only)
-  gets the CA file mounted and `SSL_CERT_FILE` (or `REQUESTS_CA_BUNDLE`) set; Caddy
-  carries a network alias for the host name on `frontend` so the API resolves it
-  inside Docker. Exit test: the API verifies a real token against the HTTPS JWKS
-  from inside compose. Cookies must be `Secure` (spike finding 2: `SameSite=None`);
-  verify with the final proxy headers.
+- **R1 (M2). HTTPS login host, API trusts the CA.** Own host-name block over TLS
+  (today's default site is plain `:80`, `Caddyfile:5`), with a block that does not
+  inherit the default site's restrictive CSP (`Caddyfile:7`). Trust recipe:
+  (a) the verifier fetches the JWKS with `PyJWKClient` over urllib, so only
+  `SSL_CERT_FILE` works (not `REQUESTS_CA_BUNDLE`), and it REPLACES the system
+  bundle: mount a COMBINED bundle (system CAs plus the proxy root). (b) Never mount
+  `caddy_data` into the API (it holds the CA and TLS private keys): copy `root.crt`
+  out once to a host file and bind-mount only that file. (c) First-run order: the
+  proxy creates its CA only on first load and a bind mount of a missing file creates
+  a directory, so: start the proxy, extract the root, build the bundle, then set the
+  API human-auth settings. If `caddy_data` is lost the root changes: re-trust on the
+  Mac and rebuild the bundle. (d) The issuer string includes the port when it is not
+  443: host name, port, `KC_HOSTNAME` (full URL) and `SAPPHIRE_HUMAN_OIDC_ISSUER`
+  must be identical; set `KC_HTTP_ENABLED=true` and `KC_PROXY_HEADERS=xforwarded`
+  with the proxy supplying the X-Forwarded headers. Caddy gets a network alias for
+  the host name on `frontend` so the API resolves it inside Docker. Exit test: the
+  API verifies a real token against the HTTPS JWKS from inside compose. Cookies must
+  be `Secure` (spike finding 2: `SameSite=None`); verify with the final proxy headers.
 - **R2 (M2). Allowlist, then 404, on its own host.** Modelled on the DQ-board block
   (`Caddyfile:26-37`): a matcher of the realm paths a real login needs (OIDC
   protocol, login actions, discovery, static resources; verify the exact set against
@@ -271,11 +283,18 @@ Tailscale.
   of the API origin (shared cookies and CSP). Confirm in M2 that health and metrics
   sit on Keycloak's separate management port, which is not proxied.
 - **R3 (M2). Own database role.** A non-superuser `keycloak` role owning only the
-  `keycloak` database, own Docker secret, `REVOKE CONNECT ON DATABASE keycloak FROM
-  PUBLIC`, and `REVOKE CONNECT ON DATABASE sapphire FROM keycloak`
-  (mirror `docker/bootstrap-roles.sql:545-554`, which does this for `prefect`);
-  idempotent on existing volumes. Grant-matrix test: keycloak cannot connect to
-  `sapphire`, app roles cannot connect to `keycloak`.
+  `keycloak` database, own Docker secret. `REVOKE CONNECT ... FROM keycloak` alone
+  does nothing because PUBLIC keeps CONNECT (the comment at
+  `docker/bootstrap-roles.sql:544-551` says so for `prefect`). So: `REVOKE CONNECT ON
+  DATABASE keycloak FROM PUBLIC` AND `REVOKE CONNECT ON DATABASE sapphire FROM
+  PUBLIC` with explicit `GRANT CONNECT` to every role that needs `sapphire`
+  (owner, api, worker, operator, backup, and any other existing role), or use
+  `pg_hba` instead. Grant-matrix test over ALL existing roles. Provisioning lives in
+  `docker/bootstrap-roles.sql`/`.sh` (run by the `init` service, `docker-compose.yml`
+  ~:410-433), using the `\gexec` pattern because `CREATE DATABASE` cannot run in a
+  `DO` block; `docker/init-db.sh` runs only on a fresh volume so it is not enough.
+  The password comes via a `SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE` secret like the
+  existing role secrets (`docker-compose.yml:427-432`, `:513`).
 - **R4 (M2/M3). Backup and restore order.** The Keycloak database holds password
   hashes, TOTP seeds and the signing key, so: (1) a separate encrypted dump of it in
   the same backup job as the `sapphire` dump (same encryption as Plan 162), own
@@ -285,29 +304,32 @@ Tailscale.
   the dump; (3) restore order: restore both databases, start the API with
   `SAPPHIRE_HUMAN_OIDC_*` unset (human sign-in answers 503), replay the list through
   the CLI `disable`, only then reopen. A restore also rolls the signing key back.
-  Rehearse once (the M3 rehearsal).
-- **R5 (before corrections are enabled; level-correction plan). Writer login off by
-  default.** The `sapphire_correction_writer` login role is created with no login and
-  no password until the owner enables it; its secret is mounted only by an opt-in
-  overlay (like `docker-compose.dq-board.yml`), never by the base `api` service;
-  grant-matrix test asserts "login disabled by default". Once enabled the API process
-  is the trust boundary (the database cannot tell which person wrote), so a
-  route-matrix test must prove every write route requires a signed-in person plus the
-  per-station grant. This must land before corrections are enabled; coordinate with
-  `2026-12-10-level-correction-stage2.md`.
-- **R6 (may follow M2; before M5). Admin secret, realm drift, admin hygiene.** The
+  The backup job and the offboarding-list file are M2 deliverables; the restore rehearsal is M3.
+- **R5 (before corrections are enabled; owner: the level-correction Stage 2
+  M2-write milestone, with this plan holding the requirement). Writer login off by
+  default.** Enable-flag semantics: the bootstrap, run with an explicit enable flag,
+  sets `LOGIN` and the password for `sapphire_correction_writer`; with the flag
+  absent the role is `NOLOGIN` with no password, and the convergence block that
+  normalises role attributes must follow that rule (Stage 2 as written implies an
+  always-on password block that would turn login back on). The secret is mounted only
+  by an opt-in overlay (like `docker-compose.dq-board.yml`), never by the base `api`
+  service. Tests, as a Stage 2 exit item: grant-matrix test "login disabled by
+  default", and a route-matrix test that every write route requires a signed-in
+  person plus the per-station grant (once enabled the API process is the trust
+  boundary; the database cannot tell which person wrote).
+- **R6 (lint in M3, before M5; wrapper and admins by M5). Admin secret, realm drift, admin hygiene.** The
   bootstrap-admin secret is read by the wrapper pattern in
   `docker-compose.dq-board.yml:19-23` (exported for the process only, never via
   `environment:`), the container recreated after bootstrap, no second bootstrap
   admin on restart. Realm import applies only to a realm that does not exist yet, so
-  add a drift check (live token lifetime, lockout, redirect URIs, clients, mappers vs
-  the file) and a lint that fails on any client other than the dashboard client, any
+  the live-realm drift check is deferred (runbook: on upgrade, re-import the file into
+  a scratch realm and diff); the cheap lint on the file lands in M3 (before M5) and fails on any client other than the dashboard client, any
   wildcard redirect URI, or direct-access grants (the spike's test-only password-only
   client must never be committed). Two named administrators, bootstrap admin deleted,
   admin events on (an IdP administrator could create a user with a chosen id, so admin
   events are the only verified record of account changes).
 
-**Smaller, not blocking.** Give Keycloak its own network shared with postgres and
+**Smaller, deferred (after M3, MVP).** Keycloak on its own network shared with postgres and
 Caddy only (not `backend`); container hardening (`read_only` with tmpfs, `cap_drop:
 ALL`, `no-new-privileges`, the 1 GB memory ceiling, digest pin); the CLI audit
 records a typed operator handle, not a verified person (say so in the runbook);
@@ -328,21 +350,21 @@ institutional SSO (spike: `amr []`); patch cadence of days for the IdP.
 
 ## Codex review additions (2026-12-09, folded)
 
-Binding on the milestones below; where they conflict, this section wins.
+Binding on the milestones below; where they conflict, this section wins, EXCEPT the M2/M3 split and the realm-import timing, which Security requirements and the milestones supersede.
 
 - **MFA switch has its own milestone (M1b, small code PR after the M1 spike).**
   `SAPPHIRE_HUMAN_REQUIRE_MFA` is wired through Compose, default true, invalid
   values rejected. Explicit false bypasses only the assurance check; every other
   `_check_claims` rule stays. With true, the assurance configuration is required.
   The existing token rejection tests run in both modes; both security sections
-  (`security.md:16-37`, `:239-249`) are updated. The M3/M4 TOTP exit checks apply
+  (`security.md:16-37`, `:252-264`) are updated. The M3/M4 TOTP exit checks apply
   only when the setting is true; with it false they check password sign-in.
-- **M2 needs the realm import (from M3) before acceptance**, and the IdP database
+- **M2 needs a minimal realm import before acceptance** (the full lint is M3), and the IdP database
   and role must also be provisioned on existing volumes (`init-db.sh` runs only
   at database initialization): add an idempotent provisioning step. Acceptance is
   a real browser login including assets and JWKS through the internal ingress,
   not only the discovery document; the admin console is reachable only through
-  a tested SSH tunnel.
+  a tested SSH tunnel (the cloud default for HTTPS is now the local CA, see R1).
 - **Browser contract, explicit:** transaction-bound S256 PKCE, `state` checked,
   callback rejection tested; the API verifier has no token-type check, so a test
   proves ID and refresh tokens are refused at the API (also with MFA off).
@@ -359,9 +381,6 @@ Binding on the milestones below; where they conflict, this section wins.
 - **Bootstrap cleanup exit check:** named admin can sign in, the temporary
   admin's sessions are revoked and the account deleted, the bootstrap secret mount
   is removed.
-- **Issuer retirement procedure (written before institutional SSO):** verified
-  subject mapping, coordinated issuer/JWKS/client cutover, rollback, and explicit
-  retirement of the old `(issuer, sub)` links.
 - **CORS inventory:** the M4 test lists both GET routes, naming `rejected-forecasts` and `evaluation-forecasts` exactly
   (`api/cors.py:18-24,48-69`) and asserts a wrong origin receives no
   `Access-Control-Allow-Origin`.
@@ -383,7 +402,7 @@ record numbers in this plan. **Pass requires all of:**
    level mapping; `SAPPHIRE_HUMAN_OIDC_MFA_AMR/_ACR` is set to that value. This still runs even though
    the MVP runs with the second factor off: it proves the switch-on path.
    Proof is a negative integration test: take a real password-only token and a
-   real TOTP token and assert `_check_claims` (`human_auth.py:153-163`) rejects
+   real TOTP token and assert `_check_claims` (`human_auth.py:184-196`) rejects
    the first and accepts the second. The mapper or level setting lives in the
    realm export, not in prose.
 3. The HTTPS JWKS URL is reachable from the API container inside the
@@ -401,10 +420,7 @@ record numbers in this plan. **Pass requires all of:**
    gets 401 on the next request; key rotation rehearsal passes; account linking
    keeps `sub` (see the `sub` rule).
 
-**Decision rule.** Run Keycloak first. If it passes all, Keycloak. If it fails
-on footprint or claims, or if the owner prefers the lighter option, run the same
-spike on Zitadel and choose by the same criteria. Both fail: option (a), with a new plan revision
-and a new independent security review before any code.
+**Decision rule (done).** Keycloak passed and was chosen; Zitadel failed criterion 2 (see the result table). Option (a) needs a new revision and review.
 Tests: an integration test (marked, existing container pattern) for the
 verifier against the real IdP, covering 1, 2 and 6.
 
@@ -471,29 +487,36 @@ convention; M3 should add the realm-import-based test); full Nepali strings.
 
 ### M2. Compose service and Caddy route (HIGH RISK: container/compose, network exposure)
 
-First replace the stale in-API session text in `security.md:239-251` (HS256
-passwords) so the two documents do not contradict during review (moved up from
-M4). Add the pinned IdP service, `keycloak` database and role created by an idempotent provisioning step (`docker/init-db.sh` runs only at first database initialisation and today creates only `prefect`), Docker secrets, healthcheck, resource limits, logging,
-and a Caddy route on its own HTTPS host name that is an allowlist answering 404 to everything else.
-Acceptance additionally requires R1-R4 (Security requirements). Acceptance depends on the M3 realm import and a real browser login (see Codex review additions); order M3's realm export and lint before M2 acceptance. Read `docs/standards/cicd.md` and `security.md` before.
-Exit check: `docker compose config` passes the existing compose lint/trivy
-gates; from outside the host the admin console returns 404/403 and the realm
-discovery document returns 200 over HTTPS; API starts with `SAPPHIRE_HUMAN_OIDC_*` set to
-this realm. Tests: compose structural tests following existing compose test
-patterns; a CI check that the admin path is not routed.
+First replace the stale in-API session text in `security.md:252-264` (HS256
+passwords) so the two documents do not contradict. The Keycloak service lives in an
+opt-in overlay compose file (not the base `docker-compose.yml`), pinned, with Docker
+secrets, resource limits and logging. Healthcheck: the image has no curl, and health
+is served on the management port 9000, so probe that port with a shell TCP check
+(verify in M2). Also: the `keycloak` database and role (R3, idempotent on existing
+volumes), the Caddy allowlist host (R2), CA trust (R1), the Keycloak backup dump and
+offboarding-list file (R4), and a MINIMAL committed realm import (dashboard client,
+lifetimes, mappers) so a real browser login works. Read `docs/standards/cicd.md` and
+`security.md` before.
+**M2 accepted when:** stack + proxy allowlist + DB role + CA trust + minimal realm
+import + a real browser login (including assets and JWKS through the ingress) all
+pass. Exit check: `docker compose config` passes the existing lint/trivy gates; the
+admin console returns 404 and the discovery document 200 over HTTPS; the API starts
+with `SAPPHIRE_HUMAN_OIDC_*` set to this realm. Tests: compose structural tests, the
+negative path test (R2), the grant matrix (R3).
 
-### M3. Realm-as-code and operator runbook (HIGH RISK: security configuration)
+### M3. Realm lint, operator runbook, restore rehearsal (HIGH RISK: security configuration)
 
-Commit a realm export (no secrets): client, redirect URIs, token lifetimes,
-mappers, MFA flow, password policy, brute-force settings, session limits. Add
-a runbook: create user, force TOTP (when `SAPPHIRE_HUMAN_REQUIRE_MFA` is true), `hydrologists create/grant`, disable (CLI
-`disable` first, verify 401 with an unexpired bearer, then IdP disable), reset MFA, rotate keys, restore (R4 order, with the offboarding list).
-Exit check: a fresh stack
-imports the realm and an administrator following only the runbook onboards a
-test hydrologist end to end; the backup/restore rehearsal restores IdP DB and
-`users` together and the test user can still sign in. Tests: realm-export lint
-(required settings present: MFA required action when `SAPPHIRE_HUMAN_REQUIRE_MFA` is true, PKCE, lifetime, no wildcard
-redirect URI, only the dashboard client, no direct-access grants; R6 drift check).
+Realm-export lint (required settings present: MFA required action when
+`SAPPHIRE_HUMAN_REQUIRE_MFA` is true, PKCE, lifetime, no wildcard redirect URI, only
+the dashboard client, no direct-access grants, access-token mapper set incl.
+`typ: Bearer`; the R6 lint). Runbook: create user, force TOTP (when
+`SAPPHIRE_HUMAN_REQUIRE_MFA` is true), `hydrologists create/grant`, disable (CLI
+`disable` first, verify 401 with an unexpired bearer, then IdP disable), reset MFA,
+rotate keys (passive key first), restore (R4 order, with the offboarding list),
+upgrade with the scratch-realm diff.
+**M3 accepted when:** a fresh stack imports the realm and an administrator following
+only the runbook onboards a test hydrologist end to end, and the R4 restore
+rehearsal restores the IdP DB and `users` together and the test user can sign in.
 
 ### M4. Dashboard sign-in contract (HIGH RISK: authentication, CORS)
 
@@ -501,7 +524,7 @@ Hand the dashboard repository the contract: issuer, client id, PKCE, redirect
 URI, audience, token-in-memory rule, renewal method. Exit check: the dashboard
 (or a minimal test page on the exact origin) signs in (with TOTP when required) and calls one
 named-human-protected route cross-origin from the exact origin; a request from
-another origin gets no CORS headers. Tests: existing CORS tests extended for the
+another origin gets no CORS headers. Keycloak redirect URIs and web origins must match the dashboard exactly and `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` must be set (dev: an `http://localhost` origin is fine). Tests: existing CORS tests extended for the
 chosen origin; negative test for a different origin; token expired/unlinked user
 returns 401.
 
@@ -513,14 +536,14 @@ Create the real leads, verify end to end, record who tested. Not production
 
 ## Dependencies
 
-Stage 1 of the level-correction plan (developer CLI only) does not need this
-plan. The Stage 2 steps where hydrologists write from the browser (level plan
-M2/M4a) depend on M1 to M4 here, and M4a also needs a rewrite of the
-`users.role` CHECK and `HumanPermission` (that is the level plan's work).
+Stage 1 of the level-correction plan and its M4a (read-only suggestions, merged as
+#778) do not need this plan. Only the Stage 2 M2-write routes and the activation
+routes depend on M1 to M4 here (and R5); the `users.role` CHECK and `HumanPermission`
+rewrite is the level plan's work.
 
 ## Out of scope
 
-Institutional SSO (later, configured inside the IdP as a broker; no SAPPHIRE change); self-service registration; email password reset;
+A written issuer-retirement procedure (verified subject mapping, coordinated issuer/JWKS/client cutover, rollback, explicit retirement of old `(issuer, sub)` links) before any IdP replacement or institutional SSO; institutional SSO (later, configured inside the IdP as a broker; no SAPPHIRE change); self-service registration; email password reset;
 a user-management UI (the IdP console and CLI suffice for a few leads);
 per-user SAPPHIRE login-event rows; WebAuthn; service tokens (unchanged);
 read isolation changes; production deployment.
@@ -543,7 +566,9 @@ read isolation changes; production deployment.
    it passes the same checks.
 9. **Owner questions open after the 2026-12-14 review (not decisions).** (a) Is the
    cloud server reachable only over Tailscale, or does it also have a public address?
-   If public, the "Required if exposure changes" list applies. (b) Who installs the
+   If public, the "Required if exposure changes" list applies. The cloud login page
+   now defaults to its own name via the proxy's local CA (like dev), not a Tailscale
+   certificate; is the Tailscale-name alternative on another port preferred instead? (b) Who installs the
    local certificate authority on staff computers at CHWRR (or do they use
    Tailscale)? (c) Who are the two named administrators of sign-in accounts, and who
    deletes the temporary first admin? (d) How long must "who changed an account" be

@@ -259,6 +259,8 @@ variable and secret-file env var, a compose overlay, `tests/unit/deploy/
 test_compose_*`, `docs/standards/cicd.md` and `docs/standards/security.md`,
 and the first-block session-termination logic of the bootstrap (rows ~45-200).
 
+*Writer login off by default (sign-in plan R5, 2026-12-14).* The convergence block must create the writer `NOLOGIN` with no password unless an explicit bootstrap enable flag is set (flag sets LOGIN and password); the secret is mounted only by an opt-in overlay; exit items: grant-matrix test "login disabled by default" and a write-route matrix test (every write route requires a signed-in person plus the station grant). See `2026-12-09-local-human-sign-in.md` R5.
+
 *Digest verification gap.* The writer cannot SELECT `observations`, so the
 digest is recomputed on the API role's connection in a separate transaction.
 The gap: inputs may change between that read and the write. Accepted for the
