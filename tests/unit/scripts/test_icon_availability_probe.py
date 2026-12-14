@@ -301,3 +301,28 @@ class TestPollOnce:
         assert errors(older + timedelta(hours=9)) == []
         state = __import__("json").loads((tmp_path / probe.STATE_NAME).read_text())
         assert probe.fmt_ts(older) in state["unlisted_errors"]
+
+
+class TestLoadState:
+    @pytest.mark.parametrize("text", ["{", "null", "[]", '"x"'])
+    def test_corrupt_state_falls_back_to_empty_with_one_stderr_line(
+        self, tmp_path: Path, text: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        path = tmp_path / probe.STATE_NAME
+        path.write_text(text)
+        assert probe.load_state(path) == {"cycles": {}}
+        assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+    @pytest.mark.parametrize("bad", [None, "x", 3])
+    def test_non_list_unlisted_errors_is_reset_and_poll_does_not_crash(
+        self, tmp_path: Path, bad: Any, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        path = tmp_path / probe.STATE_NAME
+        path.write_text(
+            __import__("json").dumps({"cycles": {}, "unlisted_errors": bad})
+        )
+        state = probe.load_state(path)
+        assert state["unlisted_errors"] == []
+        assert "unlisted_errors" in capsys.readouterr().err
+        ref = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        probe.poll_once(_FakeStac({ref}), tmp_path, ref + timedelta(hours=1))

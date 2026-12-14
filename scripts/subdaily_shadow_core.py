@@ -18,8 +18,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import m3_core as core  # noqa: E402
@@ -526,10 +530,15 @@ def merge_replay(
     issue: datetime,
     forecasts: pl.DataFrame,
     failures: dict[str, GaugeFailure],
-) -> tuple[pl.DataFrame, dict[str, GaugeFailure]]:
-    """A replay never reduces what the issue already has, per gauge: a gauge the
-    replay forecast again is replaced; a gauge it did not forecast keeps its old
-    forecast rows and gets no failure row from the replay."""
+    ran: Collection[str],
+) -> tuple[pl.DataFrame, dict[str, GaugeFailure], pl.DataFrame]:
+    """A replay never reduces what the issue already has, per gauge.
+
+    Forecasts: a gauge forecast again is replaced; any other gauge keeps its old
+    rows. Failures: the old failure rows of gauges the replay did not run (`ran`)
+    are kept as they were (returned as the third item); a gauge that kept its old
+    forecast gets no failure row; only a gauge the replay ran and that still
+    fails gets the replay's failure row, replacing its old one."""
     schema = empty_forecasts().schema
     path = out / "forecasts.parquet"
     old = (
@@ -546,4 +555,14 @@ def merge_replay(
         ]
     )
     kept_gauges = set(kept["station_code"].to_list())
-    return merged, {c: f for c, f in failures.items() if c not in kept_gauges}
+    fpath = out / "failures.parquet"
+    old_failures = (
+        pl.read_parquet(fpath).filter(pl.col("issue_time_utc") == issue)
+        if fpath.exists()
+        else pl.DataFrame(schema=FAILURE_SCHEMA)
+    )
+    kept_failures = old_failures.filter(~pl.col("station_code").is_in(list(ran))).cast(
+        FAILURE_SCHEMA
+    )
+    new_failures = {c: f for c, f in failures.items() if c not in kept_gauges}
+    return merged, new_failures, kept_failures

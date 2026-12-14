@@ -315,6 +315,7 @@ def write_outputs(
     status: str,
     checkpoint_sha: str,
     run_mode: str = sc.RUN_LIVE,
+    kept_failures: pl.DataFrame | None = None,
 ) -> None:
     """The only writes of the run; every path is under `out`."""
     sc.append_for_issue(
@@ -322,9 +323,10 @@ def write_outputs(
         sc.empty_forecasts() if forecasts is None else forecasts,
         issue,
     )
-    sc.append_for_issue(
-        out / "failures.parquet", sc.failure_rows(issue, failures, finished), issue
-    )
+    failure_table = sc.failure_rows(issue, failures, finished)
+    if kept_failures is not None:
+        failure_table = pl.concat([failure_table, kept_failures])
+    sc.append_for_issue(out / "failures.parquet", failure_table, issue)
     beat = pl.DataFrame(
         [
             {
@@ -335,7 +337,7 @@ def write_outputs(
                 "n_forecast_gauges": (
                     forecasts["station_code"].n_unique() if forecasts is not None else 0
                 ),
-                "n_failed_gauges": len(failures),
+                "n_failed_gauges": failure_table["station_code"].n_unique(),
                 "checkpoint_sha256": checkpoint_sha,
                 "run_mode": run_mode,
             }
@@ -437,6 +439,7 @@ def _run_locked(
                 return RunResult(
                     issue=issue, status=status, forecasts=None, failures=failures
                 )
+        kept_failures: pl.DataFrame | None = None
         if run_mode == sc.RUN_REPLAY and existing:
             if n_forecast == 0 or forecasts is None:
                 log.error(
@@ -446,10 +449,21 @@ def _run_locked(
                 return RunResult(
                     issue=issue, status="refused", forecasts=None, failures=failures
                 )
-            forecasts, failures = sc.merge_replay(cfg.out, issue, forecasts, failures)
+            forecasts, failures, kept_failures = sc.merge_replay(
+                cfg.out, issue, forecasts, failures, codes
+            )
             n_forecast = forecasts["station_code"].n_unique()
         write_outputs(
-            cfg.out, issue, forecasts, failures, started, clock(), status, sha, run_mode
+            cfg.out,
+            issue,
+            forecasts,
+            failures,
+            started,
+            clock(),
+            status,
+            sha,
+            run_mode,
+            kept_failures,
         )
         log.info(
             "shadow.issue_done",

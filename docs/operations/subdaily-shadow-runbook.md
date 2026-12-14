@@ -89,6 +89,13 @@ An issue's rows are never reduced by a rerun. Rules:
   gauges without old forecasts get the replay's failure rows. The heartbeat row is replaced by the replay's (`replay`, with the
   merged forecast-gauge count). A replay that forecasts **nothing** writes nothing and exits 3 (log
   `shadow.replay_forecast_nothing_nothing_written`); a replay that hits an infrastructure failure also writes nothing (exit 1).
+* `--gauges` replays leave the other gauges alone: their forecast rows and their failure rows (with the original `run_at_utc`)
+  stay untouched; only the gauges the replay ran can change. The heartbeat counts are taken from the merged tables.
+* Do not rerun the **current** issue by hand unless the scheduled run has failed: a manual run is always a replay row (never
+  labelled live), so that issue drops out of the scoreboard by default and the scheduled `--auto` run then skips it (the heartbeat
+  row exists).
+* A crash between the three file writes of a replay (forecasts, failures, heartbeat) can leave merged forecasts with a stale
+  failure row and a live heartbeat; after any crash during a replay run it again with `--replace`.
 * A replay is **excluded from the scoreboard** by default (`extract shadow` prints `replay issues excluded: N`;
   `--include-replays` keeps them) and ignored by the dead-man's freshness check. Its forecasts may use data that arrived after the
   nominal time, so it is not a like-for-like sample. Replaying the newest issue replaces its live heartbeat row, so the freshness

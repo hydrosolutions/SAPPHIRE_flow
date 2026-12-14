@@ -1322,6 +1322,34 @@ class TestReplayMerge:
         )
         assert pl.read_parquet(out / "failures.parquet").height == 0
 
+    def test_subset_replay_leaves_other_gauges_failure_rows_alone(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        self._fetch(monkeypatch, bad={"2011"})
+        self._go(out)  # 2009 forecast, 2011 failed
+        first = pl.read_parquet(out / "failures.parquet")
+        assert first["station_code"].to_list() == ["2011"]
+        got = self._go(out, replace=True, gauges=["2009"])
+        assert got.status == "ok"
+        failures = pl.read_parquet(out / "failures.parquet")
+        assert failures["station_code"].to_list() == ["2011"]
+        assert failures["run_at_utc"].to_list() == first["run_at_utc"].to_list()
+        beat = pl.read_parquet(out / "heartbeat.parquet")
+        assert beat["n_forecast_gauges"].to_list() == [1]
+        assert beat["n_failed_gauges"].to_list() == [1]
+
+    def test_replayed_gauge_that_still_fails_replaces_its_failure_row(
+        self, tmp_path: Path, patched: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = tmp_path / "out"
+        self._fetch(monkeypatch, bad={"2011"})
+        self._go(out)
+        self._go(out, replace=True, now=ISSUE + timedelta(hours=2))
+        failures = pl.read_parquet(out / "failures.parquet")
+        assert failures["station_code"].to_list() == ["2011"]
+        assert failures["run_at_utc"][0] == ISSUE + timedelta(hours=2)
+
 
 class TestRunModeLabel:
     def _go(self, out: Path, **over: Any) -> sr.RunResult:
@@ -1351,6 +1379,17 @@ class TestRunModeLabel:
         assert got.status == "ok"
         beat = pl.read_parquet(tmp_path / "out" / "heartbeat.parquet")
         assert beat["run_mode"].to_list() == ["replay"]
+
+    def test_manual_refusal_log_carries_the_replay_command(
+        self, tmp_path: Path, patched: None, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        out = tmp_path / "out"
+        self._go(out)
+        got = self._go(out)
+        assert got.status == "refused"
+        assert "shadow.issue_has_rows_use_replace" in caplog.text
+        assert "--replace --allow-missed" in caplog.text
+        assert "2026-11-13T12:00Z" in caplog.text
 
     def test_auto_missed_with_rows_and_no_heartbeat_is_refused_with_the_command(
         self, tmp_path: Path, patched: None, caplog: pytest.LogCaptureFixture

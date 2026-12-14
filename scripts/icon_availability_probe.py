@@ -332,7 +332,23 @@ class Stac:
 
 
 def load_state(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text()) if path.exists() else {"cycles": {}}
+    """The state file; an unreadable part falls back to empty (one stderr line)."""
+    if not path.exists():
+        return {"cycles": {}}
+    try:
+        state = json.loads(path.read_text())
+    except ValueError:
+        state = None
+    if not isinstance(state, dict):
+        print(f"state file unreadable ({path.name}): starting empty", file=sys.stderr)
+        return {"cycles": {}}
+    if not isinstance(state.get("cycles"), dict):
+        state["cycles"] = {}
+    errors = state.get("unlisted_errors", [])
+    if not isinstance(errors, list):
+        print("state unlisted_errors unreadable: reset", file=sys.stderr)
+        state["unlisted_errors"] = []
+    return state
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
