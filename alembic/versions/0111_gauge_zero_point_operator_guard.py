@@ -94,7 +94,23 @@ def upgrade() -> None:
         )
 
 
+_REVOKE = """
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_operator'
+    ) THEN
+        REVOKE ALL ON public.gauge_locations, public.gauge_zero_points
+            FROM sapphire_operator;
+    END IF;
+END $$
+"""
+
+
 def downgrade() -> None:
+    # Revoke first: with the guards gone the operator's write grants would be
+    # unguarded until the bootstrap runs again.
+    op.execute(_REVOKE)
     for table, function in reversed(_GUARDED):
         for event in ("insert", "update", "truncate"):
             op.execute(

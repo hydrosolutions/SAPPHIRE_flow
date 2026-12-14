@@ -1196,6 +1196,11 @@ JOIN pg_catalog.pg_proc p
    AND p.pronamespace = 'public'::regnamespace
    AND p.proname = expected.function_name
    AND NOT p.prosecdef
+-- The gauge rows count only while their guard function exists, so a surviving
+-- gauge TRUNCATE trigger (it uses the shared function) cannot offset a missing
+-- older guard.
+WHERE expected.rel NOT IN ('gauge_locations', 'gauge_zero_points')
+   OR to_regprocedure('public.operator_guard_gauge_zero_point_row()') IS NOT NULL
 \gset
 
 \if :operator_guard_ok

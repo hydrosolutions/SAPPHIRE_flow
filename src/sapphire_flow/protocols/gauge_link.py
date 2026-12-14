@@ -19,6 +19,11 @@ class GaugeLinkStore(Protocol):
 class GaugeLinkWriter(Protocol):
     """Operator-only write side; the read store stays read-only."""
 
+    def lock_station(self, station_id: StationId) -> None:
+        """Transaction-scoped advisory lock keyed on the station: serialises
+        concurrent commands before they read the row they merge into."""
+        raise NotImplementedError
+
     def create_location(self, *, tenant_id: TenantId, station_id: StationId) -> UUID:
         raise NotImplementedError
 

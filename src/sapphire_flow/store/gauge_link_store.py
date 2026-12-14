@@ -2,6 +2,7 @@
 # pyright: reportUnknownVariableType=false
 from __future__ import annotations
 
+import struct
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -14,6 +15,10 @@ if TYPE_CHECKING:
 
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.ids import StationId, TenantId
+
+
+# First half of the two-integer advisory key ("GZPT").
+LOCK_NAMESPACE = 0x475A5054
 
 
 class PgGaugeLinkStore:
@@ -54,6 +59,12 @@ class PgGaugeLinkWriter:
 
     def __init__(self, conn: sa.Connection) -> None:
         self._conn = conn
+
+    def lock_station(self, station_id: StationId) -> None:
+        (key,) = struct.unpack(">i", station_id.bytes[:4])
+        self._conn.execute(
+            sa.select(sa.func.pg_advisory_xact_lock(LOCK_NAMESPACE, key))
+        )
 
     def create_location(self, *, tenant_id: TenantId, station_id: StationId) -> UUID:
         loc = gauge_locations

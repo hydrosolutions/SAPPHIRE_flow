@@ -3467,9 +3467,9 @@ update on both tables refuse a station outside tenant `chwrr`; an update may not
 `gauge_kind` (zero points) or `id`, `station_id`, `tenant_id` (locations); `BEFORE TRUNCATE` via the shared
 `operator_guard_truncate`. The bootstrap count is 10 + 3 + 3 + 4 + 6 (the six gauge guards are expected while
 `operator_guard_gauge_zero_point_row()` exists, so a downgrade of 0111 does not leave the unguarded tables expected to
-carry guards). Rules: `confirmed` needs a zero point; the feed offset is for `--kind automatic` only and `|x| <= 1.0`;
+carry guards; the gauge rows are counted only while that function exists, so a surviving gauge TRUNCATE guard cannot offset a missing older one). The 0111 downgrade revokes the operator's gauge-table grants before dropping the guards. The command takes a station advisory lock (namespace `0x475A5054`) before reading the row it merges into. Rules: `confirmed` needs a zero point; the feed offset is for `--kind automatic` only and `|x| <= 1.0`;
 confirming an automatic zero point that differs from `stations.water_level_datum_masl` (or a station without a datum)
-needs `--note`. Must not change: any consumer (the diagnosis still always assumes offset 0 until M2b), QC datum,
+needs `--note` (an offset-only update does not). Must not change: any consumer (the diagnosis still always assumes offset 0 until M2b), QC datum,
 rating conversion, `check_stacks_on_proof_offset` (not wired). Verify `tests/unit/services/test_gauge_zero_points.py`,
 `tests/unit/cli/test_gauge_zero_points.py`, `tests/integration/db/test_gauge_zero_point_operator.py`,
 `tests/integration/db/test_migration_0111_gauge_zero_point_guard.py`, `test_operator_grant_matrix.py` and

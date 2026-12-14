@@ -131,6 +131,7 @@ def _check_rules(
         and new.datum_status == "confirmed"
         and differs_from_datum
         and request.note is None
+        and (request.zero_point_masl is not None or request.datum_status is not None)
     ):
         raise ConfigurationError(
             "confirming an automatic zero point that differs from the station "
@@ -168,6 +169,7 @@ def set_zero_point(
         detail={},
         now=ctx.now,
     )
+    writer.lock_station(station.id)
     link = reader.fetch_for_station(station.id)
     old = None if link is None else getattr(link, request.gauge_kind)
     new = _merged(old, request)

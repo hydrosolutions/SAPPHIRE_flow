@@ -159,6 +159,16 @@ class TestSet:
             world.run(ZeroPointRequest(gauge_kind="manual", zero_point_masl=1.0))
 
 
+class TestStationLock:
+    @pytest.mark.parametrize("apply", [True, False])
+    def test_the_station_is_locked_before_the_row_is_read(self, apply: bool) -> None:
+        world = World()
+        world.run(
+            ZeroPointRequest(gauge_kind="manual", zero_point_masl=1.0), apply=apply
+        )
+        assert world.link.locked == [world.station.id]
+
+
 class TestDryRun:
     def test_writes_nothing_and_audits_nothing(self) -> None:
         world = World()
@@ -266,6 +276,15 @@ class TestDatumParity:
         world = World()
         world.run(ZeroPointRequest(gauge_kind="automatic", zero_point_masl=DATUM + 1))
         assert world.stored("automatic") is not None
+
+    def test_an_offset_only_update_of_a_confirmed_off_datum_row_needs_no_new_note(
+        self,
+    ) -> None:
+        world = World()
+        self._confirm(world, DATUM + 0.03, "instruction")
+        world.run(ZeroPointRequest(gauge_kind="automatic", feed_offset_m=0.05))
+        stored = world.stored("automatic")
+        assert stored is not None and stored.feed_offset_m == 0.05
 
     def test_the_manual_row_is_not_held_to_the_station_datum(self) -> None:
         world = World()

@@ -75,3 +75,33 @@ class TestMigration0111:
             assert conn.scalar(sa.text("SELECT count(*) FROM gauge_zero_points")) == 0
         command.upgrade(Config("alembic.ini"), "0111")
         assert len(_guards(engine)) == 6
+
+    def test_downgrade_revokes_the_operators_gauge_grants_with_the_guards(
+        self, engine: sa.Engine
+    ) -> None:
+        with engine.begin() as conn:
+            conn.execute(sa.text("CREATE ROLE sapphire_operator NOLOGIN"))
+        command.upgrade(Config("alembic.ini"), "0111")
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "GRANT SELECT, INSERT ON gauge_locations, gauge_zero_points "
+                    "TO sapphire_operator; "
+                    "GRANT UPDATE ON gauge_zero_points TO sapphire_operator"
+                )
+            )
+        command.downgrade(Config("alembic.ini"), "0110")
+        with engine.connect() as conn:
+            held = conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM information_schema.role_table_grants "
+                    "WHERE grantee = 'sapphire_operator' "
+                    "AND table_name IN ('gauge_locations', 'gauge_zero_points')"
+                )
+            )
+        assert held == 0
+
+    def test_downgrade_works_without_an_operator_role(self, engine: sa.Engine) -> None:
+        command.upgrade(Config("alembic.ini"), "0111")
+        command.downgrade(Config("alembic.ini"), "0110")
+        assert _guards(engine) == []

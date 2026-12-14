@@ -13,12 +13,18 @@ import sqlalchemy as sa
 
 from sapphire_flow.cli.gauge_zero_points import _parser, run_command
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.store.gauge_link_store import PgGaugeLinkWriter
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.ids import StationId
 from tests.integration.db.dhm_import_support import CHWRR
 from tests.integration.db.test_operator_role import (
     OPERATOR,
+    OPERATOR_PW,
     OperatorDb,
+    _dml_privileges,
+    _operator_transaction,
     _owner_ran,
+    _trigger_definition,
 )
 from tests.integration.db.test_operator_role import db as db  # noqa: F401
 from tests.integration.db.test_role_bootstrap import (
@@ -54,7 +60,11 @@ def clean(db: OperatorDb) -> Iterator[None]:  # noqa: F811
 def located(db: OperatorDb, clean: None) -> None:  # noqa: F811
     """Owner-written locations for a CHWRR station and for a Swiss one."""
     with db.owner.begin() as conn:
-        for tenant, station in (("chwrr", "s447"), ("swiss_tenant", "swiss")):
+        for tenant, station in (
+            ("chwrr", "s447"),
+            ("chwrr", "s450"),
+            ("swiss_tenant", "swiss"),
+        ):
             conn.execute(
                 sa.text(_LOCATION.format(tenant=tenant, station=station)), db.ids
             )
@@ -162,7 +172,7 @@ class TestImmutableColumns:
         "assignment",
         [
             "gauge_kind = 'automatic'",
-            "location_id = " + _LOCATION_OF.format(station="swiss"),
+            "location_id = " + _LOCATION_OF.format(station="s450"),
             "id = gen_random_uuid()",
         ],
         ids=["kind", "location", "id"],
@@ -270,19 +280,30 @@ class TestCommandBoundary:
     def _rows(self, db: OperatorDb) -> object:  # noqa: F811
         return db.scalar("SELECT count(*) FROM gauge_zero_points")
 
+    def _audits(self, db: OperatorDb) -> int:  # noqa: F811
+        return int(
+            db.scalar(  # type: ignore[arg-type]
+                "SELECT count(*) FROM audit_log "
+                "WHERE event_type = 'gauge_zero_point_set'"
+            )
+        )
+
     def test_a_dry_run_writes_nothing_and_apply_writes_row_and_audit(
         self,
         db: OperatorDb,  # noqa: F811
         clean: None,
     ) -> None:
         args = self._args("--kind", "manual", "--zero-point-masl", "1200.5")
+        audits = self._audits(db)
         self._run(db, args, apply=False)
+        assert self._audits(db) == audits
         assert (self._rows(db), db.scalar("SELECT count(*) FROM gauge_locations")) == (
             0,
             0,
         )
         self._run(db, args, apply=True)
         assert self._rows(db) == 1
+        assert self._audits(db) == audits + 1
         row = db.scalar(
             "SELECT detail->>'operator' || '/' || actor_type || '/' || "
             "(detail->'new'->>'zero_point_masl') FROM audit_log "
@@ -295,6 +316,7 @@ class TestCommandBoundary:
         db: OperatorDb,  # noqa: F811
         clean: None,
     ) -> None:
+        audits = self._audits(db)
         self._run(
             db,
             self._args(
@@ -313,6 +335,7 @@ class TestCommandBoundary:
             apply=True,
         )
         assert self._rows(db) == 1
+        assert self._audits(db) == audits + 2
         assert (
             db.scalar(
                 "SELECT datum_status || '/' || feed_offset_m || '/' || note "
@@ -357,3 +380,78 @@ class TestCommandBoundary:
                 now=NOW,
             )
         assert self._rows(db) == 0
+
+
+class TestStationLock:
+    def test_a_command_waits_for_the_station_lock(
+        self,
+        db: OperatorDb,  # noqa: F811
+        clean: None,
+    ) -> None:
+        station = StationId(db.ids["s447"])
+        with _operator_transaction(db) as a, db.owner.connect() as b:
+            tb = b.begin()
+            try:
+                PgGaugeLinkWriter(b).lock_station(station)
+                a.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+                with pytest.raises(sa.exc.OperationalError, match="lock timeout"):
+                    PgGaugeLinkWriter(a).lock_station(station)
+            finally:
+                tb.rollback()
+
+
+class TestBootstrapCountsTheGaugeGuardsSeparately:
+    _OLDER = (
+        "trg_observations_operator_guard_delete",
+        "trg_rating_curves_operator_guard_delete",
+    )
+
+    def test_surviving_gauge_truncate_guards_cannot_offset_two_missing_older_ones(
+        self,
+        db: OperatorDb,  # noqa: F811
+    ) -> None:
+        saved = {name: _trigger_definition(db, name) for name in self._OLDER}
+        gauge = {
+            name: _trigger_definition(db, name)
+            for name in (
+                "trg_gauge_locations_operator_guard_insert",
+                "trg_gauge_locations_operator_guard_update",
+                "trg_gauge_zero_points_operator_guard_insert",
+                "trg_gauge_zero_points_operator_guard_update",
+            )
+        }
+        function_defs = {
+            name: str(
+                db.scalar("SELECT pg_get_functiondef(CAST(:n AS regproc))", n=name)
+            )
+            for name in (
+                "public.operator_guard_gauge_location_row",
+                "public.operator_guard_gauge_zero_point_row",
+            )
+        }
+        with db.owner.begin() as conn:
+            for name in self._OLDER:
+                table = "observations" if "observations" in name else "rating_curves"
+                conn.execute(sa.text(f"DROP TRIGGER {name} ON {table}"))
+            for name in gauge:
+                table = (
+                    "gauge_locations" if "_locations_" in name else "gauge_zero_points"
+                )
+                conn.execute(sa.text(f"DROP TRIGGER {name} ON {table}"))
+            for name in function_defs:
+                conn.execute(sa.text(f"DROP FUNCTION {name}()"))
+        try:
+            result = db.harness.run_bootstrap(
+                "api-pw", "worker-pw", "backup-pw", operator_password=OPERATOR_PW
+            )
+            assert result.returncode == 0, result.stderr
+            assert "guard trigger" in result.stderr
+            assert _dml_privileges(db) == []
+        finally:
+            with db.owner.begin() as conn:
+                for definition in function_defs.values():
+                    conn.execute(sa.text(definition))
+                for definition in (*saved.values(), *gauge.values()):
+                    conn.execute(sa.text(definition))
+            db.bootstrap()
+        assert _dml_privileges(db)
