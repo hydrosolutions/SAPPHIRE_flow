@@ -22,6 +22,7 @@ from sapphire_flow.db.metadata import (
     reference_daily_discharge,
 )
 from sapphire_flow.services import level_correction_diagnosis as core
+from sapphire_flow.services.gauge_link_datum import applied_feed_offset
 from sapphire_flow.store.bafu_unit_read_filter import unit_read_predicate
 from sapphire_flow.store.gauge_link_store import PgGaugeLinkStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
@@ -48,6 +49,11 @@ RATING_FRAME_NOTE = (
     "Stage is read as stored (raw stage plus an effective offset of 0). The "
     "feed-to-curve binding evidence is restricted and is not read by this preview, "
     "so a nonzero rating-reference offset is not applied."
+)
+RATING_FRAME_NOTE_CONFIRMED_OFFSET = (
+    "Stage is read as stored plus the confirmed feed offset of the gauge link "
+    "(rating-frame stage = stored stage + offset). The feed-to-curve binding "
+    "evidence is restricted and is not read by this preview."
 )
 
 
@@ -189,7 +195,7 @@ class GaugeZeroPointOut(DiagnosisBase):
 
 
 class GaugeLinkOut(DiagnosisBase):
-    """Read-only; nothing in this preview uses it yet."""
+    """Read-only; a confirmed automatic feed offset is applied in the rating frame."""
 
     location_id: str
     automatic: GaugeZeroPointOut | None
@@ -426,6 +432,16 @@ def build_diagnosis(
             f"`window` must be {MIN_PAIRING_MINUTES}-{MAX_PAIRING_MINUTES} minutes"
         )
     automatic, by_status, automatic_nonfinite = reader.automatic(station_id, start, end)
+    link = reader.gauge_link(station_id)
+    feed_offset = applied_feed_offset(link)
+    if feed_offset is not None:
+        automatic = [
+            core.StagePoint(timestamp=p.timestamp, stage_m=p.stage_m + feed_offset)
+            for p in automatic
+        ]
+    frame_note = (
+        RATING_FRAME_NOTE if feed_offset is None else RATING_FRAME_NOTE_CONFIRMED_OFFSET
+    )
     manual, references, manual_nonfinite = reader.manual(station_id, start, end)
     curves = reader.curves(station_id)
     days = _complete_days(start, end)
@@ -503,8 +519,9 @@ def build_diagnosis(
         )
     if (unchecked := unchecked_inputs_gap(by_status)) is not None:
         gaps.append(unchecked)
-    gaps.append(Gap(code="binding_not_read", detail=RATING_FRAME_NOTE))
+    gaps.append(Gap(code="binding_not_read", detail=frame_note))
 
+    provisional = feed_offset is None
     stage = StageOut.model_validate(
         asdict(diagnosis)
         | {
@@ -514,7 +531,7 @@ def build_diagnosis(
                 "fast_change": pairing.dropped_fast_change,
                 "rate_unassessed_kept": pairing.rate_unassessed,
             },
-            "provisional": True,
+            "provisional": provisional,
         }
     )
     return LevelCorrectionDiagnosis(
@@ -523,7 +540,7 @@ def build_diagnosis(
         window_to=end,
         pairing_window_minutes=pairing_window_minutes,
         preview=PREVIEW_NOTICE,
-        assumptions=[ASSUMPTION_FEED_OFFSET_ZERO],
+        assumptions=[ASSUMPTION_FEED_OFFSET_ZERO] if provisional else [],
         inputs=InputsOut(
             automatic_readings=len(automatic),
             automatic_by_qc_status=dict(sorted(by_status.items())),
@@ -536,18 +553,20 @@ def build_diagnosis(
         discharge=DischargeOut(
             reference="chwrr_daily_discharge",
             tolerance_pct=tolerance_pct,
-            rating_frame=RATING_FRAME_NOTE,
+            rating_frame=frame_note,
             series=[
                 SeriesOut.model_validate(
-                    asdict(s) | {"provisional": s.series != "manual"}
+                    asdict(s) | {"provisional": provisional and s.series != "manual"}
                 )
                 for s in series
             ],
             effect=[
-                SectionEffectOut.model_validate(asdict(e) | {"provisional": True})
+                SectionEffectOut.model_validate(
+                    asdict(e) | {"provisional": provisional}
+                )
                 for e in effect
             ],
         ),
         gaps=gaps,
-        gauge_link=_gauge_link_out(reader.gauge_link(station_id)),
+        gauge_link=_gauge_link_out(link),
     )

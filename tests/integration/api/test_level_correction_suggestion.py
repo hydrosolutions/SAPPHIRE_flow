@@ -339,3 +339,97 @@ class TestAccessAndSideEffects:
     ) -> None:
         response = _get(client, db_connection, stable, role=AccessTokenRole.ADMIN)
         assert response.status_code == 200
+
+
+def _link(
+    conn: sa.Connection,
+    sid: StationId,
+    *,
+    auto_zero: float | None,
+    manual_zero: float | None,
+    auto_status: str = "assumed",
+    manual_status: str = "assumed",
+    offset: float | None = None,
+) -> None:
+    conn.execute(
+        sa.text(
+            """
+            WITH l AS (
+                INSERT INTO gauge_locations (tenant_id, station_id)
+                SELECT tenant_id, id FROM stations WHERE id = :s RETURNING id)
+            INSERT INTO gauge_zero_points (location_id, gauge_kind, zero_point_masl,
+                datum_status, feed_offset_m, updated_by, updated_at)
+            SELECT l.id, k, z, st, f, 'test', now()
+            FROM l, (VALUES ('automatic', CAST(:az AS float8), :ast,
+                                    CAST(:f AS float8)),
+                            ('manual', CAST(:mz AS float8), :mst, NULL::float8))
+                 v(k, z, st, f)
+            """
+        ),
+        {
+            "s": sid,
+            "az": auto_zero,
+            "mz": manual_zero,
+            "ast": auto_status,
+            "mst": manual_status,
+            "f": offset,
+        },
+    )
+
+
+def _fires(client: TestClient, conn: sa.Connection, sid: StationId) -> bool:
+    body = _get(client, conn, sid).json()
+    return "mixed_manual_datums" in {g["code"] for g in body["gaps"]}
+
+
+class TestUnexplainedZeroPointDifference:
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"manual_status": "assumed", "auto_status": "confirmed", "offset": 0.1},
+            {"manual_status": "confirmed", "auto_status": "assumed", "offset": 0.1},
+            {"manual_status": "confirmed", "auto_status": "confirmed", "offset": None},
+        ],
+    )
+    def test_a_difference_of_1_1_cm_not_yet_explained_fires(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        stable: StationId,
+        kwargs: dict[str, object],
+    ) -> None:
+        _link(db_connection, stable, auto_zero=100.011, manual_zero=100.0, **kwargs)
+        body = _get(client, db_connection, stable).json()
+        assert "mixed_manual_datums" in {g["code"] for g in body["gaps"]}
+        assert body["proposal"] is None
+
+    def test_exactly_1_0_cm_does_not_fire(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        _link(db_connection, stable, auto_zero=100.01, manual_zero=100.0)
+        assert not _fires(client, db_connection, stable)
+
+    def test_both_confirmed_with_an_offset_is_explained(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        _link(
+            db_connection,
+            stable,
+            auto_zero=100.011,
+            manual_zero=100.0,
+            auto_status="confirmed",
+            manual_status="confirmed",
+            offset=0.011,
+        )
+        assert not _fires(client, db_connection, stable)
+
+    def test_an_unknown_zero_point_does_not_fire(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        _link(db_connection, stable, auto_zero=100.0, manual_zero=None)
+        assert not _fires(client, db_connection, stable)
+
+    def test_no_link_row_changes_nothing(
+        self, client: TestClient, db_connection: sa.Connection, stable: StationId
+    ) -> None:
+        assert not _fires(client, db_connection, stable)
