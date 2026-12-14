@@ -32,7 +32,7 @@ def _feature(
 ) -> dict[str, Any]:
     created = ref + timedelta(minutes=created_min)
     return {
-        "id": f"{ref:%d%m%Y}-{ref:%H%M}-{step}-{token}-{variant}-abc",
+        "id": f"{ref:%m%d%Y}-{ref:%H%M}-{step}-{token}-{variant}-abc",
         "properties": {
             "forecast:reference_datetime": ref.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "forecast:horizon": f"P{step // 24}DT{step % 24:02d}H00M00S",
@@ -154,7 +154,16 @@ class TestScheduling:
 
     def test_cursor_encodes_item_id_prefix(self) -> None:
         raw = base64.b64decode(probe.cycle_cursor(REF)).decode()
-        assert raw == "p=11122026-1800-"
+        assert raw == "p=12112026-1800-"
+
+    def test_cursor_prefix_matches_real_item_ids_when_day_differs_from_month(
+        self,
+    ) -> None:
+        # Real id of 2026-12-13 12Z: "12132026-1200-0-alb_dif-ctrl-...". The
+        # catalogue uses MMDDYYYY; DDMMYYYY only coincides when day == month.
+        ref = datetime(2026, 12, 13, 12, tzinfo=UTC)
+        raw = base64.b64decode(probe.cycle_cursor(ref)).decode()
+        assert "12132026-1200-0-alb_dif-ctrl-6y3grdzy".startswith(raw[2:])
 
     @pytest.mark.parametrize(
         ("minutes_after", "done", "expected"),
@@ -172,3 +181,58 @@ class TestScheduling:
         first = datetime(2026, 12, 12, 3, 5, tzinfo=UTC)
         now = first + timedelta(minutes=minutes_after)
         assert probe.due_checkpoints(first, done, now) == expected
+
+
+class _FakeStac:
+    def __init__(self, listed: set[datetime]) -> None:
+        self._listed = listed
+
+    def oldest_reference(self) -> datetime | None:
+        return min(self._listed, default=None)
+
+    def is_listed(self, ref: datetime) -> bool:
+        return ref in self._listed
+
+    def cycle_infos(self, ref: datetime) -> list[Any]:
+        return _infos(
+            [_feature(t, s, v, 165, ref) for (t, s, v) in sorted(probe.expected_keys())]
+        )
+
+
+class TestPollOnce:
+    def _state(self, tmp_path: Path, last_poll: str | None) -> None:
+        state: dict[str, Any] = {"cycles": {"2026-12-12T18:00:00Z": {"done": True}}}
+        if last_poll:
+            state["last_poll"] = last_poll
+        (tmp_path / probe.STATE_NAME).write_text(__import__("json").dumps(state))
+
+    def _rows(self, tmp_path: Path) -> list[dict[str, str]]:
+        import csv
+
+        with (tmp_path / probe.CSV_NAME).open() as fh:
+            return list(csv.DictReader(fh))
+
+    def test_cycle_first_seen_after_polling_gap_is_startup_not_first_listed_now(
+        self, tmp_path: Path
+    ) -> None:
+        # State written by the pre-fix probe has no `last_poll`.
+        self._state(tmp_path, None)
+        ref = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        now = ref + timedelta(hours=9)
+        probe.poll_once(_FakeStac({ref}), tmp_path, now)
+        (row,) = self._rows(tmp_path)
+        assert row["status"] == "startup"
+        assert row["first_listed_poll_utc"] == ""
+
+    def test_cycle_listed_between_regular_polls_is_first_seen(
+        self, tmp_path: Path
+    ) -> None:
+        ref = datetime(2026, 12, 14, 0, tzinfo=UTC)
+        now = ref + timedelta(hours=2, minutes=3)
+        self._state(tmp_path, probe.fmt_ts(now - timedelta(minutes=5)))
+        probe.poll_once(_FakeStac({ref}), tmp_path, now)
+        # first snapshot taken now; +15/+30 not due yet, so no row yet
+        state = __import__("json").loads((tmp_path / probe.STATE_NAME).read_text())
+        entry = state["cycles"][probe.fmt_ts(ref)]
+        assert entry["first_listed"] == probe.fmt_ts(now)
+        assert not (tmp_path / probe.CSV_NAME).exists()
