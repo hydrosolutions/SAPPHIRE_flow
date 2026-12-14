@@ -1,6 +1,6 @@
 ---
-status: DRAFT
-ready_scope: M1 (spike) and M1b (MFA switch) are done (merged, #762). M2-M5 are NOT READY: the security review is folded in (see Security requirements) but needs an independent review of this revision before the orchestrator may set READY.
+status: READY
+ready_scope: M2 (each of M2-M5 its own PR, in order; M3-M5 start only after the previous one is merged). M1 and M1b are done (merged, #762). Independent review of the R1-R6 revision (0498208ef) found it READY-WORTHY, 2026-12-14.
 created: 2026-12-09
 ---
 
