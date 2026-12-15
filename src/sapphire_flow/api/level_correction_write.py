@@ -5,7 +5,7 @@ request never names one."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import uuid4
 
@@ -71,6 +71,13 @@ class PreviewDigest(BaseModel):
     model_config = {"extra": "forbid"}
 
     digest: str
+    assumptions: list[str]
+    """Cautions about the proposal (for example a large offset); never blocking."""
+    rating_curve_id: str | None
+    rating_version: int | None
+    rating_valid_from: datetime | None
+    rating_valid_to: datetime | None
+    """The rating table the correction would be paired with if saved now."""
 
 
 class AddCorrectionRequest(CorrectionProposal):

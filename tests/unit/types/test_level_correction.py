@@ -141,7 +141,8 @@ class TestInvariants:
     @pytest.mark.parametrize(
         ("overrides", "message"),
         [
-            ({"offset_m": 1.1}, "offset"),
+            ({"offset_m": 4.01}, "offset"),
+            ({"offset_m": -4.01}, "offset"),
             ({"offset_m": float("nan")}, "finite"),
             ({"valid_to": T0}, "valid_to"),
             ({"slope": 0.1}, "no slope"),
@@ -158,6 +159,21 @@ class TestInvariants:
     ) -> None:
         with pytest.raises(ValueError, match=message):
             record(**overrides)
+
+    @pytest.mark.parametrize("offset", [-4.0, -3.1, -1.25, 1.0, 4.0])
+    def test_offsets_up_to_the_record_limit_are_accepted(self, offset: float) -> None:
+        assert record(offset_m=offset).offset_m == offset
+
+    def test_a_time_linear_end_offset_up_to_the_limit_is_accepted(self) -> None:
+        assert drift(offset_end_m=-3.1).offset_end_m == -3.1
+
+    def test_slope_above_the_limit_is_still_refused(self) -> None:
+        with pytest.raises(ValueError, match="slope"):
+            linear(slope=0.21)
+
+    def test_the_residual_clamp_stays_at_one_metre_for_a_large_offset(self) -> None:
+        """MAX_RESIDUAL_M is a separate clamp from the record limit (M2c decision)."""
+        assert record(offset_m=-3.1).residual_at(2.0, T0)[0] == pytest.approx(-1.0)
 
     def test_slope_bounds(self) -> None:
         with pytest.raises(ValueError, match="slope"):
@@ -312,7 +328,8 @@ class TestLinearTime:
             ({"slope": 0.05}, "no slope or pivot"),
             ({"pivot_stage_m": 1.0}, "no slope or pivot"),
             ({"range_min_m": 1.0, "range_max_m": 2.0}, "no stage range"),
-            ({"offset_end_m": 1.5}, "at most"),
+            ({"offset_end_m": 4.01}, "at most"),
+            ({"offset_end_m": -4.01}, "at most"),
             ({"offset_end_m": float("nan")}, "finite"),
             ({"offset_end_m": float("inf")}, "finite"),
             ({"basis": "estimated_from_pairs", "fit_start": None}, "fit period"),

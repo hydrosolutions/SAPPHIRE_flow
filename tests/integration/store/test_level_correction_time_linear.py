@@ -127,7 +127,7 @@ INVALID_ROWS = {
         {**_TIME, **_SURVEYED, "range_min_m": 1.0, "range_max_m": 2.0},
         "range",
     ),
-    "linear_time-end-offset-too-big": ({**_TIME, "offset_end_m": 1.5}, "bounds"),
+    "linear_time-end-offset-too-big": ({**_TIME, "offset_end_m": 4.01}, "bounds"),
     "linear_time-end-offset-nan": (
         {**_TIME, "offset_end_m": float("nan")},
         "finite|bounds",
@@ -434,7 +434,7 @@ class TestValidationParity:
         [
             {"offset_end_m": None},
             {"offset_end_m": "0.3"},
-            {"offset_end_m": 1.2},
+            {"offset_end_m": 4.01},
             {"valid_to": None},
             {"slope": 0.1},
             {"pivot_stage_m": 0.05},

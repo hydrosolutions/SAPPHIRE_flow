@@ -13,6 +13,7 @@ the verified token; the database cannot tell which person wrote."""
 
 from __future__ import annotations
 
+import dataclasses
 import hmac
 from collections.abc import Callable
 from datetime import datetime
@@ -30,6 +31,7 @@ from sapphire_flow.api.level_correction_diagnosis import DiagnosisReader
 from sapphire_flow.api.level_correction_digest import preview_digest
 from sapphire_flow.api.level_correction_records import (
     LevelCorrectionRecord,
+    active_curve,
     to_record,
 )
 from sapphire_flow.api.level_correction_write import (
@@ -45,7 +47,10 @@ from sapphire_flow.services.level_correction_apply import (
     StacksOnProofOffsetError,
     check_stacks_on_proof_offset,
 )
-from sapphire_flow.services.level_correction_diagnosis import DiagnosisLimitError
+from sapphire_flow.services.level_correction_diagnosis import (
+    DiagnosisLimitError,
+    offset_cautions,
+)
 from sapphire_flow.store.audit_log_store import PgAuditLogStore
 from sapphire_flow.store.human_identity_store import PgHumanIdentityStore
 from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
@@ -164,6 +169,15 @@ def _verified(
         check_stacks_on_proof_offset(record, effective, acknowledged)
     except StacksOnProofOffsetError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _paired(conn: sa.Connection, record: LevelCorrection) -> LevelCorrection:
+    """The record with the station's active rating table (None when it has none),
+    read on the API connection: the writer login cannot read `rating_curves`."""
+    curve = active_curve(DiagnosisReader(conn).curves(record.station_id))
+    return dataclasses.replace(
+        record, rating_curve_id=None if curve is None else curve.id
+    )
 
 
 def _write(
@@ -286,7 +300,16 @@ def preview_level_correction(
 ) -> PreviewDigest:
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
-    return PreviewDigest(digest=_digest_of(conn, record))
+    digest = _digest_of(conn, record)
+    curve = active_curve(DiagnosisReader(conn).curves(sid))
+    return PreviewDigest(
+        digest=digest,
+        assumptions=offset_cautions(record),
+        rating_curve_id=None if curve is None else str(curve.id),
+        rating_version=None if curve is None else curve.version,
+        rating_valid_from=None if curve is None else curve.valid_from,
+        rating_valid_to=None if curve is None else curve.valid_to,
+    )
 
 
 @router.post(
@@ -306,13 +329,14 @@ def add_level_correction(
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
     _verified(conn, record, body)
+    record = _paired(conn, record)
 
     def action(wconn: sa.Connection) -> None:
         PgLevelCorrectionStore(wconn).add(record)
         _add_audit(wconn, principal, record, body, record.created_at)
 
     _write(writer, sid, action)
-    return to_record(record)
+    return to_record(record, DiagnosisReader(conn).curves(sid))
 
 
 @router.post(
@@ -361,7 +385,7 @@ def end_level_correction(
         assert ended is not None
         return ended
 
-    return to_record(_write(writer, sid, action))
+    return to_record(_write(writer, sid, action), DiagnosisReader(conn).curves(sid))
 
 
 @router.post(
@@ -386,6 +410,7 @@ def change_level_correction(
     person = _person(principal, conn)
     record = _record_from(body, sid, person=person, now=now)
     _verified(conn, record, body)
+    record = _paired(conn, record)
     stamp = ensure_utc(now)
     if record.valid_from < stamp and record.method != "linear_time":
         raise HTTPException(
@@ -424,4 +449,7 @@ def change_level_correction(
         return ended
 
     ended = _write(writer, sid, action)
-    return ChangeResult(ended=to_record(ended), created=to_record(record))
+    curves = DiagnosisReader(conn).curves(sid)
+    return ChangeResult(
+        ended=to_record(ended, curves), created=to_record(record, curves)
+    )

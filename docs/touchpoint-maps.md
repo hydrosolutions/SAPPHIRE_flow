@@ -3415,6 +3415,17 @@ predicate on every other guard, `requested_by` and the audit actor coming from t
 `test_migration_0112_correction_writer.py`, `test_operator_role.py`, `test_role_bootstrap.py` and
 `tests/unit/deploy/test_compose_correction_writer_overlay.py`.
 
+Stage 2 M2c (migration `0113`, PROTECTED: replaces the evidence validator `level_correction_validate(...)` that the
+capture/history guard triggers call, and loosens `ck_level_corrections_bounds`): the record offset limit is 4.0 m
+(`MAX_OFFSET_M`; the suggestion keeps `MAX_SUGGESTED_OFFSET_M` = 1.0 and the residual clamp `MAX_RESIDUAL_M` stays 1.0),
+and `level_corrections.rating_curve_id` (nullable, composite FK to `rating_curves (id, station_id)`, NO ACTION) records
+the station's active rating table, set server-side by `_paired` in `api/routes/api_level_correction_write.py` and shown
+(with `rating_review_needed`, computed on read) by the shared `to_record(record, curves)` mapper. Must-not-change: the
+validator's signature, owner, `search_path` and grants (PUBLIC revoked, worker EXECUTE), the writer's grant set (the
+column is unwritable after insert), the station FEED offset limit (`feed_offset_m <= 1.0`, a different quantity). Verify
+`test_migration_0113_level_correction_offset_and_pairing.py`, `test_level_correction_write_api.py`,
+`test_level_correction_store.py` and `tests/unit/api/test_level_correction_contract.py`.
+
 Stage 2 M4a adds `GET .../level-correction/suggestion` (REVIEW class, same router and window helper
 `_requested_window` as the diagnosis). `api/level_correction_suggestion.py` (response models, gaps)
 calls the pure `services/level_correction_suggestion.py` (named provisional constants, bucket

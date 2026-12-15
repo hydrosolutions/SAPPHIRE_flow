@@ -126,10 +126,12 @@ def level_correction_records(
     conn: sa.Connection = Depends(get_connection),
 ) -> LevelCorrectionRecordList:
     sid = _scoped_station(station_id, principal, conn)
+    curves = DiagnosisReader(conn).curves(sid)
     return LevelCorrectionRecordList(
         station_id=str(sid),
         records=[
-            to_record(r) for r in PgLevelCorrectionStore(conn).fetch_for_station(sid)
+            to_record(r, curves)
+            for r in PgLevelCorrectionStore(conn).fetch_for_station(sid)
         ],
     )
 
@@ -155,7 +157,7 @@ def level_correction_record(
     record = PgLevelCorrectionStore(conn).fetch(rid)
     if record is None or record.station_id != sid:
         raise HTTPException(status_code=404, detail="Record not found")
-    return to_record(record)
+    return to_record(record, DiagnosisReader(conn).curves(sid))
 
 
 def _requested_window(

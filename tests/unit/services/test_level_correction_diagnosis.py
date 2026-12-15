@@ -8,7 +8,8 @@ import pytest
 from sapphire_flow.services import level_correction_diagnosis as d
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import InterpolationMethod
-from sapphire_flow.types.ids import RatingCurveId, StationId
+from sapphire_flow.types.ids import LevelCorrectionId, RatingCurveId, StationId
+from sapphire_flow.types.level_correction import LevelCorrection
 from sapphire_flow.types.rating_curve import RatingCurve
 
 T0 = ensure_utc(datetime(2025, 1, 1, 0, 0, tzinfo=UTC))
@@ -176,8 +177,10 @@ class TestDiagnoseStage:
         assert "span" in (result.linear_unavailable_reason or "")
         assert result.recommended == "constant"
 
-    def test_an_offset_beyond_the_bound_is_not_storable(self) -> None:
-        pairs, autos = synthetic_pairs(30, offset=1.4)
+    @pytest.mark.parametrize("offset", [1.4, 3.1])
+    def test_an_offset_beyond_the_bound_is_not_storable(self, offset: float) -> None:
+        """The suggestion keeps its own 1 m cap (a stored record may hold 4 m)."""
+        pairs, autos = synthetic_pairs(30, offset=offset)
         result = d.diagnose_stage(pairs, autos)
         assert result.constant is not None
         assert not result.constant.within_bounds
@@ -488,3 +491,34 @@ class TestReviewFixes:
         (section,) = result.sections
         assert section.days_differing == 0
         assert section.mean_difference_pct == pytest.approx(-3.0)
+
+
+class TestOffsetCautions:
+    @pytest.mark.parametrize(
+        ("offset", "end", "cautioned"),
+        [(0.9, None, False), (1.0, None, False), (-3.1, None, True),
+         (0.2, -1.5, True), (0.2, 0.9, False)],
+    )  # fmt: skip
+    def test_only_an_offset_above_one_metre_is_cautioned(
+        self, offset: float, end: float | None, cautioned: bool
+    ) -> None:
+        rec = LevelCorrection(
+            id=LevelCorrectionId(uuid4()),
+            station_id=StationId(uuid4()),
+            method="constant" if end is None else "linear_time",
+            offset_m=offset,
+            offset_end_m=end,
+            slope=0.0,
+            pivot_stage_m=None,
+            range_min_m=None,
+            range_max_m=None,
+            valid_from=at(0),
+            valid_to=None if end is None else at(60),
+            basis="surveyed_datum",
+            surveyed_by="s",
+            survey_date=date(2026, 1, 1),
+            reason="r",
+            requested_by="p",
+            created_at=at(0),
+        )
+        assert bool(d.offset_cautions(rec)) is cautioned

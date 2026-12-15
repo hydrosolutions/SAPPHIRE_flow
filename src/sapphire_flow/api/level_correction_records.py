@@ -5,11 +5,27 @@ Read only: open and ended records of one station, free-text reasons included."""
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
-from sapphire_flow.types.level_correction import LevelCorrection
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from sapphire_flow.types.level_correction import LevelCorrection
+    from sapphire_flow.types.rating_curve import RatingCurve
+
+RatingReview = Literal["current", "newer_table_stored", "not_recorded"]
+
+
+def active_curve(curves: Sequence[RatingCurve]) -> RatingCurve | None:
+    """The station's active rating table: the last of the curves ordered by
+    `(valid_from, version)` (dated-only tables are not in the list)."""
+    return max(curves, key=_order, default=None)
+
+
+def _order(curve: RatingCurve) -> tuple[datetime, int]:
+    return curve.valid_from, curve.version
 
 
 class LevelCorrectionRecord(BaseModel):
@@ -40,6 +56,12 @@ class LevelCorrectionRecord(BaseModel):
     ended_by: str | None
     ended_at: datetime | None
     end_reason: str | None
+    rating_curve_id: str | None
+    rating_version: int | None
+    rating_valid_from: datetime | None
+    rating_valid_to: datetime | None
+    rating_review_needed: RatingReview
+    """Computed on read: a rating table stored after the paired one. A flag only."""
 
 
 class LevelCorrectionRecordList(BaseModel):
@@ -49,7 +71,20 @@ class LevelCorrectionRecordList(BaseModel):
     records: list[LevelCorrectionRecord]
 
 
-def to_record(record: LevelCorrection) -> LevelCorrectionRecord:
+def _review(paired: RatingCurve | None, curves: Sequence[RatingCurve]) -> RatingReview:
+    if paired is None:
+        return "not_recorded"
+    return (
+        "newer_table_stored"
+        if any(_order(c) > _order(paired) for c in curves)
+        else "current"
+    )
+
+
+def to_record(
+    record: LevelCorrection, curves: Sequence[RatingCurve]
+) -> LevelCorrectionRecord:
+    paired = next((c for c in curves if c.id == record.rating_curve_id), None)
     return LevelCorrectionRecord(
         id=str(record.id),
         station_id=str(record.station_id),
@@ -76,4 +111,11 @@ def to_record(record: LevelCorrection) -> LevelCorrectionRecord:
         ended_by=record.ended_by,
         ended_at=record.ended_at,
         end_reason=record.end_reason,
+        rating_curve_id=(
+            None if record.rating_curve_id is None else str(record.rating_curve_id)
+        ),
+        rating_version=None if paired is None else paired.version,
+        rating_valid_from=None if paired is None else paired.valid_from,
+        rating_valid_to=None if paired is None else paired.valid_to,
+        rating_review_needed=_review(paired, curves),
     )

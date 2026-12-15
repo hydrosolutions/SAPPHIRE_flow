@@ -1754,7 +1754,7 @@ per record. `method` is `constant` or `linear` (`offset_m`, `slope`, `pivot_stag
 `basis` is `estimated_from_pairs` (checked range `range_min_m`/`range_max_m` and fit
 period `fit_start`/`fit_end` required) or `surveyed_datum` (constant, no range,
 `surveyed_by` and `survey_date` required). CHECKs: finite numbers,
-`|offset_m| <= 1.0`, `|slope| <= 0.2`, `slope > -1`, `valid_to > valid_from`. The
+`|offset_m| <= 1.0` (4.0 from migration 0113), `|slope| <= 0.2`, `slope > -1`, `valid_to > valid_from`. The
 interval is half-open `[valid_from, valid_to)`; a partial unique index keeps one
 open-ended record per station and series, and the operator insert trigger rejects
 every other overlap (`tstzrange ... &&`, no `btree_gist`) under the station advisory
@@ -1769,6 +1769,14 @@ together. Also added to `stations` and used only by Stage 2: `discharge_source`
 table browser (free-text names and reasons); only `sapphire_api` has a named SELECT. The operator insert
 trigger requires READ COMMITTED isolation. `surveyed_by`/`survey_date` are required for `surveyed_datum` and
 forbidden otherwise (explicit NULL tests in the CHECK).
+
+Migration 0113 (Stage 2 M2c) raises the record offset limit: `ck_level_corrections_bounds` becomes
+`|offset_m| <= 4.0` and `|offset_end_m| <= 4.0` (slope bounds unchanged), and
+`level_correction_validate(...)` (replaced in place, same signature and grants) accepts the same 4 m. The
+residual clamp (`MAX_RESIDUAL_M`, `level_correction_apply`) stays at +-1 m. It also adds the nullable
+`rating_curve_id` with composite FK `fk_level_corrections_rating_curve (rating_curve_id, station_id)` to
+`rating_curves (id, station_id)`, `ON DELETE NO ACTION`: the station's active rating table when the record was
+added (set by the API, not by the client; existing rows are NULL). Downgrade refuses while any offset exceeds 1 m.
 
 Migration 0110 (time-linear level correction, plan M-T1) adds the method `linear_time` and the
 nullable column `offset_end_m`: the offset is interpolated linearly in time from `offset_m` at

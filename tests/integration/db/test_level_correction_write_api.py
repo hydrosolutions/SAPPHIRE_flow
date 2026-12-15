@@ -37,14 +37,22 @@ from sapphire_flow.store.level_correction_store import (
     PgLevelCorrectionStore,
 )
 from sapphire_flow.store.observation_store import PgObservationStore
+from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import QcStatus
+from sapphire_flow.types.enums import InterpolationMethod, QcStatus
 from sapphire_flow.types.gauge_link import GaugeZeroPoint
 from sapphire_flow.types.human_auth import HumanPermission, HumanPrincipal
-from sapphire_flow.types.ids import LevelCorrectionId, StationId, TenantId, UserId
+from sapphire_flow.types.ids import (
+    LevelCorrectionId,
+    RatingCurveId,
+    StationId,
+    TenantId,
+    UserId,
+)
 from sapphire_flow.types.level_correction import FrozenLevelCorrection
+from sapphire_flow.types.rating_curve import RatingCurve
 from tests.conftest import make_observation, make_station_config
 from tests.integration.db.dhm_import_support import run_stations
 from tests.integration.db.test_correction_writer_role import WRITER_PW
@@ -293,6 +301,47 @@ def _add(
     )
 
 
+def _close(env: Env, curve: UUID, valid_to: datetime) -> None:
+    with env.harness.owner_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE rating_curves SET valid_to = :t WHERE id = :c"),
+            {"t": valid_to, "c": curve},
+        )
+
+
+def _curve(
+    env: Env, sid: StationId, version: int, valid_from: datetime, closed: bool = False
+) -> UUID:
+    curve = RatingCurve(
+        id=RatingCurveId(uuid4()),
+        station_id=sid,
+        version=version,
+        valid_from=ensure_utc(valid_from),
+        valid_to=ensure_utc(datetime(2023, 12, 1, tzinfo=UTC)) if closed else None,
+        points=[
+            {"water_level": 0.0, "discharge": 0.0},
+            {"water_level": 4.0, "discharge": 100.0},
+        ],
+        interpolation=InterpolationMethod.LINEAR,
+        uploaded_by=None,
+        created_at=_NOW,
+    )
+    with env.harness.owner_engine.begin() as conn:
+        return PgRatingCurveStore(conn).store_rating_curve(curve)
+
+
+@pytest.fixture
+def curves(env: Env, clean: None) -> Iterator[None]:  # noqa: ARG001
+    yield
+    with env.harness.owner_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE level_corrections DISABLE TRIGGER USER"))
+        conn.execute(sa.text("DELETE FROM level_corrections"))
+        conn.execute(sa.text("ALTER TABLE level_corrections ENABLE TRIGGER USER"))
+        conn.execute(
+            sa.text("DELETE FROM rating_curves WHERE station_id = :s"), {"s": env.s447}
+        )
+
+
 class TestWriterLoginDisabled:
     def test_every_write_route_is_404_while_the_writer_is_not_enabled(
         self,
@@ -453,6 +502,171 @@ class TestAdd:
     def test_a_rule_violation_is_422(self, env: Env, session: Session) -> None:
         response = _add(session, env.s447, _body(slope=0.1), digest="a" * 64)
         assert response.status_code == 422
+
+
+class TestOffsetLimit:
+    @pytest.mark.parametrize("offset", [-3.1, -1.25, 4.0])
+    def test_a_large_offset_is_stored_with_a_caution_in_the_preview(
+        self, env: Env, session: Session, offset: float
+    ) -> None:
+        body = _body(offset_m=offset)
+        preview = session.client.post(BASE.format(sid=env.s447) + "/preview", json=body)
+        assert preview.status_code == 200, preview.text
+        assert len(preview.json()["assumptions"]) == 1
+        assert "datum" in preview.json()["assumptions"][0]
+        assert _add(session, env.s447, body).status_code == 201
+        stored = env.rows("SELECT offset_m FROM level_corrections")
+        assert [r.offset_m for r in stored] == [offset]
+
+    @pytest.mark.parametrize("offset", [0.9, 1.0])
+    def test_an_offset_up_to_one_metre_has_no_caution(
+        self, env: Env, session: Session, offset: float
+    ) -> None:
+        preview = session.client.post(
+            BASE.format(sid=env.s447) + "/preview", json=_body(offset_m=offset)
+        )
+        assert preview.json()["assumptions"] == []
+
+    @pytest.mark.parametrize("offset", [4.01, -4.01])
+    def test_an_offset_above_the_limit_is_422(
+        self, env: Env, session: Session, offset: float
+    ) -> None:
+        response = _add(session, env.s447, _body(offset_m=offset), digest="a" * 64)
+        assert response.status_code == 422
+
+    def test_the_database_refuses_4_5_for_the_writer_role(
+        self,
+        env: Env,
+        clean: None,  # noqa: ARG002
+    ) -> None:
+        insert = (
+            "INSERT INTO level_corrections (station_id, method, offset_m, valid_from, "
+            "basis, reason, requested_by, created_at, range_min_m, range_max_m, "
+            "fit_start, fit_end) VALUES (:s, 'constant', :o, '2026-01-01', "
+            "'estimated_from_pairs', 'r', 'x', now(), 1, 2, '2025-01-01', '2025-02-01')"
+        )
+        with env.writer.begin() as conn:
+            conn.execute(sa.text(insert), {"s": env.s447, "o": -3.1})
+        with (
+            env.writer.connect() as conn,
+            pytest.raises(sa.exc.IntegrityError, match="ck_level_corrections_bounds"),
+        ):
+            conn.execute(sa.text(insert), {"s": env.s450, "o": 4.5})
+
+
+class TestRatingPairing:
+    def test_an_add_records_the_active_curve_and_flags_a_later_table(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        old = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        _close(env, old, datetime(2024, 6, 1, tzinfo=UTC))
+        active = _curve(env, env.s447, 2, datetime(2024, 6, 1, tzinfo=UTC))
+        preview = session.client.post(
+            BASE.format(sid=env.s447) + "/preview", json=_body()
+        ).json()
+        assert preview["rating_curve_id"] == str(active)
+        assert preview["rating_version"] == 2
+        created = _add(session, env.s447, _body())
+        assert created.status_code == 201, created.text
+        record = created.json()
+        assert record["rating_curve_id"] == str(active)
+        assert record["rating_version"] == 2
+        assert record["rating_valid_from"].startswith("2024-06-01")
+        assert record["rating_review_needed"] == "current"
+        _close(env, active, datetime(2025, 6, 1, tzinfo=UTC))
+        _curve(env, env.s447, 3, datetime(2025, 6, 1, tzinfo=UTC))
+
+    def test_a_station_without_a_table_records_null(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        record = _add(session, env.s447, _body()).json()
+        assert record["rating_curve_id"] is None
+        assert record["rating_review_needed"] == "not_recorded"
+
+    def test_a_client_sent_rating_curve_id_is_refused(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        body = _body(rating_curve_id=str(uuid4()))
+        response = session.client.post(
+            BASE.format(sid=env.s447),
+            json=body | {"preview_digest": "a" * 64, "acknowledge_offset_zero": True},
+        )
+        assert response.status_code == 422
+
+    def test_a_table_stored_after_the_preview_refuses_the_save(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        digest = _preview(session, env.s447, _body())
+        _curve(env, env.s447, 0, datetime(2023, 1, 1, tzinfo=UTC), closed=True)
+        assert _add(session, env.s447, _body(), digest=digest).status_code == 409
+
+    def test_end_and_change_carry_the_pairing_on_both_records(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        first = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        rid = _add(session, env.s447, _body()).json()["id"]
+        _close(env, first, datetime(2024, 6, 1, tzinfo=UTC))
+        second = _curve(env, env.s447, 2, datetime(2024, 6, 1, tzinfo=UTC))
+        body = _body(valid_from="2026-02-01T00:00:00Z", offset_m=0.05)
+        digest = _preview(session, env.s447, body)
+        changed = session.client.post(
+            BASE.format(sid=env.s447) + f"/{rid}/change",
+            json=body | {"preview_digest": digest, "acknowledge_offset_zero": True},
+        ).json()
+        assert changed["ended"]["rating_curve_id"] == str(first)
+        assert changed["ended"]["rating_review_needed"] == "newer_table_stored"
+        assert changed["created"]["rating_curve_id"] == str(second)
+        assert changed["created"]["rating_review_needed"] == "current"
+        ended = session.client.post(
+            BASE.format(sid=env.s447) + f"/{changed['created']['id']}/end",
+            json={"valid_to": "2026-06-01T00:00:00Z", "reason": "closing"},
+        ).json()
+        assert ended["rating_curve_id"] == str(second)
+        assert ended["rating_review_needed"] == "current"
+
+    def test_a_referenced_table_cannot_be_deleted_and_the_pairing_is_immutable(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        curve = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        rid = _add(session, env.s447, _body()).json()["id"]
+        with (
+            env.harness.owner_engine.connect() as conn,
+            pytest.raises(
+                sa.exc.IntegrityError, match="fk_level_corrections_rating_curve"
+            ),
+        ):
+            conn.execute(
+                sa.text("DELETE FROM rating_curves WHERE id = :c"), {"c": curve}
+            )
+        with (
+            env.writer.connect() as conn,
+            pytest.raises(sa.exc.ProgrammingError, match="permission denied"),
+        ):
+            conn.execute(
+                sa.text(
+                    "UPDATE level_corrections SET rating_curve_id = NULL WHERE id = :i"
+                ),
+                {"i": UUID(rid)},
+            )
 
 
 class TestOffsetAcknowledgement:

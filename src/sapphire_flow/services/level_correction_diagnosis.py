@@ -21,8 +21,9 @@ from sapphire_flow.adapters.nepal_local_day import nepal_local_date
 from sapphire_flow.services.rating_conversion import RatingConverter, RatingRange
 from sapphire_flow.types.ids import LevelCorrectionId
 from sapphire_flow.types.level_correction import (
-    MAX_OFFSET_M,
     MAX_SLOPE,
+    MAX_SUGGESTED_OFFSET_M,
+    WARN_OFFSET_M,
     LevelCorrection,
     StageCorrectionMethod,
     apply_level_correction,
@@ -248,9 +249,25 @@ def theil_sen(stages: np.ndarray, diffs: np.ndarray) -> TheilSenFit | None:  # t
     )
 
 
+OFFSET_CAUTION = (
+    "A shift of this size usually means a different gauge zero or a datum change, "
+    "not sensor drift: check with the surveyor."
+)
+
+
+def offset_cautions(record: LevelCorrection) -> list[str]:
+    """Plain-language warnings for a proposed record; they never block an add."""
+    offsets = (record.offset_m, record.offset_end_m)
+    return (
+        [OFFSET_CAUTION]
+        if any(v is not None and abs(v) > WARN_OFFSET_M for v in offsets)
+        else []
+    )
+
+
 def _bounds(offset_m: float, slope: float) -> tuple[bool, str | None]:
-    if abs(offset_m) > MAX_OFFSET_M:
-        return False, f"|offset| exceeds {MAX_OFFSET_M} m"
+    if abs(offset_m) > MAX_SUGGESTED_OFFSET_M:
+        return False, f"|offset| exceeds {MAX_SUGGESTED_OFFSET_M} m"
     if abs(slope) > MAX_SLOPE:
         return False, f"|slope| exceeds {MAX_SLOPE}"
     return True, None
