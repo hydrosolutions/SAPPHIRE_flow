@@ -370,7 +370,7 @@ Places (verified on main e44d7c3c4, same code as 754a9aa98):
 **Docs to update with the change.** `docs/spec/database-schema.md` (~:1757, the `|offset_m| <= 1.0` CHECK text, plus the new column and FK), `docs/spec/api-v1-review.md` (~:904, the "|offset| 1.0 m" bounds line, plus the new record fields and the preview caution), `docs/plans/2026-12-09-level-correction-alignment.md` (~:246, the `MAX_RESIDUAL_M` clamp note: record limit now 4 m, clamp unchanged), and the regenerated `docs/api/level-correction-openapi.json`.
 
 **Open owner questions.**
-- OPEN (not decided, do not implement): alerts stay on the raw sensor level until CHWRR confirms which reference the warning/danger thresholds use (question to go to CHWRR on 2026-12-18). To be recorded here as "owner decision 2026-12-15" only after the owner confirms it; M2c does not touch alerts either way.
+- Owner decision 2026-12-15: alerts stay on the raw sensor level until CHWRR confirms which reference (sensor scale or manual gauge) the warning and danger thresholds use. The question goes to CHWRR on 2026-12-18. No correction changes any alert comparison before then; a later change needs its own plan. M2c does not touch alert code.
 - No other open owner questions.
 
 ## M4a. Automatic suggestions (on demand, no table, advisory)
