@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
 from sapphire_flow.cli import assign_group_model as agm
 from sapphire_flow.config.deployment_identity import DeploymentIdentityConfig
 from sapphire_flow.exceptions import TenantIsolationError
@@ -22,6 +23,10 @@ from sapphire_flow.types.ids import (
 from sapphire_flow.types.model import ModelRecord
 from sapphire_flow.types.station import GroupModelAssignment, StationGroup
 from sapphire_flow.types.tenant import DEFAULT_TENANT_CODE, DEFAULT_TENANT_ID
+from tests.fakes.fake_fi_models import (
+    RequirementOnlyFIModel,
+    two_branch_fi_input_requirement,
+)
 from tests.fakes.fake_stores import (
     FakeAuditLogStore,
     FakeModelStore,
@@ -30,6 +35,9 @@ from tests.fakes.fake_stores import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     import pytest
 
 NOW = ensure_utc(datetime(2026, 11, 18, tzinfo=UTC))
@@ -84,8 +92,12 @@ class Rig:
         *,
         identity: DeploymentIdentityConfig = SCOPED,
         base: list[str] | None = None,
+        installed_model: Callable[[ModelId], object | None] | None = None,
     ) -> int:
         args = agm._build_parser().parse_args((base or BASE) + (extra or []))  # pyright: ignore[reportPrivateUsage]
+        extra_kwargs: dict[str, object] = (
+            {} if installed_model is None else {"installed_model": installed_model}
+        )
         return agm.run_assign(
             args,
             identity=identity,
@@ -94,6 +106,7 @@ class Rig:
             models=self.models,
             audit=self.audit,
             clock=lambda: NOW,
+            **extra_kwargs,  # type: ignore[arg-type]
         )
 
     def assignments(self) -> list[GroupModelAssignment]:
@@ -208,4 +221,66 @@ class TestAssignGroupModel:
         base[5] = str(CLIMATOLOGY_FALLBACK_MODEL_ID)
         code = rig.run(base=base)
         assert code == 2
+        assert rig.assignments() == []
+
+
+class TestTwoBranchModelAssignment:
+    def _adapter(self, *, primary_only: bool = False) -> ForecastInterfaceAdapter:
+        return ForecastInterfaceAdapter(
+            RequirementOnlyFIModel(
+                two_branch_fi_input_requirement(primary_only=primary_only)
+            )
+        )
+
+    def test_24h_assignment_is_refused(self) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+        assert rig.run(["--apply"], installed_model=lambda _id: adapter) == 3
+        assert rig.assignments() == []
+
+    def test_assignment_at_the_primary_step_is_accepted(self) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+        base = [*BASE]
+        base[7] = "3"
+        assert rig.run(["--apply"], base=base, installed_model=lambda _id: adapter) == 0
+        (assignment,) = rig.assignments()
+        assert assignment.time_step == timedelta(hours=3)
+
+    def test_single_branch_model_keeps_any_step(self) -> None:
+        rig = Rig()
+        adapter = self._adapter(primary_only=True)
+        assert rig.run(["--apply"], installed_model=lambda _id: adapter) == 0
+        assert len(rig.assignments()) == 1
+
+    def test_main_wires_the_installed_model_into_the_refusal(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+
+        class _Conn:
+            def __enter__(self) -> _Conn:
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                return None
+
+        class _Engine:
+            def begin(self) -> _Conn:
+                return _Conn()
+
+        monkeypatch.setenv("SAPPHIRE_CONFIG", str(tmp_path / "config.toml"))
+        monkeypatch.setattr(agm, "load_deployment_identity_config", lambda _p: SCOPED)
+        monkeypatch.setattr(agm, "create_engine_from_env", lambda: _Engine())
+        monkeypatch.setattr(agm, "PgTenantStore", lambda _conn: FakeTenantStore())
+        monkeypatch.setattr(agm, "PgStationGroupStore", lambda _conn, **_kw: rig.groups)
+        monkeypatch.setattr(agm, "PgModelStore", lambda _conn: rig.models)
+        monkeypatch.setattr(agm, "PgAuditLogStore", lambda _conn: rig.audit)
+        monkeypatch.setattr(
+            "sapphire_flow.services.model_registry.discover_models",
+            lambda: {MODEL: adapter},
+        )
+
+        assert agm.main([*BASE, "--apply"]) == 3
         assert rig.assignments() == []

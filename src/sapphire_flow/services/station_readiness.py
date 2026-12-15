@@ -40,6 +40,7 @@ from sapphire_flow.types.enums import (
     WeatherSourceRole,
     WeatherSourceStatus,
 )
+from sapphire_flow.types.model import secondary_branches_of
 from sapphire_flow.types.nepal_onboarding import GATEWAY_HISTORY_SOURCE
 from sapphire_flow.types.station_readiness import (
     CheckName,
@@ -358,7 +359,12 @@ def lookback_days_for(model: ForecastModel | None) -> int:
         return DEFAULT_LOOKBACK_DAYS
     requirements = model.data_requirements
     step = min(requirements.supported_time_steps)
-    return max(1, math.ceil(requirements.lookback_steps * step / timedelta(days=1)))
+    primary_days = requirements.lookback_steps * step / timedelta(days=1)
+    secondary_days = (
+        branch.lookback_steps * branch.time_step / timedelta(days=1)
+        for branch in secondary_branches_of(model)
+    )
+    return max(1, math.ceil(max([primary_days, *secondary_days])))
 
 
 def check_discharge_lookback(

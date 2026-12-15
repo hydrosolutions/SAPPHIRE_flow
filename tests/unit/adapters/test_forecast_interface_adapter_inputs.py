@@ -582,6 +582,52 @@ def test_past_only_second_branch_rejected_at_every_delivery_entry_point() -> Non
     # above therefore also prove the model was never invoked.
 
 
+def _two_future_forced_requirement() -> fi_boundary.InputRequirement:
+    """1h future-forced branch plus a 24h future-forced branch (Plan 805
+    A2a: constructs; delivery still refuses until A2b)."""
+    base = _requirement()
+    daily_spec = fi_boundary.DynamicInputSpec(
+        past_known={"obs": {"discharge": _past(fi_boundary.Unit.M3_PER_S)}},
+        future_known={"nwp": {"precipitation_forecast": _future(fi_boundary.Unit.MM)}},
+    )
+    return fi_boundary.InputRequirement(
+        targets=base.targets,
+        dynamic={
+            **base.dynamic,
+            timedelta(hours=24): fi_boundary.SpatialInputSpec(
+                data={fi_boundary.FISpatialRepresentation.POINT: daily_spec}
+            ),
+        },
+        static=base.static,
+    )
+
+
+def test_two_future_forced_branches_construct_but_delivery_still_refuses() -> None:
+    model = RecordingFIForecastModel(_two_future_forced_requirement())
+    adapter = fi_boundary.ForecastInterfaceAdapter(model)
+    assert adapter.data_requirements.supported_time_steps == frozenset({_STEP})
+
+    with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
+        adapter.train(_station_training_data(static=None), {}, random.Random(1))
+
+    station_adapter = fi_boundary.ForecastInterfaceAdapter(
+        RecordingFIForecastModel(
+            _two_future_forced_requirement(),
+            artifact_scope=fi_boundary.FIArtifactScope.STATION,
+        )
+    )
+    with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
+        station_adapter.predict(b"artifact", _station_model_inputs(), random.Random(1))
+
+    group_adapter = adapter.with_station_code_resolver(
+        lambda sid: {_SID_A: "AARE", _SID_B: "RHINE"}[sid]
+    )
+    with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
+        group_adapter.predict_batch(
+            b"artifact", _group_model_inputs(), random.Random(1)
+        )
+
+
 def test_adapter_retrain_delivers_the_donor_and_a_non_default_config() -> None:
     """Plan 405 T3 — `ForecastInterfaceAdapter.retrain`, which no test touched.
 

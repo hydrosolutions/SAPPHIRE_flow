@@ -219,14 +219,16 @@ class TestDiscoverModels:
             is AlertEligibility.SKILL_FORECAST
         )
 
-    def test_multi_resolution_fi_model_does_not_darken_discovery(
+    def test_unsupported_requirement_fi_model_does_not_darken_discovery(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Plan 156 T1, red-first criterion #2.
+        """Plan 156 T1, red-first criterion #2 (Plan 805 A2a: multi-future-
+        forced branches now construct, so the unsupported shape used here is
+        multi-spatial input).
 
         ``discover_models()`` re-raises ``ConfigurationError`` for every
-        entry point (a registry-wide blackout, ``:93-95``). A multi-
-        FUTURE-FORCED-resolution FI model must not use that path: one bad
+        entry point (a registry-wide blackout, ``:93-95``). A model with an
+        unsupported-but-legal FI requirement must not use that path: one bad
         model must not prevent good models from being discovered.
         """
         from datetime import timedelta
@@ -237,13 +239,13 @@ class TestDiscoverModels:
             model_tier = ModelTier.SKILL
             alert_eligibility = AlertEligibility.SKILL_FORECAST
 
-        class _MultiResolutionFakeFIModel:
+        class _MultiSpatialFakeFIModel:
             """Structurally satisfies forecast_interface.ForecastModel (the
             runtime_checkable Protocol) with an InputRequirement declaring
-            non-empty future_known in TWO time_step branches — the
-            unsupported shape Plan 156 rejects. Declares ModelTier/
-            AlertEligibility so classification is NOT why it is excluded —
-            isolating the multi-resolution guard as the sole reason."""
+            TWO spatial representations in one branch — unsupported in v1.
+            Declares ModelTier/AlertEligibility so classification is NOT why
+            it is excluded — isolating the multi-spatial guard as the sole
+            reason."""
 
             model_tier = ModelTier.SKILL
             alert_eligibility = AlertEligibility.SKILL_FORECAST
@@ -252,6 +254,9 @@ class TestDiscoverModels:
                 self.artifact_scope = fi_boundary.FIArtifactScope.STATION
                 future = fi_boundary.FutureKnownVariable(
                     future_steps=5, max_nan=0, unit=fi_boundary.Unit.MM
+                )
+                spec = fi_boundary.DynamicInputSpec(
+                    future_known={"nwp": {"precip": future}}
                 )
                 self._input_requirement = fi_boundary.InputRequirement(
                     targets={
@@ -265,20 +270,8 @@ class TestDiscoverModels:
                     dynamic={
                         timedelta(hours=1): fi_boundary.SpatialInputSpec(
                             data={
-                                fi_boundary.FISpatialRepresentation.POINT: (
-                                    fi_boundary.DynamicInputSpec(
-                                        future_known={"nwp": {"precip": future}}
-                                    )
-                                )
-                            }
-                        ),
-                        timedelta(hours=24): fi_boundary.SpatialInputSpec(
-                            data={
-                                fi_boundary.FISpatialRepresentation.POINT: (
-                                    fi_boundary.DynamicInputSpec(
-                                        future_known={"nwp": {"temp": future}}
-                                    )
-                                )
+                                fi_boundary.FISpatialRepresentation.POINT: spec,
+                                fi_boundary.FISpatialRepresentation.GRIDDED: spec,
                             }
                         ),
                     },
@@ -320,10 +313,10 @@ class TestDiscoverModels:
                 return DeclaredModel
 
         class _BadEntryPoint:
-            name = "bad_multi_resolution_model"
+            name = "bad_unsupported_requirement_model"
 
-            def load(self) -> type[_MultiResolutionFakeFIModel]:
-                return _MultiResolutionFakeFIModel
+            def load(self) -> type[_MultiSpatialFakeFIModel]:
+                return _MultiSpatialFakeFIModel
 
         # The bad entry point sits BETWEEN two good ones: a subtly broken
         # implementation that `break`s or `return`s early on the bad model
@@ -343,7 +336,7 @@ class TestDiscoverModels:
 
         assert ModelId("good_model_before") in result
         assert ModelId("good_model_after") in result
-        assert ModelId("bad_multi_resolution_model") not in result
+        assert ModelId("bad_unsupported_requirement_model") not in result
 
     def test_static_naming_survives_the_fi_adapter_boundary(
         self, monkeypatch: pytest.MonkeyPatch

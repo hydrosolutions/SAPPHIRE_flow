@@ -411,6 +411,44 @@ class ModelDataRequirements:
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
+class BranchRequirement:
+    """A secondary dynamic branch of a multi-resolution model (Plan 805 A2a).
+
+    The primary branch (the finest future-forced step) is projected into
+    `ModelDataRequirements`; each other branch is kept here, with its own
+    lookback, horizon, grid, units and tolerances — never merged across
+    branches. `forecast_horizon_steps` is None for a past-only branch.
+    """
+
+    time_step: timedelta
+    time_grid: ModelTimeGrid | None
+    lookback_steps: int
+    forecast_horizon_steps: int | None
+    past_dynamic_features: frozenset[str]
+    future_dynamic_features: frozenset[str]
+    required_past_targets: frozenset[str]
+    declared_lookbacks: frozenset[tuple[str, int]]
+    declared_aggregations: frozenset[tuple[str, AggregationMethod]]
+    declared_units: frozenset[tuple[str, str]]
+    max_nan: frozenset[tuple[str, int]]
+
+    def __post_init__(self) -> None:
+        if self.lookback_steps < 1:
+            raise ValueError(f"lookback_steps must be ≥ 1, got {self.lookback_steps}")
+        if self.forecast_horizon_steps is not None and self.forecast_horizon_steps < 1:
+            raise ValueError(
+                f"forecast_horizon_steps must be ≥ 1, got {self.forecast_horizon_steps}"
+            )
+        if self.time_grid is not None and self.time_grid.grid.step != self.time_step:
+            raise ValueError("branch time grid must match the branch time step")
+
+
+def secondary_branches_of(model: object) -> tuple[BranchRequirement, ...]:
+    """The model's secondary branches; empty for any single-branch or native model."""
+    return getattr(model, "secondary_branches", ())
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
 class ModelRegistryEntry:
     id: ModelId
     display_name: str

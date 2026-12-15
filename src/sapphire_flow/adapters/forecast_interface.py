@@ -88,7 +88,11 @@ from sapphire_flow.types.group_input import (
     GroupMemberInputIssue,
     GroupMemberInputReason,
 )
-from sapphire_flow.types.model import GroupModelInputs, ModelDataRequirements
+from sapphire_flow.types.model import (
+    BranchRequirement,
+    GroupModelInputs,
+    ModelDataRequirements,
+)
 from sapphire_flow.types.time_grid import ModelTimeGrid, PeriodLabel, TimeGrid
 
 if TYPE_CHECKING:
@@ -614,6 +618,9 @@ class ForecastInterfaceAdapter:
         self._station_code_resolver = station_code_resolver
         self.artifact_scope = ArtifactScope(fi_model.artifact_scope.value)
         self.data_requirements = self._project_requirements(fi_model.input_requirement)
+        self.secondary_branches = self._project_secondary_branches(
+            fi_model.input_requirement
+        )
 
     def with_station_code_resolver(
         self, resolver: Callable[[StationId], str]
@@ -775,16 +782,10 @@ class ForecastInterfaceAdapter:
         ]
 
     def _project_requirements(self, req: InputRequirement) -> ModelDataRequirements:
-        future_forced_time_steps = self._future_forced_time_steps(req)
-        if len(future_forced_time_steps) > 1:
-            resolutions = ", ".join(str(step) for step in future_forced_time_steps)
-            raise UnsupportedModelRequirementError(
-                "ForecastInterface InputRequirement declares non-empty "
-                "future_known in more than one time_step branch: "
-                f"{resolutions}. SAP3 domain types are single-resolution; "
-                "a model that genuinely needs multiple FUTURE-FORCED "
-                "resolutions simultaneously is not yet supported (Plan 153)."
-            )
+        # Plan 805 A2a: with several future-forced branches the FINEST step is
+        # the primary and is all that `ModelDataRequirements` describes; the
+        # others are projected separately (`secondary_branches`).
+        future_forced_time_steps = self._future_forced_time_steps(req)[:1]
 
         spatial_reps: set[FISpatialRepresentation] = set()
         future_dynamic_features: set[str] = set()
@@ -984,6 +985,99 @@ class ForecastInterfaceAdapter:
             time_grid=self._project_time_grid(
                 req, next(iter(future_forced_time_steps))
             ),
+        )
+
+    def _secondary_time_steps(self, req: InputRequirement) -> tuple[timedelta, ...]:
+        # Only a model with SEVERAL future-forced branches has secondary
+        # branches; every other shape (including one future-forced branch plus
+        # past-only branches) keeps the single flattened projection.
+        future_forced = self._future_forced_time_steps(req)
+        if len(future_forced) < 2:
+            return ()
+        return tuple(sorted(step for step in req.dynamic if step != future_forced[0]))
+
+    def _project_secondary_branches(
+        self, req: InputRequirement
+    ) -> tuple[BranchRequirement, ...]:
+        return tuple(
+            self._project_branch(req, step) for step in self._secondary_time_steps(req)
+        )
+
+    def _project_branch(
+        self, req: InputRequirement, time_step: timedelta
+    ) -> BranchRequirement:
+        # Same shape rules as the primary, applied to THIS branch alone; every
+        # conflict check below is per branch, never across branches.
+        branch_specs = req.dynamic[time_step].data
+        if len(branch_specs) != 1:
+            raise UnsupportedModelRequirementError(
+                f"multi-spatial input not supported in v1: branch {time_step}"
+            )
+        [(fi_rep, spec)] = branch_specs.items()
+        if SpatialRepresentation(fi_rep.value) is not (
+            self.data_requirements.spatial_input_type
+        ):
+            raise UnsupportedModelRequirementError(
+                f"branch {time_step} spatial input differs from the primary branch"
+            )
+        self._assert_single_future_known_product(spec)
+        past = [
+            item for variables in spec.past_known.values() for item in variables.items()
+        ]
+        future = [
+            item
+            for variables in spec.future_known.values()
+            for item in variables.items()
+        ]
+        declared_lookback: dict[str, int] = {}
+        for name, past_variable in past:
+            declared_lookback[name] = max(
+                declared_lookback.get(name, 0), past_variable.lookback
+            )
+        aggregation: dict[str, AggregationMethod] = {}
+        max_nan: dict[str, int] = {}
+        units: dict[str, Unit] = {
+            name: target.unit for name, target in req.targets.items()
+        }
+        for name, variable in (*past, *future):
+            if variable.aggregation is not None:
+                self._record_conflict_checked(
+                    values=aggregation,
+                    name=name,
+                    value=fi_aggregation_to_canonical(variable.aggregation),
+                    label="aggregation",
+                )
+            self._record_conflict_checked(
+                values=max_nan, name=name, value=variable.max_nan, label="max_nan"
+            )
+            self._record_conflict_checked(
+                values=units, name=name, value=variable.unit, label="unit"
+            )
+        branch_names = {name for name, _ in (*past, *future)}
+        canonical_units: dict[str, str] = {}
+        for name in branch_names:
+            try:
+                canonical_units[name] = fi_unit_to_canonical(units[name])
+            except ConfigurationError:
+                continue
+        return BranchRequirement(
+            time_step=time_step,
+            time_grid=self._project_time_grid(req, time_step),
+            lookback_steps=max((v.lookback for _, v in past), default=1),
+            forecast_horizon_steps=max(
+                (v.future_steps for _, v in future), default=None
+            ),
+            past_dynamic_features=frozenset(
+                name for name, _ in past if name not in req.targets
+            ),
+            future_dynamic_features=frozenset(name for name, _ in future),
+            required_past_targets=frozenset(
+                name for name, _ in past if name in req.targets
+            ),
+            declared_lookbacks=frozenset(declared_lookback.items()),
+            declared_aggregations=frozenset(aggregation.items()),
+            declared_units=frozenset(canonical_units.items()),
+            max_nan=frozenset(max_nan.items()),
         )
 
     @staticmethod
@@ -1777,8 +1871,10 @@ class ForecastInterfaceAdapter:
     def _iter_dynamic_specs(
         self, req: InputRequirement
     ) -> Iterator[tuple[FISpatialRepresentation, DynamicInputSpec]]:
-        for spatial_spec in req.dynamic.values():
-            yield from spatial_spec.data.items()
+        secondary = self._secondary_time_steps(req)
+        for time_step, spatial_spec in req.dynamic.items():
+            if time_step not in secondary:
+                yield from spatial_spec.data.items()
 
     def _iter_dynamic_variables(
         self, req: InputRequirement

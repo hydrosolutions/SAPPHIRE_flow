@@ -65,9 +65,15 @@ def plan_group_assignment(
     models: ModelStore,
     principal: WritePrincipal,
     clock: Callable[[], UtcDatetime],
+    primary_time_steps: frozenset[timedelta] | None = None,
 ) -> AssignmentPlan:
     if time_step <= timedelta(0):
         raise ConfigurationError("time step must be positive")
+    if primary_time_steps is not None and time_step not in primary_time_steps:
+        raise AssignmentRefusedError(
+            f"model {model_id!r} has several time-step branches and is assigned at "
+            f"its primary step {sorted(primary_time_steps)} only, not {time_step}"
+        )
     _assert_assignment_priority_invariant(model_id, priority)
     group = groups.fetch_group_by_name(tenant_id, group_name)
     if group is None:

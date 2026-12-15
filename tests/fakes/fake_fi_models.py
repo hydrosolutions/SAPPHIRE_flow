@@ -3,8 +3,10 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import polars as pl
+from forecast_interface import TimeAnchor
 
 from sapphire_flow.adapters import forecast_interface as fi_boundary
 
@@ -279,6 +281,108 @@ def m2_fi_input_requirement() -> fi_boundary.InputRequirement:
                     )
                 }
             )
+        },
+    )
+
+
+class RequirementOnlyFIModel:
+    """FI model that only declares an ``input_requirement`` (projection tests)."""
+
+    artifact_scope = fi_boundary.FIArtifactScope.STATION
+
+    def __init__(self, requirement: fi_boundary.InputRequirement) -> None:
+        self.input_requirement = requirement
+
+    def train(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    def predict(self, *args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    def serialize_artifact(self, artifact: object) -> bytes:
+        raise NotImplementedError
+
+    def deserialize_artifact(self, raw: bytes) -> Any:
+        raise NotImplementedError
+
+
+TWO_BRANCH_PRIMARY_STEP = timedelta(hours=3)
+TWO_BRANCH_SECONDARY_STEP = timedelta(days=1)
+
+
+def _two_branch_spec(
+    *,
+    lookback: int,
+    future_steps: int,
+    precip_unit: fi_boundary.Unit,
+) -> fi_boundary.DynamicInputSpec:
+    return fi_boundary.DynamicInputSpec(
+        past_known={
+            "obs": {
+                "discharge": fi_boundary.PastKnownVariable(
+                    lookback=lookback, max_nan=0, unit=fi_boundary.Unit.M3_PER_S
+                ),
+                "precip": fi_boundary.PastKnownVariable(
+                    lookback=lookback, max_nan=1, unit=precip_unit
+                ),
+            }
+        },
+        future_known={
+            "nwp": {
+                "precip_forecast": fi_boundary.FutureKnownVariable(
+                    future_steps=future_steps, max_nan=0, unit=precip_unit
+                )
+            }
+        },
+    )
+
+
+def two_branch_fi_input_requirement(
+    *,
+    secondary_precip_unit: fi_boundary.Unit = fi_boundary.Unit.MM,
+    anchored: bool = False,
+    primary_only: bool = False,
+) -> fi_boundary.InputRequirement:
+    """3-hourly branch (lookback 56, horizon 24) plus a daily branch
+    (lookback 210, horizon 4), both future-forced, sharing variable names.
+    ``primary_only`` yields the single-branch model with the same primary."""
+    branches = {
+        TWO_BRANCH_PRIMARY_STEP: _two_branch_spec(
+            lookback=56,
+            future_steps=24,
+            precip_unit=fi_boundary.Unit.MM,
+        ),
+        TWO_BRANCH_SECONDARY_STEP: _two_branch_spec(
+            lookback=210,
+            future_steps=4,
+            precip_unit=secondary_precip_unit,
+        ),
+    }
+    if primary_only:
+        del branches[TWO_BRANCH_SECONDARY_STEP]
+    return fi_boundary.InputRequirement(
+        targets={
+            "discharge": fi_boundary.TargetSpec(
+                unit=fi_boundary.Unit.M3_PER_S,
+                representations=frozenset(
+                    {fi_boundary.OutputRepresentation.DETERMINISTIC}
+                ),
+            )
+        },
+        dynamic={
+            step: fi_boundary.SpatialInputSpec(
+                data={fi_boundary.FISpatialRepresentation.POINT: spec},
+                **(
+                    {
+                        "anchor": TimeAnchor(
+                            origin=timedelta(0), label=fi_boundary.FIPeriodLabel.START
+                        )
+                    }
+                    if anchored
+                    else {}
+                ),
+            )
+            for step, spec in branches.items()
         },
     )
 

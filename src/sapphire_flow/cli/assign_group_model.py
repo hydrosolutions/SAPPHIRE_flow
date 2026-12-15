@@ -39,6 +39,7 @@ from sapphire_flow.store.station_group_store import PgStationGroupStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.ids import ModelId
+from sapphire_flow.types.model import secondary_branches_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -75,6 +76,19 @@ def render(plan: AssignmentPlan, *, applied: bool) -> str:
     )
 
 
+def _primary_time_steps(model: object | None) -> frozenset[timedelta] | None:
+    """The model's primary step when it has secondary branches, else None."""
+    if model is None or not secondary_branches_of(model):
+        return None
+    return model.data_requirements.supported_time_steps  # type: ignore[attr-defined]
+
+
+def _installed_model(model_id: ModelId) -> object | None:
+    from sapphire_flow.services.model_registry import discover_models
+
+    return discover_models().get(model_id)
+
+
 def run_assign(
     args: argparse.Namespace,
     *,
@@ -84,22 +98,25 @@ def run_assign(
     models: ModelStore,
     audit: AuditLogStore,
     clock: Callable[[], UtcDatetime],
+    installed_model: Callable[[ModelId], object | None] = lambda _model_id: None,
 ) -> int:
     try:
         principal = resolve_run_principal(
             tenants, identity, tenant_code=args.tenant, operator=args.operator
         )
         assert principal.tenant_id is not None  # an explicit tenant always scopes
+        model_id = ModelId(args.model)
         plan = plan_group_assignment(
             tenant_id=principal.tenant_id,
             group_name=args.group_name,
-            model_id=ModelId(args.model),
+            model_id=model_id,
             time_step=timedelta(hours=args.time_step_hours),
             priority=args.priority,
             groups=groups,
             models=models,
             principal=principal,
             clock=clock,
+            primary_time_steps=_primary_time_steps(installed_model(model_id)),
         )
     except AssignmentRefusedError as exc:
         log.error("assign_group_model_refused", error=str(exc))
@@ -169,6 +186,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 models=PgModelStore(conn),
                 audit=PgAuditLogStore(conn),
                 clock=lambda: ensure_utc(datetime.now(UTC)),
+                installed_model=_installed_model,
             )
     except ConfigurationError as exc:
         log.error("assign_group_model_invalid", error=str(exc))
