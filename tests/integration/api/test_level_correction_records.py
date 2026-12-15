@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from sapphire_flow.api import app
 from sapphire_flow.api.deps import get_connection
+from sapphire_flow.api.level_correction_diagnosis import DiagnosisReader
 from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.types.datetime import ensure_utc
@@ -235,6 +236,101 @@ class TestRecords:
             _curve(station, 2, datetime(2025, 1, 1, tzinfo=UTC), None)
         )
         assert paired()["rating_review_needed"] == "newer_table_stored"
+
+    def test_a_dated_only_table_never_raises_the_review_flag(
+        self, client: TestClient, db_connection: sa.Connection, station: StationId
+    ) -> None:
+        curves = PgRatingCurveStore(db_connection)
+        paired = _curve(station, 1, datetime(2024, 1, 1, tzinfo=UTC), None)
+        curves.store_rating_curve(paired)
+        curves.store_rating_curve(
+            _curve(
+                station,
+                2,
+                datetime(2025, 6, 1, tzinfo=UTC),
+                datetime(2025, 9, 1, tzinfo=UTC),
+            ),
+            dated_only=True,
+        )
+        PgLevelCorrectionStore(db_connection).add(
+            _record(
+                station,
+                valid_from=datetime(2020, 1, 1, tzinfo=UTC),
+                valid_to=datetime(2020, 6, 1, tzinfo=UTC),
+                ended_by="x",
+                ended_at=ensure_utc(datetime(2020, 6, 1, tzinfo=UTC)),
+                end_reason="y",
+                rating_curve_id=paired.id,
+            )
+        )
+        rows = client.get(
+            LIST_URL.format(sid=station), headers=_token(db_connection, station)
+        ).json()["records"]
+        (row,) = [r for r in rows if r["rating_curve_id"] is not None]
+        assert row["rating_review_needed"] == "current"
+
+    def test_the_latest_table_counts_even_when_it_is_closed(
+        self, client: TestClient, db_connection: sa.Connection, station: StationId
+    ) -> None:
+        curves = PgRatingCurveStore(db_connection)
+        paired = _curve(
+            station,
+            1,
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2025, 1, 1, tzinfo=UTC),
+        )
+        curves.store_rating_curve(paired)
+        PgLevelCorrectionStore(db_connection).add(
+            _record(
+                station,
+                valid_from=datetime(2020, 1, 1, tzinfo=UTC),
+                valid_to=datetime(2020, 6, 1, tzinfo=UTC),
+                ended_by="x",
+                ended_at=ensure_utc(datetime(2020, 6, 1, tzinfo=UTC)),
+                end_reason="y",
+                rating_curve_id=paired.id,
+            )
+        )
+        curves.store_rating_curve(
+            _curve(
+                station,
+                2,
+                datetime(2025, 1, 1, tzinfo=UTC),
+                datetime(2025, 6, 1, tzinfo=UTC),
+            )
+        )
+        rows = client.get(
+            LIST_URL.format(sid=station), headers=_token(db_connection, station)
+        ).json()["records"]
+        (row,) = [r for r in rows if r["rating_curve_id"] is not None]
+        assert row["rating_review_needed"] == "newer_table_stored"
+
+    def test_the_list_reads_the_records_before_the_curves(
+        self,
+        client: TestClient,
+        db_connection: sa.Connection,
+        station: StationId,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        order: list[str] = []
+        records = PgLevelCorrectionStore.fetch_for_station
+        curves = DiagnosisReader.curves
+
+        def read_records(self: PgLevelCorrectionStore, sid: StationId) -> list:
+            order.append("records")
+            return records(self, sid)
+
+        def read_curves(self: DiagnosisReader, sid: StationId) -> list:
+            order.append("curves")
+            return curves(self, sid)
+
+        monkeypatch.setattr(PgLevelCorrectionStore, "fetch_for_station", read_records)
+        monkeypatch.setattr(DiagnosisReader, "curves", read_curves)
+        response = client.get(
+            LIST_URL.format(sid=station), headers=_token(db_connection, station)
+        )
+        assert response.status_code == 200
+        assert order == ["records", "curves"]
 
     def test_an_unknown_record_is_404(
         self, client: TestClient, db_connection: sa.Connection, station: StationId

@@ -10,6 +10,7 @@ write-route matrix proves every route needs a signed-in person plus the station
 
 from __future__ import annotations
 
+import dataclasses
 import random
 import tempfile
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from sqlalchemy.pool import NullPool
 from sapphire_flow.api import app
 from sapphire_flow.api.deps import get_observation_clock
 from sapphire_flow.api.human_auth import HumanAuthError, require_human_principal
+from sapphire_flow.api.level_correction_diagnosis import DiagnosisReader
 from sapphire_flow.api.routes import api_level_correction_write as write_routes
 from sapphire_flow.db.correction_writer import build_writer_engine
 from sapphire_flow.store.gauge_link_store import PgGaugeLinkWriter
@@ -514,6 +516,7 @@ class TestOffsetLimit:
         assert preview.status_code == 200, preview.text
         assert len(preview.json()["assumptions"]) == 1
         assert "datum" in preview.json()["assumptions"][0]
+        assert "full shift is applied" in preview.json()["assumptions"][0]
         assert _add(session, env.s447, body).status_code == 201
         stored = env.rows("SELECT offset_m FROM level_corrections")
         assert [r.offset_m for r in stored] == [offset]
@@ -667,6 +670,140 @@ class TestRatingPairing:
                 ),
                 {"i": UUID(rid)},
             )
+
+
+class TestRatingPairingRaces:
+    def test_the_digest_and_the_pairing_use_one_curve_read(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        first = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        digest = _preview(session, env.s447, _body())
+        real = DiagnosisReader.curves
+        calls: list[int] = []
+
+        def racing(self: DiagnosisReader, sid: StationId) -> list[RatingCurve]:
+            calls.append(1)
+            listed = real(self, sid)
+            if len(calls) == 1:
+                return listed
+            later = dataclasses.replace(listed[0], id=RatingCurveId(uuid4()), version=2)
+            return [*listed, later]
+
+        monkeypatch.setattr(DiagnosisReader, "curves", racing)
+        response = _add(session, env.s447, _body(), digest=digest)
+        assert response.status_code == 201, response.text
+        assert response.json()["rating_curve_id"] == str(first)
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize("route", ["preview", "add", "change"])
+    def test_the_curve_read_runs_under_the_preview_statement_timeout(
+        self,
+        env: Env,
+        session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        route: str,
+    ) -> None:
+        rid = _add(session, env.s447, _body()).json()["id"]
+        real = DiagnosisReader.curves
+        seen: list[str] = []
+
+        def watching(self: DiagnosisReader, sid: StationId) -> list[RatingCurve]:
+            seen.append(str(self._conn.scalar(sa.text("SHOW statement_timeout"))))  # noqa: SLF001
+            return real(self, sid)
+
+        monkeypatch.setattr(DiagnosisReader, "curves", watching)
+        base = BASE.format(sid=env.s447)
+        stale = {"preview_digest": "a" * 64, "acknowledge_offset_zero": True}
+        body = _body(valid_from="2026-02-01T00:00:00Z")
+        response = {
+            "preview": lambda: session.client.post(base + "/preview", json=body),
+            "add": lambda: session.client.post(base, json=body | stale),
+            "change": lambda: session.client.post(
+                base + f"/{rid}/change", json=body | stale
+            ),
+        }[route]()
+        assert response.status_code in (200, 409), response.text
+        assert seen == ["20s"]
+
+    def test_a_table_deleted_after_the_preview_is_a_stale_preview_409(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        gone = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        digest = _preview(session, env.s447, _body())
+        with env.harness.owner_engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM rating_curves WHERE id = :c"), {"c": gone}
+            )
+        response = _add(session, env.s447, _body(), digest=digest)
+        assert response.status_code == 409
+        assert "preview" in response.json()["error"]
+
+    def test_a_pairing_foreign_key_failure_on_the_insert_is_409(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        digest = _preview(session, env.s447, _body())
+        monkeypatch.setattr(
+            write_routes,
+            "_paired",
+            lambda record, _curves: dataclasses.replace(
+                record, rating_curve_id=RatingCurveId(uuid4())
+            ),
+        )
+        response = _add(session, env.s447, _body(), digest=digest)
+        assert response.status_code == 409
+        assert "rating table changed" in response.json()["error"]
+        assert env.rows("SELECT 1 FROM level_corrections") == []
+
+    def test_a_closed_latest_table_is_still_the_paired_one(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        older = _curve(env, env.s447, 1, datetime(2020, 1, 1, tzinfo=UTC))
+        _close(env, older, datetime(2022, 1, 1, tzinfo=UTC))
+        latest = _curve(env, env.s447, 2, datetime(2022, 1, 1, tzinfo=UTC), closed=True)
+        record = _add(session, env.s447, _body()).json()
+        assert record["rating_curve_id"] == str(latest)
+        assert record["rating_review_needed"] == "current"
+
+    def test_a_dated_only_table_is_not_paired(
+        self,
+        env: Env,
+        session: Session,
+        curves: None,  # noqa: ARG002
+    ) -> None:
+        normal = _curve(env, env.s447, 1, datetime(2024, 1, 1, tzinfo=UTC))
+        dated = RatingCurve(
+            id=RatingCurveId(uuid4()),
+            station_id=env.s447,
+            version=2,
+            valid_from=ensure_utc(datetime(2025, 6, 1, tzinfo=UTC)),
+            valid_to=ensure_utc(datetime(2025, 9, 1, tzinfo=UTC)),
+            points=[
+                {"water_level": 0.0, "discharge": 0.0},
+                {"water_level": 4.0, "discharge": 100.0},
+            ],
+            interpolation=InterpolationMethod.LINEAR,
+            uploaded_by=None,
+            created_at=_NOW,
+        )
+        with env.harness.owner_engine.begin() as conn:
+            PgRatingCurveStore(conn).store_rating_curve(dated, dated_only=True)
+        record = _add(session, env.s447, _body()).json()
+        assert record["rating_curve_id"] == str(normal)
+        assert record["rating_review_needed"] == "current"
 
 
 class TestOffsetAcknowledgement:

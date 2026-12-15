@@ -2065,7 +2065,24 @@ workers or consumer routes:
    Replace `/protected/path/backup-UUID.dump` with the verified dump and adjust
    the database user if deployment configuration differs. Confirm PostgreSQL
    has completed first initialization and is healthy before `pg_restore`;
-   do not run this command against a live production volume. Start
+   do not run this command against a live production volume.
+   A dump taken at schema 0110-0112 and restored with `--no-acl` leaves the
+   default PUBLIC EXECUTE on the level-correction functions, which migration
+   0113 refuses (and `init` runs migrations before the role bootstrap). Before
+   `init`, as the database owner, run
+   `REVOKE ALL ON FUNCTION public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid) FROM PUBLIC;`
+   and, if the `sapphire_worker` role already exists, `GRANT EXECUTE ON FUNCTION
+   public.level_correction_validate(jsonb,text,uuid,timestamptz,jsonb,uuid) TO
+   sapphire_worker;` (0113 also refuses a worker without EXECUTE). Only the
+   validator needs this before 0113; revoking `level_correction_apply(float8,jsonb,timestamptz)`
+   from PUBLIC as well is harmless and redundant (0114 converges it). The remaining
+   grants come back with the bootstrap; a dump at 0113 or later needs nothing.
+   The real dump-copy rehearsal of this path is still to be done.
+   Downgrading below 0114 or 0113 is a separate, evidence-checked step:
+   downgrade 0114 first. After a downgrade to 0113 with live corrections above
+   1 m still present, new captures can store evidence that the 1 m clamp
+   cut; a later re-upgrade to 0114 then refuses until that evidence is
+   reviewed. Start
    `prefect-server`, then run `docker compose run --rm init` to apply compatible
    migrations and bootstrap scoped roles. Stop `prefect-server` again before
    bringing up maintenance workers; no scheduled forecast work should run

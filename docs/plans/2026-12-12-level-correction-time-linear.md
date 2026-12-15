@@ -23,7 +23,7 @@ PR (same rule as M6a).
 2. Ending a time-linear record early is NOT allowed: end the wrong entry and add a new one
    (same rule as owner answer 9, no single-reading fix).
 3. `linear_time` is a pure time shift: no pivot, no slope, no stage range; still clamped at
-   +-1 m.
+   +-1 m. (Superseded by M2d, migration 0114: the clamp is +-4 m, the record limit.)
 4. `basis` (`surveyed_datum` / `estimated_from_pairs`) describes the evidence, NOT the
    shape: any shape may be surveyed or estimated. A surveyed LEVEL-DEPENDENT correction must
    state the stage range its measurements cover (`range_min`/`range_max` required); surveyed
@@ -90,11 +90,11 @@ CLI already say `linear`).
 For a `linear_time` record, at measurement instant `at` with `valid_from <= at < valid_to`:
 
     t = (at - valid_from) / (valid_to - valid_from)        # float8 total_seconds() exactly as pinned under Tests; 0 <= t < 1
-    residual = clamp(offset_m + (offset_end_m - offset_m) * t, -1, +1)
+    residual = clamp(offset_m + (offset_end_m - offset_m) * t, -4, +4)    # was -1, +1 until M2d
 
 Independent of stage: no range flag (always WITHIN), the inverse (`remove_level_correction`)
 is exact by the same bisection. Outside the period nothing is applied (the existing
-`covers`). Both end points satisfy `|.| <= 1`, so the clamp is a safety net.
+`covers`). Both end points satisfy `|.| <= 4` (was 1 until M2c/M2d), so the clamp is a safety net.
 
 ### Stored row (migration 0110)
 
@@ -146,7 +146,7 @@ is exact by the same bisection. Outside the period nothing is applied (the exist
   grants). The 0108 method `CASE` has `ELSE` meaning linear (0108:110-114); it becomes three
   explicit branches: `constant` (slope 0, pivot null), `linear` (pivot and range_min not
   null), `linear_time` (slope 0, `pivot_stage_m`, `range_min_m`, `range_max_m` all JSON null,
-  `valid_to` not null, `valid_from < valid_to`, `offset_end_m` a number within +-1);
+  `valid_to` not null, `valid_from < valid_to`, `offset_end_m` a number within +-4 since M2c, +-1 when this plan shipped);
   anything else refused. Method list `('constant','linear','linear_time')` (0108:93). The
   key count `<> 11` (0108:89-90) becomes `CASE lc->>'method' WHEN 'linear_time' THEN 12 ELSE
   11 END` in BOTH the jsonb and the raw-text count, and the `?&` required-key list also
@@ -156,7 +156,7 @@ is exact by the same bisection. Outside the period nothing is applied (the exist
   starts with PUBLIC EXECUTE: the migration does `REVOKE ALL ... FROM PUBLIC` and `GRANT
   EXECUTE ... TO sapphire_worker` for `(float8,jsonb,timestamptz)` (as 0108 `_GRANTS`).
   It is `STABLE` (not IMMUTABLE: it reads time inputs). `linear_time` returns `level +
-  clamp(offset_m + (offset_end_m - offset_m) * t, -1, 1)` with
+  clamp(offset_m + (offset_end_m - offset_m) * t, -4, 4)` (-1, 1 until M2d) with
   `t = (extract(epoch FROM at - valid_from)::float8) / (extract(epoch FROM valid_to -
   valid_from)::float8)`; missing or mistyped field, null `valid_to`, or `at` outside
   `[valid_from, valid_to)` gives NULL (a refusal; validation has already refused such

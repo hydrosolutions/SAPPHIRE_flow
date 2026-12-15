@@ -13,18 +13,25 @@ import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from sapphire_flow.api.level_correction_diagnosis import DiagnosisReader
     from sapphire_flow.types.level_correction import LevelCorrection
+    from sapphire_flow.types.rating_curve import RatingCurve
 
 
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
-def preview_digest(reader: DiagnosisReader, record: LevelCorrection) -> str:
-    curves = sorted((str(c.id), c.version) for c in reader.curves(record.station_id))
+def preview_digest(
+    reader: DiagnosisReader,
+    record: LevelCorrection,
+    curves: Sequence[RatingCurve],
+) -> str:
+    """`curves` is the one list the request read (pairing uses the same list)."""
+    curve_keys = sorted((str(c.id), c.version) for c in curves)
     header = {
         "station_id": str(record.station_id),
         "method": record.method,
@@ -39,7 +46,7 @@ def preview_digest(reader: DiagnosisReader, record: LevelCorrection) -> str:
         "valid_to": _iso(record.valid_to),
         "fit_start": _iso(record.fit_start),
         "fit_end": _iso(record.fit_end),
-        "rating_curves": curves,
+        "rating_curves": curve_keys,
         "reference_deliveries": reader.reference_deliveries(record.station_id),
     }
     digest = hashlib.sha256(

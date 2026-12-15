@@ -71,7 +71,7 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
    a stage span of 0.5 m, else propose constant and say why (all defaults,
    configurable). Bounds at write: |offset| at most 1.0 m, |slope| at most 0.2,
    and slope > -1 always, so `s + offset + slope*(s - pivot)` stays strictly
-   increasing and invertible; the residual is clamped and baselines are
+   increasing and invertible; the residual is clamped (4 m since M2d; the suggestion keeps 1.0 m) and baselines are
    proof-adjusted. Computed on demand; no background job, refit or drift alarm.
 6. Lifecycle is add and end only. A change is end plus add in one transaction.
    Nothing is edited or deleted; there is no `superseded_at`.
@@ -244,8 +244,8 @@ verified person. Per-person audit exists only for the Stage 2 API.
 
 M1 implementation notes (for owner sign-off). (a) The residual is clamped to plus or minus 1 m
 (`MAX_RESIDUAL_M`, `types/level_correction.py`); the clamp is not in the DB CHECK, so a record may exceed 1 m
-before clamping. (M2c, 2026-12-15: the record limit is now 4 m; the clamp stays at 1 m and the
-suggestion keeps its 1 m cap.) (b) Roles other than the operator (superuser, migrator) are guarded only by the partial unique
+before clamping. (M2c, 2026-12-15: the record limit is now 4 m. Superseded by M2d, migration 0114: the clamp
+follows the record limit, 4 m, in Python and SQL; the suggestion keeps its 1 m cap.) (b) Roles other than the operator (superuser, migrator) are guarded only by the partial unique
 index (one open record per station), not by the overlap trigger. (c) An end (`valid_to`) in the past is accepted in
 Stage 1; M2 must define its effect. (d) `stacks_on_proof_offset` is record-only in Stage 1: enforcing it against the
 rating-reference offset belongs to Stage 2 (M2/M4a, decision 9). (e) The table is excluded from the blanket

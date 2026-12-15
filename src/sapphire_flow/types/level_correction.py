@@ -36,8 +36,9 @@ MAX_SUGGESTED_OFFSET_M = 1.0
 WARN_OFFSET_M = 1.0
 """Above this a preview cautions that the shift is probably a datum problem."""
 MAX_SLOPE = 0.2
-MAX_RESIDUAL_M = 1.0
-"""The correction (residual) never exceeds this, whatever the slope gives."""
+MAX_RESIDUAL_M = MAX_OFFSET_M
+"""The correction (residual) never exceeds the record limit, whatever the slope gives.
+Mirrors `level_correction_apply` (migration 0114)."""
 MIN_NONZERO = 1e-12
 MAX_STAGE_M = 1e6
 """Conversion and evidence limits, enforced when a record is FROZEN (applied), not

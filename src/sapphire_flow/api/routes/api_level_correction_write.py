@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import dataclasses
 import hmac
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Final, TypeVar
+from typing import TYPE_CHECKING, Final, TypeVar
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -65,6 +65,9 @@ from sapphire_flow.types.level_correction import (
     LevelCorrectionOverlapError,
 )
 
+if TYPE_CHECKING:
+    from sapphire_flow.types.rating_curve import RatingCurve
+
 router = APIRouter(prefix="/api/v1", tags=["api-level-correction-write"])
 
 _ERROR = {"model": ErrorResponse}
@@ -86,6 +89,8 @@ _LOCK_NOT_AVAILABLE: Final = "55P03"
 _QUERY_CANCELED: Final = "57014"
 _EXCLUSION_VIOLATION: Final = "23P01"
 _INSUFFICIENT_PRIVILEGE: Final = "42501"
+_FOREIGN_KEY_VIOLATION: Final = "23503"
+_PAIRING_FK: Final = "fk_level_corrections_rating_curve"
 
 T = TypeVar("T")
 
@@ -138,24 +143,35 @@ def _record_from(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def _digest_of(conn: sa.Connection, record: LevelCorrection) -> str:
+def _read_curves(conn: sa.Connection, sid: StationId) -> list[RatingCurve]:
+    """The request's single curve read, under the preview statement timeout (set
+    first, so the read and the digest queries are both bounded)."""
     conn.execute(
         sa.text(f"SET LOCAL statement_timeout = '{_PREVIEW_STATEMENT_TIMEOUT}'")
     )
+    return DiagnosisReader(conn).curves(sid)
+
+
+def _digest_of(
+    conn: sa.Connection, record: LevelCorrection, curves: Sequence[RatingCurve]
+) -> str:
     try:
-        return preview_digest(DiagnosisReader(conn), record)
+        return preview_digest(DiagnosisReader(conn), record, curves)
     except DiagnosisLimitError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 def _verified(
-    conn: sa.Connection, record: LevelCorrection, body: AddCorrectionRequest
+    conn: sa.Connection,
+    record: LevelCorrection,
+    body: AddCorrectionRequest,
+    curves: Sequence[RatingCurve],
 ) -> None:
     """The digest recomputed on the API connection (the writer cannot read
     observations) and the feed-offset rule. Inputs may change between this read and
     the write; the record carries its own fit period and digest-time evidence, and a
     later diagnosis shows any drift (accepted for the MVP)."""
-    if not hmac.compare_digest(_digest_of(conn, record), body.preview_digest):
+    if not hmac.compare_digest(_digest_of(conn, record, curves), body.preview_digest):
         raise HTTPException(
             status_code=409,
             detail="The preview is stale or does not match this request; "
@@ -171,10 +187,11 @@ def _verified(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def _paired(conn: sa.Connection, record: LevelCorrection) -> LevelCorrection:
-    """The record with the station's active rating table (None when it has none),
-    read on the API connection: the writer login cannot read `rating_curves`."""
-    curve = active_curve(DiagnosisReader(conn).curves(record.station_id))
+def _paired(record: LevelCorrection, curves: Sequence[RatingCurve]) -> LevelCorrection:
+    """The record with the station's active rating table (None when it has none).
+    `curves` is the list the digest was computed from (read once per request on the
+    API connection: the writer login cannot read `rating_curves`)."""
+    curve = active_curve(curves)
     return dataclasses.replace(
         record, rating_curve_id=None if curve is None else curve.id
     )
@@ -202,6 +219,15 @@ def _write(
         if state == _EXCLUSION_VIOLATION:
             raise HTTPException(
                 status_code=409, detail="The interval overlaps another record."
+            ) from None
+        if (
+            state == _FOREIGN_KEY_VIOLATION
+            and getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            == _PAIRING_FK
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="The rating table changed; preview again.",
             ) from None
         if state == _INSUFFICIENT_PRIVILEGE:
             raise HTTPException(
@@ -300,8 +326,9 @@ def preview_level_correction(
 ) -> PreviewDigest:
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
-    digest = _digest_of(conn, record)
-    curve = active_curve(DiagnosisReader(conn).curves(sid))
+    curves = _read_curves(conn, sid)
+    digest = _digest_of(conn, record, curves)
+    curve = active_curve(curves)
     return PreviewDigest(
         digest=digest,
         assumptions=offset_cautions(record),
@@ -328,15 +355,16 @@ def add_level_correction(
 ) -> LevelCorrectionRecord:
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
-    _verified(conn, record, body)
-    record = _paired(conn, record)
+    curves = _read_curves(conn, sid)
+    _verified(conn, record, body, curves)
+    record = _paired(record, curves)
 
     def action(wconn: sa.Connection) -> None:
         PgLevelCorrectionStore(wconn).add(record)
         _add_audit(wconn, principal, record, body, record.created_at)
 
     _write(writer, sid, action)
-    return to_record(record, DiagnosisReader(conn).curves(sid))
+    return to_record(record, curves)
 
 
 @router.post(
@@ -409,8 +437,9 @@ def change_level_correction(
     existing = _existing(conn, sid, record_id)
     person = _person(principal, conn)
     record = _record_from(body, sid, person=person, now=now)
-    _verified(conn, record, body)
-    record = _paired(conn, record)
+    curves = _read_curves(conn, sid)
+    _verified(conn, record, body, curves)
+    record = _paired(record, curves)
     stamp = ensure_utc(now)
     if record.valid_from < stamp and record.method != "linear_time":
         raise HTTPException(
@@ -449,7 +478,6 @@ def change_level_correction(
         return ended
 
     ended = _write(writer, sid, action)
-    curves = DiagnosisReader(conn).curves(sid)
     return ChangeResult(
         ended=to_record(ended, curves), created=to_record(record, curves)
     )

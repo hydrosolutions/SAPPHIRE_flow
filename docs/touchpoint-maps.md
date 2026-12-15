@@ -3432,7 +3432,7 @@ predicate on every other guard, `requested_by` and the audit actor coming from t
 
 Stage 2 M2c (migration `0113`, PROTECTED: replaces the evidence validator `level_correction_validate(...)` that the
 capture/history guard triggers call, and loosens `ck_level_corrections_bounds`): the record offset limit is 4.0 m
-(`MAX_OFFSET_M`; the suggestion keeps `MAX_SUGGESTED_OFFSET_M` = 1.0 and the residual clamp `MAX_RESIDUAL_M` stays 1.0),
+(`MAX_OFFSET_M`; the suggestion keeps `MAX_SUGGESTED_OFFSET_M` = 1.0; the apply clamp `MAX_RESIDUAL_M` followed it to 4.0 in M2d, migration `0114`, which replaces `level_correction_apply` in SQL, converges its ACL, and refuses on captured evidence above 1 m; one curve read per request and a 23503 on `fk_level_corrections_rating_curve` is the stale-preview 409),
 and `level_corrections.rating_curve_id` (nullable, composite FK to `rating_curves (id, station_id)`, NO ACTION) records
 the station's active rating table, set server-side by `_paired` in `api/routes/api_level_correction_write.py` and shown
 (with `rating_review_needed`, computed on read) by the shared `to_record(record, curves)` mapper. Must-not-change: the
@@ -3493,7 +3493,7 @@ parameters, validity, and `effective_offset_m`. It carries no free text or names
 (`services/level_correction_apply.py::frozen_correction_from_content`); ending or changing the live record later
 cannot change it. Migration 0108 teaches three protected functions the key, all through ONE stored-row validation,
 `public.level_correction_validate(...)` (exactly the 11 fields, or 12 for `linear_time` which adds `offset_end_m`, also in the raw text; float8 and bounds; slope 0 or at
-least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; `linear_time` needs slope 0, no pivot or range, a `valid_to` and `offset_end_m` within +-1; validity and the embedded rating both cover the measurement instant; station;
+least 1e-12; pivot/range within 1e6 m; embedded rating validity equal to the stored curve at insert; linear needs pivot and range; `linear_time` needs slope 0, no pivot or range, a `valid_to` and `offset_end_m` within +-4 (+-1 until 0113); validity and the embedded rating both cover the measurement instant; station;
 effective offset equal to the bound reference): the insert guard `native_rating_capture_guard()`, the SECURITY DEFINER
 reader `forecast_rating_input_history(uuid)` (every sample, also rejected ones; then recomputes the corrected level
 through `level_correction_apply(float8, jsonb, timestamptz)` (migration 0110 added the instant for the time-linear method); vocabulary gains `correction_rating_gap`) and the 0073 provisional

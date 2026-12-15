@@ -251,7 +251,8 @@ def theil_sen(stages: np.ndarray, diffs: np.ndarray) -> TheilSenFit | None:  # t
 
 OFFSET_CAUTION = (
     "A shift of this size usually means a different gauge zero or a datum change, "
-    "not sensor drift: check with the surveyor."
+    "not sensor drift: check with the surveyor. "
+    "The full shift is applied to the water level."
 )
 
 

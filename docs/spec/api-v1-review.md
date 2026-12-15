@@ -868,8 +868,8 @@ the last of its tables by `valid_from` then `version`; dated-only tables are not
 `newer_table_stored` when a later table is stored, or `not_recorded` for rows without a pairing). The flag is
 computed on read and changes nothing. The pairing is set by the server, never by the client. The preview
 response (`POST .../records/preview`) returns `digest`, `assumptions` (a plain-language caution when
-|offset| or |offset_end| exceeds 1.0 m; it never blocks an add) and the pairing it would record. A stored
-record may hold |offset| up to 4.0 m; the applied residual is still clamped at 1 m.
+|offset| or |offset_end| exceeds 1.0 m, ending "The full shift is applied to the water level."; it never blocks an add) and the pairing it would record. A stored
+record may hold |offset| up to 4.0 m and is applied in full (the apply clamp is 4.0 m since migration 0114). The pairing means "the station's most recently stored table", open or closed (a dated-only table is ignored). A rating table stored or deleted after the preview refuses the save with 409 ("preview again"). Within one request the verification, the pairing and the write response use the same curve snapshot (read once, under the 20 s preview timeout); a table committed after that read can still leave the record paired with the table the reviewer saw, and the next list read then shows `newer_table_stored`. The list route reads the records before the curves, so a table stored in between can only add the `newer_table_stored` flag.
 
 Stage 2 M4a adds `GET /api/v1/stations/{station_id}/level-correction/suggestion?from=&to=` (same
 access rules and window handling as the diagnosis, no `window`; 422/503 as the diagnosis). It is
@@ -910,7 +910,7 @@ Response blocks:
   reading used once, ties to the earliest; a pair is dropped when the automatic stage
   changes by more than 0.05 m/h across the window), counts of pairs dropped by reason,
   median, mean, spread (MAD, IQR), Theil-Sen, the constant and linear candidates with
-  bounds checks (the suggestion keeps |offset| 1.0 m, |slope| 0.2; a stored record may hold 4.0 m), the recommendation and why, the checked
+  bounds checks (the suggestion keeps |offset| 1.0 m, |slope| 0.2; a stored record may hold 4.0 m and is applied in full), the recommendation and why, the checked
   range, the pair period, and the share of the last 7 days of automatic readings above
   and below the checked range. Minimum support: constant 10 pairs; linear 20 pairs and a
   stage span of 0.5 m, else constant with the reason.

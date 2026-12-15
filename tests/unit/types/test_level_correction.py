@@ -7,6 +7,8 @@ import pytest
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.ids import LevelCorrectionId, StationId
 from sapphire_flow.types.level_correction import (
+    MAX_OFFSET_M,
+    MAX_RESIDUAL_M,
     FrozenLevelCorrection,
     LevelCorrection,
     RangeFlag,
@@ -114,7 +116,7 @@ class TestApply:
 
     def test_the_residual_is_clamped(self) -> None:
         rec = linear(offset_m=1.0, slope=0.2, range_min_m=-100.0, range_max_m=100.0)
-        assert apply_level_correction(50.0, T0, [rec]).value_m == pytest.approx(51.0)
+        assert apply_level_correction(50.0, T0, [rec]).value_m == pytest.approx(54.0)
 
     def test_two_covering_records_are_refused(self) -> None:
         with pytest.raises(ValueError, match="more than one"):
@@ -132,6 +134,13 @@ class TestRemove:
         rec = linear(offset_m=1.0, slope=0.2, range_min_m=-100.0, range_max_m=100.0)
         corrected = apply_level_correction(50.0, T0, [rec]).value_m
         assert remove_level_correction(corrected, T0, [rec]) == pytest.approx(50.0)
+
+    @pytest.mark.parametrize("offset", [-4.0, -3.1, 3.1, 4.0])
+    def test_round_trips_a_metre_scale_offset(self, offset: float) -> None:
+        rec = record(offset_m=offset)
+        corrected = apply_level_correction(2.0, T0, [rec]).value_m
+        assert corrected == pytest.approx(2.0 + offset)
+        assert remove_level_correction(corrected, T0, [rec]) == pytest.approx(2.0)
 
     def test_no_record_is_identity(self) -> None:
         assert remove_level_correction(2.0, T0, []) == 2.0
@@ -171,9 +180,12 @@ class TestInvariants:
         with pytest.raises(ValueError, match="slope"):
             linear(slope=0.21)
 
-    def test_the_residual_clamp_stays_at_one_metre_for_a_large_offset(self) -> None:
-        """MAX_RESIDUAL_M is a separate clamp from the record limit (M2c decision)."""
-        assert record(offset_m=-3.1).residual_at(2.0, T0)[0] == pytest.approx(-1.0)
+    def test_a_metre_scale_offset_is_applied_in_full(self) -> None:
+        """MAX_RESIDUAL_M is the record limit (M2d), so nothing is clamped below it."""
+        assert record(offset_m=-3.1).residual_at(2.0, T0)[0] == pytest.approx(-3.1)
+
+    def test_the_residual_limit_is_the_record_limit(self) -> None:
+        assert MAX_RESIDUAL_M == MAX_OFFSET_M == 4.0
 
     def test_slope_bounds(self) -> None:
         with pytest.raises(ValueError, match="slope"):
@@ -295,7 +307,7 @@ class TestLinearTime:
             valid_to=T1,
             offset_end_m=5.0,
         )
-        assert (residual, flag) == (1.0, RangeFlag.WITHIN)
+        assert (residual, flag) == (4.0, RangeFlag.WITHIN)
 
     def test_nothing_applies_outside_the_period(self) -> None:
         rec = drift()
