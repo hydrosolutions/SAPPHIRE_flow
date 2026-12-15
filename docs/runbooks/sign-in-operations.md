@@ -135,9 +135,12 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
 6. Replay the offboarding list through the CLI. For every non-comment line, the third column is the local
    UUID:
    ```
-   grep -v '^#' docs/runbooks/sign-in-offboarding-list.txt | awk -F' [|] ' 'NF>=5 {print $3}' \
-     | while read -r id; do cli disable "$id"; done
+   for id in $(grep -v '^#' docs/runbooks/sign-in-offboarding-list.txt | awk -F' [|] ' 'NF>=5 {print $3}'); do
+     cli disable "$id" </dev/null
+   done
    ```
+   (The ids are collected first and `</dev/null` keeps the command from reading the list; if `cli` is
+   `docker compose exec`, add `-T`.)
    Then check: `SELECT display_name, is_active FROM users` shows every listed person inactive.
 7. Replay the IdP side too (the restored IdP database also forgot the disable): `idp disable-user <username>` for
    each listed person.
