@@ -240,7 +240,10 @@ maps. These pass **unchanged** unless named: `tests/unit/adapters/test_forecast_
 (the assign CLI or flow) passes `discover_models()[model_id].data_requirements.supported_time_steps` (the station-level precedent is
 `station_readiness.py:597`); for a model with secondary branches, an assignment whose step is not the primary step is refused (a 24 h assignment for this model must fail), with a test; single-branch models are untouched. Gate: a two-branch fake
 constructs; primary requirements equal what a single-branch model with the same primary declares; a unit conflict inside one branch still
-raises, across branches does not; `lookback_days_for` covers the daily branch; the delivery guard (`:1911`) stays until A2b. Must NOT
+raises, across branches does not; `lookback_days_for` covers the daily branch; the delivery guard (`:1911`) stays until A2b. **As merged (PR 813):** secondary branches exist only for a model with several future-forced
+branches; a past-only branch next to ONE future-forced branch stays folded into the primary lookback as before, so A2b must read `req.dynamic`
+directly for delivery; `BranchRequirement.declared_units` drops unmapped units unrecorded, so **A2b/A4 gate: onboarding compatibility
+(`model_onboarding.py` ~227-284) must cover `secondary_branches` (unit and feature checks), with a test**. Must NOT
 change: single-branch projection, the `supported_time_steps`/`time_grid` invariant.
 **A2b Delivery (PR 2, review yes, high risk, ~450 lines + 450 tests).** Adapter `predict`/`predict_batch` deliver every
 declared branch (`dynamic={step: ...}`, `:1940-2000`); `secondary_dynamic: tuple[BranchFrames, ...] = ()` on
