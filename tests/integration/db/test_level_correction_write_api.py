@@ -760,7 +760,7 @@ class TestRatingPairingRaces:
             station_id=env.s447,
             version=2,
             valid_from=ensure_utc(datetime(2025, 6, 1, tzinfo=UTC)),
-            valid_to=None,
+            valid_to=ensure_utc(datetime(2025, 9, 1, tzinfo=UTC)),
             points=[
                 {"water_level": 0.0, "discharge": 0.0},
                 {"water_level": 4.0, "discharge": 100.0},

@@ -244,7 +244,13 @@ class TestRecords:
         paired = _curve(station, 1, datetime(2024, 1, 1, tzinfo=UTC), None)
         curves.store_rating_curve(paired)
         curves.store_rating_curve(
-            _curve(station, 2, datetime(2025, 6, 1, tzinfo=UTC), None), dated_only=True
+            _curve(
+                station,
+                2,
+                datetime(2025, 6, 1, tzinfo=UTC),
+                datetime(2025, 9, 1, tzinfo=UTC),
+            ),
+            dated_only=True,
         )
         PgLevelCorrectionStore(db_connection).add(
             _record(
