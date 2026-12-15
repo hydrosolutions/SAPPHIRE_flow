@@ -1027,7 +1027,8 @@ class TestBackupDeploymentRegistration:
             )
         defaults = backup_database_flow.parameters.properties
         assert defaults["backup_dir"]["default"] == "/data/backups"
-        assert defaults["keep_count"]["default"] == 7
+        # unset: resolved at run time from BACKUP_KEEP_COUNT, else one copy
+        assert defaults["keep_count"]["default"] is None
 
 
 def test_explicit_spec_environment_ignores_ambient(
