@@ -408,3 +408,56 @@ class TestOperatorAudit:
         ]
         assert all(row.actor_type == "system" for row in events)
         assert all(row.detail["operator"] == "test-operator" for row in events)
+
+    def test_revoking_review_also_deletes_correct_and_the_audit_says_so(
+        self, db_connection: sa.Connection
+    ) -> None:
+        user_id = _user(db_connection)
+        station_id = _station(db_connection)
+        for permission in (
+            HumanPermission.REVIEW,
+            HumanPermission.CORRECT,
+            HumanPermission.PUBLISH,
+        ):
+            change_hydrologist_grant(
+                db_connection,
+                user_id=user_id,
+                station_id=station_id,
+                permission=permission,
+                action="grant",
+                operator="test-operator",
+                now=_NOW,
+            )
+        change_hydrologist_grant(
+            db_connection,
+            user_id=user_id,
+            station_id=station_id,
+            permission=HumanPermission.REVIEW,
+            action="revoke",
+            operator="test-operator",
+            now=_NOW,
+        )
+        remaining = db_connection.scalars(
+            sa.select(human_station_grants.c.permission).where(
+                human_station_grants.c.user_id == user_id
+            )
+        ).all()
+        assert remaining == []
+        revoke_detail = db_connection.execute(
+            sa.select(audit_log.c.detail)
+            .where(audit_log.c.target_id == str(user_id))
+            .order_by(audit_log.c.id.desc())
+            .limit(1)
+        ).scalar_one()
+        assert revoke_detail["also_revoked_correct"] == "true"
+        assert revoke_detail["also_revoked_publish"] == "true"
+
+    def test_a_correct_grant_requires_a_review_grant_in_the_store(
+        self, db_connection: sa.Connection
+    ) -> None:
+        user_id = _user(db_connection)
+        station_id = _station(db_connection)
+        with pytest.raises(HumanIdentityError, match="correct requires a review"):
+            PgHumanIdentityStore(db_connection).grant(
+                user_id, station_id, HumanPermission.CORRECT, now=_NOW
+            )

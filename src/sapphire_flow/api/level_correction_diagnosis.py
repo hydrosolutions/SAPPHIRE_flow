@@ -20,6 +20,7 @@ from sapphire_flow.db.metadata import (
     manual_stage_readings,
     observations,
     reference_daily_discharge,
+    reference_discharge_deliveries,
 )
 from sapphire_flow.services import level_correction_diagnosis as core
 from sapphire_flow.services.gauge_link_datum import applied_feed_offset
@@ -31,6 +32,8 @@ from sapphire_flow.types.enums import ObservationSource, QcStatus
 from sapphire_flow.types.level_correction import StageCorrectionMethod
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sapphire_flow.types.gauge_link import GaugeLink
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.rating_curve import RatingCurve
@@ -305,6 +308,83 @@ class DiagnosisReader:
             sorted({ref for _, _, ref in finite}),
             len(rows) - len(finite),
         )
+
+    def digest_automatic(
+        self,
+        station_id: StationId,
+        start: UtcDatetime,
+        end: UtcDatetime,
+        stage_range: tuple[float, float] | None,
+    ) -> Iterator[tuple[datetime, float, str]]:
+        """The exact accepted automatic rows of a fit window, in order, streamed
+        (the preview digest hashes them one by one)."""
+        o = observations
+        where = [
+            o.c.station_id == station_id,
+            o.c.parameter == "water_level",
+            o.c.source == ObservationSource.MEASURED.value,
+            o.c.timestamp >= start,
+            o.c.timestamp < end,
+            o.c.value.is_not(None),
+            o.c.qc_status.in_([s.value for s in _ACCEPTED_AUTOMATIC]),
+            unit_read_predicate(o),
+        ]
+        if stage_range is not None:
+            where += [o.c.value >= stage_range[0], o.c.value <= stage_range[1]]
+        result = self._conn.execute(
+            sa.select(o.c.timestamp, o.c.value, o.c.qc_status)
+            .where(*where)
+            .order_by(o.c.timestamp, o.c.id)
+            .execution_options(yield_per=10_000)
+        )
+        for count, (ts, value, status) in enumerate(result, start=1):
+            if count > MAX_AUTOMATIC_READINGS:
+                raise core.DiagnosisLimitError(
+                    f"more than {MAX_AUTOMATIC_READINGS} automatic readings in the "
+                    "fit window; narrow it"
+                )
+            yield ts, float(value), status
+
+    def digest_manual(
+        self,
+        station_id: StationId,
+        start: UtcDatetime,
+        end: UtcDatetime,
+        stage_range: tuple[float, float] | None,
+    ) -> Iterator[tuple[datetime, float, str]]:
+        m = manual_stage_readings
+        where = [
+            m.c.station_id == station_id,
+            m.c.superseded_at.is_(None),
+            m.c.timestamp >= start,
+            m.c.timestamp < end,
+        ]
+        if stage_range is not None:
+            where += [m.c.stage_m >= stage_range[0], m.c.stage_m <= stage_range[1]]
+        result = self._conn.execute(
+            sa.select(m.c.timestamp, m.c.stage_m, m.c.stage_reference)
+            .where(*where)
+            .order_by(m.c.timestamp, m.c.id)
+            .execution_options(yield_per=10_000)
+        )
+        for count, (ts, value, reference) in enumerate(result, start=1):
+            if count > MAX_MANUAL_READINGS:
+                raise core.DiagnosisLimitError(
+                    f"more than {MAX_MANUAL_READINGS} manual readings in the fit "
+                    "window; narrow it"
+                )
+            yield ts, float(value), reference
+
+    def reference_deliveries(self, station_id: StationId) -> list[tuple[str, str]]:
+        d = reference_discharge_deliveries
+        return [
+            (delivery_id, sha)
+            for delivery_id, sha in self._conn.execute(
+                sa.select(d.c.delivery_id, d.c.source_sha256)
+                .where(d.c.station_id == station_id)
+                .order_by(d.c.delivery_id)
+            )
+        ]
 
     def overlap(self, station_id: StationId) -> tuple[UtcDatetime, UtcDatetime] | None:
         """The span both the manual and the automatic series cover, as a half-open

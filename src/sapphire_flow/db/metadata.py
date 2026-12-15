@@ -2776,7 +2776,8 @@ human_station_grants = sa.Table(
         name="fk_human_station_grants_station_tenant",
     ),
     sa.CheckConstraint(
-        "permission IN ('review', 'publish')", name="ck_human_station_grants_permission"
+        "permission IN ('review', 'publish', 'correct')",
+        name="ck_human_station_grants_permission",
     ),
     sa.Index("ix_human_station_grants_station_id", "station_id"),
 )

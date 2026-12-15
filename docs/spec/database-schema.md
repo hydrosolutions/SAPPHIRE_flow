@@ -1739,6 +1739,15 @@ no DELETE or TRUNCATE; UPDATE on `gauge_zero_points` only).
 
 ## Level corrections (level correction Stage 1, M1)
 
+Migration 0112 (Stage 2 M2-write) changes two things. The 0104 guard function
+`operator_guard_level_correction_row` now says "operator or correction writer" in its messages, and the INSERT and
+UPDATE row triggers `trg_level_corrections_operator_guard_insert`/`_update` (recreated; ALTER TRIGGER cannot change a
+WHEN) fire `WHEN (session_user IN ('sapphire_operator', 'sapphire_correction_writer'))`; the TRUNCATE guard and every
+other guard stay operator-only. `human_station_grants.permission` also allows `correct`
+(`ck_human_station_grants_permission` is `('review','publish','correct')`), and `check_human_publish_grant`
+(the deferred `human_publish_requires_review` constraint trigger) requires a `review` grant for both `publish`
+and `correct`. Downgrade refuses while a `correct` grant exists.
+
 Migration 0104 adds `level_corrections`: time-limited stage corrections of the
 automatic water-level series (`series` is always `automatic_water_level`), one row
 per record. `method` is `constant` or `linear` (`offset_m`, `slope`, `pivot_stage_m`),

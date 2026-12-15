@@ -1805,6 +1805,25 @@ and revokes what it holds. The tenant-lock change (`lock_tenant` = advisory lock
 undone by removing the role; mixed-version deployments must know an older image still using `FOR UPDATE` does
 not exclude a newer one.
 
+### Correction writer login (Stage 2 M2-write; sign-in plan R5)
+
+`sapphire_correction_writer` is the LOGIN role behind the level-correction write routes. It is **off by default**: `init`
+creates it `NOLOGIN` with no password on every deploy, ends its open sessions, and re-converges its grants. A host enables
+it with the opt-in overlay, after sign-in activation:
+
+```
+openssl rand -base64 33 > ./secrets/sapphire_correction_writer_db_password   # chmod 600
+docker compose -f docker-compose.yml [-f <host overlay>] -f docker-compose.correction-writer.yml up -d
+```
+
+The overlay declares the secret and mounts it into `init` (sets LOGIN and the password) and `api` (opens a small writer
+pool, 5 s statement and 2 s lock timeouts). Without the overlay there is no pool and the write routes answer 404.
+**Disable:** redeploy without the overlay (NOLOGIN again, password cleared, sessions ended). Immediate stop when `init`
+cannot run: `ALTER ROLE sapphire_correction_writer NOLOGIN PASSWORD NULL;` then
+`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'sapphire_correction_writer';`. The grants are
+listed in `docs/standards/security.md`; they are issued only while every guard trigger (including the operator-or-writer
+predicate on the two `level_corrections` row guards) is intact.
+
 ### Rollback
 
 The roles/grants are additive and safe to leave in place — rolling back to a pre-Slice-D image

@@ -113,6 +113,7 @@ class _RoleBootstrapHarness:
         keycloak_password: str | None = None,
         keycloak_password_file: str | None = None,
         keycloak_backup_password: str | None = None,
+        correction_writer_password: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """``operator_password`` mounts the overlay-only secret file (Plan 510);
         ``operator_password_file`` instead names a path without writing it (a
@@ -138,6 +139,15 @@ class _RoleBootstrapHarness:
             operator_env += [
                 "-e",
                 "SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE=/tmp/keycloak_backup_password",
+            ]
+        if correction_writer_password is not None:
+            self._write_secret_file_in_container(
+                "/tmp/correction_writer_password", correction_writer_password
+            )
+            operator_env += [
+                "-e",
+                "SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE="
+                "/tmp/correction_writer_password",
             ]
         if operator_password is not None:
             self._write_secret_file_in_container(

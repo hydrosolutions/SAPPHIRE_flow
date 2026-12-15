@@ -113,6 +113,9 @@ def change_hydrologist_grant(
                 "also_revoked_publish": str(
                     action == "revoke" and permission is HumanPermission.REVIEW
                 ).lower(),
+                "also_revoked_correct": str(
+                    action == "revoke" and permission is HumanPermission.REVIEW
+                ).lower(),
             },
             now=now,
         )

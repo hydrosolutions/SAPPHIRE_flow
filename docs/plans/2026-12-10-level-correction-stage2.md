@@ -303,6 +303,21 @@ Acceptance tests (M2-write).
 7. A stuck advisory lock held by a SECOND session fails the writer at
    `lock_timeout` (needs two connections in the test).
 
+*Implementer notes (M2-write, built on branch `feat/level-correction-m2-write`; not part of the READY text).*
+Migration is `0112_correction_writer_and_correct_grant`. Routes (all matrix class HUMAN, 403 without the `correct`
+grant, 404 for station of another tenant): `POST .../records/preview` (returns the digest; works without the writer),
+`POST .../records` (add), `POST .../records/{id}/end`, `POST .../records/{id}/change` (end plus add, one writer
+transaction). The M-T2 `linear_time` shape is the `method` of the same add/change body (`offset_end_m`; the
+dataclass refuses a missing end date and `offset_end_m` on other methods; the store refuses an early end). Choices the
+plan left open: (1) `preview_digest` is required on add and change for both bases (a surveyed record hashes its
+proposal only); (2) the past-end rule applies to the `end` route, not to a `valid_to` given on add or change (a
+time-linear record is usually for a past period); (3) the feed-offset rule uses the confirmed offset of the gauge link
+when one exists (then the record's own `stacks_on_proof_offset` must acknowledge a non-zero one) and otherwise
+`acknowledge_offset_zero`; (4) the bootstrap guard check takes the WHEN text per row from two psql variables rather
+than hard-coded literals. Not done here: M6b/M6c/M6d, the GET routes for humans (they stay reviewer-token), the
+screen. The writer-pool sessions of `init` are ended on every bootstrap, so an API restart (or the pool's
+`pool_pre_ping`) reconnects after a deploy.
+
 ## M4a. Automatic suggestions (on demand, no table, advisory)
 
 Sequenced AFTER M2-read, because it shares the contract file and the overlap

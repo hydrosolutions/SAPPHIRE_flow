@@ -3396,6 +3396,25 @@ restricted evidence the API role cannot read: the preview uses the stored stage 
 says so in `gaps`. Verify `tests/unit/services/test_level_correction_diagnosis.py` and
 `tests/integration/api/test_level_correction_diagnosis.py`.
 
+Stage 2 M2-write adds the write routes `POST .../level-correction/records/preview`, `.../records` (add),
+`.../records/{record_id}/end` and `.../records/{record_id}/change` (end plus add, one writer transaction), in
+`api/routes/api_level_correction_write.py` (matrix class HUMAN: `require_human_principal`, then the station
+`correct` grant, 403 without it; 404 for every route except preview while the writer login is disabled).
+Models are in `api/level_correction_write.py`, the preview digest in `api/level_correction_digest.py` (SHA-256
+over the proposal, rating-curve and reference-delivery ids, and the exact `(timestamp, value, qc_status)` rows of
+the fit window and checked range; recomputed on the API connection because the writer cannot read observations).
+Writes use their own pool (`db/correction_writer.py`) as the LOGIN role `sapphire_correction_writer`, never SET ROLE;
+migration `0112` adds the operator-or-writer predicate to the two 0104 row guards and the `correct` grant (CHECK and
+the 0062 deferred trigger). Touchpoints: `docker/bootstrap-roles.sql` (the writer block, guard-predicate column,
+role lists), `docker/bootstrap-roles.sh`, `docker-compose.correction-writer.yml`, `store/human_identity_store.py` and
+`cli/hydrologists.py` (revoking `review` also deletes `correct`), the contract file and the route matrix. Must-not-change:
+the writer's grant set, the writer being NOLOGIN without the overlay, the API role staying read-only, the operator-only
+predicate on every other guard, `requested_by` and the audit actor coming from the verified person
+(`attribution: application_asserted`). Nothing applies a record (M6b). Verify
+`tests/integration/db/test_correction_writer_role.py`, `test_level_correction_write_api.py`,
+`test_migration_0112_correction_writer.py`, `test_operator_role.py`, `test_role_bootstrap.py` and
+`tests/unit/deploy/test_compose_correction_writer_overlay.py`.
+
 Stage 2 M4a adds `GET .../level-correction/suggestion` (REVIEW class, same router and window helper
 `_requested_window` as the diagnosis). `api/level_correction_suggestion.py` (response models, gaps)
 calls the pure `services/level_correction_suggestion.py` (named provisional constants, bucket

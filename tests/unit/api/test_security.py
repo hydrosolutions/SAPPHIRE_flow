@@ -445,6 +445,19 @@ class TestRouteAuthMatrixExhaustive:
             "GET",
             "/api/v1/stations/{station_id}/evaluation-forecasts",
         ): "REVIEW_OR_HUMAN",
+        (
+            "POST",
+            "/api/v1/stations/{station_id}/level-correction/records/preview",
+        ): "HUMAN",
+        ("POST", "/api/v1/stations/{station_id}/level-correction/records"): "HUMAN",
+        (
+            "POST",
+            "/api/v1/stations/{station_id}/level-correction/records/{record_id}/end",
+        ): "HUMAN",
+        (
+            "POST",
+            "/api/v1/stations/{station_id}/level-correction/records/{record_id}/change",
+        ): "HUMAN",
         ("GET", "/api/v1/review/forecasts"): "HUMAN",
         ("GET", "/api/v1/review/forecasts/{forecast_id}"): "HUMAN",
         ("POST", "/api/v1/review/forecasts/{forecast_id}/publish"): "HUMAN",

@@ -57,6 +57,21 @@ if [ -n "${SAPPHIRE_OPERATOR_DB_PASSWORD_FILE:-}" ]; then
     fi
 fi
 
+# Stage 2 M2-write (sign-in plan R5): the correction writer's login is OFF unless the
+# opt-in overlay docker-compose.correction-writer.yml mounts its secret. Unset, missing
+# or empty means the role stays NOLOGIN with no password (bootstrap-roles.sql).
+if [ -n "${SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE:-}" ]; then
+    if [ -r "${SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE}" ]; then
+        CORRECTION_WRITER_PASSWORD=$(cat "${SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE}")
+    else
+        CORRECTION_WRITER_PASSWORD=""
+        echo "bootstrap-roles.sh: SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE is set but unreadable; sapphire_correction_writer stays without login" >&2
+    fi
+    if [ -n "${CORRECTION_WRITER_PASSWORD}" ]; then
+        set -- "$@" -v correction_writer_password="${CORRECTION_WRITER_PASSWORD}"
+    fi
+fi
+
 # Plan local-human-sign-in M2 (R3): the Keycloak role/database is OPTIONAL and overlay-only
 # (docker-compose.keycloak.yml). Unset, missing or empty means "no Keycloak on this host":
 # bootstrap-roles.sql then provisions nothing for it, so hosts without Keycloak never fail.

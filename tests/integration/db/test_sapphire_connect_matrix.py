@@ -24,6 +24,7 @@ _ALL_SAPPHIRE = {
     "sapphire_worker",
     "sapphire_backup",
     "sapphire_operator",
+    "sapphire_correction_writer",
     "sapphire_publication_health",
     "sapphire_bafu_maintenance",
 }
