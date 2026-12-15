@@ -81,6 +81,86 @@ def _dump_timeout_s() -> float:
     return value
 
 
+def _resolve_keep_count(keep_count: int | None) -> int:
+    """An explicit parameter wins, then ``BACKUP_KEEP_COUNT``, then the default
+    of one retained copy. A malformed or non-positive value fails loudly before
+    anything is pruned or written."""
+    if keep_count is None:
+        raw = os.environ.get(KEEP_COUNT_ENV, "").strip()
+        if not raw:
+            return DEFAULT_KEEP_COUNT
+        try:
+            keep_count = int(raw)
+        except ValueError:
+            msg = f"{KEEP_COUNT_ENV} must be an integer >= 1, got {raw!r}"
+            raise BackupConfigError(msg) from None
+    if keep_count < 1:
+        msg = (
+            f"keep_count={keep_count} is invalid: at least one copy must be "
+            "retained. Retention never prunes below one valid dump, and a new "
+            "dump is only kept once it has validated and published."
+        )
+        raise BackupConfigError(msg)
+    return keep_count
+
+
+def _resolve_exclude_table_data(explicit: tuple[str, ...] | None) -> tuple[str, ...]:
+    """``BACKUP_EXCLUDE_TABLE_DATA`` is a comma-separated list of table names
+    whose DATA (never the schema) is left out of the dump. Unset means the
+    default list; an explicitly empty value means exclude nothing. Every name
+    must be a plain lower-case identifier, so nothing can smuggle a pg_dump
+    option or a wildcard pattern into the argument list."""
+    if explicit is not None:
+        names = explicit
+    else:
+        raw = os.environ.get(EXCLUDE_TABLE_DATA_ENV)
+        if raw is None:
+            return DEFAULT_EXCLUDE_TABLE_DATA
+        names = tuple(part.strip() for part in raw.split(",")) if raw.strip() else ()
+    bad = [name for name in names if not _TABLE_NAME_RE.fullmatch(name)]
+    if bad:
+        msg = (
+            f"{EXCLUDE_TABLE_DATA_ENV} entries must be plain table names "
+            f"([a-z_][a-z0-9_]*), got {bad!r}"
+        )
+        raise BackupConfigError(msg)
+    unique = tuple(dict.fromkeys(names))
+    _require_fk_closed(unique)
+    return unique
+
+
+def _require_fk_closed(names: tuple[str, ...]) -> None:
+    """Every table must exist, and every table referencing an excluded table
+    must be excluded too. A restore of a dump that breaks this aborts at the
+    foreign key, so it is refused up front rather than found at restore time."""
+    from sapphire_flow.db.metadata import metadata
+
+    unknown = sorted(set(names) - set(metadata.tables))
+    if unknown:
+        msg = (
+            f"{EXCLUDE_TABLE_DATA_ENV} names tables that do not exist: {unknown!r}; "
+            "pg_dump would silently match nothing"
+        )
+        raise BackupConfigError(msg)
+    excluded = set(names)
+    missing = sorted(
+        {
+            table.name: None
+            for table in metadata.tables.values()
+            if table.name not in excluded
+            for fk in table.foreign_keys
+            if fk.column.table.name in excluded
+        }
+    )
+    if missing:
+        msg = (
+            f"{EXCLUDE_TABLE_DATA_ENV} is not closed under foreign keys: "
+            f"{missing!r} reference excluded tables, so a restore of the dump "
+            f"would fail. Add them to the list, or set it empty. Got {list(names)!r}"
+        )
+        raise BackupConfigError(msg)
+
+
 def _read_backup_password(password_file_path: str) -> str:
     """Read the password file with the SAME BYTE-FOR-BYTE convention
     `bootstrap-roles.sh` uses for the sibling API/worker secrets: shell
@@ -154,12 +234,35 @@ def build_pg_child_env() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 FINAL_NAME_GLOB = "sapphire_*.dump"
-_FINAL_NAME_RE = re.compile(r"^sapphire_\d{8}_\d{6}_[0-9a-f]{8}\.dump$")
-TEMP_NAME_GLOB = "sapphire_*.dump.tmp"
 LOCK_FILENAME = ".backup.lock"
 
 DUMP_TIMEOUT_S = 7200.0  # Default 2 h ceiling; a deployment may raise it via env
 DUMP_TIMEOUT_ENV = "SAPPHIRE_BACKUP_DUMP_TIMEOUT_S"
+KEEP_COUNT_ENV = "BACKUP_KEEP_COUNT"
+DEFAULT_KEEP_COUNT = 1
+# Tables whose DATA is left out of the nightly dump (schema is still dumped): the
+# NWP forecast cache and the forecast-evidence data. The set must be CLOSED under
+# foreign-key reference — every table referencing an excluded table is excluded
+# too — or `pg_restore --single-transaction --exit-on-error` aborts when the
+# foreign key cannot find its parent rows. Edges (db/metadata.py):
+#   forecast_evidence.{snapshot,artifact}_sha256 -> forecast_evidence_blobs
+#   forecast_preservation_attestations.forecast_id -> forecast_evidence
+#   forecast_weather_summaries.forecast_id -> forecast_evidence
+#   protected_backup_forecast_proofs.{attestation_id,backup_id,forecast_id}
+#       -> forecast_preservation_attestations
+# `_resolve_exclude_table_data` re-checks this against the live metadata. The
+# protected evidence backup (ops/evidence_backup_host.py) is a separate, full dump.
+EXCLUDE_TABLE_DATA_ENV = "BACKUP_EXCLUDE_TABLE_DATA"
+DEFAULT_EXCLUDE_TABLE_DATA: tuple[str, ...] = (
+    "weather_forecasts",
+    "forecast_evidence_blobs",
+    "forecast_evidence",
+    "forecast_preservation_attestations",
+    "forecast_weather_summaries",
+    "protected_backup_forecast_proofs",
+)
+_DUMP_SCHEMA = "public"
+_TABLE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 VALIDATE_TIMEOUT_S = 120.0
 LOCK_ACQUIRE_TIMEOUT_S = 30.0
 STALE_TEMP_AGE_S = 3600.0  # a temp older than this is a crashed prior run
@@ -175,12 +278,22 @@ _ACCESS_TOKENS_TOC_RE = re.compile(
     r"^\d+;\s+\d+\s+\d+\s+TABLE DATA\s+public\s+access_tokens\s", re.MULTILINE
 )
 
+# Local human sign-in (R4): the IdP database is dumped by the same job when the
+# overlay sets this. It holds password hashes, TOTP seeds and the realm signing key,
+# so it lands on the same (encrypted) backup volume, never in the sapphire dump.
+KEYCLOAK_DATABASE_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE"
+KEYCLOAK_USER_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_PGUSER"
+KEYCLOAK_PASSWORD_FILE_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_DB_PASSWORD_FILE"
+KEYCLOAK_PREFIX = "keycloak"
+_KEYCLOAK_USERS_TOC_RE = re.compile(
+    r"^\d+;\s+\d+\s+\d+\s+TABLE DATA\s+public\s+user_entity\s", re.MULTILINE
+)
+
 
 class BackupConfigError(RuntimeError):
-    """A `backup_database_flow`/`dump_database_task` argument is set to a
-    value that can never converge to a stable state, and is rejected loudly
-    at the start of the run rather than silently producing surprising
-    behaviour."""
+    """A `backup_database_flow`/`dump_database_task` argument or backup
+    environment setting is invalid, and is rejected loudly at the start of the
+    run rather than silently producing surprising behaviour."""
 
 
 class BackupLockTimeoutError(RuntimeError):
@@ -235,14 +348,22 @@ def _backup_lock(backup_dir: Path, *, timeout_s: float) -> Iterator[None]:
         os.close(fd)
 
 
+def _final_name_re(prefix: str) -> re.Pattern[str]:
+    return re.compile(rf"^{prefix}_\d{{8}}_\d{{6}}_[0-9a-f]{{8}}\.dump$")
+
+
 def _sweep_stale_temps(
-    backup_dir: Path, *, older_than_s: float, now_ts: float
+    backup_dir: Path,
+    *,
+    older_than_s: float,
+    now_ts: float,
+    prefix: str = "sapphire",
 ) -> list[Path]:
     """Remove leftover dump temps from a crashed prior run, before this run
     consumes any space of its own. Never touches a file matching the
     published glob."""
     swept: list[Path] = []
-    for entry in backup_dir.glob(TEMP_NAME_GLOB):
+    for entry in backup_dir.glob(f"{prefix}_*.dump.tmp"):
         try:
             entry_stat = entry.lstat()
         except OSError:
@@ -257,7 +378,9 @@ def _sweep_stale_temps(
     return swept
 
 
-def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
+def _valid_published_artifacts(
+    backup_dir: Path, *, prefix: str = "sapphire"
+) -> list[Path]:
     """Only a name-matching REGULAR file with size > 0, checked via
     ``lstat()`` + ``stat.S_ISREG`` (never ``Path.is_file()``, which follows
     symlinks), counts as a valid published artifact — mirrors the exact
@@ -267,8 +390,9 @@ def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
     the last genuine dump, and must never itself be treated as "the
     artifact to keep"."""
     entries: list[tuple[Path, float]] = []
-    for p in backup_dir.glob(FINAL_NAME_GLOB):
-        if not _FINAL_NAME_RE.match(p.name):
+    name_re = _final_name_re(prefix)
+    for p in backup_dir.glob(f"{prefix}_*.dump"):
+        if not name_re.match(p.name):
             continue
         try:
             entry_stat = p.lstat()
@@ -282,18 +406,42 @@ def _valid_published_artifacts(backup_dir: Path) -> list[Path]:
     return [p for p, _ in sorted(entries, key=lambda item: item[1])]
 
 
-def _prune_retention(backup_dir: Path, *, keep_count: int) -> list[Path]:
-    """Prune BEFORE consuming space for a new dump, always preserving at
-    least one valid artifact — local retention must never reach zero."""
-    dumps = _valid_published_artifacts(backup_dir)
+def _prune_retention(
+    backup_dir: Path,
+    *,
+    keep_count: int,
+    prefix: str = "sapphire",
+    protect: Path | None = None,
+) -> list[Path]:
+    """Prune down to ``keep_count`` valid artifacts, oldest first, always
+    preserving at least one — local retention must never reach zero. A
+    ``protect``-ed path (the artifact just published) is never removed, even if
+    an mtime tie would order it first."""
+    dumps = _valid_published_artifacts(backup_dir, prefix=prefix)
     keep = max(keep_count, 1)
+    removable = [path for path in dumps if path != protect]
     removed: list[Path] = []
-    while len(dumps) > keep:
-        old = dumps.pop(0)
+    while len(dumps) > keep and removable:
+        old = removable.pop(0)
+        dumps.remove(old)
         old.unlink(missing_ok=True)
         removed.append(old)
         log.info("backup.retention_pruned", file=str(old))
     return removed
+
+
+def _prune_after_publish(
+    backup_dir: Path, *, keep_count: int, published: Path, prefix: str = "sapphire"
+) -> None:
+    """Only after a validated dump is published: drop the dumps beyond
+    ``keep_count``. Best-effort — the new dump is already durable, so a
+    filesystem error here is logged, never raised."""
+    try:
+        _prune_retention(
+            backup_dir, keep_count=keep_count, prefix=prefix, protect=published
+        )
+    except OSError as exc:
+        log.warning("backup.post_publish_retention_failed", error=str(exc))
 
 
 class _DiskUsage(Protocol):
@@ -322,19 +470,40 @@ def _check_headroom(
     if usage.free < required:
         msg = (
             f"insufficient headroom on {backup_dir}: {usage.free} bytes free, "
-            f"need >= {required}"
+            f"need >= {required} (the newest existing dump is {latest_size} "
+            f"bytes, x {HEADROOM_MULTIPLIER} must be free). After switching to "
+            "slim dumps, delete the old full dumps by hand once so the first "
+            "slim dump fits"
         )
         raise BackupHeadroomError(msg)
 
 
-def _dump_to_temp(*, temp_path: Path, env: dict[str, str], timeout_s: float) -> None:
+def _pg_dump_command(
+    temp_path: Path, exclude_table_data: tuple[str, ...] = ()
+) -> list[str]:
+    return [
+        "pg_dump",
+        "--format=custom",
+        f"--file={temp_path}",
+        *(f"--exclude-table-data={_DUMP_SCHEMA}.{name}" for name in exclude_table_data),
+    ]
+
+
+def _dump_to_temp(
+    *,
+    temp_path: Path,
+    env: dict[str, str],
+    timeout_s: float,
+    exclude_table_data: tuple[str, ...] = (),
+) -> None:
     """Runs pg_dump with its output directed at ``temp_path`` — a name that
     can never match the published glob, so a partial/failed dump is never
-    mistaken for evidence of a good backup."""
+    mistaken for evidence of a good backup. ``exclude_table_data`` leaves those
+    tables' rows out (their schema is still dumped)."""
     fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.close(fd)
 
-    cmd = ["pg_dump", "--format=custom", f"--file={temp_path}"]
+    cmd = _pg_dump_command(temp_path, exclude_table_data)
     try:
         # subprocess.run reaps the child (waits on it) even on the
         # TimeoutExpired path before returning/raising — required so
@@ -353,7 +522,14 @@ def _dump_to_temp(*, temp_path: Path, env: dict[str, str], timeout_s: float) -> 
     os.chmod(temp_path, 0o600)
 
 
-def _validate_dump(temp_path: Path, *, timeout_s: float) -> None:
+def _validate_dump(
+    temp_path: Path,
+    *,
+    timeout_s: float,
+    required_toc: re.Pattern[str] = _ACCESS_TOKENS_TOC_RE,
+    required_label: str = "TABLE DATA public access_tokens",
+    required_tables: tuple[str, ...] = (),
+) -> None:
     """``pg_restore --list`` must show an anchored, schema-qualified
     ``TABLE DATA public access_tokens`` entry — direct evidence T1's
     privilege fix worked, not merely that pg_dump exited 0."""
@@ -376,11 +552,28 @@ def _validate_dump(temp_path: Path, *, timeout_s: float) -> None:
         )
         raise BackupValidationError(msg)
 
-    if not _ACCESS_TOKENS_TOC_RE.search(result.stdout):
+    if not required_toc.search(result.stdout):
         msg = (
             "pg_restore --list did not report a schema-qualified "
-            "'TABLE DATA public access_tokens' entry — the dump is not "
+            f"'{required_label}' entry — the dump is not "
             "trusted as complete"
+        )
+        raise BackupValidationError(msg)
+
+    # A table whose data is excluded must still have its structure in the dump.
+    missing = [
+        name
+        for name in required_tables
+        if not re.search(
+            rf"^\d+;\s+\d+\s+\d+\s+TABLE\s+{_DUMP_SCHEMA}\s+{re.escape(name)}\s",
+            result.stdout,
+            re.MULTILINE,
+        )
+    ]
+    if missing:
+        msg = (
+            "pg_restore --list shows no schema-qualified TABLE entry for "
+            f"{missing!r} — the dump lost the structure of excluded tables"
         )
         raise BackupValidationError(msg)
 
@@ -450,6 +643,63 @@ def _publish(
     return PublishedBackup(path=final_path, size_bytes=size)
 
 
+def _dump_keycloak_database(
+    *,
+    backup_dir: Path,
+    env: dict[str, str],
+    database: str,
+    timestamp: str,
+    suffix: str,
+    keep_count: int,
+    timeout_s: float,
+) -> PublishedBackup:
+    """Second dump of the same job, under the same lock: the IdP database, with its own
+    name prefix, validation (``user_entity`` data present) and retention."""
+    final_path = backup_dir / f"{KEYCLOAK_PREFIX}_{timestamp}_{suffix}.dump"
+    temp_path = backup_dir / f"{KEYCLOAK_PREFIX}_{timestamp}_{suffix}.dump.tmp"
+    _sweep_stale_temps(
+        backup_dir,
+        older_than_s=STALE_TEMP_AGE_S,
+        now_ts=time.time(),
+        prefix=KEYCLOAK_PREFIX,
+    )
+    _prune_retention(
+        backup_dir, keep_count=max(keep_count - 1, 1), prefix=KEYCLOAK_PREFIX
+    )
+    try:
+        _dump_to_temp(
+            temp_path=temp_path,
+            env={
+                **env,
+                "PGDATABASE": database,
+                "PGUSER": _read_required_env(KEYCLOAK_USER_ENV),
+                "PGPASSWORD": _read_backup_password(
+                    _read_required_env(KEYCLOAK_PASSWORD_FILE_ENV)
+                ),
+            },
+            timeout_s=timeout_s,
+        )
+        _validate_dump(
+            temp_path,
+            timeout_s=VALIDATE_TIMEOUT_S,
+            required_toc=_KEYCLOAK_USERS_TOC_RE,
+            required_label="TABLE DATA public user_entity",
+        )
+        published = _publish(
+            backup_dir=backup_dir, temp_path=temp_path, final_path=final_path
+        )
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+    _prune_after_publish(
+        backup_dir,
+        keep_count=keep_count,
+        published=published.path,
+        prefix=KEYCLOAK_PREFIX,
+    )
+    return published
+
+
 def _resolve_dump_db_task_run_name() -> str:
     scheduled = getattr(runtime.task_run, "scheduled_start_time", None)
     if scheduled is None:
@@ -479,38 +729,32 @@ def _resolve_backup_flow_run_name() -> str:
 def dump_database_task(
     backup_dir: str,
     *,
-    keep_count: int = 7,
+    keep_count: int | None = None,
+    exclude_table_data: tuple[str, ...] | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> str:
     """Sweep stale temps -> pre-prune retention -> headroom check -> dump to
-    a non-matching temp -> validate -> publish atomically. Everything up to
-    and including `_publish`'s directory fsync happens under a single
-    filesystem advisory lock (Plan 162 T3).
+    a non-matching temp -> validate -> publish atomically -> post-publish
+    prune. Everything up to and including the post-publish prune happens under
+    a single filesystem advisory lock (Plan 162 T3).
 
-    `keep_count < 2` is rejected loudly (`BackupConfigError`), not accepted
-    and silently mis-honoured. The pre-prune step below reserves THIS run's
-    slot by pruning to `keep_count - 1` BEFORE dumping, so a successful run
-    converges the steady-state count to exactly `keep_count` — but pruning
-    must also never drop the last remaining valid artifact to zero (a
-    still-failing new dump must never leave zero backups on disk). For
-    `keep_count == 1` those two invariants are mutually exclusive within a
-    SINGLE run's pre-prune: reserving a slot needs 0 kept, the floor needs
-    >= 1 kept, so the floor wins and the run holds 2 artifacts instead of
-    1 — and the NEXT run repeats the same conflict, so the count never
-    converges to 1, it oscillates between 1 and 2 forever. `keep_count <=
-    0` has the identical problem. Rather than silently honour a parameter
-    the implementation cannot actually deliver, `keep_count` must be >= 2."""
-    if keep_count < 2:
-        msg = (
-            f"keep_count={keep_count} can never converge: pre-prune reserving "
-            "this run's slot (keep_count - 1) and the floor of >= 1 retained "
-            "artifact during a risky new dump are mutually exclusive below "
-            "keep_count=2, so the published count would oscillate between 1 "
-            "and 2 forever instead of converging to keep_count. Use "
-            "keep_count >= 2, or call cleanup_old_backups_task directly for "
-            "ad-hoc/manual pruning to a lower count."
-        )
-        raise BackupConfigError(msg)
+    Retention keeps ``keep_count`` copies at rest (default 1, env
+    ``BACKUP_KEEP_COUNT``) and never more than ``max(keep_count, 2)`` at any
+    moment (the pre-prune leaves ``keep_count - 1`` old dumps, at least 1, plus
+    the new one being built; 2 by default). The
+    pre-prune before the dump trims to ``max(keep_count - 1, 1)`` — the floor of
+    one keeps a still-failing new dump from ever leaving zero backups. The
+    count then converges to ``keep_count`` through a prune AFTER the new dump
+    has validated and published; a failed or invalid dump never reaches it, so
+    the old copy survives. ``keep_count < 1`` is rejected
+    (`BackupConfigError`).
+
+    ``exclude_table_data`` (default env ``BACKUP_EXCLUDE_TABLE_DATA``, else
+    the weather-forecast and forecast-evidence tables, closed under foreign
+    keys) lists tables whose rows are left out of the dump; their schema is
+    still dumped and validated."""
+    keep_count = _resolve_keep_count(keep_count)
+    excluded = _resolve_exclude_table_data(exclude_table_data)
     backup_path = Path(backup_dir)
     backup_path.mkdir(parents=True, exist_ok=True)
 
@@ -527,18 +771,24 @@ def dump_database_task(
         _sweep_stale_temps(
             backup_path, older_than_s=STALE_TEMP_AGE_S, now_ts=time.time()
         )
-        # Reserve THIS run's slot before it exists: prune to keep_count - 1
-        # so a successful publish below lands the retained count exactly at
-        # keep_count, without a second post-commit prune. Never below 1 —
-        # local retention must never reach zero even when keep_count is 0
-        # or 1, so a still-failing new dump never leaves zero artifacts.
+        # Make room for THIS run's dump: prune to keep_count - 1, never below
+        # 1 — so a still-failing new dump never leaves zero artifacts. For
+        # keep_count == 1 the old copy stays until the new one has published;
+        # the post-publish prune below then removes it.
         _prune_retention(backup_path, keep_count=max(keep_count - 1, 1))
         _check_headroom(backup_path)
 
         start = time.perf_counter()
         try:
-            _dump_to_temp(temp_path=temp_path, env=env, timeout_s=dump_timeout_s)
-            _validate_dump(temp_path, timeout_s=VALIDATE_TIMEOUT_S)
+            _dump_to_temp(
+                temp_path=temp_path,
+                env=env,
+                timeout_s=dump_timeout_s,
+                exclude_table_data=excluded,
+            )
+            _validate_dump(
+                temp_path, timeout_s=VALIDATE_TIMEOUT_S, required_tables=excluded
+            )
             published = _publish(
                 backup_dir=backup_path, temp_path=temp_path, final_path=final_path
             )
@@ -549,12 +799,35 @@ def dump_database_task(
             temp_path.unlink(missing_ok=True)
             raise
         end = time.perf_counter()
+        _prune_after_publish(
+            backup_path, keep_count=keep_count, published=published.path
+        )
+
+        keycloak_database = os.environ.get(KEYCLOAK_DATABASE_ENV, "")
+        if keycloak_database:
+            keycloak = _dump_keycloak_database(
+                backup_dir=backup_path,
+                env=env,
+                database=keycloak_database,
+                timestamp=timestamp,
+                suffix=suffix,
+                keep_count=keep_count,
+                timeout_s=dump_timeout_s,
+            )
+            log.info(
+                "backup.keycloak_completed",
+                file=str(keycloak.path),
+                size_mb=round(keycloak.size_bytes / (1024 * 1024), 3),
+            )
 
     log.info(
         "backup.completed",
         file=str(published.path),
         size_mb=round(published.size_bytes / (1024 * 1024), 1),
         duration_ms=round((end - start) * 1000, 1),
+        excluded_table_data=list(excluded),
+        keep_count=keep_count,
+        retained_count=len(_valid_published_artifacts(backup_path)),
     )
     return str(published.path)
 
@@ -567,15 +840,12 @@ def dump_database_task(
 )
 def cleanup_old_backups_task(backup_dir: str, keep_count: int) -> int:
     """Best-effort retention sweep. NOT called from `backup_database_flow`'s
-    success path (Plan 162 T3 review fix): `dump_database_task` already
-    reserves this run's retention slot BEFORE dumping (`keep_count - 1`
-    pre-prune), so a successful publish already leaves exactly `keep_count`
-    artifacts and no post-commit prune is needed. A second, AWAITED
+    success path (Plan 162 T3 review fix): `dump_database_task` prunes inline,
+    after its own publish, with a best-effort helper. A second, AWAITED
     Prefect task after the commit point could still fail the flow on a
     task/orchestration error even though `except OSError` alone catches a
-    plain filesystem failure — removing it from the success path removes
-    that whole failure class rather than trying to catch every kind of
-    failure it could raise. Kept as a standalone task for manual/ad-hoc
+    plain filesystem failure — keeping it off the success path removes that
+    whole failure class. Kept as a standalone task for manual/ad-hoc
     retention cleanup (e.g. after changing `keep_count`), where a failure
     is expected to surface normally.
     """
@@ -595,10 +865,10 @@ def cleanup_old_backups_task(backup_dir: str, keep_count: int) -> int:
 )
 def backup_database_flow(
     backup_dir: str = "/data/backups",
-    keep_count: int = 7,
+    keep_count: int | None = None,
 ) -> str:
-    """`dump_database_task` alone: it pre-prunes (reserving this run's
-    slot), dumps, validates and atomically publishes. No second, awaited
-    post-commit task runs here — see `cleanup_old_backups_task`'s
-    docstring for why (Plan 162 T3 review fix)."""
+    """`dump_database_task` alone: it pre-prunes, dumps, validates, atomically
+    publishes and prunes again. No second, awaited post-commit task runs
+    here — see `cleanup_old_backups_task`'s docstring for why (Plan 162 T3
+    review fix). ``keep_count`` unset means ``BACKUP_KEEP_COUNT``, else 1."""
     return dump_database_task(backup_dir, keep_count=keep_count)

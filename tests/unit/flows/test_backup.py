@@ -44,6 +44,12 @@ _TOC_WITH_ACCESS_TOKENS = """;
 ;     Format: CUSTOM
 ;
 217; 1259 24610 TABLE public access_tokens sapphire_backup
+218; 1259 24620 TABLE public weather_forecasts sapphire_backup
+219; 1259 24621 TABLE public forecast_evidence_blobs sapphire_backup
+220; 1259 24622 TABLE public forecast_evidence sapphire_backup
+221; 1259 24623 TABLE public forecast_preservation_attestations sapphire_backup
+222; 1259 24624 TABLE public forecast_weather_summaries sapphire_backup
+223; 1259 24625 TABLE public protected_backup_forecast_proofs sapphire_backup
 3421; 0 24610 TABLE DATA public access_tokens sapphire_backup
 3422; 0 24612 TABLE DATA public access_token_stations sapphire_backup
 3500; 0 0 ACL public access_tokens sapphire_backup
@@ -674,6 +680,20 @@ class TestValidPublishedArtifactsRejectsDecoys:
 
 
 class TestCheckHeadroom:
+    def test_error_says_how_to_make_room_for_the_first_slim_dump(
+        self, tmp_path: Path
+    ) -> None:
+        existing = tmp_path / "sapphire_20260101_000000_00000001.dump"
+        existing.write_bytes(b"x" * 1000)
+        usage = SimpleNamespace(total=10**12, used=10**12 - 5, free=5)
+
+        with pytest.raises(BackupHeadroomError) as exc:
+            backup_mod._check_headroom(tmp_path, disk_usage=lambda _p: usage)
+
+        message = str(exc.value)
+        assert f"x {backup_mod.HEADROOM_MULTIPLIER}" in message
+        assert "delete the old full dumps by hand" in message
+
     def test_raises_when_free_below_floor(self, tmp_path: Path) -> None:
         def _fake_usage(_path: str) -> object:
             class _U:
@@ -1102,8 +1122,8 @@ class TestDumpDatabaseTask:
         fake = _dispatch_fake_subprocess_run()
 
         with _patch_subprocess_run(fake.side_effect):
-            first = dump_database_task.fn(str(backup_dir))
-            second = dump_database_task.fn(str(backup_dir))
+            first = dump_database_task.fn(str(backup_dir), keep_count=2)
+            second = dump_database_task.fn(str(backup_dir), keep_count=2)
 
         assert first != second
         assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 2
@@ -1133,45 +1153,14 @@ class TestDumpDatabaseTask:
         remaining = list(backup_dir.glob(FINAL_NAME_GLOB))
         assert len(remaining) == 3
 
-    def test_keep_count_one_is_a_loud_config_error_not_a_silent_oscillation(
+    def test_keep_count_zero_is_a_loud_config_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Plan 162 T1-fixer-round MINOR: `keep_count=1` cannot reserve a
-        slot AND preserve the floor of one existing artifact in the same
-        pre-dump prune — the floor wins, so the run holds 2 artifacts, and
-        the NEXT run's pre-prune hits the identical conflict, so the count
-        NEVER converges to 1 — it oscillates between 1 and 2 on every run,
-        forever. (An earlier revision of this test asserted "the next run
-        converges it back to 1", which is WRONG: every run prunes to 1 THEN
-        publishes another, landing back at 2.) Rather than silently deliver
-        a count the parameter never actually reaches, `keep_count < 2` is
-        rejected loudly before any dump is attempted — no subprocess call,
-        no new artifact, no pruning. RED against silent acceptance: with no
-        validation, this call would succeed and leave 2 artifacts instead
-        of raising."""
         _set_backup_env(monkeypatch, tmp_path)
         backup_dir = tmp_path / "backups"
         backup_dir.mkdir(parents=True)
         old = backup_dir / "sapphire_20260101_000000_11111111.dump"
         old.write_bytes(b"old")
-        os.utime(old, (100, 100))
-
-        with (
-            _patch_subprocess_run(MagicMock()) as mock_run,
-            pytest.raises(BackupConfigError, match="keep_count=1"),
-        ):
-            dump_database_task.fn(str(backup_dir), keep_count=1)
-
-        mock_run.assert_not_called()
-        remaining = list(backup_dir.glob(FINAL_NAME_GLOB))
-        assert remaining == [old]
-
-    def test_keep_count_zero_is_also_a_loud_config_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _set_backup_env(monkeypatch, tmp_path)
-        backup_dir = tmp_path / "backups"
-        backup_dir.mkdir(parents=True)
 
         with (
             _patch_subprocess_run(MagicMock()) as mock_run,
@@ -1180,11 +1169,643 @@ class TestDumpDatabaseTask:
             dump_database_task.fn(str(backup_dir), keep_count=0)
 
         mock_run.assert_not_called()
+        assert list(backup_dir.glob(FINAL_NAME_GLOB)) == [old]
+
+
+def _seed_old_dump(backup_dir: Path, index: int = 0) -> Path:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    old = backup_dir / f"sapphire_20260101_00000{index}_{index:08x}.dump"
+    old.write_bytes(b"old")
+    os.utime(old, (100 + index, 100 + index))
+    return old
+
+
+class TestRetentionKeepsOneCopyAndPeaksAtTwo:
+    def test_default_keeps_exactly_one_copy_after_a_successful_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.delenv(backup_mod.KEEP_COUNT_ENV, raising=False)
+        backup_dir = tmp_path / "backups"
+        old = _seed_old_dump(backup_dir)
+
+        with _patch_subprocess_run(_dispatch_fake_subprocess_run().side_effect):
+            published = dump_database_task.fn(str(backup_dir))
+
+        assert list(backup_dir.glob(FINAL_NAME_GLOB)) == [Path(published)]
+        assert not old.exists()
+
+    def test_never_more_than_two_dumps_on_disk_when_pg_dump_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        for i in range(5):
+            _seed_old_dump(backup_dir, i)
+        seen_at_dump: list[int] = []
+
+        def _fake_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if cmd[0] == "pg_dump":
+                seen_at_dump.append(len(list(backup_dir.glob("sapphire_*.dump*"))))
+                for arg in cmd:
+                    if arg.startswith("--file="):
+                        Path(arg.split("=", 1)[1]).write_bytes(b"new")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, _TOC_WITH_ACCESS_TOKENS, "")
+
+        with _patch_subprocess_run(_fake_run):
+            dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        # one old dump kept as the floor + the new temp file being written
+        assert seen_at_dump == [2]
+        assert len(list(backup_dir.glob("sapphire_*.dump*"))) == 1
+
+    def test_new_dump_survives_the_prune_even_when_a_stray_file_is_newer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A published-looking file with a NEWER mtime than the new dump (clock
+        skew, a manual copy) sorts after it; the prune must still keep the dump
+        this run just published."""
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        stray = _seed_old_dump(backup_dir)
+        os.utime(stray, (4_000_000_000, 4_000_000_000))
+
+        with _patch_subprocess_run(_dispatch_fake_subprocess_run().side_effect):
+            published = dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert Path(published).exists()
+        assert not stray.exists()
+
+    def test_failed_dump_leaves_the_old_copy_and_no_new_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        old = _seed_old_dump(backup_dir)
+
+        def _failing_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(cmd, 1, "", "pg_dump: boom")
+
+        with (
+            _patch_subprocess_run(_failing_run),
+            pytest.raises(RuntimeError, match="pg_dump failed"),
+        ):
+            dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert list(backup_dir.glob("sapphire_*")) == [old]
+
+    def test_invalid_dump_leaves_the_old_copy_and_no_new_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        old = _seed_old_dump(backup_dir)
+        fake = _dispatch_fake_subprocess_run(toc_output=_TOC_WITHOUT_ACCESS_TOKENS_DATA)
+
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert list(backup_dir.glob("sapphire_*")) == [old]
+
+    def test_post_publish_prune_failure_does_not_fail_a_published_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        _seed_old_dump(backup_dir)
+        real_prune = backup_mod._prune_retention
+        calls: list[object] = []
+
+        def _prune(*args: object, **kwargs: object) -> list[Path]:
+            calls.append(kwargs.get("protect"))
+            if kwargs.get("protect") is not None:
+                raise OSError("read-only filesystem")
+            return real_prune(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(backup_mod, "_prune_retention", _prune)
+        with _patch_subprocess_run(_dispatch_fake_subprocess_run().side_effect):
+            published = dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert Path(published).exists()
+        assert len(calls) == 2  # pre-prune and the (failing) post-publish prune
+
+    def test_keycloak_dumps_follow_the_same_retention(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        backup_dir.mkdir()
+        old = backup_dir / "keycloak_20260101_000000_00000000.dump"
+        old.write_bytes(b"x")
+        os.utime(old, (1000, 1000))
+        seen_at_dump: list[int] = []
+        base, _ = _fake_run_by_database()
+
+        def _run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            env = kwargs.get("env")
+            if (
+                cmd[0] == "pg_dump"
+                and isinstance(env, dict)
+                and env["PGDATABASE"] == "keycloak"
+            ):
+                seen_at_dump.append(len(list(backup_dir.glob("keycloak_*.dump*"))))
+            return base(cmd, **kwargs)
+
+        with _patch_subprocess_run(_run):
+            dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert seen_at_dump == [2]
+        remaining = list(backup_dir.glob("keycloak_*.dump"))
+        assert len(remaining) == 1
+        assert remaining != [old]
+        assert not old.exists()
+
+    def test_failed_keycloak_dump_keeps_the_old_keycloak_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        backup_dir.mkdir()
+        old = backup_dir / "keycloak_20260101_000000_00000000.dump"
+        old.write_bytes(b"x")
+        mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
+
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert list(backup_dir.glob("keycloak_*")) == [old]
+
+
+class TestKeepCountResolution:
+    def test_defaults_to_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(backup_mod.KEEP_COUNT_ENV, raising=False)
+        assert backup_mod._resolve_keep_count(None) == 1
+
+    def test_empty_env_means_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "")
+        assert backup_mod._resolve_keep_count(None) == 1
+
+    def test_env_sets_the_count(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
+        assert backup_mod._resolve_keep_count(None) == 2
+
+    def test_explicit_parameter_beats_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
+        assert backup_mod._resolve_keep_count(3) == 3
+
+    @pytest.mark.parametrize("bad", ["abc", "1.5", "0", "-1"])
+    def test_bad_env_value_is_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, bad: str
+    ) -> None:
+        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, bad)
+        with pytest.raises(BackupConfigError, match="BACKUP_KEEP_COUNT|keep_count"):
+            backup_mod._resolve_keep_count(None)
+
+    def test_flow_reads_the_env_when_the_parameter_is_unset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
+        backup_dir = tmp_path / "backups"
+        for i in range(4):
+            _seed_old_dump(backup_dir, i)
+
+        with _patch_subprocess_run(_dispatch_fake_subprocess_run().side_effect):
+            backup_database_flow.fn(backup_dir=str(backup_dir))
+
+        assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 2
+
+
+_EXPECTED_DEFAULT_EXCLUSIONS = [
+    "--exclude-table-data=public.weather_forecasts",
+    "--exclude-table-data=public.forecast_evidence_blobs",
+    "--exclude-table-data=public.forecast_evidence",
+    "--exclude-table-data=public.forecast_preservation_attestations",
+    "--exclude-table-data=public.forecast_weather_summaries",
+    "--exclude-table-data=public.protected_backup_forecast_proofs",
+]
+
+
+class TestExcludeTableDataResolution:
+    def test_default_excludes_weather_forecasts_and_evidence_blobs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
+        assert backup_mod._resolve_exclude_table_data(None) == (
+            "weather_forecasts",
+            "forecast_evidence_blobs",
+            "forecast_evidence",
+            "forecast_preservation_attestations",
+            "forecast_weather_summaries",
+            "protected_backup_forecast_proofs",
+        )
+
+    def test_explicitly_empty_env_excludes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "")
+        assert backup_mod._resolve_exclude_table_data(None) == ()
+
+    def test_env_list_is_parsed_and_trimmed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            backup_mod.EXCLUDE_TABLE_DATA_ENV, " audit_log , rejected_forecasts "
+        )
+        assert backup_mod._resolve_exclude_table_data(None) == (
+            "audit_log",
+            "rejected_forecasts",
+        )
+
+    def test_default_set_is_closed_under_foreign_key_reference(self) -> None:
+        """Every table with a foreign key into an excluded table is excluded
+        too: otherwise `pg_restore --single-transaction --exit-on-error` aborts
+        at the constraint. Computed from the live metadata, so a future foreign
+        key into these tables fails here instead of at a restore."""
+        from sapphire_flow.db.metadata import metadata
+
+        excluded = set(backup_mod.DEFAULT_EXCLUDE_TABLE_DATA)
+        referencing = {
+            table.name
+            for table in metadata.tables.values()
+            for fk in table.foreign_keys
+            if fk.column.table.name in excluded
+        }
+        assert referencing <= excluded
+        assert excluded <= set(metadata.tables)
+
+    def test_list_missing_a_referencing_table_is_rejected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            backup_mod.EXCLUDE_TABLE_DATA_ENV,
+            "weather_forecasts,forecast_evidence_blobs",
+        )
+        with pytest.raises(BackupConfigError, match="forecast_evidence") as exc:
+            backup_mod._resolve_exclude_table_data(None)
+        assert "not closed under foreign keys" in str(exc.value)
+
+    def test_explicit_parameter_is_checked_like_the_env(self) -> None:
+        with pytest.raises(BackupConfigError, match="not closed"):
+            backup_mod._resolve_exclude_table_data(("forecast_evidence_blobs",))
+
+    def test_unknown_table_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "no_such_table")
+        with pytest.raises(BackupConfigError, match="do not exist"):
+            backup_mod._resolve_exclude_table_data(None)
+
+    def test_leaf_table_can_be_excluded_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "weather_forecasts")
+        assert backup_mod._resolve_exclude_table_data(None) == ("weather_forecasts",)
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            "weather_forecasts;rm",
+            "--schema=public",
+            "public.weather_forecasts",
+            "weather_*",
+            "a,,b",
+            "Upper",
+            "weather forecasts",
+        ],
+    )
+    def test_non_identifier_entries_are_rejected(
+        self, monkeypatch: pytest.MonkeyPatch, bad: str
+    ) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, bad)
+        with pytest.raises(BackupConfigError, match="BACKUP_EXCLUDE_TABLE_DATA"):
+            backup_mod._resolve_exclude_table_data(None)
+
+    def test_bad_exclusion_fails_the_run_before_anything_is_touched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "x;y")
+        backup_dir = tmp_path / "backups"
+        old = _seed_old_dump(backup_dir)
+
+        with (
+            _patch_subprocess_run(MagicMock()) as mock_run,
+            pytest.raises(BackupConfigError),
+        ):
+            dump_database_task.fn(str(backup_dir))
+
+        mock_run.assert_not_called()
+        assert list(backup_dir.glob(FINAL_NAME_GLOB)) == [old]
+
+
+class TestPgDumpArguments:
+    def test_exact_argument_list_with_default_exclusions(self, tmp_path: Path) -> None:
+        temp = tmp_path / "x.dump.tmp"
+        assert backup_mod._pg_dump_command(
+            temp, backup_mod.DEFAULT_EXCLUDE_TABLE_DATA
+        ) == [
+            "pg_dump",
+            "--format=custom",
+            f"--file={temp}",
+            *_EXPECTED_DEFAULT_EXCLUSIONS,
+        ]
+
+    def test_no_exclusions_gives_the_plain_command(self, tmp_path: Path) -> None:
+        temp = tmp_path / "x.dump.tmp"
+        assert backup_mod._pg_dump_command(temp, ()) == [
+            "pg_dump",
+            "--format=custom",
+            f"--file={temp}",
+        ]
+
+    def test_the_task_runs_pg_dump_with_the_default_exclusions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake):
+            dump_database_task.fn(str(tmp_path / "backups"))
+
+        pg_dump_cmd = next(
+            c.args[0] for c in fake.call_args_list if c.args[0][0] == "pg_dump"
+        )
+        assert pg_dump_cmd[3:] == _EXPECTED_DEFAULT_EXCLUSIONS
+        assert not any("keycloak" in arg for arg in pg_dump_cmd)
+
+    def test_empty_env_runs_pg_dump_without_exclusions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "")
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake):
+            dump_database_task.fn(str(tmp_path / "backups"))
+
+        pg_dump_cmd = next(
+            c.args[0] for c in fake.call_args_list if c.args[0][0] == "pg_dump"
+        )
+        assert len(pg_dump_cmd) == 3
+
+    def test_keycloak_dump_gets_no_table_exclusions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        mock_run, _ = _fake_run_by_database()
+
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(tmp_path / "backups"))
+
+        commands = [
+            c.args[0] for c in mock_run.call_args_list if c.args[0][0] == "pg_dump"
+        ]
+        assert len(commands) == 2
+        assert len(commands[0]) == 3 + len(_EXPECTED_DEFAULT_EXCLUSIONS)
+        assert len(commands[1]) == 3
+
+
+class TestValidationWithExcludedData:
+    def test_dump_without_excluded_tables_data_still_validates(
+        self, tmp_path: Path
+    ) -> None:
+        dump = tmp_path / "x.dump.tmp"
+        dump.write_bytes(b"x")
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake.side_effect):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
+
+    def test_dump_that_lost_an_excluded_tables_structure_is_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        toc = _TOC_WITH_ACCESS_TOKENS.replace(
+            "218; 1259 24620 TABLE public weather_forecasts sapphire_backup\n", ""
+        )
+        dump = tmp_path / "x.dump.tmp"
+        dump.write_bytes(b"x")
+        fake = _dispatch_fake_subprocess_run(toc_output=toc)
+
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError, match="weather_forecasts"),
+        ):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
+
+    def test_similarly_named_table_does_not_satisfy_the_structure_check(
+        self, tmp_path: Path
+    ) -> None:
+        toc = _TOC_WITH_ACCESS_TOKENS.replace(
+            "TABLE public weather_forecasts ", "TABLE public weather_forecasts_old "
+        )
+        dump = tmp_path / "x.dump.tmp"
+        dump.write_bytes(b"x")
+        fake = _dispatch_fake_subprocess_run(toc_output=toc)
+
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError, match="weather_forecasts"),
+        ):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
+
+    def test_run_without_the_excluded_structure_publishes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        toc = _TOC_WITH_ACCESS_TOKENS.replace("TABLE public forecast_evidence ", "X ")
+        fake = _dispatch_fake_subprocess_run(toc_output=toc)
+        backup_dir = tmp_path / "backups"
+
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir))
+
+        assert list(backup_dir.glob("sapphire_*")) == []
+
+    def test_completion_log_lists_exclusions_and_retained_count(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
+        events: list[tuple[str, dict[str, object]]] = []
+        monkeypatch.setattr(
+            backup_mod,
+            "log",
+            SimpleNamespace(
+                info=lambda event, **kw: events.append((event, kw)),
+                warning=lambda *a, **k: None,
+            ),
+        )
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake.side_effect):
+            dump_database_task.fn(str(tmp_path / "backups"))
+
+        completed = dict(events)["backup.completed"]
+        assert completed["excluded_table_data"] == list(
+            backup_mod.DEFAULT_EXCLUDE_TABLE_DATA
+        )
+        assert completed["retained_count"] == 1
 
 
 # ---------------------------------------------------------------------------
 # cleanup_old_backups_task — best-effort, post-commit-point retention
 # ---------------------------------------------------------------------------
+
+
+_TOC_KEYCLOAK = """;
+217; 1259 24610 TABLE public user_entity keycloak
+3421; 0 24610 TABLE DATA public user_entity keycloak
+"""
+
+
+dumped_logins: list[tuple[str, str]] = []
+
+
+def _set_keycloak_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    secret = tmp_path / "keycloak_backup_pw"
+    secret.write_text("kc-backup-pw\n")
+    monkeypatch.setenv(backup_mod.KEYCLOAK_USER_ENV, "sapphire_keycloak_backup")
+    monkeypatch.setenv(backup_mod.KEYCLOAK_PASSWORD_FILE_ENV, str(secret))
+
+
+def _fake_run_by_database(
+    *, keycloak_toc: str = _TOC_KEYCLOAK
+) -> tuple[MagicMock, list[str]]:
+    """pg_dump writes its target; pg_restore --list answers per file prefix."""
+    dumped_databases: list[str] = []
+    dumped_logins.clear()
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "pg_dump":
+            env = kwargs["env"]
+            assert isinstance(env, dict)
+            dumped_databases.append(env["PGDATABASE"])
+            dumped_logins.append((env["PGUSER"], env["PGPASSWORD"]))
+            for arg in cmd:
+                if arg.startswith("--file="):
+                    Path(arg.split("=", 1)[1]).write_bytes(b"fake dump bytes")
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
+        toc = (
+            keycloak_toc
+            if Path(cmd[-1]).name.startswith("keycloak_")
+            else _TOC_WITH_ACCESS_TOKENS
+        )
+        return subprocess.CompletedProcess(cmd, returncode=0, stdout=toc, stderr="")
+
+    return MagicMock(side_effect=_fake_run), dumped_databases
+
+
+class TestKeycloakDumpInTheSameJob:
+    def test_not_dumped_when_the_overlay_env_is_unset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.delenv(backup_mod.KEYCLOAK_DATABASE_ENV, raising=False)
+        mock_run, dumped = _fake_run_by_database()
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(tmp_path / "backups"))
+        assert dumped == ["sapphire"]
+        assert list((tmp_path / "backups").glob("keycloak_*")) == []
+
+    def test_dumped_to_its_own_file_next_to_the_sapphire_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        mock_run, dumped = _fake_run_by_database()
+        backup_dir = tmp_path / "backups"
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(backup_dir))
+        assert dumped == ["sapphire", "keycloak"]
+        assert dumped_logins[1] == ("sapphire_keycloak_backup", "kc-backup-pw")
+        assert dumped_logins[0][0] != "sapphire_keycloak_backup"
+        keycloak_files = list(backup_dir.glob("keycloak_*.dump"))
+        assert len(keycloak_files) == 1
+        assert stat.S_IMODE(keycloak_files[0].stat().st_mode) == 0o600
+        assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 1
+        assert list(backup_dir.glob("*.tmp")) == []
+
+    def test_dump_without_the_users_table_is_not_published(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(BackupValidationError, match="user_entity"),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert list(backup_dir.glob("keycloak_*")) == []
+
+    def test_failing_keycloak_dump_fails_the_run_but_keeps_the_sapphire_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 1
+
+    def test_retention_prunes_keycloak_dumps_independently(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        backup_dir.mkdir()
+        for i in range(3):
+            old = backup_dir / f"keycloak_2026010{i + 1}_000000_0000000{i}.dump"
+            old.write_bytes(b"x")
+            os.utime(old, (1000 + i, 1000 + i))
+        mock_run, _ = _fake_run_by_database()
+        with _patch_subprocess_run(mock_run):
+            dump_database_task.fn(str(backup_dir), keep_count=2)
+        assert len(list(backup_dir.glob("keycloak_*.dump"))) == 2
 
 
 class TestCleanupOldBackupsTask:
@@ -1312,3 +1933,18 @@ class TestBackupDatabaseFlow:
 
         assert "sapphire_" in result
         assert list(backup_dir.glob(FINAL_NAME_GLOB)) != []
+
+    def test_missing_keycloak_login_fails_the_run_without_a_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        monkeypatch.delenv(backup_mod.KEYCLOAK_USER_ENV, raising=False)
+        mock_run, _ = _fake_run_by_database()
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(RuntimeError, match=backup_mod.KEYCLOAK_USER_ENV),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert list(backup_dir.glob("keycloak_*")) == []
