@@ -1,6 +1,6 @@
 ---
 status: READY
-ready_scope: M2-read, M4a and M6a only (all three merged: M2-read #774, M4a #778, M6a). M2-write is READY-worthy after the 2026-12-15 revision but NOT set READY (the orchestrator sets that after an independent review). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
+ready_scope: M2-read, M4a and M6a (all three merged: M2-read #774, M4a #778, M6a) and M2-write (independently reviewed in this exact text, 2026-12-15, at f5c1988d6; protected change: needs independent Claude + Codex patch reviews and owner PR approval). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
 created: 2026-12-10
 parent: docs/plans/2026-12-09-level-correction-alignment.md
 related: docs/plans/2026-12-09-local-human-sign-in.md
@@ -8,7 +8,7 @@ related: docs/plans/2026-12-09-local-human-sign-in.md
 
 # Level correction, Stage 2: review, suggest, enter, apply
 
-Design. READY scope is limited to M2-read, M4a and M6a (independently reviewed in this exact text, 2026-12-10; all merged); no agent may implement any other milestone. The sign-in plan is READY and its M2-M4 are merged; the correction-writing login (R5) is an M2-write exit item. Corrections are not enabled until sign-in M5 (staging activation) plus R5. Note: "M5" means different things in three plans (sign-in M5 = staging activation; alignment-plan M5 = recompute; this plan's old M5, manual reading entry, is superseded). M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
+Design. READY scope is limited to M2-read, M4a, M6a (merged) and M2-write (reviewed 2026-12-15); no agent may implement any other milestone. The sign-in plan is READY and its M2-M4 are merged; the correction-writing login (R5) is an M2-write exit item. Corrections are not enabled until sign-in M5 (staging activation) plus R5. Note: "M5" means different things in three plans (sign-in M5 = staging activation; alignment-plan M5 = recompute; this plan's old M5, manual reading entry, is superseded). M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
 CHWRR reference discharge table, `level_corrections` table with the pure apply
 function, read-only diagnosis endpoint) is merged. Stage 2 makes corrections
 usable by people and, last, effective in the live paths.
