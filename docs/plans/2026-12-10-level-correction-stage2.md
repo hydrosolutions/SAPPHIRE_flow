@@ -1,6 +1,6 @@
 ---
 status: READY
-ready_scope: M2-read, M4a and M6a (all three merged: M2-read #774, M4a #778, M6a) and M2-write (independently reviewed in this exact text, 2026-12-15, at f5c1988d6; protected change: needs independent Claude + Codex patch reviews and owner PR approval). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
+ready_scope: M2-read, M4a and M6a (all three merged: M2-read #774, M4a #778, M6a) M2-write (independently reviewed 2026-12-15 at f5c1988d6; merged #811) and M2c (independently reviewed in this exact text, 2026-12-15, at e9f0b67ef; PROTECTED change: needs independent Claude + Codex patch reviews and owner PR approval). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
 created: 2026-12-10
 parent: docs/plans/2026-12-09-level-correction-alignment.md
 related: docs/plans/2026-12-09-local-human-sign-in.md
@@ -318,7 +318,7 @@ than hard-coded literals. Not done here: M6b/M6c/M6d, the GET routes for humans 
 screen. The writer-pool sessions of `init` are ended on every bootstrap, so an API restart (or the pool's
 `pool_pre_ping`) reconnects after a deploy.
 
-### M2c: offset limit and rating-table pairing (after M2-write; DRAFT, not in `ready_scope`)
+### M2c: offset limit and rating-table pairing (after M2-write; READY, in `ready_scope`)
 
 Owner decisions 2026-12-15: (1) real stations need offsets of -1.25 m, -3.1 m and -1.0 m, so the offset limit rises; (2) every correction records the rating table it was derived against, and is flagged for review when a newer table is stored. Nothing else: exclusions and flags are the data-quality "mark" level and are NOT part of M2c. Minimal and proportionate; no automatic carry-over, re-derivation or removal.
 
