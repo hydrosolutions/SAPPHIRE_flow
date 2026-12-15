@@ -353,18 +353,20 @@ class TestEvidence:
 
 
 class TestClampedResidualInverse:
-    @pytest.mark.parametrize("stage", [0.0, 20.0])
-    def test_round_trip_at_plus_and_minus_one_metre(self, curve, stage: float) -> None:
+    @pytest.mark.parametrize("stage", [-100.0, 100.0])
+    def test_round_trip_at_plus_and_minus_four_metres(
+        self, curve, stage: float
+    ) -> None:
         record = fixed_linear(
             curve,
-            offset_m=-0.95,
+            offset_m=0.05,
             slope=0.2,
-            pivot_stage_m=10.0,
-            range_min_m=0.0,
-            range_max_m=20.0,
+            pivot_stage_m=0.0,
+            range_min_m=-100.0,
+            range_max_m=100.0,
         )
         applied = apply_level_correction(stage, NOW, [record])
-        assert abs(applied.value_m - stage) == pytest.approx(1.0)
+        assert abs(applied.value_m - stage) == pytest.approx(4.0)
         assert remove_level_correction(applied.value_m, NOW, [record]) == (
             pytest.approx(stage, abs=1e-9)
         )

@@ -7297,7 +7297,7 @@ Declared `SkillEvaluationContext.source_periods` is nonempty and unique by stati
 
 `CorrectionMethod = Literal["constant", "linear", "linear_time"]`. `linear` is linear in STAGE
 (slope times distance from a pivot); `linear_time` drifts over TIME: the residual at instant `at`
-in `[valid_from, valid_to)` is `clamp(offset_m + (offset_end_m - offset_m) * t, -1, +1)` with
+in `[valid_from, valid_to)` is `clamp(offset_m + (offset_end_m - offset_m) * t, -4, +4)` with
 `t = (at - valid_from).total_seconds() / (valid_to - valid_from).total_seconds()`, independent of
 stage (always `RangeFlag.WITHIN`), and the bisection inverse stays exact.
 `StageCorrectionMethod = Literal["constant", "linear"]` types the diagnosis and suggestion

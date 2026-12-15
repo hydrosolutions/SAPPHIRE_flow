@@ -126,13 +126,12 @@ def level_correction_records(
     conn: sa.Connection = Depends(get_connection),
 ) -> LevelCorrectionRecordList:
     sid = _scoped_station(station_id, principal, conn)
+    # Records first, then curves: a table stored in between can only add a
+    # "newer table stored" flag, never hide one.
+    stored = PgLevelCorrectionStore(conn).fetch_for_station(sid)
     curves = DiagnosisReader(conn).curves(sid)
     return LevelCorrectionRecordList(
-        station_id=str(sid),
-        records=[
-            to_record(r, curves)
-            for r in PgLevelCorrectionStore(conn).fetch_for_station(sid)
-        ],
+        station_id=str(sid), records=[to_record(r, curves) for r in stored]
     )
 
 

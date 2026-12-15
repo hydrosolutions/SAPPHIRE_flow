@@ -378,11 +378,87 @@ class TestSqlApplyParity:
         with pytest.raises(ValueError):
             datetime.fromisoformat(text)
 
+    @pytest.mark.parametrize("offset", [-4.0, -3.1, -1.25, 1.0, 3.1, 4.0])
+    @pytest.mark.parametrize("level", [-3.0, 0.05, 2.5])
+    def test_constant_matches_python_up_to_the_record_limit(
+        self, db_connection: sa.Connection, offset: float, level: float
+    ) -> None:
+        frozen = record_for(StationId(uuid4()), offset_m=offset).freeze(0.0)
+        expected = apply_level_correction(level, _NOW, [frozen]).value_m
+        assert expected == pytest.approx(level + offset)
+        got = TestApplyFunction.sql(db_connection, level, frozen.to_evidence())
+        assert got == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+    @pytest.mark.parametrize("offset", [-3.1, 1.0, 4.0])
+    @pytest.mark.parametrize("slope", [0.2, 0.13, -0.2])
+    @pytest.mark.parametrize("level", [-90.0, 0.07, 50.0])
+    def test_linear_matches_python_including_the_clamp_at_four(
+        self, db_connection: sa.Connection, offset: float, slope: float, level: float
+    ) -> None:
+        frozen = record_for(
+            StationId(uuid4()),
+            method="linear",
+            offset_m=offset,
+            slope=slope,
+            pivot_stage_m=0.04,
+            range_min_m=-100.0,
+            range_max_m=100.0,
+        ).freeze(0.0)
+        expected = apply_level_correction(level, _NOW, [frozen]).value_m
+        got = TestApplyFunction.sql(db_connection, level, frozen.to_evidence())
+        assert got == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+    def test_a_slope_that_exceeds_four_metres_is_clamped_to_four(
+        self, db_connection: sa.Connection
+    ) -> None:
+        frozen = record_for(
+            StationId(uuid4()),
+            method="linear",
+            offset_m=1.0,
+            slope=0.2,
+            pivot_stage_m=0.0,
+            range_min_m=-100.0,
+            range_max_m=100.0,
+        ).freeze(0.0)
+        assert TestApplyFunction.sql(
+            db_connection, 50.0, frozen.to_evidence()
+        ) == pytest.approx(54.0)
+        assert apply_level_correction(50.0, _NOW, [frozen]).value_m == pytest.approx(
+            54.0
+        )
+
+    @pytest.mark.parametrize(
+        ("start", "end"), [(-3.1, 3.1), (4.0, -4.0), (-3.1, -3.1), (0.5, 3.1)]
+    )
+    @pytest.mark.parametrize("fraction", [0.0, 0.5, 0.999999])
+    def test_linear_time_matches_python_at_start_middle_and_end(
+        self, db_connection: sa.Connection, start: float, end: float, fraction: float
+    ) -> None:
+        frozen = drift_for(
+            StationId(uuid4()), offset_m=start, offset_end_m=end, valid_to=END
+        ).freeze(0.0)
+        at = START + (END - START) * fraction
+        expected = apply_level_correction(0.5, at, [frozen]).value_m
+        got = db_connection.scalar(
+            sa.text(
+                "SELECT public.level_correction_apply(0.5, CAST(:lc AS jsonb), :at)"
+            ),
+            {"lc": json.dumps(frozen.to_evidence()), "at": at},
+        )
+        assert got == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+    def test_a_drift_beyond_the_limit_is_clamped_in_both(
+        self, db_connection: sa.Connection
+    ) -> None:
+        key = drift_for(StationId(uuid4())).freeze(0.0).to_evidence()
+        key["offset_m"], key["offset_end_m"] = -50.0, -50.0
+        assert TestApplyFunction.sql(db_connection, 0.5, key) == pytest.approx(-3.5)
+
     def test_the_clamp_holds_in_sql(self, db_connection: sa.Connection) -> None:
         key = drift_for(StationId(uuid4())).freeze(0.0).to_evidence()
         key["offset_end_m"] = 50.0
         key["offset_m"] = 50.0
-        assert TestApplyFunction.sql(db_connection, 0.5, key) == pytest.approx(1.5)
+        assert TestApplyFunction.sql(db_connection, 0.5, key) == pytest.approx(4.5)
 
     def test_constant_and_linear_values_are_bit_identical_to_the_old_formula(
         self, db_connection: sa.Connection
@@ -402,7 +478,7 @@ class TestSqlApplyParity:
         assert TestApplyFunction.sql(db_connection, 0.07, constant) == 0.07 + 0.2
         distance = 0.07 - 0.04
         assert TestApplyFunction.sql(db_connection, 0.07, linear) == 0.07 + max(
-            -1.0, min(1.0, 0.05 + 0.13 * distance)
+            -4.0, min(4.0, 0.05 + 0.13 * distance)
         )
 
 

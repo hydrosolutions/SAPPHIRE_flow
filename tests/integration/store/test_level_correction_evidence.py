@@ -128,6 +128,42 @@ class TestHistoryReaders:
         assert history["value"] == pytest.approx(sample["discharge"])
         assert "extrapolated_above" in history["warnings"]
 
+    @pytest.mark.parametrize(("level", "offset"), [(RAW_IN_RANGE, 3.1), (3.15, -3.1)])
+    def test_a_metre_scale_offset_is_captured_and_read_back_in_full(
+        self, db_connection: sa.Connection, level: float, offset: float
+    ) -> None:
+        """M2d: the guard accepts it, the frozen evidence keeps it, and the history
+        reader applies the whole shift (not the old 1 m clamp)."""
+        _, parent = native_pair(
+            db_connection,
+            level=level,
+            correction=lambda sid: record_for(
+                sid,
+                offset_m=offset,
+                basis="surveyed_datum",
+                surveyed_by="surveyor",
+                survey_date=_NOW.date(),
+                range_min_m=None,
+                range_max_m=None,
+                fit_start=None,
+                fit_end=None,
+            ),
+            open_curve=True,
+        )
+        store(db_connection, parent)
+        sample = forecast_history(db_connection, parent)["samples"][0]
+        assert sample["discharge"] == pytest.approx(2.0 + (level + offset) * 10)
+        assert station_history(db_connection)["samples"][0]["value"] == pytest.approx(
+            sample["discharge"]
+        )
+        evidence = db_connection.scalar(
+            sa.text(
+                "SELECT (content::jsonb->'level_correction'->>'offset_m')::float8 "
+                "FROM rating_derived_discharge"
+            )
+        )
+        assert evidence == offset
+
     def test_linear_record_with_reference_offset_is_read_back(
         self, db_connection: sa.Connection
     ) -> None:

@@ -63,7 +63,12 @@ changed data.
    delivery. The import replaces only this delivery's tagged rows and curves
    in one transaction. A dependent forecast or archive reference blocks the
    replacement and leaves the previous delivery intact. Resolve that
-   reference before retrying. If DHM later clarifies the local-day boundary,
+   reference before retrying. Ended level corrections block a delivery
+   replacement too: once any correction (open or ended) is paired to one of
+   the delivery's rating tables, that delivery cannot be replaced (the pairing
+   is immutable, so ending the record does not release the table). Deliver a
+   new table version instead of replacing, or ask the owner for a reviewed
+   migration that removes the correction rows. If DHM later clarifies the local-day boundary,
    run the replacement under the revised boundary and repeat QC.
 
 3. Run QC after every successful import or replacement:
