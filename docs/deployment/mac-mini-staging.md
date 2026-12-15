@@ -581,16 +581,27 @@ as an interim limit after completed dumps approached that ceiling. This
 bounds the dump subprocess, not the entire flow. Reassess the limit using
 observed runtime and resource use after deployment.
 
-Backup contents (including old weather forecasts), retention, credentials,
-validation and partial-file cleanup are unchanged. The separate protected
-evidence backup tooling retains its existing deadlines. A longer deadline
-does not establish independent storage or restore readiness: verify the
-backup destination and a current restore point before a database upgrade.
+Credentials, validation and partial-file cleanup are unchanged. Since 2026-12-15 the
+nightly dump is a **slim dump**: it keeps one copy (two while a new one is written) and contains no
+weather forecasts and no forecast-evidence data (six tables, listed in `docs/standards/cicd.md`
+§ Nightly database dump). The evidence and publication-proof dump is the separate protected
+`backup-<UUID>.dump`; its tooling retains its existing deadlines. This host has no separate backup
+volume: dumps land on the internal disk. A longer deadline does not establish independent storage or
+restore readiness: verify the backup destination and a current restore point before a database upgrade.
+
+**Deploy checklist for the slim nightly dump (once per host):**
+
+1. Confirm a current protected backup (`evidence_backup_host health`) before deleting anything.
+2. Delete the old full `sapphire_*.dump` files by hand. The headroom check requires the newest existing
+   dump x 2 free (212 GB needs 424 GB free); the run fails loudly otherwise.
+3. Clear the stored `keep_count` deployment parameter (this host has 2), using the snippet in
+   `docs/standards/cicd.md` § Nightly database dump, so the default of one copy applies.
+4. After the next 02:00 run, check `backup.completed` shows `retained_count=1` and the excluded tables.
 
 Re-registration (including `init`) preserves the entire existing
-`backup-database` parameter mapping, including `backup_dir` and `keep_count`.
-New deployments keep the flow defaults; schedules and worker settings are unchanged.
-This does not authorize reducing retention before a replacement restore is verified.
+`backup-database` parameter mapping, including `backup_dir` and `keep_count`, which is why step 3 is
+needed. New deployments keep the flow defaults (one copy). Reducing retention does not replace verifying a
+restore point first.
 
 `scripts/restore-rehearsal.sh` records its newly created container ID in a private
 Docker cidfile. All subsequent operations use that ID. Exit and handled INT/TERM/HUP

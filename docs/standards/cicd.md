@@ -1812,10 +1812,97 @@ The roles/grants are additive and safe to leave in place — rolling back to a p
 pre-Slice-D default secret path (`DB_PASSWORD_SECRET` unset → `/run/secrets/db_password`) and
 connects as the owner again, same as before this slice.
 
+## Nightly database dump (`backup-database`)
+
+`backup_database_flow` runs `pg_dump --format=custom` once a night (cron `0 2 * * *`,
+`SCHEDULE_BACKUP_DATABASE`) into the `backups` volume. **The nightly dump is a slim dump**:
+it contains no weather forecasts and no forecast-evidence data. The evidence and
+publication-proof dump is the separate `backup-<UUID>.dump` (§ Protected forecast-evidence
+backup below). Defaults and settings:
+
+| Setting | Default | How to change |
+|---|---|---|
+| Copies kept at rest | **1** | `BACKUP_KEEP_COUNT` env var on the backup worker, or the `keep_count` deployment parameter (the parameter wins; re-registration copies the stored parameter, so a stored value such as 2 overrides the default). Must be >= 1. |
+| Peak copies on disk | `keep_count` for `keep_count` >= 2; **2** for `keep_count` = 1 | follows from the pre-prune (`keep_count - 1`, never below 1) plus the new dump being written |
+| Table data left out | the six tables below (schema is still dumped and validated) | `BACKUP_EXCLUDE_TABLE_DATA` env var, comma-separated plain table names; empty = dump everything |
+
+Default excluded data, closed under foreign-key reference (`db/metadata.py`): `weather_forecasts`,
+`forecast_evidence_blobs`, `forecast_evidence` (FK to the blobs), `forecast_preservation_attestations`
+and `forecast_weather_summaries` (FK to `forecast_evidence`), `protected_backup_forecast_proofs`
+(FK to the attestations). The closure is required: with only the blobs excluded,
+`pg_restore --single-transaction --exit-on-error` (`scripts/restore-rehearsal.sh` and the manual restore
+procedure) aborts at the `forecast_evidence` foreign keys. The flow refuses a
+`BACKUP_EXCLUDE_TABLE_DATA` that is not closed (or names a table that does not exist), and a unit test
+recomputes the closure from the metadata. Tables are passed to `pg_dump` schema-qualified
+(`--exclude-table-data=public.<table>`). The evidence tables' append-only triggers do not fire on a
+restore (they guard UPDATE, DELETE and TRUNCATE, and triggers are created after the data load), so the
+slim dump restores cleanly.
+
+Retention order: sweep stale temps, prune to `max(keep_count - 1, 1)` (never zero copies
+during a risky dump), headroom check, dump to a temp file, validate (`pg_restore --list` must show
+`TABLE DATA public access_tokens` and a `TABLE` entry for every excluded table), publish atomically, and only
+then prune to `keep_count`. A failed, timed-out or invalid new dump never reaches that last prune, so the
+previous copy survives. The optional Keycloak dump follows the same retention. The completion log line
+`backup.completed` lists `excluded_table_data`, `keep_count` and `retained_count`.
+
+**Headroom.** The newest existing dump must be x `HEADROOM_MULTIPLIER` (2) free, else the run fails
+loudly before dumping. **Deploy step when switching to slim dumps:** delete the old full dumps by hand
+once, so the first slim dump fits (the old full dump is judged as the "newest dump": 212 GB needs 424 GB
+free). Confirm a current protected backup first.
+
+**Stored `keep_count` parameter.** Re-registration copies the stored deployment parameters, so a stored
+`keep_count` (the mini has 2) overrides the new default. Clear it once (deploy step) so the default of 1
+applies; this keeps every other stored parameter:
+
+```bash
+docker compose exec -T prefect-worker-backup python - <<'PY'
+import asyncio
+from prefect.client.orchestration import get_client
+from prefect.client.schemas.actions import DeploymentUpdate
+
+async def main() -> None:
+    async with get_client() as client:
+        deployment = await client.read_deployment_by_name("backup-database/backup-database")
+        parameters = {k: v for k, v in deployment.parameters.items() if k != "keep_count"}
+        await client.update_deployment(deployment.id, DeploymentUpdate(parameters=parameters))
+        print((await client.read_deployment(deployment.id)).parameters)
+
+asyncio.run(main())
+PY
+```
+
+**The default is fleet-wide.** Any host whose nightly dump must keep `weather_forecasts` or evidence data
+(for example a host with no other copy of old NWP forecasts) must set `BACKUP_EXCLUDE_TABLE_DATA` to the
+empty string. Neither env var is forwarded by `docker-compose.yml`; add a host overlay that forwards it to
+the backup worker (as `SAPPHIRE_BACKUP_DUMP_TIMEOUT_S` is in `docker-compose.macmini.yml`):
+
+```yaml
+# docker-compose.<host>.yml, added with -f after docker-compose.yml
+services:
+  prefect-worker-backup:
+    environment:
+      BACKUP_EXCLUDE_TABLE_DATA: ""   # dump everything
+      # BACKUP_KEEP_COUNT: "2"        # optional: keep more copies
+```
+
+Hosts managed by `tools/deployment_profile.py` need that overlay setting declared there first.
+
+**What the nightly dump is not.** It is not the evidence backup for a publication host. The publication gate
+reads only the separate protected backup (`backup-<UUID>.dump`, written by `ops/evidence_backup_host.py`, a
+full dump with its own restore proof). The nightly `sapphire_*.dump` is only checked by the watchdog for
+freshness (newest file with size > 0). `scripts/restore-rehearsal.sh` detects a slim dump (no
+`TABLE DATA public forecast_evidence_blobs` entry), prints a note that the evidence chain is not checked,
+and fails loudly if evidence verification was requested for it; full dumps are verified exactly as before.
+
+On the Mac mini staging host there is no separate backup volume: the backups folder is a plain
+directory on the internal disk, so every retained dump counts against the same disk the
+database lives on.
+
 ## Protected forecast-evidence backup (Plan 340 T2)
 
-The existing seven-copy `backup-database` Prefect flow remains the short-term operational
-backup. It does not prove preservation of forecast evidence or runtime image bytes. For
+The existing `backup-database` Prefect flow (see § Nightly database dump below) remains the
+short-term operational backup. By default it is a slim dump with no forecast-evidence data, so it
+never counts as evidence preservation and no publication gate reads it. For
 CHWRR publication, run the host-side `uv run python -m sapphire_flow.ops.evidence_backup_host`
 on a daily host schedule with `backup --target <protected-directory>
 --database-volume <host-postgres-volume-path>` from the deployed checkout. The target
