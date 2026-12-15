@@ -699,6 +699,36 @@ class TestRatingPairingRaces:
         assert response.json()["rating_curve_id"] == str(first)
         assert len(calls) == 1
 
+    @pytest.mark.parametrize("route", ["preview", "add", "change"])
+    def test_the_curve_read_runs_under_the_preview_statement_timeout(
+        self,
+        env: Env,
+        session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        route: str,
+    ) -> None:
+        rid = _add(session, env.s447, _body()).json()["id"]
+        real = DiagnosisReader.curves
+        seen: list[str] = []
+
+        def watching(self: DiagnosisReader, sid: StationId) -> list[RatingCurve]:
+            seen.append(str(self._conn.scalar(sa.text("SHOW statement_timeout"))))  # noqa: SLF001
+            return real(self, sid)
+
+        monkeypatch.setattr(DiagnosisReader, "curves", watching)
+        base = BASE.format(sid=env.s447)
+        stale = {"preview_digest": "a" * 64, "acknowledge_offset_zero": True}
+        body = _body(valid_from="2026-02-01T00:00:00Z")
+        response = {
+            "preview": lambda: session.client.post(base + "/preview", json=body),
+            "add": lambda: session.client.post(base, json=body | stale),
+            "change": lambda: session.client.post(
+                base + f"/{rid}/change", json=body | stale
+            ),
+        }[route]()
+        assert response.status_code in (200, 409), response.text
+        assert seen == ["20s"]
+
     def test_a_table_deleted_after_the_preview_is_a_stale_preview_409(
         self,
         env: Env,

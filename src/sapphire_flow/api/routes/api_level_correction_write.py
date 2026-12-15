@@ -143,12 +143,18 @@ def _record_from(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
-def _digest_of(
-    conn: sa.Connection, record: LevelCorrection, curves: Sequence[RatingCurve]
-) -> str:
+def _read_curves(conn: sa.Connection, sid: StationId) -> list[RatingCurve]:
+    """The request's single curve read, under the preview statement timeout (set
+    first, so the read and the digest queries are both bounded)."""
     conn.execute(
         sa.text(f"SET LOCAL statement_timeout = '{_PREVIEW_STATEMENT_TIMEOUT}'")
     )
+    return DiagnosisReader(conn).curves(sid)
+
+
+def _digest_of(
+    conn: sa.Connection, record: LevelCorrection, curves: Sequence[RatingCurve]
+) -> str:
     try:
         return preview_digest(DiagnosisReader(conn), record, curves)
     except DiagnosisLimitError as exc:
@@ -320,7 +326,7 @@ def preview_level_correction(
 ) -> PreviewDigest:
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
-    curves = DiagnosisReader(conn).curves(sid)
+    curves = _read_curves(conn, sid)
     digest = _digest_of(conn, record, curves)
     curve = active_curve(curves)
     return PreviewDigest(
@@ -349,7 +355,7 @@ def add_level_correction(
 ) -> LevelCorrectionRecord:
     sid = _correcting_station(station_id, principal, conn)
     record = _record_from(body, sid, person=_person(principal, conn), now=now)
-    curves = DiagnosisReader(conn).curves(sid)
+    curves = _read_curves(conn, sid)
     _verified(conn, record, body, curves)
     record = _paired(record, curves)
 
@@ -431,7 +437,7 @@ def change_level_correction(
     existing = _existing(conn, sid, record_id)
     person = _person(principal, conn)
     record = _record_from(body, sid, person=person, now=now)
-    curves = DiagnosisReader(conn).curves(sid)
+    curves = _read_curves(conn, sid)
     _verified(conn, record, body, curves)
     record = _paired(record, curves)
     stamp = ensure_utc(now)

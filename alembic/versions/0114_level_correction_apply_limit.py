@@ -12,7 +12,9 @@ not asserted: `REVOKE ALL FROM PUBLIC` then `GRANT EXECUTE TO sapphire_worker` (
 role exists), so a `--no-acl` restore state does not matter here.
 
 Both directions refuse while captured evidence (`rating_derived_discharge`,
-`provisional_discharges`) carries a `level_correction` offset above 1 m: the history
+`provisional_discharges`) could be applied differently by the 1 m and 4 m clamp (offset
+or end offset above 1 m, or offset plus slope times the largest pivot-to-range distance
+above 1 m): the history
 reader recomputes from stored evidence, so the value would change silently (upgrade) or
 the 1 m validator restored by 0113's downgrade would reject it on read. Live
 `level_corrections` rows above 1 m do not block this downgrade (0113's own downgrade
@@ -119,22 +121,35 @@ LOCK TABLE public.rating_derived_discharge, public.provisional_discharges
 """
 
 
+def _num(key: str) -> str:
+    return (
+        f"(CASE WHEN jsonb_typeof(x.lc->'{key}') = 'number' "
+        f"THEN (x.lc->>'{key}')::float8 END)"
+    )
+
+
+# The largest residual the 1 m clamp could have cut: the offset (or end offset) plus the
+# slope times the largest distance from the pivot inside the evidence's own range (the
+# applied stage is clamped to that range, so this is an upper bound for every stage).
+_REACH = (
+    f"abs({_num('offset_m')}) + abs(coalesce({_num('slope')}, 0)) * coalesce("
+    f"greatest(abs({_num('range_min_m')} - coalesce({_num('pivot_stage_m')}, 0)), "
+    f"abs({_num('range_max_m')} - coalesce({_num('pivot_stage_m')}, 0))), 0)"
+)
+
+
 def _refuse_large_evidence(direction: str) -> str:
     def large(table: str) -> str:
-        return f"""EXISTS (SELECT 1 FROM public.{table} t
-        WHERE (jsonb_typeof(t.content::jsonb->'level_correction'->'offset_m')
-                   = 'number'
-               AND abs((t.content::jsonb->'level_correction'->>'offset_m')::float8) > 1)
-           OR (jsonb_typeof(t.content::jsonb->'level_correction'->'offset_end_m')
-                   = 'number'
-               AND abs((t.content::jsonb->'level_correction'->>'offset_end_m')::float8)
-                   > 1))"""
+        return f"""EXISTS (SELECT 1 FROM public.{table} t,
+        LATERAL (SELECT t.content::jsonb->'level_correction' AS lc) x
+        WHERE x.lc IS NOT NULL
+          AND (abs({_num("offset_end_m")}) > 1 OR {_REACH} > 1))"""
 
     return f"""
 DO $$ BEGIN
     IF {large("rating_derived_discharge")} OR {large("provisional_discharges")} THEN
         RAISE EXCEPTION
-            'captured evidence has an offset above 1 m; {direction} refused';
+            'captured evidence differs under the 4 m clamp; {direction} refused';
     END IF;
 END $$;
 """
