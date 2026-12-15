@@ -124,7 +124,7 @@ MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
 
 # Reviewed workflow bytes bind names to actual commands, action pins and inputs.
 # Update only with the workflow and the producer inventory drift tests.
-WORKFLOW_SHA256 = "87739f5a1d163d3e0ef2a974d573eea3805a73b5cd596db440dd193828823f65"
+WORKFLOW_SHA256 = "a6b19f55b492db71dd99d064bf3d775dc34c965b85ff4abaed7b283737bb0e5b"
 
 
 def require_workflow(root: Path) -> None:
