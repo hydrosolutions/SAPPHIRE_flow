@@ -125,7 +125,7 @@ def test_build_inputs_are_python_312_and_docker_314_compatible() -> None:
     assert 'requires-python = ">=3.12"' in pyproject
     expected_base = (
         "python:3.14.11-slim@sha256:"
-        "4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0"
+        "03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e"
     )
     assert dockerfile.count(f"FROM {expected_base}") == 2
 
