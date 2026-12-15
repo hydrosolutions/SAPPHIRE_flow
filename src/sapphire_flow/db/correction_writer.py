@@ -21,6 +21,7 @@ WRITER_ROLE: Final = "sapphire_correction_writer"
 PASSWORD_FILE_ENV: Final = "SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE"
 STATEMENT_TIMEOUT_MS: Final = 5_000
 LOCK_TIMEOUT_MS: Final = 2_000
+POOL_TIMEOUT_S: Final = 5
 
 
 def build_writer_engine() -> sa.Engine | None:
@@ -40,6 +41,7 @@ def build_writer_engine() -> sa.Engine | None:
         url,
         pool_size=2,
         max_overflow=1,
+        pool_timeout=POOL_TIMEOUT_S,
         pool_pre_ping=True,
         connect_args={
             "options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS} "

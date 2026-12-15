@@ -1490,7 +1490,17 @@ cannot tell which person wrote, so `requested_by` and the audit actor come from 
 says `attribution: application_asserted`. Every write route requires a signed-in person (`require_human_principal`) plus the
 `correct` station grant (and `review`); per-station grants are application-level, the database enforces tenant `chwrr`
 only. `acknowledge_offset_zero` is required on add and change; it is honoured only where no confirmed feed offset is
-recorded, and the audit row records it.
+recorded, and the audit row records it. The bootstrap ends writer sessions first, then (under `lock_timeout` 2 s) sets
+NOLOGIN and clears the password, then sweeps again, and unlinks any large object the role owns (as for the operator); it
+also revokes any role that holds membership in the writer. The pool waits at most 5 s for a connection, and a pool timeout
+or a database connection failure answers 503. The downgrade of `0112` also sets the writer NOLOGIN, clears its password
+and revokes its table and sequence privileges before the guards revert.
+
+Known limits (MVP, accepted): (1) the writer password is passed to `psql` as a command-line variable at bootstrap, so it is
+visible in the process list of the `init` container for the duration of the run, the same accepted limit as the operator
+role; (2) the `check_human_publish_grant` replacement reads grants after taking a row lock on the user, which is sound under
+the default READ COMMITTED isolation that every grant writer here uses (no grant path sets REPEATABLE READ); a caller that
+opened its own REPEATABLE READ transaction could see a stale snapshot, so do not change grants that way.
 
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the

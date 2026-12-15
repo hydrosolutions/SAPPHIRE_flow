@@ -114,6 +114,47 @@ class TestGuardPredicate:
             )
         assert "correction writer" not in str(body)
 
+    def test_downgrade_disables_a_provisioned_writer(self, engine: sa.Engine) -> None:
+        command.upgrade(Config("alembic.ini"), "0112")
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("CREATE ROLE sapphire_correction_writer LOGIN PASSWORD 'pw'")
+            )
+            conn.execute(
+                sa.text(
+                    "GRANT SELECT, INSERT ON level_corrections, audit_log "
+                    "TO sapphire_correction_writer"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "GRANT UPDATE (valid_to) ON level_corrections "
+                    "TO sapphire_correction_writer"
+                )
+            )
+        command.downgrade(Config("alembic.ini"), "0111")
+        with engine.connect() as conn:
+            login, no_password = conn.execute(
+                sa.text(
+                    "SELECT rolcanlogin, rolpassword IS NULL FROM pg_authid "
+                    "WHERE rolname = 'sapphire_correction_writer'"
+                )
+            ).one()
+            grants = conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM information_schema.role_table_grants "
+                    "WHERE grantee = 'sapphire_correction_writer'"
+                )
+            )
+            columns = conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM information_schema.role_column_grants "
+                    "WHERE grantee = 'sapphire_correction_writer' "
+                    "AND table_name = 'level_corrections'"
+                )
+            )
+        assert (login, no_password, grants, columns) == (False, True, 0, 0)
+
 
 class TestCorrectGrant:
     def test_existing_grants_survive_the_upgrade(self, engine: sa.Engine) -> None:
@@ -181,6 +222,30 @@ class TestCorrectGrant:
                 HumanPermission.PUBLISH,
             ):
                 store.grant(user, station, permission, now=_NOW)
+        with (
+            pytest.raises(sa.exc.IntegrityError, match="requires review grant"),
+            engine.begin() as conn,
+        ):
+            conn.execute(
+                sa.text(
+                    "DELETE FROM human_station_grants WHERE user_id = :u "
+                    "AND permission = 'review'"
+                ),
+                {"u": user},
+            )
+
+    @pytest.mark.parametrize(
+        "dependent", [HumanPermission.CORRECT, HumanPermission.PUBLISH]
+    )
+    def test_deleting_review_while_only_one_dependent_grant_exists_is_refused(
+        self, engine: sa.Engine, dependent: HumanPermission
+    ) -> None:
+        command.upgrade(Config("alembic.ini"), "0112")
+        station, user = _station_and_user(engine)
+        with engine.begin() as conn:
+            store = PgHumanIdentityStore(conn)
+            store.grant(user, station, HumanPermission.REVIEW, now=_NOW)
+            store.grant(user, station, dependent, now=_NOW)
         with (
             pytest.raises(sa.exc.IntegrityError, match="requires review grant"),
             engine.begin() as conn,

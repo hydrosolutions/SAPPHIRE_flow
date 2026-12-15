@@ -202,21 +202,32 @@ SELECT EXISTS (
 \endif
 
 -- ── sapphire_correction_writer: safe state (Stage 2 M2-write, sign-in plan R5) ──
--- The writer login is OFF by default. Every bootstrap first sets the role (if it
--- exists) NOLOGIN and ends its open sessions; the convergence block below turns
--- login back on only when the writer overlay supplied a password. Unlike the
--- operator, the writer holds no privilege that could abort a preflight, so no
--- retry rounds are needed: NOLOGIN is committed before the sessions are ended.
+-- The writer login is OFF by default. Every bootstrap first ends the role's open
+-- sessions, then (bounded by a lock timeout) disables login and clears the
+-- password, then sweeps for sessions opened in between; the convergence block
+-- below turns login back on only when the writer overlay supplied a password.
+-- Unlike the operator, the writer holds no privilege that could abort a
+-- preflight, so no retry rounds are needed.
 SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_correction_writer'
 ) AS writer_exists
 \gset
 \if :writer_exists
-    ALTER ROLE sapphire_correction_writer NOLOGIN;
     SELECT count(pg_catalog.pg_terminate_backend(pid)) AS writer_terminated
     FROM pg_catalog.pg_stat_activity
     WHERE usename = 'sapphire_correction_writer'
       AND pid <> pg_catalog.pg_backend_pid();
+    SET lock_timeout = '2s';
+    ALTER ROLE sapphire_correction_writer NOLOGIN PASSWORD NULL;
+    RESET lock_timeout;
+    SELECT count(pg_catalog.pg_terminate_backend(pid)) AS writer_terminated
+    FROM pg_catalog.pg_stat_activity
+    WHERE usename = 'sapphire_correction_writer'
+      AND pid <> pg_catalog.pg_backend_pid();
+    -- A persistent large object (lo_creat is PUBLIC) would abort the ownership
+    -- preflight below, as for the operator above.
+    SELECT pg_catalog.lo_unlink(oid) FROM pg_catalog.pg_largeobject_metadata
+    WHERE lomowner = 'sapphire_correction_writer'::regrole;
 \endif
 
 -- psql client-side variables `:'api_password'` / `:'worker_password'` are
@@ -1345,6 +1356,12 @@ END $$;
 SET lock_timeout = '10s';
 DROP OWNED BY sapphire_correction_writer;
 RESET lock_timeout;
+SELECT format('REVOKE sapphire_correction_writer FROM %I', member.rolname)
+FROM pg_catalog.pg_auth_members am
+JOIN pg_catalog.pg_roles granted ON granted.oid = am.roleid
+JOIN pg_catalog.pg_roles member ON member.oid = am.member
+WHERE granted.rolname = 'sapphire_correction_writer'
+\gexec
 GRANT CONNECT ON DATABASE sapphire TO sapphire_correction_writer;
 GRANT USAGE ON SCHEMA public TO sapphire_correction_writer;
 

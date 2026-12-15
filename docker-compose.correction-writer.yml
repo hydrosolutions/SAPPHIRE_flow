@@ -4,7 +4,9 @@
 #
 # Enable (after the sign-in activation, sign-in plan M5):
 #   printf '%s' "$(openssl rand -base64 33)" > ./secrets/sapphire_correction_writer_db_password
-#   chmod 600 ./secrets/sapphire_correction_writer_db_password
+#   (permissions: host-specific, see docs/standards/security.md, `./secrets/` row of
+#   the VM hardening table: chmod 600 root-owned on on-prem hosts; on Linux cloud
+#   hosts directory 750 root:docker and file 644)
 #   docker compose -f docker-compose.yml [-f <host overlay>] \
 #       -f docker-compose.correction-writer.yml up -d
 # `init` reads the secret and sets LOGIN and the password; `api` reads it to open its

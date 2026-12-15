@@ -21,6 +21,8 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.pool import NullPool
 
 from sapphire_flow.api import app
@@ -295,26 +297,29 @@ class TestWriterLoginDisabled:
     def test_every_write_route_is_404_while_the_writer_is_not_enabled(
         self,
         env: Env,
-        clean: None,  # noqa: ARG002
+        session: Session,
     ) -> None:
-        session = Session(env, writer_enabled=False).as_person(env.correct)
-        try:
-            rid = uuid4()
-            digest = "a" * 64
-            full = _body() | {"preview_digest": digest, "acknowledge_offset_zero": True}
-            responses = [
-                session.client.post(BASE.format(sid=env.s447), json=full),
-                session.client.post(
-                    BASE.format(sid=env.s447) + f"/{rid}/end",
-                    json={"valid_to": "2026-03-01T00:00:00Z", "reason": "x"},
-                ),
-                session.client.post(
-                    BASE.format(sid=env.s447) + f"/{rid}/change", json=full
-                ),
-            ]
-        finally:
-            session.close()
+        rid = _add(session, env.s447, _body()).json()["id"]
+        digest = _preview(session, env.s447, _body(valid_from="2026-02-01T00:00:00Z"))
+        full = _body(valid_from="2026-02-01T00:00:00Z") | {
+            "preview_digest": digest,
+            "acknowledge_offset_zero": True,
+        }
+        app.state.correction_writer_engine = None
+        responses = [
+            session.client.post(BASE.format(sid=env.s447), json=full),
+            session.client.post(
+                BASE.format(sid=env.s447) + f"/{rid}/end",
+                json={"valid_to": "2026-03-01T00:00:00Z", "reason": "x"},
+            ),
+            session.client.post(
+                BASE.format(sid=env.s447) + f"/{rid}/change", json=full
+            ),
+        ]
         assert [r.status_code for r in responses] == [404, 404, 404]
+        assert [
+            r.valid_to for r in env.rows("SELECT valid_to FROM level_corrections")
+        ] == [None]
 
     def test_the_preview_does_not_need_the_writer(
         self,
@@ -689,6 +694,17 @@ class TestChange:
         assert payload["ended"]["valid_to"] == payload["created"]["valid_from"]
         assert payload["created"]["offset_m"] == 0.05
 
+    def test_a_change_that_would_end_the_old_record_in_the_past_is_refused(
+        self, env: Env, session: Session
+    ) -> None:
+        rid = _add(session, env.s447, _body()).json()["id"]
+        response = self._change(
+            session, env.s447, rid, _body(valid_from="2026-01-10T00:00:00Z")
+        )
+        assert response.status_code == 422
+        rows = env.rows("SELECT id, valid_to FROM level_corrections")
+        assert [(str(r.id), r.valid_to) for r in rows] == [(rid, None)]
+
     def test_a_failure_after_the_end_leaves_the_old_record_open(
         self, env: Env, session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -730,6 +746,30 @@ class TestLockTimeout:
         finally:
             holder.close()
         assert response.status_code == 503
+
+
+class TestWriterPoolExhaustion:
+    def test_a_pool_timeout_or_a_lost_connection_answers_503(
+        self, env: Env, session: Session
+    ) -> None:
+        class _Exhausted:
+            def __init__(self, error: Exception) -> None:
+                self._error = error
+
+            def begin(self) -> None:
+                raise self._error
+
+        digest = _preview(session, env.s447, _body())
+        body = _body() | {"preview_digest": digest, "acknowledge_offset_zero": True}
+        for error in (
+            PoolTimeoutError("QueuePool limit reached"),
+            OperationalError("connect", {}, Exception("server closed")),
+        ):
+            app.state.correction_writer_engine = _Exhausted(error)
+            assert (
+                session.client.post(BASE.format(sid=env.s447), json=body).status_code
+                == 503
+            )
 
 
 def test_the_api_role_stays_read_only(env: Env) -> None:

@@ -190,6 +190,41 @@ class TestLoginDisabledByDefault:
             == 0
         )
 
+    def test_a_stale_inbound_membership_and_a_stale_large_object_are_removed(
+        self, db: WriterDb
+    ) -> None:
+        with db.owner.begin() as conn:
+            conn.execute(sa.text("CREATE ROLE stale_holder NOLOGIN"))
+            conn.execute(sa.text("GRANT sapphire_correction_writer TO stale_holder"))
+        writer = db.writer()
+        try:
+            with writer.begin() as conn:
+                conn.execute(sa.text("SELECT lo_creat(-1)"))
+            assert db.scalar(
+                "SELECT count(*) FROM pg_largeobject_metadata "
+                "WHERE lomowner = 'sapphire_correction_writer'::regrole"
+            )
+            db.bootstrap()
+            assert (
+                db.scalar(
+                    "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r "
+                    "ON r.oid = m.roleid "
+                    "WHERE r.rolname = 'sapphire_correction_writer'"
+                )
+                == 0
+            )
+            assert (
+                db.scalar(
+                    "SELECT count(*) FROM pg_largeobject_metadata "
+                    "WHERE lomowner = 'sapphire_correction_writer'::regrole"
+                )
+                == 0
+            )
+        finally:
+            writer.dispose()
+            with db.owner.begin() as conn:
+                conn.execute(sa.text("DROP ROLE IF EXISTS stale_holder"))
+
 
 _EXPECTED_TABLE_PRIVILEGES = {
     ("audit_log", "INSERT"),

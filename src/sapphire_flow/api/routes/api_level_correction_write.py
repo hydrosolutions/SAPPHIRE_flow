@@ -21,7 +21,8 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from sapphire_flow.api.deps import get_connection, get_observation_clock
 from sapphire_flow.api.human_auth import require_human_principal
@@ -192,7 +193,15 @@ def _write(
             raise HTTPException(
                 status_code=403, detail="The database refused this correction."
             ) from None
+        if isinstance(exc, OperationalError) and state is None:
+            raise HTTPException(
+                status_code=503, detail="The database is unavailable; try again."
+            ) from None
         raise
+    except PoolTimeoutError:
+        raise HTTPException(
+            status_code=503, detail="The database is busy; try again."
+        ) from None
 
 
 def _audit(
@@ -378,6 +387,11 @@ def change_level_correction(
     record = _record_from(body, sid, person=person, now=now)
     _verified(conn, record, body)
     stamp = ensure_utc(now)
+    if record.valid_from < stamp and record.method != "linear_time":
+        raise HTTPException(
+            status_code=422,
+            detail="A correction cannot be ended in the past; add a new one instead.",
+        )
 
     def action(wconn: sa.Connection) -> LevelCorrection:
         store = PgLevelCorrectionStore(wconn)

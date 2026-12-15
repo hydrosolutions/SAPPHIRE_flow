@@ -177,6 +177,20 @@ BEGIN
  END IF;
 END $$
 """)
+    # The writer exists only with these guards; take its login and tables away
+    # first so the operator-only guards never face a provisioned writer.
+    op.execute("""
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sapphire_correction_writer') THEN
+  ALTER ROLE sapphire_correction_writer NOLOGIN PASSWORD NULL;
+  REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public
+   FROM sapphire_correction_writer;
+  REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public
+   FROM sapphire_correction_writer;
+ END IF;
+END $$
+""")
     op.execute(_grant_function("'publish'"))
     op.execute(
         "ALTER TABLE human_station_grants "
