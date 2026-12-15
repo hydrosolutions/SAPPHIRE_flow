@@ -21,6 +21,7 @@ ALLOWED = {
     "reference_discharge_deliveries": {
         "db/metadata.py",
         "store/reference_discharge_store.py",
+        "api/level_correction_diagnosis.py",  # preview digest: delivery ids only
         "api/routes/tables.py",
     },
     "reference_daily_discharge": {
