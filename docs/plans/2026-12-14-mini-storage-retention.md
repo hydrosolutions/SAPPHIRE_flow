@@ -44,6 +44,12 @@ Growth that matters: about 4 GB/day in the database. At that rate 200 GB lasts r
 - **T4. Disk alert.** The watchdog warns at 80 % and 90 % used and names the biggest contributor. Exit: a test that fires on a fake low-space reading.
 - **T5. Re-measure.** 14 days after T0 to T4, repeat the table above and write the result into this plan.
 
+## Finding 2026-12-15: deleted backup dumps are still held open (the 'missing terabytes')
+`lsof +L1` on the mini shows 14 backup dumps that were deleted (by retention, and by hand) but are still open in the process that runs the Docker virtual machine (`com.apple.Virtualization.VirtualMachine`, up 24 days): the nightly dumps of 2026-11-19 to 12-01 and the 12-15 dump, 2.28 TB in total. Their space is not returned to the disk until that process closes them. This matches the 2026-08-12 observation (3.7 TB used, 288 GB visible). No process inside the VM holds them (scanned with a privileged container using the host process namespace); dropping the VM's inode cache and recreating the backup container did not release them.
+- Consequence: deleting dumps (retention or by hand) does not free disk on this host until Docker Desktop is restarted. Restarting Docker Desktop returns the space at once; the containers come back by themselves (restart policy unless-stopped). Docker Desktop cannot be started from an SSH session (macOS refuses to launch a GUI app there), so the restart is done at the machine or by screen sharing.
+- Open: whether the leak recurs with every prune of the nightly dump (the bind mount of the backup folder into the VM). After the restart, run one backup and one prune, then re-check `lsof +L1`; if the held files come back, move the dump target to a place the VM does not share through the file-sharing layer (named volume or a mounted external disk) before relying on retention.
+- T0 order after this finding: restart Docker Desktop first (frees up to 2.28 TB), then re-measure everything above, because every free-space number in this plan is understated until then.
+
 ## Not in scope
 Nepal host, backups of the two tables (owner decision), moving to a larger disk (an option under D-A, not decided here).
 
