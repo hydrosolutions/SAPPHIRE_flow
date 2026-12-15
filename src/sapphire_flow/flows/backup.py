@@ -124,7 +124,41 @@ def _resolve_exclude_table_data(explicit: tuple[str, ...] | None) -> tuple[str, 
             f"([a-z_][a-z0-9_]*), got {bad!r}"
         )
         raise BackupConfigError(msg)
-    return tuple(dict.fromkeys(names))
+    unique = tuple(dict.fromkeys(names))
+    _require_fk_closed(unique)
+    return unique
+
+
+def _require_fk_closed(names: tuple[str, ...]) -> None:
+    """Every table must exist, and every table referencing an excluded table
+    must be excluded too. A restore of a dump that breaks this aborts at the
+    foreign key, so it is refused up front rather than found at restore time."""
+    from sapphire_flow.db.metadata import metadata
+
+    unknown = sorted(set(names) - set(metadata.tables))
+    if unknown:
+        msg = (
+            f"{EXCLUDE_TABLE_DATA_ENV} names tables that do not exist: {unknown!r}; "
+            "pg_dump would silently match nothing"
+        )
+        raise BackupConfigError(msg)
+    excluded = set(names)
+    missing = sorted(
+        {
+            table.name: None
+            for table in metadata.tables.values()
+            if table.name not in excluded
+            for fk in table.foreign_keys
+            if fk.column.table.name in excluded
+        }
+    )
+    if missing:
+        msg = (
+            f"{EXCLUDE_TABLE_DATA_ENV} is not closed under foreign keys: "
+            f"{missing!r} reference excluded tables, so a restore of the dump "
+            f"would fail. Add them to the list, or set it empty. Got {list(names)!r}"
+        )
+        raise BackupConfigError(msg)
 
 
 def _read_backup_password(password_file_path: str) -> str:
@@ -206,14 +240,28 @@ DUMP_TIMEOUT_S = 7200.0  # Default 2 h ceiling; a deployment may raise it via en
 DUMP_TIMEOUT_ENV = "SAPPHIRE_BACKUP_DUMP_TIMEOUT_S"
 KEEP_COUNT_ENV = "BACKUP_KEEP_COUNT"
 DEFAULT_KEEP_COUNT = 1
-# Tables whose DATA is left out of the nightly dump (schema is still dumped). The
-# big, re-derivable ones: NWP forecast cache and the forecast-evidence blobs. The
+# Tables whose DATA is left out of the nightly dump (schema is still dumped): the
+# NWP forecast cache and the forecast-evidence data. The set must be CLOSED under
+# foreign-key reference — every table referencing an excluded table is excluded
+# too — or `pg_restore --single-transaction --exit-on-error` aborts when the
+# foreign key cannot find its parent rows. Edges (db/metadata.py):
+#   forecast_evidence.{snapshot,artifact}_sha256 -> forecast_evidence_blobs
+#   forecast_preservation_attestations.forecast_id -> forecast_evidence
+#   forecast_weather_summaries.forecast_id -> forecast_evidence
+#   protected_backup_forecast_proofs.{attestation_id,backup_id,forecast_id}
+#       -> forecast_preservation_attestations
+# `_resolve_exclude_table_data` re-checks this against the live metadata. The
 # protected evidence backup (ops/evidence_backup_host.py) is a separate, full dump.
 EXCLUDE_TABLE_DATA_ENV = "BACKUP_EXCLUDE_TABLE_DATA"
 DEFAULT_EXCLUDE_TABLE_DATA: tuple[str, ...] = (
     "weather_forecasts",
     "forecast_evidence_blobs",
+    "forecast_evidence",
+    "forecast_preservation_attestations",
+    "forecast_weather_summaries",
+    "protected_backup_forecast_proofs",
 )
+_DUMP_SCHEMA = "public"
 _TABLE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 VALIDATE_TIMEOUT_S = 120.0
 LOCK_ACQUIRE_TIMEOUT_S = 30.0
@@ -422,7 +470,10 @@ def _check_headroom(
     if usage.free < required:
         msg = (
             f"insufficient headroom on {backup_dir}: {usage.free} bytes free, "
-            f"need >= {required}"
+            f"need >= {required} (the newest existing dump is {latest_size} "
+            f"bytes, x {HEADROOM_MULTIPLIER} must be free). After switching to "
+            "slim dumps, delete the old full dumps by hand once so the first "
+            "slim dump fits"
         )
         raise BackupHeadroomError(msg)
 
@@ -434,7 +485,7 @@ def _pg_dump_command(
         "pg_dump",
         "--format=custom",
         f"--file={temp_path}",
-        *(f"--exclude-table-data={name}" for name in exclude_table_data),
+        *(f"--exclude-table-data={_DUMP_SCHEMA}.{name}" for name in exclude_table_data),
     ]
 
 
@@ -477,6 +528,7 @@ def _validate_dump(
     timeout_s: float,
     required_toc: re.Pattern[str] = _ACCESS_TOKENS_TOC_RE,
     required_label: str = "TABLE DATA public access_tokens",
+    required_tables: tuple[str, ...] = (),
 ) -> None:
     """``pg_restore --list`` must show an anchored, schema-qualified
     ``TABLE DATA public access_tokens`` entry — direct evidence T1's
@@ -505,6 +557,23 @@ def _validate_dump(
             "pg_restore --list did not report a schema-qualified "
             f"'{required_label}' entry — the dump is not "
             "trusted as complete"
+        )
+        raise BackupValidationError(msg)
+
+    # A table whose data is excluded must still have its structure in the dump.
+    missing = [
+        name
+        for name in required_tables
+        if not re.search(
+            rf"^\d+;\s+\d+\s+\d+\s+TABLE\s+{_DUMP_SCHEMA}\s+{re.escape(name)}\s",
+            result.stdout,
+            re.MULTILINE,
+        )
+    ]
+    if missing:
+        msg = (
+            "pg_restore --list shows no schema-qualified TABLE entry for "
+            f"{missing!r} — the dump lost the structure of excluded tables"
         )
         raise BackupValidationError(msg)
 
@@ -670,8 +739,9 @@ def dump_database_task(
     a single filesystem advisory lock (Plan 162 T3).
 
     Retention keeps ``keep_count`` copies at rest (default 1, env
-    ``BACKUP_KEEP_COUNT``) and never more than ``keep_count + 1`` at any moment
-    (so at most 2 by default: the old copy plus the new one being built). The
+    ``BACKUP_KEEP_COUNT``) and never more than ``max(keep_count, 2)`` at any
+    moment (the pre-prune leaves ``keep_count - 1`` old dumps, at least 1, plus
+    the new one being built; 2 by default). The
     pre-prune before the dump trims to ``max(keep_count - 1, 1)`` — the floor of
     one keeps a still-failing new dump from ever leaving zero backups. The
     count then converges to ``keep_count`` through a prune AFTER the new dump
@@ -680,8 +750,9 @@ def dump_database_task(
     (`BackupConfigError`).
 
     ``exclude_table_data`` (default env ``BACKUP_EXCLUDE_TABLE_DATA``, else
-    ``weather_forecasts`` and ``forecast_evidence_blobs``) lists tables whose
-    rows are left out of the dump; their schema is still dumped."""
+    the weather-forecast and forecast-evidence tables, closed under foreign
+    keys) lists tables whose rows are left out of the dump; their schema is
+    still dumped and validated."""
     keep_count = _resolve_keep_count(keep_count)
     excluded = _resolve_exclude_table_data(exclude_table_data)
     backup_path = Path(backup_dir)
@@ -715,7 +786,9 @@ def dump_database_task(
                 timeout_s=dump_timeout_s,
                 exclude_table_data=excluded,
             )
-            _validate_dump(temp_path, timeout_s=VALIDATE_TIMEOUT_S)
+            _validate_dump(
+                temp_path, timeout_s=VALIDATE_TIMEOUT_S, required_tables=excluded
+            )
             published = _publish(
                 backup_dir=backup_path, temp_path=temp_path, final_path=final_path
             )

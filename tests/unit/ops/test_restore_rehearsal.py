@@ -136,6 +136,12 @@ import pytest
 
 _CONTAINER_ID = "a" * 64
 
+_FULL_DUMP_TOC = (
+    "3421; 0 24610 TABLE DATA public forecast_evidence_blobs sapphire\n"
+    "3422; 0 24611 TABLE DATA public access_tokens sapphire"
+)
+_SLIM_DUMP_TOC = "3422; 0 24611 TABLE DATA public access_tokens sapphire"
+
 _SCRIPT = (
     Path(__file__).parent.parent.parent.parent / "scripts" / "restore-rehearsal.sh"
 )
@@ -159,12 +165,14 @@ def _write_fake_docker(
     seq_last_value: str = "5",
     seq_is_called: str = "t",
     seq_exists: str = "pipeline_health_id_seq",
+    toc_output: str = _FULL_DUMP_TOC,
 ) -> Path:
     """A stateful fake `docker` that recognises the exact subcommands
     restore-rehearsal.sh issues and answers each on its merits, logging
     every invocation (one line per call) so teardown can be asserted on."""
     quoted_createdb_stderr = shlex.quote(createdb_stderr)
     quoted_pg_restore_stderr = shlex.quote(pg_restore_stderr)
+    quoted_toc = shlex.quote(toc_output)
     script = textwrap.dedent(
         f"""\
         #!/bin/bash
@@ -208,6 +216,10 @@ def _write_fake_docker(
                   echo {quoted_createdb_stderr} >&2
                 fi
                 exit {createdb_exit}
+                ;;
+              *"pg_restore --list"*)
+                printf '%s\\n' {quoted_toc}
+                exit 0
                 ;;
               *pg_restore*)
                 if [[ -n {quoted_pg_restore_stderr} ]]; then
@@ -376,6 +388,50 @@ class TestHappyPath:
         assert "PASS" in result.stdout
         assert "access_tokens" in result.stdout
         assert len(_rm_calls(args_log)) == 1, "container was not torn down exactly once"
+
+
+class TestSlimDump:
+    def test_slim_dump_passes_with_a_note_that_evidence_is_not_checked(
+        self, tmp_path: Path
+    ) -> None:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake = _write_fake_docker(
+            bin_dir, tmp_path / "docker-args.log", toc_output=_SLIM_DUMP_TOC
+        )
+        result = _run_script(tmp_path, fake, _dump_file(tmp_path))
+
+        assert result.returncode == 0, result.stderr
+        assert "slim dump" in result.stdout
+        assert "slim dump" in result.stderr
+
+    @pytest.mark.parametrize(
+        "variable",
+        ["SAPPHIRE_EVIDENCE_FORECAST_ID", "SAPPHIRE_PUBLICATION_EXPECTATIONS_FILE"],
+    )
+    def test_evidence_verification_on_a_slim_dump_fails_loudly(
+        self, tmp_path: Path, variable: str
+    ) -> None:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        args_log = tmp_path / "docker-args.log"
+        fake = _write_fake_docker(bin_dir, args_log, toc_output=_SLIM_DUMP_TOC)
+        result = _run_script(
+            tmp_path, fake, _dump_file(tmp_path), extra_env={variable: "x"}
+        )
+
+        assert result.returncode != 0
+        assert "slim dump" in result.stderr
+        assert len(_rm_calls(args_log)) == 1
+
+    def test_full_dump_is_not_reported_as_slim(self, tmp_path: Path) -> None:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake = _write_fake_docker(bin_dir, tmp_path / "docker-args.log")
+        result = _run_script(tmp_path, fake, _dump_file(tmp_path))
+
+        assert result.returncode == 0, result.stderr
+        assert "slim dump" not in result.stdout + result.stderr
 
 
 class TestPgRestoreFailure:
@@ -643,7 +699,7 @@ class TestRestoresIntoFreshDatabase:
         assert result.returncode == 0, result.stderr
 
         assert _first_index(args_log, "createdb") < _first_index(
-            args_log, "pg_restore"
+            args_log, "pg_restore --single-transaction"
         ), "createdb must run before pg_restore"
 
         createdb_argv = _last_exec_argv(args_log, "createdb")
@@ -673,7 +729,7 @@ class TestRestoresIntoFreshDatabase:
             f"after '--'?): {createdb_argv}"
         )
 
-        pg_restore_argv = _last_exec_argv(args_log, "pg_restore")
+        pg_restore_argv = _last_exec_argv(args_log, "pg_restore --single-transaction")
         assert _flag_value(pg_restore_argv, "-d") == created_db, (
             f"pg_restore's -d target {_flag_value(pg_restore_argv, '-d')!r} "
             f"does not match the database createdb created ({created_db!r})"
@@ -713,7 +769,7 @@ class TestPgRestoreNoOwnerNoAcl:
         result = _run_script(tmp_path, fake, _dump_file(tmp_path))
 
         assert result.returncode == 0, result.stderr
-        pg_restore_argv = _last_exec_argv(args_log, "pg_restore")
+        pg_restore_argv = _last_exec_argv(args_log, "pg_restore --single-transaction")
         assert "--no-owner" in pg_restore_argv, pg_restore_argv
         assert "--no-acl" in pg_restore_argv, pg_restore_argv
 

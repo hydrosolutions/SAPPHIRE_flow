@@ -44,6 +44,12 @@ _TOC_WITH_ACCESS_TOKENS = """;
 ;     Format: CUSTOM
 ;
 217; 1259 24610 TABLE public access_tokens sapphire_backup
+218; 1259 24620 TABLE public weather_forecasts sapphire_backup
+219; 1259 24621 TABLE public forecast_evidence_blobs sapphire_backup
+220; 1259 24622 TABLE public forecast_evidence sapphire_backup
+221; 1259 24623 TABLE public forecast_preservation_attestations sapphire_backup
+222; 1259 24624 TABLE public forecast_weather_summaries sapphire_backup
+223; 1259 24625 TABLE public protected_backup_forecast_proofs sapphire_backup
 3421; 0 24610 TABLE DATA public access_tokens sapphire_backup
 3422; 0 24612 TABLE DATA public access_token_stations sapphire_backup
 3500; 0 0 ACL public access_tokens sapphire_backup
@@ -674,6 +680,20 @@ class TestValidPublishedArtifactsRejectsDecoys:
 
 
 class TestCheckHeadroom:
+    def test_error_says_how_to_make_room_for_the_first_slim_dump(
+        self, tmp_path: Path
+    ) -> None:
+        existing = tmp_path / "sapphire_20260101_000000_00000001.dump"
+        existing.write_bytes(b"x" * 1000)
+        usage = SimpleNamespace(total=10**12, used=10**12 - 5, free=5)
+
+        with pytest.raises(BackupHeadroomError) as exc:
+            backup_mod._check_headroom(tmp_path, disk_usage=lambda _p: usage)
+
+        message = str(exc.value)
+        assert f"x {backup_mod.HEADROOM_MULTIPLIER}" in message
+        assert "delete the old full dumps by hand" in message
+
     def test_raises_when_free_below_floor(self, tmp_path: Path) -> None:
         def _fake_usage(_path: str) -> object:
             class _U:
@@ -1202,6 +1222,23 @@ class TestRetentionKeepsOneCopyAndPeaksAtTwo:
         assert seen_at_dump == [2]
         assert len(list(backup_dir.glob("sapphire_*.dump*"))) == 1
 
+    def test_new_dump_survives_the_prune_even_when_a_stray_file_is_newer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A published-looking file with a NEWER mtime than the new dump (clock
+        skew, a manual copy) sorts after it; the prune must still keep the dump
+        this run just published."""
+        _set_backup_env(monkeypatch, tmp_path)
+        backup_dir = tmp_path / "backups"
+        stray = _seed_old_dump(backup_dir)
+        os.utime(stray, (4_000_000_000, 4_000_000_000))
+
+        with _patch_subprocess_run(_dispatch_fake_subprocess_run().side_effect):
+            published = dump_database_task.fn(str(backup_dir), keep_count=1)
+
+        assert Path(published).exists()
+        assert not stray.exists()
+
     def test_failed_dump_leaves_the_old_copy_and_no_new_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1357,8 +1394,12 @@ class TestKeepCountResolution:
 
 
 _EXPECTED_DEFAULT_EXCLUSIONS = [
-    "--exclude-table-data=weather_forecasts",
-    "--exclude-table-data=forecast_evidence_blobs",
+    "--exclude-table-data=public.weather_forecasts",
+    "--exclude-table-data=public.forecast_evidence_blobs",
+    "--exclude-table-data=public.forecast_evidence",
+    "--exclude-table-data=public.forecast_preservation_attestations",
+    "--exclude-table-data=public.forecast_weather_summaries",
+    "--exclude-table-data=public.protected_backup_forecast_proofs",
 ]
 
 
@@ -1370,6 +1411,10 @@ class TestExcludeTableDataResolution:
         assert backup_mod._resolve_exclude_table_data(None) == (
             "weather_forecasts",
             "forecast_evidence_blobs",
+            "forecast_evidence",
+            "forecast_preservation_attestations",
+            "forecast_weather_summaries",
+            "protected_backup_forecast_proofs",
         )
 
     def test_explicitly_empty_env_excludes_nothing(
@@ -1381,8 +1426,56 @@ class TestExcludeTableDataResolution:
     def test_env_list_is_parsed_and_trimmed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, " a_table , b2 ")
-        assert backup_mod._resolve_exclude_table_data(None) == ("a_table", "b2")
+        monkeypatch.setenv(
+            backup_mod.EXCLUDE_TABLE_DATA_ENV, " audit_log , rejected_forecasts "
+        )
+        assert backup_mod._resolve_exclude_table_data(None) == (
+            "audit_log",
+            "rejected_forecasts",
+        )
+
+    def test_default_set_is_closed_under_foreign_key_reference(self) -> None:
+        """Every table with a foreign key into an excluded table is excluded
+        too: otherwise `pg_restore --single-transaction --exit-on-error` aborts
+        at the constraint. Computed from the live metadata, so a future foreign
+        key into these tables fails here instead of at a restore."""
+        from sapphire_flow.db.metadata import metadata
+
+        excluded = set(backup_mod.DEFAULT_EXCLUDE_TABLE_DATA)
+        referencing = {
+            table.name
+            for table in metadata.tables.values()
+            for fk in table.foreign_keys
+            if fk.column.table.name in excluded
+        }
+        assert referencing <= excluded
+        assert excluded <= set(metadata.tables)
+
+    def test_list_missing_a_referencing_table_is_rejected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            backup_mod.EXCLUDE_TABLE_DATA_ENV,
+            "weather_forecasts,forecast_evidence_blobs",
+        )
+        with pytest.raises(BackupConfigError, match="forecast_evidence") as exc:
+            backup_mod._resolve_exclude_table_data(None)
+        assert "not closed under foreign keys" in str(exc.value)
+
+    def test_explicit_parameter_is_checked_like_the_env(self) -> None:
+        with pytest.raises(BackupConfigError, match="not closed"):
+            backup_mod._resolve_exclude_table_data(("forecast_evidence_blobs",))
+
+    def test_unknown_table_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "no_such_table")
+        with pytest.raises(BackupConfigError, match="do not exist"):
+            backup_mod._resolve_exclude_table_data(None)
+
+    def test_leaf_table_can_be_excluded_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "weather_forecasts")
+        assert backup_mod._resolve_exclude_table_data(None) == ("weather_forecasts",)
 
     @pytest.mark.parametrize(
         "bad",
@@ -1495,32 +1588,72 @@ class TestValidationWithExcludedData:
     def test_dump_without_excluded_tables_data_still_validates(
         self, tmp_path: Path
     ) -> None:
-        toc = (
-            "217; 1259 1 TABLE public weather_forecasts sapphire\n"
-            "218; 1259 2 TABLE public forecast_evidence_blobs sapphire\n"
-            "3421; 0 24610 TABLE DATA public access_tokens sapphire_backup\n"
+        dump = tmp_path / "x.dump.tmp"
+        dump.write_bytes(b"x")
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake.side_effect):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
+
+    def test_dump_that_lost_an_excluded_tables_structure_is_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        toc = _TOC_WITH_ACCESS_TOKENS.replace(
+            "218; 1259 24620 TABLE public weather_forecasts sapphire_backup\n", ""
         )
         dump = tmp_path / "x.dump.tmp"
         dump.write_bytes(b"x")
         fake = _dispatch_fake_subprocess_run(toc_output=toc)
 
-        with _patch_subprocess_run(fake.side_effect):
-            backup_mod._validate_dump(dump, timeout_s=5.0)
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError, match="weather_forecasts"),
+        ):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
 
-    def test_run_publishes_when_the_excluded_tables_have_no_data_entries(
+    def test_similarly_named_table_does_not_satisfy_the_structure_check(
+        self, tmp_path: Path
+    ) -> None:
+        toc = _TOC_WITH_ACCESS_TOKENS.replace(
+            "TABLE public weather_forecasts ", "TABLE public weather_forecasts_old "
+        )
+        dump = tmp_path / "x.dump.tmp"
+        dump.write_bytes(b"x")
+        fake = _dispatch_fake_subprocess_run(toc_output=toc)
+
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError, match="weather_forecasts"),
+        ):
+            backup_mod._validate_dump(
+                dump,
+                timeout_s=5.0,
+                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+            )
+
+    def test_run_without_the_excluded_structure_publishes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        toc = (
-            "217; 1259 1 TABLE public weather_forecasts sapphire\n"
-            "3421; 0 24610 TABLE DATA public access_tokens sapphire_backup\n"
-        )
+        toc = _TOC_WITH_ACCESS_TOKENS.replace("TABLE public forecast_evidence ", "X ")
         fake = _dispatch_fake_subprocess_run(toc_output=toc)
+        backup_dir = tmp_path / "backups"
 
-        with _patch_subprocess_run(fake.side_effect):
-            published = dump_database_task.fn(str(tmp_path / "backups"))
+        with (
+            _patch_subprocess_run(fake.side_effect),
+            pytest.raises(BackupValidationError),
+        ):
+            dump_database_task.fn(str(backup_dir))
 
-        assert Path(published).exists()
+        assert list(backup_dir.glob("sapphire_*")) == []
 
     def test_completion_log_lists_exclusions_and_retained_count(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1542,10 +1675,9 @@ class TestValidationWithExcludedData:
             dump_database_task.fn(str(tmp_path / "backups"))
 
         completed = dict(events)["backup.completed"]
-        assert completed["excluded_table_data"] == [
-            "weather_forecasts",
-            "forecast_evidence_blobs",
-        ]
+        assert completed["excluded_table_data"] == list(
+            backup_mod.DEFAULT_EXCLUDE_TABLE_DATA
+        )
         assert completed["retained_count"] == 1
 
 

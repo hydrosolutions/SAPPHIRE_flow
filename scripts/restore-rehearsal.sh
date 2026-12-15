@@ -279,6 +279,24 @@ verify_evidence_chain() {
         || fail "restored forecast evidence/output chain does not match capture for ${evidence_id}"
 }
 
+# The nightly backup-database dump is SLIM: it carries no weather_forecasts
+# and no forecast-evidence data (flows/backup.py DEFAULT_EXCLUDE_TABLE_DATA).
+# The restore above is still proven by the content checks, but the evidence
+# chain cannot be verified on it. A slim dump is recognised by its table of
+# contents having no `TABLE DATA public forecast_evidence_blobs` entry; the
+# protected backup-<UUID>.dump is a full dump and always has one, so it is
+# verified exactly as before. Asking for evidence verification on a slim dump
+# is a loud failure, never a silent skip.
+toc="$("${DOCKER}" exec "${CONTAINER_ID}" pg_restore --list /tmp/restore.dump 2>&1)" \
+    || fail "pg_restore --list failed on the restored dump: $(printf '%s' "${toc}" | head -n 5)"
+if ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE DATA public forecast_evidence_blobs ' <<< "${toc}"; then
+    if [[ -n "${SAPPHIRE_EVIDENCE_FORECAST_ID:-}" || -n "${SAPPHIRE_PUBLICATION_EXPECTATIONS_FILE:-}" ]]; then
+        fail "evidence verification was requested but this is a slim dump (no forecast_evidence_blobs data); use the protected backup-<UUID>.dump"
+    fi
+    echo "note: slim dump (no weather_forecasts or evidence data) — evidence chain not checked" >&2
+    CHECKS_DONE="${CHECKS_DONE}, slim dump: evidence chain not applicable"
+fi
+
 # Plan 340 T2 keeps the representative sample; Plan 341 T2b checks every
 # pending published ID from the exact exported snapshot used by pg_dump.
 if [[ -n "${SAPPHIRE_EVIDENCE_FORECAST_ID:-}" ]]; then

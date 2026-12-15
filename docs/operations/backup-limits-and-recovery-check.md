@@ -47,17 +47,18 @@ proven). Earlier failures: headroom errors (Oct 29-31) and OOM kills (Oct 31, No
 | Limit | Value | Where | Why |
 |---|---|---|---|
 | Copies retained | 1 at rest, 2 at the peak (default since the owner decision of 2026-12-15; the flow now accepts `keep_count` >= 1 and prunes after the new dump publishes). Before that: 2, set as a deployment parameter; code default was 7 | `BACKUP_KEEP_COUNT` env var or the `backup-database` deployment parameter `keep_count` (a stored parameter, such as the old 2, overrides the default and must be cleared or set to 1) | One dump is now 212 GB on the internal disk of the mini (there is no separate backup volume). |
-| Table data left out | `weather_forecasts`, `forecast_evidence_blobs` (108 GB and 149 GB at 2026-12-15 measurement, most of the 212 GB) | `BACKUP_EXCLUDE_TABLE_DATA` env var (empty = dump everything) | Owner decision 2026-12-15. Schema is still dumped. See `docs/standards/cicd.md` § Nightly database dump for what this means for restores. |
+| Table data left out | `weather_forecasts`, `forecast_evidence_blobs` (108 GB and 149 GB at 2026-12-15 measurement, most of the 212 GB) | `BACKUP_EXCLUDE_TABLE_DATA` env var (empty = dump everything) | Owner decision 2026-12-15. Schema is still dumped. The set is closed under foreign keys (six tables: also `forecast_evidence`, `forecast_preservation_attestations`, `forecast_weather_summaries`, `protected_backup_forecast_proofs`) so a restore does not abort. See `docs/standards/cicd.md` § Nightly database dump. |
 | Backup worker memory | 2 GiB RAM, 4 GiB RAM+swap | `docker-compose.macmini.yml` | The 512 MiB base limit coincided with OOM kills and hung runs; 2 GiB gave 102-104 min runs. |
 | Dump ceiling | 4 h (`SAPPHIRE_BACKUP_DUMP_TIMEOUT_S=14400`; code default stays 2 h) | `docker-compose.macmini.yml` | At the measured growth the 2 h default is reached in about a week (104 min now, 120 min ceiling). 4 h lasts about two months at the same growth. Reassess then. |
 
 A malformed `SAPPHIRE_BACKUP_DUMP_TIMEOUT_S` fails the run before anything is pruned or written.
 
 Not changed: schedule (02:00), the active weather-cache policy. Superseded 2026-12-15: the nightly
-dump now leaves out the data of `weather_forecasts` and `forecast_evidence_blobs` by default (see
+dump now leaves out the data of the weather-forecast and forecast-evidence tables by default (see
 the limits table); replay that needs old NWP forecasts must not rely on the nightly dump.
-The headroom check still requires free space of twice the newest existing dump, so the first run
-after this change is judged against the old full-size dump.
+The headroom check requires free space of twice the newest existing dump, so the first slim run is judged
+against the old full-size dump: delete the old full dumps by hand once (deploy checklist in
+`docs/deployment/mac-mini-staging.md`).
 
 ## Failure behaviour (existing, unchanged)
 
