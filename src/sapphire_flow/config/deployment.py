@@ -21,6 +21,7 @@ from sapphire_flow.config.aquacast import (
     AquacastModelConfig,  # noqa: TC001
     parse_aquacast_models,
 )
+from sapphire_flow.config.backup import BackupConfig
 from sapphire_flow.config.daily_evaluation import DailyEvaluationConfig  # noqa: TC001
 from sapphire_flow.config.evaluation_forecasts import (
     EvaluationForecastsConfig,  # noqa: TC001
@@ -188,6 +189,8 @@ class DeploymentConfig(BaseModel):
     network_overview: NetworkOverviewConfig = Field(
         default_factory=NetworkOverviewConfig
     )
+    # `[backup]`: nightly dump retention and the tables whose data it skips.
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     swiss_overview: SwissOverviewConfig | None = None
     swiss_observation_history: bool = False
     provisional_ratings: tuple[ProvisionalRatingConfig, ...] = ()

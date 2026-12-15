@@ -8,7 +8,8 @@
 #
 # What this overlay does:
 #   * Applies config/overlays/nepal-cloud.toml on api, prefect-worker,
-#     prefect-worker-ingest AND init (the four services that read config).
+#     prefect-worker-ingest, prefect-worker-backup AND init (the five services that
+#     read config).
 #   * Tells `init` not to register the BAFU collector deployments.
 #   * Gives caddy the domain and the Nepal Caddyfile (HTTPS on the host, only
 #     /api/v1/ forwarded, HSTS).
@@ -28,6 +29,12 @@ services:
       - *nepal-overlay-mount
 
   prefect-worker-ingest:
+    environment: *nepal-overlay-env
+    volumes:
+      - *nepal-overlay-mount
+
+  # `[backup]` (what the nightly dump keeps and skips) is read from the overlay.
+  prefect-worker-backup:
     environment: *nepal-overlay-env
     volumes:
       - *nepal-overlay-mount

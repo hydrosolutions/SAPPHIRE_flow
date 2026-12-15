@@ -20,7 +20,13 @@ import yaml
 OVERLAY = "docker-compose.nepal-cloud.yml"
 CONFIG_OVERLAY_PATH = "/app/config/overlays/nepal-cloud.toml"
 CONFIG_OVERLAY_MOUNT = f"./config/overlays/nepal-cloud.toml:{CONFIG_OVERLAY_PATH}:ro"
-CONFIG_READING_SERVICES = ("api", "prefect-worker", "prefect-worker-ingest", "init")
+CONFIG_READING_SERVICES = (
+    "api",
+    "prefect-worker",
+    "prefect-worker-ingest",
+    "prefect-worker-backup",
+    "init",
+)
 
 
 def _root() -> Path:

@@ -1,7 +1,7 @@
 # Plan 511 T2: the Nepal cloud host (nepal-staging.hydrosolutions.ch).
 # Layered on the Swiss base config.toml by docker-compose.nepal-cloud.yml on ALL
-# FOUR services that read config: api, prefect-worker, prefect-worker-ingest and
-# init. A service without it silently falls back to the Swiss base config, so a
+# FIVE services that read config: api, prefect-worker, prefect-worker-ingest,
+# prefect-worker-backup and init. A service without it silently falls back to the Swiss base config, so a
 # test asserts the wiring on each.
 #
 # This host carries NO Swiss data: it starts empty, the seeded `sapphire` tenant
@@ -39,3 +39,14 @@ data_source = "dhm"
 # a Swiss NWP source.
 [adapters.weather_forecast]
 enabled = false
+
+# Nightly database dump: this host uses the code defaults (keep one copy; skip the
+# data of weather_forecasts and the forecast-evidence tables). To keep them in the
+# nightly dump, set a shorter list or an empty one (the list must stay closed under
+# foreign keys, so a table that references a listed table must be listed too, and
+# the config load rejects anything else). The protected evidence backup is a
+# separate, full dump either way. Not set here: the owner decides for this host.
+#
+# [backup]
+# keep_count = 2
+# exclude_table_data = []        # dump everything, including weather_forecasts

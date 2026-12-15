@@ -32,6 +32,9 @@ INGEST_POOL = "ingest"
 # BEFORE the deployment-registration loop — required ordering, since `init`
 # registers deployments before any worker starts (docker-compose.yml).
 BACKUP_POOL = "backup"
+# Flow parameters whose value belongs to the deployment config's [backup]
+# section; re-registration drops any stored copy (see `_register_one`).
+BACKUP_CONFIG_PARAMETERS = frozenset({"keep_count", "exclude_table_data"})
 FLOW_SOURCE_ROOT = "/app"
 
 
@@ -368,6 +371,19 @@ async def _register_one(spec: DeploymentSpec) -> None:
             else:
                 variables = existing.job_variables
                 parameters = dict(existing.parameters)
+                if spec.deployment_name == "backup-database":
+                    # What to back up is declared in the deployment config's
+                    # [backup] section (one place to look); a stored parameter
+                    # would silently override it on every scheduled run.
+                    for name in BACKUP_CONFIG_PARAMETERS & parameters.keys():
+                        log.warning(
+                            "deployment.backup_parameter_dropped", parameter=name
+                        )
+                    parameters = {
+                        key: value
+                        for key, value in parameters.items()
+                        if key not in BACKUP_CONFIG_PARAMETERS
+                    }
                 if (
                     spec.deployment_name == "refresh-operational-era5-history"
                     and parameters.get("weather_scope")

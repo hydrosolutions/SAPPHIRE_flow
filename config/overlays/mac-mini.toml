@@ -47,3 +47,19 @@ disk_guard_archive_hard_gb = 3.0
 # DELIVERY_TENANT_NAME (cli/import_dhm_delivery.py) — a test ties them.
 [tenants.chwrr]
 name = "CHWRR Nepal"
+
+# Nightly database dump (owner decision 2026-12-15): keep ONE copy and skip the
+# data of the NWP forecast cache and the forecast-evidence tables (set closed
+# under foreign keys; schema is still dumped). The evidence chain lives in the
+# separate protected backup. Written out so the host's intent is visible here;
+# the same values are the code defaults. Read by prefect-worker-backup.
+[backup]
+keep_count = 1
+exclude_table_data = [
+    "weather_forecasts",
+    "forecast_evidence_blobs",
+    "forecast_evidence",
+    "forecast_preservation_attestations",
+    "forecast_weather_summaries",
+    "protected_backup_forecast_proofs",
+]

@@ -81,6 +81,25 @@ persistence_fallback = 90               # fallback
 climatology_fallback = 100              # last-resort fallback
 
 
+# Nightly `backup-database` dump (flows/backup.py), read by the backup worker.
+# Absent section = the code defaults shown here; a host overlay may set either key.
+#   keep_count          copies kept at rest (>= 1); the old copy is replaced only
+#                       after the new dump has validated and published.
+#   exclude_table_data  tables whose DATA the dump skips (schema is still dumped);
+#                       must be closed under foreign keys, so every table that
+#                       references a listed table is listed too. [] = skip nothing.
+#                       The protected evidence backup is a separate, full dump.
+# [backup]
+# keep_count = 1
+# exclude_table_data = [
+#     "weather_forecasts",
+#     "forecast_evidence_blobs",
+#     "forecast_evidence",
+#     "forecast_preservation_attestations",
+#     "forecast_weather_summaries",
+#     "protected_backup_forecast_proofs",
+# ]
+
 [paths]
 # data_dir = "/data"   # uncomment for production; override with SAPPHIRE_DATA_DIR env var
 

@@ -74,10 +74,16 @@ services:
     memswap_limit: 4g
     # Dumps took 89 -> 104 min as they grew 105 -> 125 GB (2026-11-02..11); the
     # default 2 h ceiling would be hit within about a week. 4 h = ~2x headroom.
+    #
+    # `[backup]` (what the dump keeps and skips) lives in the host overlay, so the
+    # backup worker mounts and selects it like every other config reader. The
+    # mount is read-only config; the worker gets no new database privilege.
     environment:
       SAPPHIRE_BACKUP_DUMP_TIMEOUT_S: "14400"
+      SAPPHIRE_CONFIG_OVERLAY: /app/config/overlays/mac-mini.toml
     volumes:
       - /Volumes/sapphire-backup/pg_dumps:/data/backups:rw
+      - ./config/overlays/mac-mini.toml:/app/config/overlays/mac-mini.toml:ro
 
   api:
     # Plan 198 T7/D2: the archive PATH is declared only in

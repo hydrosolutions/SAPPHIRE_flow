@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from sapphire_flow.config.backup import BackupConfig
 from sapphire_flow.config.deployment import DeploymentConfig
 from sapphire_flow.services.forecast_evidence import (
     capture_combined_evidence,
@@ -83,6 +84,85 @@ class TestForecastEvidenceCapture:
         snapshot = restore_snapshot(evidence.snapshot)
         assert snapshot["model_runtime"] == runtime
         assert "/private/models/" not in str(snapshot)
+
+    def test_display_only_provider_does_not_change_snapshot_hash(self) -> None:
+        digests = []
+        for provider in (None, "CHWRR"):
+            evidence = capture_station_evidence(
+                inputs=replace(
+                    _station_model_inputs(), source_evidence=StationSourceEvidence()
+                ),
+                model=object(),
+                model_id=ModelId("native"),
+                artifact_bytes=b"artifact",
+                prior_state=None,
+                rng_state=random.Random(42).getstate(),
+                config=DeploymentConfig(
+                    max_retention_days=1000, delivered_data_provider=provider
+                ),
+                qc_rules=_qc_rules(),
+                qc_overrides=[],
+                baselines=[],
+                water_level_datum_masl=None,
+            )
+            assert evidence.snapshot is not None
+            assert (
+                "delivered_data_provider"
+                not in restore_snapshot(evidence.snapshot)["deployment_config"]
+            )  # type: ignore[operator]
+            digests.append(evidence.snapshot_sha256)
+        assert digests[0] == digests[1]
+
+    def test_backup_settings_do_not_change_station_evidence(self) -> None:
+        captured = []
+        for backup in (
+            BackupConfig(),
+            BackupConfig(keep_count=3, exclude_table_data=()),
+        ):
+            evidence = capture_station_evidence(
+                inputs=replace(
+                    _station_model_inputs(), source_evidence=StationSourceEvidence()
+                ),
+                model=object(),
+                model_id=ModelId("native"),
+                artifact_bytes=b"artifact",
+                prior_state=None,
+                rng_state=random.Random(42).getstate(),
+                config=DeploymentConfig(max_retention_days=1000, backup=backup),
+                qc_rules=_qc_rules(),
+                qc_overrides=[],
+                baselines=[],
+                water_level_datum_masl=None,
+            )
+            assert evidence.snapshot is not None
+            snapshot = restore_snapshot(evidence.snapshot)
+            assert "backup" not in snapshot["deployment_config"]
+            captured.append((snapshot["config_sha256"], evidence.snapshot_sha256))
+        assert captured[0] == captured[1]
+
+    def test_backup_settings_do_not_change_group_evidence(self) -> None:
+        captured = []
+        for backup in (
+            BackupConfig(),
+            BackupConfig(keep_count=3, exclude_table_data=()),
+        ):
+            evidence = capture_group_evidence(
+                inputs=_group_model_inputs(),
+                model=object(),
+                model_id=ModelId("group"),
+                artifact_bytes=b"weights",
+                rng_state=random.Random(3).getstate(),
+                config=DeploymentConfig(max_retention_days=1000, backup=backup),
+                qc_rules=_qc_rules(),
+                qc_overrides=[],
+                baselines_by_station={},
+                water_level_datums_masl={},
+            )
+            assert evidence.snapshot is not None
+            snapshot = restore_snapshot(evidence.snapshot)
+            assert "backup" not in snapshot["deployment_config"]
+            captured.append((snapshot["config_sha256"], evidence.snapshot_sha256))
+        assert captured[0] == captured[1]
 
     def test_invalid_runtime_digest_is_explicitly_incomplete(
         self, monkeypatch: MonkeyPatch

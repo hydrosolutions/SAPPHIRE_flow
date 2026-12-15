@@ -190,6 +190,25 @@ linear_regression_daily = 30            # conceptual/regression
 persistence_fallback = 90               # fallback
 climatology_fallback = 100              # last-resort fallback
 
+# Nightly `backup-database` dump (flows/backup.py; config/backup.py). Per deployment:
+# set in config.toml or the host overlay (an overlay list replaces the base list).
+# Validated at config load. Absent section = the defaults below.
+#   keep_count          copies kept at rest, integer >= 1
+#   exclude_table_data  tables whose DATA the dump skips (schema is still dumped);
+#                       plain names of existing tables, closed under foreign keys
+#                       (every table referencing a listed table is listed too);
+#                       [] = dump everything. See docs/standards/cicd.md.
+[backup]
+keep_count = 1
+exclude_table_data = [
+    "weather_forecasts",
+    "forecast_evidence_blobs",
+    "forecast_evidence",
+    "forecast_preservation_attestations",
+    "forecast_weather_summaries",
+    "protected_backup_forecast_proofs",
+]
+
 [paths]
 data_dir = "/tmp/sapphire-test-data"
 # Plan 307 T1 — the READ-ONLY artifact staging root is configured by the

@@ -89,6 +89,7 @@ Single VM deployment. All services in one `docker-compose.yml`. Swiss v0 targets
 | `init` | custom (sapphire-flow) | postgres (healthy) | — | `no` (one-shot) | v0+v1 |
 | `operator` | sapphire-flow (same tag as `init`; defined ONLY in `docker-compose.operator.yml`, profile `operator`, so a plain `up` never starts it) | postgres (healthy) | — | `no` (`run --rm`) | **Plan 510** — DHM delivery import as `sapphire_operator`; § Operator role for delivery replacement |
 | `dq-board` | sapphire-flow (same tag as `api`; defined ONLY in `docker-compose.dq-board.yml`, profile `dq-board`, so a plain `up` never starts it) | api (healthy) | `urlopen http://localhost:8001/` | `unless-stopped` | MVP staging — level-1 station status board; § Station status board |
+| `keycloak` | `quay.io/keycloak/keycloak:26.6.4` (digest-pinned; defined ONLY in `docker-compose.keycloak.yml`, no profile: present only when the overlay `-f` is given) | postgres (healthy), init (completed) | bash TCP check of `/health/ready` on management port 9000 | `unless-stopped` | MVP staging — local human sign-in; § Local human sign-in (Keycloak) |
 
 ### Custom image
 
@@ -1303,11 +1304,26 @@ above — revert before merging.
 Optional read-only board (`src/sapphire_flow/dq_board/`, plan `docs/plans/2026-12-11-data-quality-tool.md`). MVP, staging host, internal network only.
 
 - **Access control**: the board has no auth of its own. The `Caddyfile` host block `http://${DQ_BOARD_HOST}` (default `dq-board.internal.invalid`, so inert until set) accepts only private source IPs (`remote_ip private_ranges`), only `GET`, and only the routes `/` and `/board`; everything else is 404. The proxy/IP restriction IS the control. The service has no published port and sits on `frontend` only (it reaches `api` there; `api` is on both networks), so Caddy gains no backend access.
-- **Mint the reviewer token** (GET-only, tenant-bound): `docker compose exec api /entrypoint.sh python -m sapphire_flow.cli.access_tokens create-reviewer --name dq-board --tenant <tenant>`. Save the printed token (shown once) to `./secrets/dq_api_token` (root-owned; mode 600 on the mac-mini, 644 inside a 750 directory on Linux hosts, see `security.md` `./secrets/` permissions; no trailing text). The container reads it as a Docker secret file, so it is not in the compose `environment` or the image config (it is in the container process environment). The entrypoint exits non-zero if the file is unreadable or empty (root has no DAC_OVERRIDE under `cap_drop ALL`).
-- **Enable**: set `DQ_NETWORK` (required), optionally `DQ_OVERNIGHT_CUTOFF_HOURS` (default 12) and `DQ_BOARD_HOST` in `.env`, then `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml --profile dq-board up -d dq-board`. Browse to `http://<DQ_BOARD_HOST>/` from the internal network (name must resolve to the host).
+- **Mint the reviewer token** (GET-only, tenant-bound): `docker compose exec api /entrypoint.sh python -m sapphire_flow.cli.access_tokens create-reviewer --name dq-board --tenant <tenant>`. A new reviewer token sees NO stations (scope mode `stations`, 0 grants), so the API answers 404 "Network not found" and the board shows 503: right after creating it run `docker compose exec api /entrypoint.sh python -m sapphire_flow.cli.access_tokens set-scope-mode <token-id> tenant --yes-follow-the-whole-tenant` (the board is network-wide and should follow stations added later) or `grant` stations one by one. Check with `show <token-id>` that the scope covers the stations you expect. Save the printed token (shown once) to `./secrets/dq_api_token` (root-owned; mode 600 on the mac-mini, 644 inside a 750 directory on Linux hosts, see `security.md` `./secrets/` permissions; no trailing text). The container reads it as a Docker secret file, so it is not in the compose `environment` or the image config (it is in the container process environment). The entrypoint exits non-zero if the file is unreadable or empty (root has no DAC_OVERRIDE under `cap_drop ALL`).
+- **Enable**: set `DQ_NETWORK` (required), optionally `DQ_OVERNIGHT_CUTOFF_HOURS` (default 12) and `DQ_BOARD_HOST` in `.env`, then `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml --profile dq-board up -d dq-board`; restart `caddy` so it loads the new host block (the base compose passes `DQ_BOARD_HOST` to the caddy service; on the mini add the macmini overlay `-f` as usual). Browse to `http://<DQ_BOARD_HOST>/` from the internal network (name must resolve to the host).
 - **Verify the restriction**: after enabling, request the board from OUTSIDE the private range and confirm it is rejected (404). Do not add Caddy `trusted_proxies` without re-checking this block. Behind a load balancer, NAT or the Docker userland proxy every client may look private; then replace `private_ranges` with the actual CIDR.
 - **Roll back**: `docker compose -f docker-compose.yml -f docker-compose.dq-board.yml stop dq-board` (revoke the token with the CLI `revoke` verb if it should no longer work).
+- **Browser sign-in (optional, plan 2026-12-09-local-human-sign-in M4)**: set `DQ_SIGNIN_ISSUER` (`https://<KEYCLOAK_HOST>[:<port>]/realms/sapphire`, exactly the API's `SAPPHIRE_HUMAN_OIDC_ISSUER`) and `DQ_SIGNIN_API_BASE_URL` (the API origin the browser reaches); both empty = no sign-in UI. `DQ_SIGNIN_CLIENT_ID` defaults to `sapphire-dashboard`. The board's own origin must equal `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` (the realm's one redirect URI is `<origin>/`, the API's CORS origin). The board stays read-only: the page shows who is signed in and makes one GET with the bearer; the board's own data still comes from the server-side reviewer token. The browser needs a secure context (`https://` or `http://localhost`) because PKCE S256 uses `crypto.subtle`: a plain `http://` host name shows "Sign-in needs HTTPS or localhost" instead.
 - The shared entrypoint is overridden (it demands a DB password): a shell reads the secret as root, then `gosu app` drops privileges.
+
+## Local human sign-in (Keycloak)
+
+Optional overlay `docker-compose.keycloak.yml` (plan `docs/plans/2026-12-09-local-human-sign-in.md`, M2). Design, trust, database and backup details: `security.md` § Local human sign-in. Operational essentials:
+
+- **Variables** (`.env`): `KEYCLOAK_HOST` (required with the overlay; dev `idp.localhost`), optional `KEYCLOAK_PORT` (default 443, absent from the issuer; set it if 443 is taken, then publish that port in an untracked local override), `KEYCLOAK_ADMIN_PORT` (loopback admin console, default 8180), `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` (required), optional `SAPPHIRE_HUMAN_OIDC_AUDIENCE` (default `sapphire-flow-api`) and `SAPPHIRE_HUMAN_REQUIRE_MFA` (overlay default `false` until M3). The base compose passes `KEYCLOAK_HOST` (default `keycloak.internal.invalid`, inert) and `KEYCLOAK_PORT` to Caddy; the Caddy host block is inert while the overlay is off.
+- **Secrets**: `./secrets/keycloak_db_password`, `./secrets/keycloak_backup_db_password` (read-only dump login `sapphire_keycloak_backup`; alphanumeric only), `./secrets/keycloak_admin_password` (only the overlay references them; hosts without the overlay need neither, and `init` skips the Keycloak role and database).
+- **First run**: base stack up (Caddy creates its CA) -> `scripts/idp_ca_bundle.sh` -> secrets and `.env` -> `docker compose -f docker-compose.yml [-f <host overlay>] -f docker-compose.keycloak.yml up -d` -> trust `certs/idp-ca-bundle-root.crt` on the viewing computer. `certs/` is git-ignored (the root differs per host).
+- **Admin**: never through Caddy; the browser console does not work (see `security.md`). `ssh -L 8180:localhost:8180 <host>`, then `scripts/idp_admin.py --admin <name> <action>` (create-user, create-admin, set-password, disable-user, delete-user, list-users).
+- **Host disk encryption (FileVault/LUKS) is REQUIRED** on any host running the overlay (raw Keycloak dump on the backups volume). Generate `keycloak_db_password` alphanumeric only. After rebuilding the CA bundle, recreate the api container. See `security.md` § Known limits of the Keycloak overlay.
+- **Operations** (users, offboarding, key rotation, upgrade diff, restore with the offboarding list): `docs/runbooks/sign-in-operations.md`. Create a user: `scripts/idp_admin.py create-user <name>` (prints the id = `sub`); then `hydrologists create/link-identity/grant` with `--issuer https://<KEYCLOAK_HOST>[:<port>]/realms/sapphire --subject <user id>`.
+- **Roll back**: `docker compose -f docker-compose.yml -f docker-compose.keycloak.yml stop keycloak`, drop the overlay `-f` and the `SAPPHIRE_HUMAN_OIDC_*` values; the `keycloak` database stays (dumped by the backup job while the overlay env is set).
+- **Nepal cloud host** (`Caddyfile.nepal`) has NO IdP block yet; add it in the cloud-host activation step.
+- `PUBLIC CONNECT` on database `sapphire` is revoked on every host by the bootstrap (explicit grants for all service roles; matrix test).
 
 ## Config overlays
 
@@ -1717,6 +1733,11 @@ Migration `0105` (CHWRR daily-discharge reference, Plan 545 M0b) adds two guard 
 `reference_daily_discharge` (insert and truncate only; the table is insert-only, so no update guard) and two more on
 `reference_discharge_deliveries` (20 in all): the bootstrap expects 10 + 3 + 3 + 4 while the respective tables exist (each `to_regclass`-guarded) and grants the operator
 `SELECT, INSERT` on both. `cli/import_reference_discharge` is the writer; same downgrade caveats as `0103`.
+Migration `0111` (gauge-link zero points, plan M2a) adds six guard triggers, three each on `gauge_locations` and
+`gauge_zero_points` (26 in all; two guard functions, 8 in all): the bootstrap expects 10 + 3 + 3 + 4 + 6, the last six
+while `operator_guard_gauge_zero_point_row()` exists (the tables belong to `0109` and outlive a downgrade of `0111`),
+and grants the operator `SELECT, INSERT` on both tables plus `UPDATE` on `gauge_zero_points` only (never on
+`gauge_locations`; no DELETE or TRUNCATE). `cli/gauge_zero_points` is the writer. The downgrade revokes those grants before dropping the guards.
 
 **Every bootstrap ends open operator sessions.** When the bootstrap SQL runs (after the wrapper's variable/secret checks and the preceding migrations succeeded), its first step terminates the role's backends (their locks — even an open `ALTER ROLE ... PASSWORD` or `LOCK TABLE` — cannot block it), commits `NOLOGIN` and the privilege revocations under a short lock timeout with up to three retry rounds (if the role still cannot be neutralised `init` aborts with a clear error, the one case where aborting is right), then terminates the role's backends twice with a short bounded wait (a session that survives only raises a WARNING; its privileges are already revoked), and removes any large object the operator owns (`lo_unlink`; `lo_*` stays PUBLIC for other roles). An in-flight import therefore rolls back atomically, so schedule imports outside deploys; deploys stop workers first. Login returns at the end of `init` only when the overlay secret is present.
 
@@ -1792,10 +1813,99 @@ The roles/grants are additive and safe to leave in place — rolling back to a p
 pre-Slice-D default secret path (`DB_PASSWORD_SECRET` unset → `/run/secrets/db_password`) and
 connects as the owner again, same as before this slice.
 
+## Nightly database dump (`backup-database`)
+
+`backup_database_flow` runs `pg_dump --format=custom` once a night (cron `0 2 * * *`,
+`SCHEDULE_BACKUP_DATABASE`) into the `backups` volume. **The nightly dump is a slim dump**:
+it contains no weather forecasts and no forecast-evidence data. The evidence and
+publication-proof dump is the separate `backup-<UUID>.dump` (§ Protected forecast-evidence
+backup below). Defaults and settings:
+
+| Setting | Default | How to change |
+|---|---|---|
+| Copies kept at rest | **1** | `[backup] keep_count` in `config.toml` or the host overlay (integer >= 1) |
+| Peak copies on disk | `keep_count` for `keep_count` >= 2; **2** for `keep_count` = 1 | follows from the pre-prune (`keep_count - 1`, never below 1) plus the new dump being written |
+| Table data left out | the six tables below (schema is still dumped and validated) | `[backup] exclude_table_data` (list of plain table names); `[]` = dump everything |
+
+**Where it is configured (one place).** Per deployment, in the `[backup]` section of the deployment
+config: `config.toml` plus the host's `SAPPHIRE_CONFIG_OVERLAY` file (an overlay list replaces the base
+list). Code defaults apply when a key is absent. Validation (`config/backup.py`)
+runs whenever any service loads the config, so a bad host config fails at deploy time, not at 02:00.
+Precedence in the flow: an explicit `backup-database` flow parameter (`keep_count`,
+`exclude_table_data`; for a manual one-off run) over the config over the code default. There are no
+`BACKUP_KEEP_COUNT` / `BACKUP_EXCLUDE_TABLE_DATA` environment variables any more.
+
+```toml
+# config/overlays/<host>.toml
+[backup]
+keep_count = 1
+exclude_table_data = []     # this host keeps weather_forecasts and the evidence data in the nightly dump
+```
+
+**How the backup worker gets the config.** `prefect-worker-backup` already mounts `./config.toml`
+read-only at `/app/config.toml` and sets `SAPPHIRE_CONFIG`. A host with an overlay must also set
+`SAPPHIRE_CONFIG_OVERLAY` and mount the overlay file on that service, exactly as on the other config
+readers (done in `docker-compose.macmini.yml`, `docker-compose.nepal-cloud.yml` and
+`docker-compose.staging.yml`). The worker reads only the `[backup]` section (`load_backup_config`);
+it needs no database access for this and gets no new privilege. If `SAPPHIRE_CONFIG` is unset or the
+file is unreadable or invalid, the run fails before anything is pruned or written: it never silently
+falls back to the slim default on a host that meant to keep the data.
+
+Default excluded data, closed under foreign-key reference (`db/metadata.py`): `weather_forecasts`,
+`forecast_evidence_blobs`, `forecast_evidence` (FK to the blobs), `forecast_preservation_attestations`
+and `forecast_weather_summaries` (FK to `forecast_evidence`), `protected_backup_forecast_proofs`
+(FK to the attestations). The closure is required: with only the blobs excluded,
+`pg_restore --single-transaction --exit-on-error` (`scripts/restore-rehearsal.sh` and the manual restore
+procedure) aborts at the `forecast_evidence` foreign keys. Config load (and the flow, for an explicit
+parameter) refuses an `exclude_table_data` that is not closed, names a table that does not exist, or
+contains anything but a plain identifier, and a unit test recomputes the closure from the metadata. Tables are passed to `pg_dump` schema-qualified
+(`--exclude-table-data=public.<table>`). The evidence tables' append-only triggers do not fire on a
+restore (they guard UPDATE, DELETE and TRUNCATE, and triggers are created after the data load), so the
+slim dump restores cleanly.
+
+Retention order: sweep stale temps, prune to `max(keep_count - 1, 1)` (never zero copies
+during a risky dump), headroom check, dump to a temp file, validate (`pg_restore --list` must show
+`TABLE DATA public access_tokens` and a `TABLE` entry for every excluded table), publish atomically, and only
+then prune to `keep_count`. A failed, timed-out or invalid new dump never reaches that last prune, so the
+previous copy survives. The optional Keycloak dump follows the same retention. The completion log line
+`backup.completed` lists `excluded_table_data`, `keep_count` and `retained_count`.
+
+**Headroom.** The newest existing dump must be x `HEADROOM_MULTIPLIER` (2) free, else the run fails
+loudly before dumping. **Deploy step when switching to slim dumps:** delete the old full dumps by hand
+once, so the first slim dump fits (the old full dump is judged as the "newest dump": 212 GB needs 424 GB
+free). Confirm a current protected backup first.
+
+**Stored deployment parameters.** `register_deployments` (run by `init` on every deploy) copies the
+stored `backup-database` parameters so operator values such as `backup_dir` survive, but it **drops
+`keep_count` and `exclude_table_data`** (logging `deployment.backup_parameter_dropped`): those belong to
+the `[backup]` section, and a stored copy would silently override it on every scheduled run. A host
+that stored `keep_count=2` before this change (the mini) is therefore cleaned by its next deploy; no
+manual step is needed.
+
+**The default is fleet-wide.** Any host whose nightly dump must keep `weather_forecasts` or evidence data
+(for example a host with no other copy of old NWP forecasts) sets `exclude_table_data = []` (or a
+shorter, still FK-closed list) in its overlay `[backup]` section and makes sure the backup worker mounts
+that overlay (see above). The Mac mini overlay states its choice explicitly (keep 1, default six
+tables). The Nepal overlay carries a commented example only; the owner decides there. A host that
+publishes forecasts should weigh this: the nightly dump is then the only restorable copy of old NWP
+forecasts, while evidence and publication proof are covered by the protected backup either way.
+
+**What the nightly dump is not.** It is not the evidence backup for a publication host. The publication gate
+reads only the separate protected backup (`backup-<UUID>.dump`, written by `ops/evidence_backup_host.py`, a
+full dump with its own restore proof). The nightly `sapphire_*.dump` is only checked by the watchdog for
+freshness (newest file with size > 0). `scripts/restore-rehearsal.sh` detects a slim dump (no
+`TABLE DATA public forecast_evidence_blobs` entry), prints a note that the evidence chain is not checked,
+and fails loudly if evidence verification was requested for it; full dumps are verified exactly as before.
+
+On the Mac mini staging host there is no separate backup volume: the backups folder is a plain
+directory on the internal disk, so every retained dump counts against the same disk the
+database lives on.
+
 ## Protected forecast-evidence backup (Plan 340 T2)
 
-The existing seven-copy `backup-database` Prefect flow remains the short-term operational
-backup. It does not prove preservation of forecast evidence or runtime image bytes. For
+The existing `backup-database` Prefect flow (see § Nightly database dump below) remains the
+short-term operational backup. By default it is a slim dump with no forecast-evidence data, so it
+never counts as evidence preservation and no publication gate reads it. For
 CHWRR publication, run the host-side `uv run python -m sapphire_flow.ops.evidence_backup_host`
 on a daily host schedule with `backup --target <protected-directory>
 --database-volume <host-postgres-volume-path>` from the deployed checkout. The target
