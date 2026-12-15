@@ -14,7 +14,6 @@ from pathlib import Path
 _SCRIPTS_DIR = Path(__file__).parent.parent.parent.parent / "scripts" / "launchd"
 _SCRIPT = _SCRIPTS_DIR / "ensure-docker-desktop.sh"
 _PLIST = _SCRIPTS_DIR / "ch.hydrosolutions.sapphire-docker-ensure.plist"
-_INSTALL = _SCRIPTS_DIR / "install-launchd.sh"
 
 
 def _stub(path: Path, *, exit_code: int, record: Path | None = None) -> Path:
@@ -34,7 +33,13 @@ def _run(
     env = {
         **os.environ,
         "DOCKER_CMD": str(_stub(tmp_path / "docker", exit_code=0 if docker_ok else 1)),
-        "PGREP_CMD": str(_stub(tmp_path / "pgrep", exit_code=0 if app_running else 1)),
+        "PGREP_CMD": str(
+            _stub(
+                tmp_path / "pgrep",
+                exit_code=0 if app_running else 1,
+                record=tmp_path / "pgrep_args.txt",
+            )
+        ),
         "OPEN_CMD": str(
             _stub(tmp_path / "open", exit_code=0 if open_ok else 1, record=opened)
         ),
@@ -54,7 +59,9 @@ class TestEnsureDockerDesktop:
     def test_app_not_running_opens_it_in_the_background(self, tmp_path: Path) -> None:
         result, opened = _run(tmp_path, docker_ok=False, app_running=False)
         assert result.returncode == 0
-        assert opened.read_text().split() == ["-g", "-a", "Docker"]
+        assert opened.read_text().split() == ["-g", "/Applications/Docker.app"]
+        # exact match on the main process name, so Helper processes never count
+        assert (tmp_path / "pgrep_args.txt").read_text().strip() == "-x Docker Desktop"
         assert "starting it" in result.stdout
 
     def test_app_running_but_engine_silent_is_left_alone(self, tmp_path: Path) -> None:
@@ -78,6 +85,3 @@ class TestEnsureDockerDesktopAgent:
         assert plist["ProgramArguments"][-1].endswith(
             "scripts/launchd/ensure-docker-desktop.sh"
         )
-
-    def test_installer_registers_the_agent(self) -> None:
-        assert "ch.hydrosolutions.sapphire-docker-ensure.plist" in _INSTALL.read_text()

@@ -1397,9 +1397,9 @@ had auto-updated on 2026-11-19, and the settings file is rewritten on every star
 `ch.hydrosolutions.sapphire-docker-ensure`, at load and every 5 minutes) opens
 Docker Desktop in the background when `docker info` fails and the app is not
 running. If the app is running but the engine is silent it only logs: a starting
-or hung engine is left alone. It does not alert; `watchdog.py` already posts
+or hung engine is left alone. It does not alert on a silent engine; `watchdog.py` already posts
 "health check FAILED ... unreachable" to Slack when the API stops answering.
-Log: `~/Library/Logs/sapphire-docker-ensure.log`. Restart by hand:
+Log: `~/Library/Logs/sapphire-docker-ensure.log`. It is installed by hand (copy the plist to `~/Library/LaunchAgents`, `launchctl bootstrap gui/$(id -u) <plist>`), like the recap probe, so it stays out of `install-launchd.sh` and the watchdog's monitored-label list; a failed start (exit 1) shows only in its log. To stop Docker on purpose (maintenance, a manual update), first `launchctl bootout gui/$(id -u)/ch.hydrosolutions.sapphire-docker-ensure`, or the agent reopens it within 5 minutes. Restart by hand:
 `docker desktop restart` (about 3 minutes, containers return by themselves).
 
 After any Docker Desktop update on the mini, confirm `AutoStart` is still `true`
