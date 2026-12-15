@@ -236,8 +236,9 @@ maps. These pass **unchanged** unless named: `tests/unit/adapters/test_forecast_
 (`_project_requirements`, `_iter_dynamic_specs`, conflict checks per branch, remove the two refusals at construction only), `types/model.py`
 (new `BranchRequirement`; `ModelDataRequirements` unchanged), consumers in finding 1. **Primary branch rule: the finest future-forced step**
 (`_future_forced_time_steps` sorts ascending, `:672-680`; take the first), every other branch is secondary. **Assignment refusal:**
-`group_model_assignment.py:69` checks only `time_step > 0`; for a model with secondary branches, an assignment whose step is not the primary
-step is refused (a 24 h assignment for this model must fail), with a test; single-branch models are untouched. Gate: a two-branch fake
+`group_model_assignment.py:69` checks only `time_step > 0` and `plan_group_assignment` (`:57-70`) gets only the stored model row, so the caller
+(the assign CLI or flow) passes `discover_models()[model_id].data_requirements.supported_time_steps` (the station-level precedent is
+`station_readiness.py:597`); for a model with secondary branches, an assignment whose step is not the primary step is refused (a 24 h assignment for this model must fail), with a test; single-branch models are untouched. Gate: a two-branch fake
 constructs; primary requirements equal what a single-branch model with the same primary declares; a unit conflict inside one branch still
 raises, across branches does not; `lookback_days_for` covers the daily branch; the delivery guard (`:1911`) stays until A2b. Must NOT
 change: single-branch projection, the `supported_time_steps`/`time_grid` invariant.
@@ -254,11 +255,12 @@ FI conformance check against `interface/protocol.py`, `input/requirement.py`, `i
 `_select_cycle_models` (`:2849`): drop shadow ids from `models` unless explicitly selected; subtract them from the omitted-models set
 (`:3855`); a run whose selection is all-shadow skips `daily_evaluation` preparation instead of requiring the daily model (`:2854`). Gate:
 the default cycle with the model listed and an ACTIVE assignment never loads it and records no error (deployment and legacy routes);
-`model_ids=[shadow]` runs only it; with the field empty the cycle is byte-identical; a shadow run writes none of `FORECAST_FRESHNESS`,
+`model_ids=[shadow]` runs only it; with the field empty the cycle is byte-identical; a run that is given an explicit `cycle_time` writes none of `FORECAST_FRESHNESS`,
 `FORECAST_STATION_DARK`, the `NWP_DELIVERY` staleness record (`_check_nwp_grid_staleness`, `:1326-1373`, measured against the issue time it
 would read stale), `FLOW_RUN_HEALTH` (enum only, no writer found; the test pins that), a `_pooled` or combined forecast; fetch-outcome
 `NWP_DELIVERY` records inside `_fetch_nwp_task` (`:1717-1935`) are real events and stay. Every other use of an explicit `cycle_time` is
-audited and listed in the PR (`:233, 2566, 2573, 2663, 3440, 3493, 4182, 4246, 4355, 5390, 5538`).
+audited and listed in the PR (`:233, 2566, 2573, 2663, 3440, 3493, 4182, 4246, 4355, 5390, 5538`). The same assertions for an all-shadow run
+without an explicit `cycle_time` (the cron case) are an A5 gate, because the entry derivation that makes them true is built in A5.
 **A3 Shim and import (PR 4, review yes, ~200 lines + yaml + 250 tests).** `CmalGlobalSubdailyPT` beside `CmalSmall` (`_shim.py:950`),
 `alert_eligibility = NO_EVENT_INFORMATION`, entry point `pyproject.toml:224`, packaged yaml. Units per step (mm per 3 h = m3/s x 10.8 /
 area_km2) in `_translate_declared_unit` (:139), the data path (:339), `_discharge_scale` (:317), `_translate_target_unit` (:133) and
@@ -288,7 +290,9 @@ handing the fetch the nominal time itself would make 00Z "too_recent" and fall b
 `_fetch_nwp_task`'s `cycle_time` (`:4297`) takes the second value, in shadow-only runs; nothing else is added. Both are derived at flow
 entry from `scheduled_start_time` when the selection is all-shadow, and the nominal issue is assigned to the flow's own `cycle_time`, so the
 explicit-`cycle_time` heartbeat carve-out (`:1142, 1187`) holds although a cron deployment cannot pass a computed parameter. The resolved
-cycle must equal the issue, else `WEATHER_EXPIRED` (no fallback to an older cycle). One `pipeline_health` record per run, new
+cycle must equal the issue, else `WEATHER_EXPIRED` (no fallback to an older cycle). The walk-back sets `fallback_used = (step > 0)`
+(`meteoswiss_nwp.py:657`), true on every shadow run, so in an all-shadow run "resolved cycle == issue" must map to `NwpCycleSource.PRIMARY`
+(`run_forecast_cycle.py:4415-4420`), not FALLBACK, with a test (else every shadow forecast is mislabelled in `forecasts.nwp_cycle_source`). One `pipeline_health` record per run, new
 `PipelineCheckType.SHADOW_ISSUE` (text column, no DB check), status OK or WARNING, detail = reasons by gauge; a missed run is caught by the
 A9 dead-man. **Concurrency:** the adapter's scratch sweep deletes every other child directory (`meteoswiss_nwp.py:740-754`) and assumes one
 fetch at a time, so the shadow cron is offset from the daily cron by more than the daily run's measured maximum duration (value written
