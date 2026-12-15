@@ -73,6 +73,12 @@ class BranchFrames:
     future_dynamic: pl.DataFrame
 
 
+def _reject_duplicate_steps(branches: tuple[BranchFrames, ...]) -> None:
+    steps = [branch.time_step for branch in branches]
+    if len(steps) != len(set(steps)):
+        raise ValueError(f"duplicate secondary_dynamic time_step in {steps}")
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class StationInputData:
     past_targets: pl.DataFrame
@@ -82,6 +88,9 @@ class StationInputData:
     # Plan 805 A2b: frames of every secondary branch (`secondary_branches_of`);
     # empty for a single-branch model. Not training data (Plan 806).
     secondary_dynamic: tuple[BranchFrames, ...] = ()
+
+    def __post_init__(self) -> None:
+        _reject_duplicate_steps(self.secondary_dynamic)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -132,6 +141,9 @@ class GroupModelInputs:
     # secondary branch; empty for a single-branch model.
     secondary_dynamic: tuple[BranchFrames, ...] = ()
 
+    def __post_init__(self) -> None:
+        _reject_duplicate_steps(self.secondary_dynamic)
+
     def for_station(self, station_id: StationId) -> StationInputData:
         if station_id not in self.station_ids:
             msg = f"Station {station_id} not in group {self.group_id}"
@@ -140,6 +152,10 @@ class GroupModelInputs:
 
         def _filter(df: pl.DataFrame) -> pl.DataFrame:
             return df.filter(pl.col("station_id") == sid_str).drop("station_id")
+
+        def _filter_branch(df: pl.DataFrame) -> pl.DataFrame:
+            # A zero-column frame is "no data for this branch", not a schema.
+            return df if not df.columns else _filter(df)
 
         static_filtered: pl.DataFrame | None = None
         if self.static is not None:
@@ -154,9 +170,9 @@ class GroupModelInputs:
             secondary_dynamic=tuple(
                 BranchFrames(
                     time_step=branch.time_step,
-                    past_targets=_filter(branch.past_targets),
-                    past_dynamic=_filter(branch.past_dynamic),
-                    future_dynamic=_filter(branch.future_dynamic),
+                    past_targets=_filter_branch(branch.past_targets),
+                    past_dynamic=_filter_branch(branch.past_dynamic),
+                    future_dynamic=_filter_branch(branch.future_dynamic),
                 )
                 for branch in self.secondary_dynamic
             ),

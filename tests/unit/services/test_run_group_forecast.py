@@ -3161,6 +3161,21 @@ class TestSecondaryBranchesFollowTheGroupMembers:
         for frame in (branch.past_targets, branch.past_dynamic, branch.future_dynamic):
             assert set(frame["station_id"]) == {str(sid_a)}
 
+    def test_zero_column_frame_of_one_station_does_not_break_stacking(self) -> None:
+        sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
+        (_, full), (_, other) = _daily_branch([sid_a, sid_b])
+        gap = replace(other, future_dynamic=pl.DataFrame())
+
+        inputs = _with_secondary(
+            _precip_group_inputs(_make_group(sid_a, sid_b), future_rows=2),
+            [(sid_a, full), (sid_b, gap)],
+        )
+
+        (branch,) = inputs.secondary_dynamic
+        assert set(branch.future_dynamic["station_id"]) == {str(sid_a)}
+        assert set(branch.past_targets["station_id"]) == {str(sid_a), str(sid_b)}
+        assert inputs.for_station(sid_b).secondary_dynamic[0].future_dynamic.is_empty()
+
     def test_no_secondary_frames_stays_empty(self) -> None:
         sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
         inputs = _precip_group_inputs(_make_group(sid_a, sid_b), future_rows=2)

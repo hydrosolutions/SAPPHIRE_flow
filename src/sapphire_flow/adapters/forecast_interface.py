@@ -1690,6 +1690,12 @@ class ForecastInterfaceAdapter:
                     cause=FailureCause.INPUT_DATA,
                     message=f"no input frames delivered for {label}",
                 )
+            if missing := self._missing_branch_columns(branch, frames):
+                return _InputProblem(
+                    reason=GroupMemberInputReason.INPUTS_UNAVAILABLE,
+                    cause=FailureCause.INPUT_DATA,
+                    message=f"{label} has no column for: {', '.join(missing)}",
+                )
             if (stamp := self._off_grid_stamp(branch, frames)) is not None:
                 return _InputProblem(
                     reason=GroupMemberInputReason.CADENCE_MISMATCH,
@@ -1714,6 +1720,25 @@ class ForecastInterfaceAdapter:
                     counts=over_tolerance,
                 )
         return None
+
+    @staticmethod
+    def _missing_branch_columns(
+        branch: BranchRequirement, frames: BranchFrames
+    ) -> list[str]:
+        # A column counts only if its frame has rows: a station that lost all
+        # its rows of a declared variable has nothing to deliver, which is not
+        # the same as a series that is merely too short.
+        past = {name for name, _ in branch.declared_lookbacks}
+        have_past = {
+            *(frames.past_dynamic.columns if frames.past_dynamic.height else ()),
+            *(frames.past_targets.columns if frames.past_targets.height else ()),
+        }
+        have_future = set(
+            frames.future_dynamic.columns if frames.future_dynamic.height else ()
+        )
+        return sorted(
+            [*(past - have_past), *(branch.future_dynamic_features - have_future)]
+        )
 
     @staticmethod
     def _off_grid_stamp(branch: BranchRequirement, frames: BranchFrames) -> str | None:
@@ -2123,6 +2148,11 @@ class ForecastInterfaceAdapter:
         if len(primary) > 1:
             raise self._undeliverable_branches_error(primary)
 
+    def _steps_text(self) -> str:
+        return ", ".join(
+            str(step) for step in sorted(self._model.input_requirement.dynamic)
+        )
+
     @staticmethod
     def _undeliverable_branches_error(
         steps: list[timedelta],
@@ -2133,8 +2163,7 @@ class ForecastInterfaceAdapter:
             f"time_step branch ({resolutions}) that SAP3 cannot deliver: a "
             "past-only branch beside a single future-forced branch has no "
             "input frames of its own and would be silently omitted from "
-            "ModelInputs (Plan 156). Training and batch hindcast of a "
-            "multi-branch model are not supported yet (Plan 806)."
+            "ModelInputs (Plan 156)."
         )
 
     def _assert_single_deliverable_dynamic_branch(self) -> None:
@@ -2152,6 +2181,13 @@ class ForecastInterfaceAdapter:
         # so Plan 151's per-branch accessors stay usable without the
         # adapter claiming full operational support.
         branches = self._model.input_requirement.dynamic
+        if len(branches) > 1 and self.secondary_branches:
+            raise UnsupportedModelRequirementError(
+                "training, retraining and batch hindcast of a multi-branch "
+                "model are not supported: this ForecastInterface model "
+                f"declares several time_step branches ({self._steps_text()}); "
+                "only predict delivers them (Plan 806 scope)."
+            )
         if len(branches) > 1:
             raise self._undeliverable_branches_error(sorted(branches))
 
@@ -2183,26 +2219,31 @@ class ForecastInterfaceAdapter:
         return StationInputs(
             dynamic={
                 time_step: SpatialInputs(data={rep: dynamic_inputs}),
-                **{
-                    branch.time_step: self._secondary_spatial_inputs(
-                        branch, secondary_dynamic
-                    )
-                    for branch in self.secondary_branches
-                },
+                **self._secondary_dynamic_inputs(secondary_dynamic),
             },
             static=self._static_inputs(static),
         )
 
-    def _secondary_spatial_inputs(
-        self, branch: BranchRequirement, delivered: tuple[BranchFrames, ...]
-    ) -> SpatialInputs:
-        frames = next((b for b in delivered if b.time_step == branch.time_step), None)
-        if frames is None:
-            # Unreachable after `_secondary_branch_problem` at predict time;
-            # a caller that skipped it has a SAP3-side wiring fault.
-            raise ConfigurationError(
-                f"no input frames delivered for secondary branch {branch.time_step}"
+    def _secondary_dynamic_inputs(
+        self, delivered: tuple[BranchFrames, ...]
+    ) -> dict[timedelta, SpatialInputs]:
+        # A branch with absent frames or declared columns is omitted. predict()
+        # has already returned it as a failure (`_secondary_branch_problem`)
+        # before the model is called, so omission only shows up in evidence of
+        # an input that was not served.
+        by_step = {b.time_step: b for b in delivered}
+        return {
+            branch.time_step: self._secondary_spatial_inputs(
+                branch, by_step[branch.time_step]
             )
+            for branch in self.secondary_branches
+            if branch.time_step in by_step
+            and not self._missing_branch_columns(branch, by_step[branch.time_step])
+        }
+
+    def _secondary_spatial_inputs(
+        self, branch: BranchRequirement, frames: BranchFrames
+    ) -> SpatialInputs:
         rep, spec = self._dynamic_spec_for_time_step(branch.time_step)
         return SpatialInputs(
             data={

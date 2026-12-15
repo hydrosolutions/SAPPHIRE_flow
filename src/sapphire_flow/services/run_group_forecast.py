@@ -182,6 +182,15 @@ def _stack_station_frames(
     return pl.concat([_with_station_id(df, sid) for sid, df in frames])
 
 
+def _stack_branch_frames(frames: list[tuple[StationId, pl.DataFrame]]) -> pl.DataFrame:
+    # A station with no rows (or no columns) in this frame contributes none; a
+    # zero-column frame cannot be concatenated with a full one.
+    present = [(sid, df) for sid, df in frames if not df.is_empty()]
+    if not present:
+        return pl.DataFrame({_STATION_ID_COLUMN: pl.Series([], dtype=pl.Utf8)})
+    return _stack_station_frames(present)
+
+
 def _stack_secondary_frames(
     station_inputs: list[StationModelInputs],
 ) -> tuple[BranchFrames, ...]:
@@ -194,13 +203,13 @@ def _stack_secondary_frames(
     return tuple(
         BranchFrames(
             time_step=step,
-            past_targets=_stack_station_frames(
+            past_targets=_stack_branch_frames(
                 [(sid, b.past_targets) for sid, b in members]
             ),
-            past_dynamic=_stack_station_frames(
+            past_dynamic=_stack_branch_frames(
                 [(sid, b.past_dynamic) for sid, b in members]
             ),
-            future_dynamic=_stack_station_frames(
+            future_dynamic=_stack_branch_frames(
                 [(sid, b.future_dynamic) for sid, b in members]
             ),
         )

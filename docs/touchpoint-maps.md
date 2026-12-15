@@ -427,7 +427,11 @@ include them in the task context packet.
   training-data field — Plan 806). `_secondary_branch_problem` is the
   pre-`predict` check per secondary branch: absent frames
   (`INPUTS_UNAVAILABLE`), stamps off the branch grid (`CADENCE_MISMATCH`),
-  `max_nan` over the branch's own declared window (`NAN_TOLERANCE_EXCEEDED`).
+  `max_nan` over the branch's own declared window (`NAN_TOLERANCE_EXCEEDED`),
+  a declared variable with no column or no rows (`INPUTS_UNAVAILABLE`; station
+  evidence omits an unservable branch instead of raising). `secondary_dynamic`
+  rejects duplicate `time_step`s at construction; stacking skips stations with
+  no rows in a frame.
   In `predict()` it is returned as FI `ModelFailure` and translated to
   `ModelPredictionFailure` (never a bare exception, the model is not called);
   in `assess_group_inputs` it excludes that member only (so

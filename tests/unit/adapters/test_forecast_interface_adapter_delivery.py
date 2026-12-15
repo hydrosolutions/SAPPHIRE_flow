@@ -146,6 +146,7 @@ def _stack(frames: dict[StationId, pl.DataFrame]) -> pl.DataFrame:
                 ["station_id", *frame.columns]
             )
             for sid, frame in frames.items()
+            if not frame.is_empty()  # a station with no rows contributes none
         ]
     )
 
@@ -552,6 +553,59 @@ class TestAnchoredSecondaryBranch:
         ]
 
 
+class TestAnticipatedGapsInASecondaryBranchNeverRaise:
+    def test_zero_column_future_frame_is_a_returned_failure(self) -> None:
+        adapter, model = _adapter(fi_boundary.FIArtifactScope.STATION)
+        gap = replace(_secondary(), future_dynamic=pl.DataFrame())
+
+        with pytest.raises(ModelPredictionFailure, match="precip_forecast"):
+            adapter.predict(
+                b"artifact",
+                _station_inputs(_station_data(secondary=(gap,))),
+                random.Random(1),
+            )
+
+        assert model.calls == 0
+
+    def test_missing_past_column_is_a_returned_failure(self) -> None:
+        adapter, model = _adapter(fi_boundary.FIArtifactScope.STATION)
+        secondary = _secondary()
+        gap = replace(secondary, past_dynamic=secondary.past_dynamic.drop("precip"))
+
+        with pytest.raises(ModelPredictionFailure, match="precip"):
+            adapter.predict(
+                b"artifact",
+                _station_inputs(_station_data(secondary=(gap,))),
+                random.Random(1),
+            )
+
+        assert model.calls == 0
+
+    def test_group_member_with_a_zero_column_frame_is_excluded_alone(self) -> None:
+        adapter, model = _adapter()
+        gap = replace(_secondary(101.0), future_dynamic=pl.DataFrame())
+        inputs = _group_inputs({_SID_A: _secondary(100.0), _SID_B: gap})
+
+        issues = adapter.assess_group_inputs(inputs)
+
+        assert [(i.station_id, i.reason) for i in issues] == [
+            (_SID_B, GroupMemberInputReason.INPUTS_UNAVAILABLE)
+        ]
+        assert set(adapter.predict_batch(b"a", inputs, random.Random(1))) == {_SID_A}
+        assert model.received is not None
+        assert set(model.received.stations) == {"AARE"}
+
+    def test_station_evidence_omits_an_absent_secondary_branch(self) -> None:
+        adapter, _ = _adapter(fi_boundary.FIArtifactScope.STATION)
+
+        delivered = adapter.evidence_inputs(
+            _station_inputs(_station_data(secondary=()))
+        )
+
+        (station,) = delivered.stations.values()
+        assert set(station.dynamic) == {TWO_BRANCH_PRIMARY_STEP}
+
+
 class TestEvidenceCaptureWithSecondaryBranches:
     def test_group_evidence_capture_does_not_crash_on_a_multi_branch_group(
         self,
@@ -578,12 +632,14 @@ class TestRefusalsThatRemain:
     def test_train_still_refuses_a_multi_branch_model(self) -> None:
         adapter, _ = _adapter()
 
-        with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
+        with pytest.raises(UnsupportedModelRequirementError, match="Plan 806") as err:
             adapter.train(object(), {}, random.Random(1))  # type: ignore[arg-type]
+        assert "past-only" not in str(err.value)
 
     def test_batch_hindcast_still_refuses_a_multi_branch_model(self) -> None:
         adapter, _ = _adapter()
 
         assert adapter.supports_batch_hindcast
-        with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
+        with pytest.raises(UnsupportedModelRequirementError, match="Plan 806") as err:
             adapter.hindcast_batch(b"artifact", (_group_inputs(),), random.Random(1))
+        assert "past-only" not in str(err.value)

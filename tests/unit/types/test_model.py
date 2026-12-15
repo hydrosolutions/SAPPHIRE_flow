@@ -146,6 +146,28 @@ class TestGroupModelInputs:
         assert branch.past_targets["discharge"].to_list() == [2.0]
         assert branch.future_dynamic["precip_forecast"].to_list() == [6.0]
 
+    def test_duplicate_secondary_time_steps_are_rejected(self) -> None:
+        inputs = {_SID_A: _make_model_inputs(_SID_A)}
+        group = stack_model_inputs(group_id=_GROUP_ID, inputs=inputs, issue_time=_ISSUE)
+        empty = pl.DataFrame({"station_id": [], "timestamp": []})
+        branch = BranchFrames(
+            time_step=timedelta(days=1),
+            past_targets=empty,
+            past_dynamic=empty,
+            future_dynamic=empty,
+        )
+
+        with pytest.raises(ValueError, match="duplicate"):
+            replace(group, secondary_dynamic=(branch, branch))
+        with pytest.raises(ValueError, match="duplicate"):
+            StationInputData(
+                past_targets=empty,
+                past_dynamic=empty,
+                future_dynamic=empty,
+                static=None,
+                secondary_dynamic=(branch, branch),
+            )
+
     def test_single_branch_inputs_have_no_secondary_frames(self) -> None:
         inputs = {_SID_A: _make_model_inputs(_SID_A)}
         group = stack_model_inputs(group_id=_GROUP_ID, inputs=inputs, issue_time=_ISSUE)
