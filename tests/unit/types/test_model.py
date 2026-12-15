@@ -11,6 +11,7 @@ from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import SpatialRepresentation
 from sapphire_flow.types.ids import StationGroupId, StationId
 from sapphire_flow.types.model import (
+    BranchRequirement,
     ModelDataRequirements,
     ModelInputs,
     StationInputData,
@@ -296,3 +297,36 @@ class TestModelDataRequirementsPastTargets:
     ) -> None:
         with pytest.raises(ValueError, match=message):
             replace(legacy_requirements, required_past_targets=names)
+
+
+class TestBranchRequirement:
+    @staticmethod
+    def _branch(**overrides: object) -> BranchRequirement:
+        fields: dict[str, object] = {
+            "time_step": timedelta(days=1),
+            "time_grid": None,
+            "lookback_steps": 210,
+            "forecast_horizon_steps": 4,
+            "past_dynamic_features": frozenset({"precip"}),
+            "future_dynamic_features": frozenset({"precip_forecast"}),
+            "required_past_targets": frozenset({"discharge"}),
+            "declared_lookbacks": frozenset(),
+            "declared_aggregations": frozenset(),
+            "declared_units": frozenset(),
+            "max_nan": frozenset(),
+        }
+        return BranchRequirement(**{**fields, **overrides})  # type: ignore[arg-type]
+
+    def test_past_only_branch_has_no_horizon(self) -> None:
+        assert self._branch(forecast_horizon_steps=None).forecast_horizon_steps is None
+
+    @pytest.mark.parametrize(
+        "field, message",
+        [
+            ("lookback_steps", "lookback_steps must be"),
+            ("forecast_horizon_steps", "forecast_horizon_steps must be"),
+        ],
+    )
+    def test_non_positive_counts_are_refused(self, field: str, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            self._branch(**{field: 0})

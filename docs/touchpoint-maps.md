@@ -385,13 +385,28 @@ include them in the task context packet.
   `is not None`: `declared_static_naming` treats an ABSENT declaration as a
   legitimate `NATIVE` default but one declared as `None` as malformed, and a
   `None`-skipping copy silently turns the second back into the first
-- Plan 156: `_project_requirements` rejects an `InputRequirement` declaring
-  non-empty `future_known` in more than one `time_step` branch
-  (`UnsupportedModelRequirementError`, deliberately not `ConfigurationError` —
-  `discover_models()` skips just that entry point rather than darkening the
-  whole registry); a past-only second branch stays constructible (Plan 151's
-  shape). `supported_time_steps` is projected from the future-forced
-  branch(es) only, never a past-only one
+- Plan 156 / Plan 805 A2a: `_project_requirements` accepts an `InputRequirement`
+  declaring non-empty `future_known` in several `time_step` branches. The
+  FINEST future-forced step is the primary branch and is all that
+  `ModelDataRequirements` describes (one step, one `time_grid`, one lookback and
+  horizon, exactly as a single-branch model with that primary would); every
+  other branch is projected into a frozen `BranchRequirement`
+  (`types/model.py`) on `ForecastInterfaceAdapter.secondary_branches`, read
+  through `secondary_branches_of(model)` (empty for native and single-branch
+  models). Unit / aggregation / `max_nan` conflicts are checked per branch,
+  never across: `declared_units()`, `max_nan_tolerances()` and the other
+  flattened accessors cover the primary branch only, `_iter_dynamic_specs`
+  skips secondary branches. The shape with ONE future-forced branch plus
+  past-only branches keeps the old flattened single projection (no secondary
+  branches). Still `UnsupportedModelRequirementError` (registry skip, never
+  `ConfigurationError`): multi-spatial input and a secondary branch whose
+  spatial input differs from the primary. `supported_time_steps` is the
+  primary step only. DELIVERY is still refused (below) until Plan 805 A2b.
+  Consumers: `lookback_days_for` (`services/station_readiness.py`) takes the max
+  with each secondary branch; `plan_group_assignment`
+  (`services/group_model_assignment.py`) refuses a time step that is not the
+  primary step for a model with secondary branches (the assign CLI passes
+  `primary_time_steps` from the discovered model)
 - Plan 151 T2 (D4, `adapters/forecast_interface.py::_assert_single_future_known_product`,
   called from `_project_requirements` per branch): a SEPARATE, per-branch
   construction-time guard — exactly ONE non-empty `future_known` product per
@@ -566,8 +581,8 @@ gates.
 - FI model anticipated failures return `ModelFailure` (never raised from inside
   the model); the SAP3 adapter surfaces the pre-`predict` `max_nan` gate and total
   FI failure as `ModelOutputError` at the adapter/orchestration boundary
-- **one unsupported model must never darken the registry** (Plan 156): a
-  multi-FUTURE-FORCED-resolution `InputRequirement` raises
+- **one unsupported model must never darken the registry** (Plan 156): an
+  unsupported-but-legal `InputRequirement` (e.g. multi-spatial input) raises
   `UnsupportedModelRequirementError`, NOT `ConfigurationError` —
   `discover_models()` re-raises `ConfigurationError` for every entry point,
   so a future FI-boundary check that reuses `ConfigurationError` for a

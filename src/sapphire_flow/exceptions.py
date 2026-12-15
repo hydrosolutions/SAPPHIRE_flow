@@ -196,10 +196,9 @@ class WeatherEvidenceCaptureError(ConfigurationError):
 
 class UnsupportedModelRequirementError(SapphireError):
     """A ForecastInterface model's ``InputRequirement`` cannot be represented
-    by SAP3's single-resolution domain types (Plan 156) — e.g. more than one
-    ``time_step`` branch declares non-empty ``future_known`` (raised at
+    by SAP3's domain types (Plan 156) — e.g. multi-spatial input (raised at
     adapter construction), or a requirement with more than one ``time_step``
-    branch at all reaches an actual predict/train call (raised there
+    branch reaches an actual predict/train call (raised there
     instead — SAP3 can only deliver one branch's dynamic inputs per call, so
     the non-active branch(es) would otherwise be silently omitted from
     ``ModelInputs``). Deliberately **not** a ``ConfigurationError``

@@ -318,11 +318,10 @@ def test_no_future_known_input_raises_unsupported_requirement() -> None:
 
 
 def _two_future_forced_branch_requirement() -> fi_boundary.InputRequirement:
-    """The genuinely unsupportable shape (Plan 156): TWO time_step branches
-    each declaring non-empty future_known — e.g. an MTS-LSTM config. Today
-    this is silently flattened (features merged, lookback/horizon
-    max-collapsed, one resolution picked arbitrarily); Plan 156 rejects it.
-    """
+    """TWO time_step branches each declaring non-empty future_known — e.g.
+    an MTS-LSTM config. Plan 156 rejected it at construction; Plan 805 A2a
+    constructs it (finest step primary, the other a secondary branch) while
+    delivery still refuses until A2b."""
     return fi_boundary.InputRequirement(
         targets={"discharge": _target(fi_boundary.Unit.M3_PER_S)},
         dynamic={
@@ -350,56 +349,34 @@ def _two_future_forced_branch_requirement() -> fi_boundary.InputRequirement:
     )
 
 
-def test_multi_future_forced_time_step_requirement_rejected() -> None:
-    """Plan 156 T1, red-first criterion #1 (rejection half).
-
-    Guard the import: ``UnsupportedModelRequirementError`` does not exist
-    before the guard lands, and a bare ``from ... import`` would turn this
-    into a collection ERROR rather than a RED assertion. ``getattr`` +
-    ``pytest.fail`` keeps the failure a clean assertion either way.
-    """
-    from sapphire_flow import exceptions as sapphire_exceptions
-
-    expected_error = getattr(
-        sapphire_exceptions, "UnsupportedModelRequirementError", None
+def test_multi_future_forced_time_step_requirement_constructs_with_primary_step() -> (
+    None
+):
+    """Plan 805 A2a (was Plan 156 T1 rejection): two future-forced branches
+    construct; the finest step is the primary and the other is secondary."""
+    adapter = fi_boundary.ForecastInterfaceAdapter(
+        FakeFIForecastModel(_two_future_forced_branch_requirement())
     )
-    if expected_error is None:
-        pytest.fail(
-            "sapphire_flow.exceptions.UnsupportedModelRequirementError does "
-            "not exist yet — a requirement with two future-forced time_step "
-            "branches must be rejected at ForecastInterfaceAdapter "
-            "construction (Plan 156 T1)"
-        )
 
-    with pytest.raises(expected_error, match="future_known"):
-        fi_boundary.ForecastInterfaceAdapter(
-            FakeFIForecastModel(_two_future_forced_branch_requirement())
-        )
-
-
-def test_multi_future_forced_time_step_error_names_both_resolutions() -> None:
-    """The rejection error must NAME the offending resolutions (plan text:
-    "rejected with a clear error naming the resolutions") — not just say
-    "multiple time steps"."""
-    from sapphire_flow import exceptions as sapphire_exceptions
-
-    expected_error = getattr(
-        sapphire_exceptions, "UnsupportedModelRequirementError", None
+    assert adapter.data_requirements.supported_time_steps == frozenset(
+        {timedelta(hours=1)}
     )
-    if expected_error is None:
-        pytest.fail(
-            "sapphire_flow.exceptions.UnsupportedModelRequirementError does "
-            "not exist yet (Plan 156 T1)"
-        )
+    assert [b.time_step for b in adapter.secondary_branches] == [timedelta(hours=24)]
 
-    with pytest.raises(expected_error) as excinfo:
-        fi_boundary.ForecastInterfaceAdapter(
-            FakeFIForecastModel(_two_future_forced_branch_requirement())
-        )
 
-    message = str(excinfo.value)
-    assert str(timedelta(hours=1)) in message
-    assert str(timedelta(hours=24)) in message
+def test_multi_future_forced_time_step_requirement_primary_ignores_secondary() -> None:
+    """The primary projection must not absorb the secondary branch's
+    variables, lookbacks or horizon."""
+    adapter = fi_boundary.ForecastInterfaceAdapter(
+        FakeFIForecastModel(_two_future_forced_branch_requirement())
+    )
+
+    req = adapter.data_requirements
+    assert "temp_forecast" not in req.future_dynamic_features
+    assert req.forecast_horizon_steps == 8
+    (branch,) = adapter.secondary_branches
+    assert branch.future_dynamic_features == frozenset({"temp_forecast"})
+    assert branch.forecast_horizon_steps == 6
 
 
 def test_one_future_forced_plus_one_past_only_branch_is_accepted() -> None:

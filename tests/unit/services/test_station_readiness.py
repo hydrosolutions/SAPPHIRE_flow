@@ -8,6 +8,7 @@ from uuid import uuid4
 import pandas as pd
 from shapely.geometry import box
 
+from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
 from sapphire_flow.adapters.recap_gateway import (
     RecapDataUnavailableError,
     RecapTransientError,
@@ -17,6 +18,7 @@ from sapphire_flow.services.station_readiness import (
     ReadinessStores,
     TrainingWindowRequest,
     build_station_readiness,
+    lookback_days_for,
 )
 from sapphire_flow.types.basin import Basin
 from sapphire_flow.types.datetime import ensure_utc
@@ -50,6 +52,10 @@ from sapphire_flow.types.station import (
 )
 from sapphire_flow.types.station_readiness import CheckStatus, StationReadinessReport
 from tests.conftest import make_observation, make_station_config
+from tests.fakes.fake_fi_models import (
+    RequirementOnlyFIModel,
+    two_branch_fi_input_requirement,
+)
 from tests.fakes.fake_models import FakeStationForecastModel
 from tests.fakes.fake_stores import (
     FakeBasinStore,
@@ -413,6 +419,21 @@ class TestDischargeLookback:
             "3 of 5 days usable (model lookback)"
             in world.line("discharge_lookback", model=_model(lookback=5))[1]
         )
+
+
+class TestLookbackDaysForSecondaryBranches:
+    def test_covers_the_daily_branch_of_a_two_branch_model(self) -> None:
+        adapter = ForecastInterfaceAdapter(
+            RequirementOnlyFIModel(two_branch_fi_input_requirement())
+        )
+        # primary alone is 56 x 3 h = 7 days; the daily branch needs 210
+        assert lookback_days_for(adapter) == 210
+
+    def test_single_branch_model_is_unchanged(self) -> None:
+        adapter = ForecastInterfaceAdapter(
+            RequirementOnlyFIModel(two_branch_fi_input_requirement(primary_only=True))
+        )
+        assert lookback_days_for(adapter) == 7
 
 
 class TestNaming:

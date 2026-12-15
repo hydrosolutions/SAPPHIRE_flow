@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
 from sapphire_flow.cli import assign_group_model as agm
 from sapphire_flow.config.deployment_identity import DeploymentIdentityConfig
 from sapphire_flow.exceptions import TenantIsolationError
@@ -22,6 +23,10 @@ from sapphire_flow.types.ids import (
 from sapphire_flow.types.model import ModelRecord
 from sapphire_flow.types.station import GroupModelAssignment, StationGroup
 from sapphire_flow.types.tenant import DEFAULT_TENANT_CODE, DEFAULT_TENANT_ID
+from tests.fakes.fake_fi_models import (
+    RequirementOnlyFIModel,
+    two_branch_fi_input_requirement,
+)
 from tests.fakes.fake_stores import (
     FakeAuditLogStore,
     FakeModelStore,
@@ -30,6 +35,8 @@ from tests.fakes.fake_stores import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
 
 NOW = ensure_utc(datetime(2026, 11, 18, tzinfo=UTC))
@@ -84,8 +91,12 @@ class Rig:
         *,
         identity: DeploymentIdentityConfig = SCOPED,
         base: list[str] | None = None,
+        installed_model: Callable[[ModelId], object | None] | None = None,
     ) -> int:
         args = agm._build_parser().parse_args((base or BASE) + (extra or []))  # pyright: ignore[reportPrivateUsage]
+        extra_kwargs: dict[str, object] = (
+            {} if installed_model is None else {"installed_model": installed_model}
+        )
         return agm.run_assign(
             args,
             identity=identity,
@@ -94,6 +105,7 @@ class Rig:
             models=self.models,
             audit=self.audit,
             clock=lambda: NOW,
+            **extra_kwargs,  # type: ignore[arg-type]
         )
 
     def assignments(self) -> list[GroupModelAssignment]:
@@ -209,3 +221,33 @@ class TestAssignGroupModel:
         code = rig.run(base=base)
         assert code == 2
         assert rig.assignments() == []
+
+
+class TestTwoBranchModelAssignment:
+    def _adapter(self, *, primary_only: bool = False) -> ForecastInterfaceAdapter:
+        return ForecastInterfaceAdapter(
+            RequirementOnlyFIModel(
+                two_branch_fi_input_requirement(primary_only=primary_only)
+            )
+        )
+
+    def test_24h_assignment_is_refused(self) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+        assert rig.run(["--apply"], installed_model=lambda _id: adapter) == 3
+        assert rig.assignments() == []
+
+    def test_assignment_at_the_primary_step_is_accepted(self) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+        base = [*BASE]
+        base[7] = "3"
+        assert rig.run(["--apply"], base=base, installed_model=lambda _id: adapter) == 0
+        (assignment,) = rig.assignments()
+        assert assignment.time_step == timedelta(hours=3)
+
+    def test_single_branch_model_keeps_any_step(self) -> None:
+        rig = Rig()
+        adapter = self._adapter(primary_only=True)
+        assert rig.run(["--apply"], installed_model=lambda _id: adapter) == 0
+        assert len(rig.assignments()) == 1

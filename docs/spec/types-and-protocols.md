@@ -2002,11 +2002,17 @@ so a model that declares no per-variable aggregation is unaffected.
 `time_step` branch(es) of `InputRequirement.dynamic` whose `future_known` is non-empty — never a
 past-only branch — so a downstream `next(iter(model.data_requirements.supported_time_steps))` (e.g.
 `services/model_onboarding.py`, `services/onboarding.py`) cannot land on a resolution the model has
-no forecast horizon at. A requirement is rejected at construction (`UnsupportedModelRequirementError`)
-if more than one branch declares non-empty `future_known` — SAP3 domain types are single-resolution,
-so this set has at most one member for an FI-adapted model. A past-only second branch (no
-`future_known`) stays constructible and is simply excluded from `supported_time_steps`. Native (non-FI)
-models are unaffected — they declare `supported_time_steps` directly.
+no forecast horizon at. With more than one future-forced branch (Plan 805 A2a) the FINEST step is
+the primary: it is the only member of `supported_time_steps`, the only `time_grid`, and the source
+of every other `ModelDataRequirements` field. Each other branch is a frozen `BranchRequirement`
+(`types/model.py`: `time_step`, `time_grid`, `lookback_steps`, `forecast_horizon_steps` (None for a
+past-only branch), past/future feature names, `required_past_targets`, `declared_lookbacks`,
+`declared_aggregations`, `declared_units`, `max_nan`) on the adapter's `secondary_branches`
+(`secondary_branches_of(model)` returns `()` for native and single-branch models); unit,
+aggregation and `max_nan` conflicts are checked per branch, never across. A past-only second
+branch next to ONE future-forced branch stays constructible, is flattened into the single
+projection as before, and is excluded from `supported_time_steps`. Native (non-FI) models are
+unaffected — they declare `supported_time_steps` directly.
 
 **Every `next(iter(supported_time_steps))` call site is guarded (Plan 156 follow-up):**
 `resolve_single_supported_time_step()` (`services/model_onboarding.py`) replaces the five
@@ -2028,8 +2034,9 @@ second branch's variables (e.g. a daily `soil_moisture`) are fetched into `past_
 NaN-checked (both flatten across all branches), but were being silently OMITTED from what the
 model actually received. `_assert_single_deliverable_dynamic_branch()` now raises
 `UnsupportedModelRequirementError` the moment `predict()`/`train()`/`predict_batch()` is
-called on such a model, instead of silently dropping the non-active branch. Real
-multi-resolution delivery (populating every declared branch) is Plan 153.
+called on such a model, instead of silently dropping the non-active branch. The same guard
+refuses a multi-future-forced model (constructible since Plan 805 A2a). Real multi-resolution
+delivery (populating every declared branch) is Plan 805 A2b (formerly Plan 153).
 
 Module: `types/model.py`
 
@@ -3399,9 +3406,10 @@ class ConfigurationError(SapphireError):
     Startup-level handling: fail fast with clear message."""
 
 class UnsupportedModelRequirementError(SapphireError):
-    """A ForecastInterface model's InputRequirement declares non-empty
-    future_known in more than one time_step branch (Plan 156) — SAP3 domain
-    types are single-resolution. Deliberately NOT a ConfigurationError
+    """A ForecastInterface model's InputRequirement is valid FI but SAP3
+    cannot represent it (e.g. multi-spatial input; Plan 156 — several
+    future-forced branches are projected since Plan 805 A2a, but still not
+    delivered). Deliberately NOT a ConfigurationError
     subclass: discover_models() re-raises ConfigurationError for every entry
     point (a registry-wide blackout); this is instead skipped per entry
     point so one unsupported model does not darken discovery for the rest."""
