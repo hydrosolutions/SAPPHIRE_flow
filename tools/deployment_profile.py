@@ -710,7 +710,7 @@ def _check_execution(
                 "CONFIG_WIRING_INVALID",
                 "prefect-worker-backup",
                 "The backup mount does not preserve the selected config chain.",
-                "Restore the mount; backup does not parse application TOML.",
+                "Restore the mount; backup reads [backup] from the selected config.",
             )
         )
     _check_api_inputs(services, supplied, errors, pending)

@@ -166,8 +166,9 @@ contents are never read here. Includes/extends retain unsupported evidence.
 Checks compare init/API/forecast/ingest/backup config chains and read-only binds,
 secret consumer grants/targets, schedule forwarding and worker pools. Backup is
 checked for wiring, including its backup credential, database environment and
-storage; its flow does not parse application TOML. The standard Compose recipe is
-rendered separately as execution evidence rather than copying its defaults into
+storage; its flow reads only the `[backup]` section of the selected config chain
+(retention and excluded tables, `docs/standards/cicd.md` § Nightly database dump).
+The standard Compose recipe is rendered separately as execution evidence rather than copying its defaults into
 the checker. Shared named-volume replacements must point all consumers at the
 same storage while preserving each consumer's access mode.
 

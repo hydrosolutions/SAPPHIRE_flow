@@ -213,6 +213,7 @@ CONFIG_READER_COVERAGE: dict[str, str] = {
     "nepal_weather": "named weather scopes checked when declared",
     "operational_weather": "nested in DeploymentConfig",
     "network_overview": "nested in DeploymentConfig",
+    "backup": "nested in DeploymentConfig; the backup worker re-reads the section",
     "daily_evaluation": "nested in DeploymentConfig",
     "evaluation_forecasts": "nested in DeploymentConfig",
     "provisional_rating": "nested model; delivery files pending",

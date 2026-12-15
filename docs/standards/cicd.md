@@ -1822,18 +1822,42 @@ backup below). Defaults and settings:
 
 | Setting | Default | How to change |
 |---|---|---|
-| Copies kept at rest | **1** | `BACKUP_KEEP_COUNT` env var on the backup worker, or the `keep_count` deployment parameter (the parameter wins; re-registration copies the stored parameter, so a stored value such as 2 overrides the default). Must be >= 1. |
+| Copies kept at rest | **1** | `[backup] keep_count` in `config.toml` or the host overlay (integer >= 1) |
 | Peak copies on disk | `keep_count` for `keep_count` >= 2; **2** for `keep_count` = 1 | follows from the pre-prune (`keep_count - 1`, never below 1) plus the new dump being written |
-| Table data left out | the six tables below (schema is still dumped and validated) | `BACKUP_EXCLUDE_TABLE_DATA` env var, comma-separated plain table names; empty = dump everything |
+| Table data left out | the six tables below (schema is still dumped and validated) | `[backup] exclude_table_data` (list of plain table names); `[]` = dump everything |
+
+**Where it is configured (one place).** Per deployment, in the `[backup]` section of the deployment
+config: `config.toml` plus the host's `SAPPHIRE_CONFIG_OVERLAY` file (an overlay list replaces the base
+list). Code defaults apply when a key is absent. Validation (`config/backup.py`)
+runs whenever any service loads the config, so a bad host config fails at deploy time, not at 02:00.
+Precedence in the flow: an explicit `backup-database` flow parameter (`keep_count`,
+`exclude_table_data`; for a manual one-off run) over the config over the code default. There are no
+`BACKUP_KEEP_COUNT` / `BACKUP_EXCLUDE_TABLE_DATA` environment variables any more.
+
+```toml
+# config/overlays/<host>.toml
+[backup]
+keep_count = 1
+exclude_table_data = []     # this host keeps weather_forecasts and the evidence data in the nightly dump
+```
+
+**How the backup worker gets the config.** `prefect-worker-backup` already mounts `./config.toml`
+read-only at `/app/config.toml` and sets `SAPPHIRE_CONFIG`. A host with an overlay must also set
+`SAPPHIRE_CONFIG_OVERLAY` and mount the overlay file on that service, exactly as on the other config
+readers (done in `docker-compose.macmini.yml`, `docker-compose.nepal-cloud.yml` and
+`docker-compose.staging.yml`). The worker reads only the `[backup]` section (`load_backup_config`);
+it needs no database access for this and gets no new privilege. If `SAPPHIRE_CONFIG` is unset or the
+file is unreadable or invalid, the run fails before anything is pruned or written: it never silently
+falls back to the slim default on a host that meant to keep the data.
 
 Default excluded data, closed under foreign-key reference (`db/metadata.py`): `weather_forecasts`,
 `forecast_evidence_blobs`, `forecast_evidence` (FK to the blobs), `forecast_preservation_attestations`
 and `forecast_weather_summaries` (FK to `forecast_evidence`), `protected_backup_forecast_proofs`
 (FK to the attestations). The closure is required: with only the blobs excluded,
 `pg_restore --single-transaction --exit-on-error` (`scripts/restore-rehearsal.sh` and the manual restore
-procedure) aborts at the `forecast_evidence` foreign keys. The flow refuses a
-`BACKUP_EXCLUDE_TABLE_DATA` that is not closed (or names a table that does not exist), and a unit test
-recomputes the closure from the metadata. Tables are passed to `pg_dump` schema-qualified
+procedure) aborts at the `forecast_evidence` foreign keys. Config load (and the flow, for an explicit
+parameter) refuses an `exclude_table_data` that is not closed, names a table that does not exist, or
+contains anything but a plain identifier, and a unit test recomputes the closure from the metadata. Tables are passed to `pg_dump` schema-qualified
 (`--exclude-table-data=public.<table>`). The evidence tables' append-only triggers do not fire on a
 restore (they guard UPDATE, DELETE and TRUNCATE, and triggers are created after the data load), so the
 slim dump restores cleanly.
@@ -1850,42 +1874,20 @@ loudly before dumping. **Deploy step when switching to slim dumps:** delete the 
 once, so the first slim dump fits (the old full dump is judged as the "newest dump": 212 GB needs 424 GB
 free). Confirm a current protected backup first.
 
-**Stored `keep_count` parameter.** Re-registration copies the stored deployment parameters, so a stored
-`keep_count` (the mini has 2) overrides the new default. Clear it once (deploy step) so the default of 1
-applies; this keeps every other stored parameter:
-
-```bash
-docker compose exec -T prefect-worker-backup python - <<'PY'
-import asyncio
-from prefect.client.orchestration import get_client
-from prefect.client.schemas.actions import DeploymentUpdate
-
-async def main() -> None:
-    async with get_client() as client:
-        deployment = await client.read_deployment_by_name("backup-database/backup-database")
-        parameters = {k: v for k, v in deployment.parameters.items() if k != "keep_count"}
-        await client.update_deployment(deployment.id, DeploymentUpdate(parameters=parameters))
-        print((await client.read_deployment(deployment.id)).parameters)
-
-asyncio.run(main())
-PY
-```
+**Stored deployment parameters.** `register_deployments` (run by `init` on every deploy) copies the
+stored `backup-database` parameters so operator values such as `backup_dir` survive, but it **drops
+`keep_count` and `exclude_table_data`** (logging `deployment.backup_parameter_dropped`): those belong to
+the `[backup]` section, and a stored copy would silently override it on every scheduled run. A host
+that stored `keep_count=2` before this change (the mini) is therefore cleaned by its next deploy; no
+manual step is needed.
 
 **The default is fleet-wide.** Any host whose nightly dump must keep `weather_forecasts` or evidence data
-(for example a host with no other copy of old NWP forecasts) must set `BACKUP_EXCLUDE_TABLE_DATA` to the
-empty string. Neither env var is forwarded by `docker-compose.yml`; add a host overlay that forwards it to
-the backup worker (as `SAPPHIRE_BACKUP_DUMP_TIMEOUT_S` is in `docker-compose.macmini.yml`):
-
-```yaml
-# docker-compose.<host>.yml, added with -f after docker-compose.yml
-services:
-  prefect-worker-backup:
-    environment:
-      BACKUP_EXCLUDE_TABLE_DATA: ""   # dump everything
-      # BACKUP_KEEP_COUNT: "2"        # optional: keep more copies
-```
-
-Hosts managed by `tools/deployment_profile.py` need that overlay setting declared there first.
+(for example a host with no other copy of old NWP forecasts) sets `exclude_table_data = []` (or a
+shorter, still FK-closed list) in its overlay `[backup]` section and makes sure the backup worker mounts
+that overlay (see above). The Mac mini overlay states its choice explicitly (keep 1, default six
+tables). The Nepal overlay carries a commented example only; the owner decides there. A host that
+publishes forecasts should weigh this: the nightly dump is then the only restorable copy of old NWP
+forecasts, while evidence and publication proof are covered by the protected backup either way.
 
 **What the nightly dump is not.** It is not the evidence backup for a publication host. The publication gate
 reads only the separate protected backup (`backup-<UUID>.dump`, written by `ops/evidence_backup_host.py`, a

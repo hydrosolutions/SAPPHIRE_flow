@@ -37,6 +37,12 @@ import structlog
 from prefect import flow, runtime, task
 from prefect.cache_policies import NO_CACHE
 
+from sapphire_flow.config.backup import (
+    BackupConfig,
+    load_backup_config,
+    validate_exclude_table_data,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -81,19 +87,32 @@ def _dump_timeout_s() -> float:
     return value
 
 
-def _resolve_keep_count(keep_count: int | None) -> int:
-    """An explicit parameter wins, then ``BACKUP_KEEP_COUNT``, then the default
-    of one retained copy. A malformed or non-positive value fails loudly before
-    anything is pruned or written."""
-    if keep_count is None:
-        raw = os.environ.get(KEEP_COUNT_ENV, "").strip()
-        if not raw:
-            return DEFAULT_KEEP_COUNT
-        try:
-            keep_count = int(raw)
-        except ValueError:
-            msg = f"{KEEP_COUNT_ENV} must be an integer >= 1, got {raw!r}"
-            raise BackupConfigError(msg) from None
+def _resolve_backup_settings(
+    keep_count: int | None, exclude_table_data: tuple[str, ...] | None
+) -> tuple[int, tuple[str, ...]]:
+    """An explicit parameter wins, then the deployment config (``[backup]`` in
+    ``SAPPHIRE_CONFIG`` + overlay), then the code default. The config is read
+    only when a parameter is missing, and an unreadable or invalid config fails
+    loudly before anything is pruned or written — a host that meant to keep a
+    table in its dump must never silently get the slim default."""
+    overridden = [
+        name
+        for name, value in (
+            ("keep_count", keep_count),
+            ("exclude_table_data", exclude_table_data),
+        )
+        if value is not None
+    ]
+    if overridden:
+        log.warning(
+            "backup.parameters_override_deployment_config", parameters=overridden
+        )
+    if keep_count is None or exclude_table_data is None:
+        config = _load_deployment_backup_config()
+        if keep_count is None:
+            keep_count = config.keep_count
+        if exclude_table_data is None:
+            exclude_table_data = config.exclude_table_data
     if keep_count < 1:
         msg = (
             f"keep_count={keep_count} is invalid: at least one copy must be "
@@ -101,64 +120,27 @@ def _resolve_keep_count(keep_count: int | None) -> int:
             "dump is only kept once it has validated and published."
         )
         raise BackupConfigError(msg)
-    return keep_count
+    try:
+        excluded = validate_exclude_table_data(exclude_table_data)
+    except ValueError as exc:
+        msg = f"exclude_table_data is invalid: {exc}"
+        raise BackupConfigError(msg) from None
+    return keep_count, excluded
 
 
-def _resolve_exclude_table_data(explicit: tuple[str, ...] | None) -> tuple[str, ...]:
-    """``BACKUP_EXCLUDE_TABLE_DATA`` is a comma-separated list of table names
-    whose DATA (never the schema) is left out of the dump. Unset means the
-    default list; an explicitly empty value means exclude nothing. Every name
-    must be a plain lower-case identifier, so nothing can smuggle a pg_dump
-    option or a wildcard pattern into the argument list."""
-    if explicit is not None:
-        names = explicit
-    else:
-        raw = os.environ.get(EXCLUDE_TABLE_DATA_ENV)
-        if raw is None:
-            return DEFAULT_EXCLUDE_TABLE_DATA
-        names = tuple(part.strip() for part in raw.split(",")) if raw.strip() else ()
-    bad = [name for name in names if not _TABLE_NAME_RE.fullmatch(name)]
-    if bad:
+def _load_deployment_backup_config() -> BackupConfig:
+    config_path = os.environ.get(CONFIG_ENV)
+    if not config_path:
         msg = (
-            f"{EXCLUDE_TABLE_DATA_ENV} entries must be plain table names "
-            f"([a-z_][a-z0-9_]*), got {bad!r}"
+            f"{CONFIG_ENV} is not set: the backup worker reads [backup] from the "
+            "deployment config, so it must mount config.toml and its host overlay"
         )
         raise BackupConfigError(msg)
-    unique = tuple(dict.fromkeys(names))
-    _require_fk_closed(unique)
-    return unique
-
-
-def _require_fk_closed(names: tuple[str, ...]) -> None:
-    """Every table must exist, and every table referencing an excluded table
-    must be excluded too. A restore of a dump that breaks this aborts at the
-    foreign key, so it is refused up front rather than found at restore time."""
-    from sapphire_flow.db.metadata import metadata
-
-    unknown = sorted(set(names) - set(metadata.tables))
-    if unknown:
-        msg = (
-            f"{EXCLUDE_TABLE_DATA_ENV} names tables that do not exist: {unknown!r}; "
-            "pg_dump would silently match nothing"
-        )
-        raise BackupConfigError(msg)
-    excluded = set(names)
-    missing = sorted(
-        {
-            table.name: None
-            for table in metadata.tables.values()
-            if table.name not in excluded
-            for fk in table.foreign_keys
-            if fk.column.table.name in excluded
-        }
-    )
-    if missing:
-        msg = (
-            f"{EXCLUDE_TABLE_DATA_ENV} is not closed under foreign keys: "
-            f"{missing!r} reference excluded tables, so a restore of the dump "
-            f"would fail. Add them to the list, or set it empty. Got {list(names)!r}"
-        )
-        raise BackupConfigError(msg)
+    try:
+        return load_backup_config(config_path)
+    except (OSError, ValueError) as exc:
+        msg = f"[backup] in {config_path} could not be loaded: {exc}"
+        raise BackupConfigError(msg) from exc
 
 
 def _read_backup_password(password_file_path: str) -> str:
@@ -238,31 +220,8 @@ LOCK_FILENAME = ".backup.lock"
 
 DUMP_TIMEOUT_S = 7200.0  # Default 2 h ceiling; a deployment may raise it via env
 DUMP_TIMEOUT_ENV = "SAPPHIRE_BACKUP_DUMP_TIMEOUT_S"
-KEEP_COUNT_ENV = "BACKUP_KEEP_COUNT"
-DEFAULT_KEEP_COUNT = 1
-# Tables whose DATA is left out of the nightly dump (schema is still dumped): the
-# NWP forecast cache and the forecast-evidence data. The set must be CLOSED under
-# foreign-key reference — every table referencing an excluded table is excluded
-# too — or `pg_restore --single-transaction --exit-on-error` aborts when the
-# foreign key cannot find its parent rows. Edges (db/metadata.py):
-#   forecast_evidence.{snapshot,artifact}_sha256 -> forecast_evidence_blobs
-#   forecast_preservation_attestations.forecast_id -> forecast_evidence
-#   forecast_weather_summaries.forecast_id -> forecast_evidence
-#   protected_backup_forecast_proofs.{attestation_id,backup_id,forecast_id}
-#       -> forecast_preservation_attestations
-# `_resolve_exclude_table_data` re-checks this against the live metadata. The
-# protected evidence backup (ops/evidence_backup_host.py) is a separate, full dump.
-EXCLUDE_TABLE_DATA_ENV = "BACKUP_EXCLUDE_TABLE_DATA"
-DEFAULT_EXCLUDE_TABLE_DATA: tuple[str, ...] = (
-    "weather_forecasts",
-    "forecast_evidence_blobs",
-    "forecast_evidence",
-    "forecast_preservation_attestations",
-    "forecast_weather_summaries",
-    "protected_backup_forecast_proofs",
-)
+CONFIG_ENV = "SAPPHIRE_CONFIG"
 _DUMP_SCHEMA = "public"
-_TABLE_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 VALIDATE_TIMEOUT_S = 120.0
 LOCK_ACQUIRE_TIMEOUT_S = 30.0
 STALE_TEMP_AGE_S = 3600.0  # a temp older than this is a crashed prior run
@@ -738,10 +697,10 @@ def dump_database_task(
     prune. Everything up to and including the post-publish prune happens under
     a single filesystem advisory lock (Plan 162 T3).
 
-    Retention keeps ``keep_count`` copies at rest (default 1, env
-    ``BACKUP_KEEP_COUNT``) and never more than ``max(keep_count, 2)`` at any
-    moment (the pre-prune leaves ``keep_count - 1`` old dumps, at least 1, plus
-    the new one being built; 2 by default). The
+    Retention keeps ``keep_count`` copies at rest (default: ``[backup]``
+    ``keep_count`` of the deployment config, else 1) and never more than
+    ``max(keep_count, 2)`` at any moment (the pre-prune leaves ``keep_count - 1``
+    old dumps, at least 1, plus the new one being built; 2 by default). The
     pre-prune before the dump trims to ``max(keep_count - 1, 1)`` — the floor of
     one keeps a still-failing new dump from ever leaving zero backups. The
     count then converges to ``keep_count`` through a prune AFTER the new dump
@@ -749,12 +708,11 @@ def dump_database_task(
     the old copy survives. ``keep_count < 1`` is rejected
     (`BackupConfigError`).
 
-    ``exclude_table_data`` (default env ``BACKUP_EXCLUDE_TABLE_DATA``, else
-    the weather-forecast and forecast-evidence tables, closed under foreign
-    keys) lists tables whose rows are left out of the dump; their schema is
-    still dumped and validated."""
-    keep_count = _resolve_keep_count(keep_count)
-    excluded = _resolve_exclude_table_data(exclude_table_data)
+    ``exclude_table_data`` (default: ``[backup]`` ``exclude_table_data`` of the
+    deployment config, else the weather-forecast and forecast-evidence tables,
+    closed under foreign keys) lists tables whose rows are left out of the dump;
+    their schema is still dumped and validated."""
+    keep_count, excluded = _resolve_backup_settings(keep_count, exclude_table_data)
     backup_path = Path(backup_dir)
     backup_path.mkdir(parents=True, exist_ok=True)
 
@@ -866,9 +824,18 @@ def cleanup_old_backups_task(backup_dir: str, keep_count: int) -> int:
 def backup_database_flow(
     backup_dir: str = "/data/backups",
     keep_count: int | None = None,
+    exclude_table_data: list[str] | None = None,
 ) -> str:
     """`dump_database_task` alone: it pre-prunes, dumps, validates, atomically
     publishes and prunes again. No second, awaited post-commit task runs
     here — see `cleanup_old_backups_task`'s docstring for why (Plan 162 T3
-    review fix). ``keep_count`` unset means ``BACKUP_KEEP_COUNT``, else 1."""
-    return dump_database_task(backup_dir, keep_count=keep_count)
+    review fix). Unset ``keep_count`` / ``exclude_table_data`` mean the
+    deployment config's ``[backup]`` section (config.toml + host overlay), else
+    the code defaults; a parameter set here overrides it for that run."""
+    return dump_database_task(
+        backup_dir,
+        keep_count=keep_count,
+        exclude_table_data=(
+            None if exclude_table_data is None else tuple(exclude_table_data)
+        ),
+    )
