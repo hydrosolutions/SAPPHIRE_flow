@@ -177,6 +177,22 @@ class TestModelCombinationStrategyConfig:
         assert config.enable_pipeline_alerts is False
 
 
+class TestShadowModelIds:
+    def test_defaults_to_empty(self) -> None:
+        assert make_deployment_config().shadow_model_ids == frozenset()
+
+    def test_parses_a_toml_list(self) -> None:
+        config = parse_deployment_config(
+            {"max_retention_days": 600, "shadow_model_ids": ["m_a", "m_b"]}
+        )
+        assert config.shadow_model_ids == frozenset({"m_a", "m_b"})
+
+    @pytest.mark.parametrize("bad", ["", " m_a", "m a"])
+    def test_rejects_blank_or_spaced_ids(self, bad: str) -> None:
+        with pytest.raises(ConfigurationError, match="shadow_model_ids"):
+            make_deployment_config(shadow_model_ids=[bad])
+
+
 class TestEnableSkillGenerationsDefault:
     """Plan 235 independent-review fixer round (blocker): the two-release
     rollout requires generation-tagged writes to stay OFF for Release A.

@@ -729,6 +729,20 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   provenance (still read by the GROUP path). The WRITE side (state
   persistence) is still primary-only — see the store/state failure bullet
   below and `forecast-cycle-redesign.md` build sequence item 1.
+- shadow models (Plan 805 A8a): `DeploymentConfig.shadow_model_ids` is a
+  deployment-config set of model ids kept out of the daily cycle. ONE seam,
+  `_select_cycle_models`, drops them from `models` unless `model_ids` names them;
+  `_select_cycle_assignments` drops their ACTIVE assignments from a default run;
+  the deployment-owned omitted-models block subtracts them. A selection made only
+  of shadow ids (`_is_shadow_run`) skips `daily_evaluation` preparation and its
+  "must include the daily model" check, and passes `None` for the station-dark and
+  NWP-staleness heartbeats; fetch-outcome `NWP_DELIVERY` records in
+  `_fetch_nwp_task` stay. An explicit `cycle_time` already skips
+  `FORECAST_FRESHNESS`; a group-only shadow run never reaches the combination
+  step (`_pooled` is Phase B only). `FLOW_RUN_HEALTH` has no writer (test pins it).
+  A shadow run without an explicit `cycle_time` (the cron case) is Plan 805 A5.
+  An empty field leaves the cycle unchanged. Tests:
+  `tests/unit/flows/test_run_forecast_cycle_shadow.py`.
 - GROUP dispatch: `discover_group_runs` / `run_group_forecast`, dedup via
   `group_produced_pairs`. `assemble_group_operational_inputs_outcome` retains the
   expected execution roster and typed per-member input exclusions; the legacy

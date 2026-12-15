@@ -2844,29 +2844,41 @@ def _run_provisional_persistence_cycle(
     )
 
 
+def _is_shadow_run(
+    selected_model_ids: frozenset[ModelId] | None, config: DeploymentConfig
+) -> bool:
+    """Plan 805 A8a: an explicit selection made only of shadow models."""
+    return selected_model_ids is not None and selected_model_ids <= (
+        config.shadow_model_ids
+    )
+
+
 def _select_cycle_models(
     models: dict[ModelId, ForecastModel],
     selected_model_ids: frozenset[ModelId] | None,
     config: DeploymentConfig,
 ) -> dict[ModelId, ForecastModel]:
-    if selected_model_ids is not None:
-        if (
-            config.daily_evaluation is not None
-            and ModelId(config.daily_evaluation.model_id) not in selected_model_ids
-        ):
-            raise ConfigurationError(
-                "model_ids must include the configured daily evaluation model"
-            )
-        unknown = selected_model_ids - models.keys()
-        if unknown:
-            raise ConfigurationError(
-                f"model_ids contains unknown models: {', '.join(sorted(unknown))}"
-            )
-        models = {
-            mid: model for mid, model in models.items() if mid in selected_model_ids
+    if selected_model_ids is None:
+        # The ONE shadow seam: only an explicit selection loads a shadow model.
+        return {
+            mid: model
+            for mid, model in models.items()
+            if mid not in config.shadow_model_ids
         }
-
-    return models
+    if (
+        config.daily_evaluation is not None
+        and not _is_shadow_run(selected_model_ids, config)
+        and ModelId(config.daily_evaluation.model_id) not in selected_model_ids
+    ):
+        raise ConfigurationError(
+            "model_ids must include the configured daily evaluation model"
+        )
+    unknown = selected_model_ids - models.keys()
+    if unknown:
+        raise ConfigurationError(
+            f"model_ids contains unknown models: {', '.join(sorted(unknown))}"
+        )
+    return {mid: model for mid, model in models.items() if mid in selected_model_ids}
 
 
 def _select_cycle_assignments(
@@ -2875,6 +2887,7 @@ def _select_cycle_assignments(
     models: dict[ModelId, ForecastModel],
     group_store: StationGroupStore | None,
     selected_model_ids: frozenset[ModelId] | None,
+    shadow_model_ids: frozenset[ModelId] = frozenset(),
 ) -> tuple[dict[StationId, list[ModelAssignment]], list[StationConfig]]:
     active_model_assignments: dict[StationId, list[ModelAssignment]] = {
         sid: [
@@ -2882,7 +2895,9 @@ def _select_cycle_assignments(
             for assignment in assignments
             if assignment.status is ModelAssignmentStatus.ACTIVE
             and (
-                selected_model_ids is None or assignment.model_id in selected_model_ids
+                assignment.model_id not in shadow_model_ids
+                if selected_model_ids is None
+                else assignment.model_id in selected_model_ids
             )
         ]
         for sid, assignments in model_assignments.items()
@@ -3161,8 +3176,9 @@ def _prepare_cycle_daily(
     id_gen: Callable[[], UUID],
     data_use: ForecastDataUse,
     operator_request: OperatorRetryRequest | None,
+    shadow_run: bool,
 ) -> tuple[DailyForecastExecution | None, list[str]]:
-    if data_use is not ForecastDataUse.STANDARD:
+    if data_use is not ForecastDataUse.STANDARD or shadow_run:
         return None, []
     try:
         execution = prepare_daily_execution(
@@ -3626,6 +3642,10 @@ def run_forecast_cycle_flow(
             models = discover_models(config=config)
 
         models = _select_cycle_models(models, selected_model_ids, config)
+        # Plan 805 A8a: a shadow-only run must not write the daily-cycle
+        # station-dark or NWP-staleness heartbeats (fetch-outcome records stay).
+        shadow_run = _is_shadow_run(selected_model_ids, config)
+        daily_heartbeat_store = None if shadow_run else pipeline_health_store
 
         # Plan 312: a GROUP-scoped ForecastInterface model needs a
         # `station_code_resolver` for input conversion and predict_batch.
@@ -3736,6 +3756,7 @@ def run_forecast_cycle_flow(
             id_gen=id_gen,
             data_use=data_use,
             operator_request=operator_request,
+            shadow_run=shadow_run,
         )
         if _operator_duplicate(operator_request, daily_execution):
             return ForecastCycleResult(
@@ -3788,6 +3809,7 @@ def run_forecast_cycle_flow(
             models,
             cast("StationGroupStore | None", group_store),
             selected_model_ids,
+            config.shadow_model_ids,
         )
         # Onboarding evaluation uses only the explicitly admitted GROUP pairs.
         active_model_assignments = {
@@ -3857,7 +3879,9 @@ def run_forecast_cycle_flow(
                 installed_aquacast_model_ids,
             )
 
-            omitted = installed_aquacast_model_ids() - models.keys()
+            omitted = (
+                installed_aquacast_model_ids() - models.keys() - config.shadow_model_ids
+            )
             operational_ids = {s.id for s in operational}
             for model_id in sorted(omitted):
                 errors.extend(
@@ -4391,7 +4415,7 @@ def run_forecast_cycle_flow(
         if nwp_enabled:
             nwp_grid_stale = _check_nwp_grid_staleness(
                 weather_forecast_store,
-                pipeline_health_store,
+                daily_heartbeat_store,
                 expected_delivery_offset_hours=expected_delivery_offset_hours,
                 checked_at=clock(),
                 cycle_time=resolved_cycle_time,
@@ -4538,7 +4562,7 @@ def run_forecast_cycle_flow(
 
                     if multi_result.primary_model_id is None:
                         _record_station_dark(
-                            pipeline_health_store,
+                            daily_heartbeat_store,
                             station_id=sid,
                             reason="all_models_failed",
                             assigned_models=[a.model_id for a in sorted_assignments],
@@ -4845,7 +4869,7 @@ def run_forecast_cycle_flow(
                     if fc_outcome.result is None:
                         reason = "all_models_failed"
                         _record_station_dark(
-                            pipeline_health_store,
+                            daily_heartbeat_store,
                             station_id=sid,
                             reason=reason,
                             assigned_models=[
@@ -4925,7 +4949,7 @@ def run_forecast_cycle_flow(
                     if multi_result.primary_model_id is None:
                         reason = "all_models_failed"
                         _record_station_dark(
-                            pipeline_health_store,
+                            daily_heartbeat_store,
                             station_id=sid,
                             reason=reason,
                             assigned_models=[

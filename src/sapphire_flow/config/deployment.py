@@ -197,6 +197,10 @@ class DeploymentConfig(BaseModel):
     provisional_ifs_tail_mode: ProvisionalIfsTailMode = ProvisionalIfsTailMode.DISABLED
     evaluation_forecasts: EvaluationForecastsConfig | None = None
     daily_evaluation: DailyEvaluationConfig | None = None
+    # Plan 805 A8a: models that run only when named in `model_ids`; the default
+    # forecast cycle never loads them and a shadow-only run writes no
+    # daily-cycle heartbeat. Empty keeps the cycle unchanged.
+    shadow_model_ids: frozenset[ModelId] = frozenset()
     danger_levels: list[_DangerLevelInput] = []
     seasons: list[_SeasonInput] = []
     skill_interpretation: list[_SkillInterpretationInput] = []
@@ -401,6 +405,18 @@ class DeploymentConfig(BaseModel):
 
             raise ConfigurationError(
                 f"min_operational_ensemble_size must be >= 1, got {v}"
+            )
+        return v
+
+    @field_validator("shadow_model_ids")
+    @classmethod
+    def _validate_shadow_model_ids(cls, v: frozenset[ModelId]) -> frozenset[ModelId]:
+        if any(not mid or mid.strip() != mid or " " in mid for mid in v):
+            from sapphire_flow.exceptions import ConfigurationError
+
+            raise ConfigurationError(
+                "shadow_model_ids must contain non-empty model identifiers "
+                "without whitespace"
             )
         return v
 
