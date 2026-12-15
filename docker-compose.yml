@@ -372,7 +372,12 @@ services:
       - "80:80"
       - "443:443"
     environment:
+      # Station status board and its HTTPS API origin (docker-compose.dq-board.yml): inert
+      # `.invalid` defaults; port 443 unless set (then publish it in a local override).
       DQ_BOARD_HOST: ${DQ_BOARD_HOST:-dq-board.internal.invalid}
+      DQ_BOARD_PORT: ${DQ_BOARD_PORT:-443}
+      DQ_API_HOST: ${DQ_API_HOST:-api.internal.invalid}
+      DQ_API_PORT: ${DQ_API_PORT:-443}
       # Local human sign-in (docker-compose.keycloak.yml): the login host. The default is an
       # inert `.invalid` name that nobody can reach; the overlay requires a real value.
       KEYCLOAK_HOST: ${KEYCLOAK_HOST:-keycloak.internal.invalid}

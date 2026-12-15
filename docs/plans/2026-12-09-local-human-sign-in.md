@@ -622,8 +622,8 @@ Findings (tried for real, headless Chromium, scratch stack: Keycloak 26.6.4 with
 block, API run locally):
 
 - PKCE needs `crypto.subtle`, which browsers expose only on `https://` or `http://localhost`. The board's staging
-  host name is plain `http://`, so sign-in there shows "Sign-in needs HTTPS or localhost". Fix before M5 on staging:
-  serve the board over HTTPS (proxy local CA, like the login host) or accept a pure-JS SHA-256. Owner decision.
+  host name was plain `http://`. RESOLVED 2026-12-15 (owner decision; branch feat/dq-board-https-host): the board is
+  served over HTTPS from the proxy's local CA, see "M4 follow-up: board over HTTPS" below.
 - There is no named-human "who am I" route and the plan adds no CORS routes, so the page probes
   `GET /api/v1/review/forecasts` with a nil station id: 401 = the API refused the token (also an unlinked or disabled
   user), 404/403 = the API accepted the person but they hold no grant. A `/api/v1/me` route would be cleaner (owner call).
@@ -639,6 +639,24 @@ origin gets CORS headers and a different origin gets none (also on the preflight
 with a still-valid token. WRITTEN only: refresh-token renewal at expiry (the 5-minute lifetime was not waited out),
 state-mismatch rejection (unit-level string checks only), the board behind the real Caddy `dq-board` block, TOTP.
 Not done (M5/R5): any marking or correcting, the `sapphire-flow-map` repository itself.
+
+#### M4 follow-up: board over HTTPS (2026-12-15)
+
+Caddy block `{$DQ_BOARD_HOST}:{$DQ_BOARD_PORT:443}` with `tls internal`, same controls as before (private IPs, GET `/` and
+`/board` only, 404 otherwise); it replaces the plain-http block (port 80 redirects, 308). Because an https page cannot call
+a plain-http API (mixed content), an optional `DQ_API_HOST` block proxies `/api/v1/*` over https (private IPs only);
+this is beyond the literal ask but sign-in cannot work without an https API origin (unless the base site is https).
+The realm needed no change: Keycloak substitutes `${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}` from its environment at the first
+import (no wildcard; lint passes). One place sets the address: `DQ_BOARD_HOST`/`DQ_BOARD_PORT` in `.env`, with the
+interpolated `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, `DQ_SIGNIN_ISSUER`, `DQ_SIGNIN_API_BASE_URL` lines from `.env.example`.
+Staff browsers trust the one proxy `root.crt` (commands in `security.md`). Live on a scratch stack (real Caddy 2.11.9 with the
+repo Caddyfile, Keycloak 26.6.4 with the committed realm, API and board run from this branch, headless Chrome trusting
+only the proxy intermediate by SPKI): board loads on `https://board.localhost:18444/` in a secure context, login on the
+https login host returns to the board, the API accepts the bearer (board shows "accepted", HTTP 404 = linked user, no
+grant) with `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` set to that https origin, sign-out works, port 80 redirects to https, POST
+and unlisted paths 404. WRITTEN only: a real staging host, Firefox/Safari trust steps, a pre-existing realm whose
+imported origin must be edited by hand. Open: the realm's origin is import-time only (changing the host later means
+editing the client through the admin API or a fresh Keycloak database).
 
 ### M5. Activation on staging (HIGH RISK: deployment)
 

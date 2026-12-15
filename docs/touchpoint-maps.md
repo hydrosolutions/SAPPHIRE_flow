@@ -2237,7 +2237,12 @@ from one host name; a new database role that must reach `sapphire` gets an expli
 `tests/integration/db/test_sapphire_connect_matrix.py`,
 `tests/integration/db/test_keycloak_provisioning_optional.py`, the whole
 `tests/integration/db` directory (the PUBLIC revoke touches every role) and
-`tests/unit/flows/test_backup.py`. Docs: `standards/security.md` § Local human sign-in,
+`tests/unit/flows/test_backup.py`. Station-board HTTPS host (2026-12-15): the `{$DQ_BOARD_HOST...}` and `{$DQ_API_HOST...}` blocks in `Caddyfile`, the
+`DQ_BOARD_*`/`DQ_API_*` Caddy env in `docker-compose.yml`, `docker-compose.dq-board.yml`, `.env.example`. Must not change:
+board host serves only private-IP `GET /` and `/board`; the API host only private-IP `/api/v1/*`; board origin, realm
+placeholder `${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}` and API CORS origin derive from one host (no realm wildcard). Verify:
+`tests/integration/test_dq_board_proxy_allowlist.py`, `tests/unit/deploy/test_compose_dq_board_overlay.py`,
+`scripts/idp_realm_lint.py`. Docs: `standards/security.md` § Local human sign-in,
 `standards/cicd.md` § Local human sign-in (Keycloak), `conventions.md` service users.
 
 ### Mixed backup and publication-health isolation
