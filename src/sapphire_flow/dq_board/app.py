@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 
 from sapphire_flow.dq_board.client import HttpOverviewClient, OverviewClient
 from sapphire_flow.dq_board.settings import BoardSettings
+from sapphire_flow.dq_board.signin import signin_html
 from sapphire_flow.dq_board.status import Colour, StationRow, classify_network
 
 log = structlog.get_logger()
@@ -19,11 +20,11 @@ _SHELL = """<!doctype html><html><head><meta charset="utf-8">
 <style>body{font-family:sans-serif}td,th{padding:4px 10px;text-align:left}
 .RED{background:#f4b6b6}.YELLOW{background:#f7e19c}.GREEN{background:#bfe3bf}</style>
 </head><body><h1>Station status board</h1>
-<div id="board">Loading station status (this can take a few seconds)...</div>
+__WHO__<div id="board">Loading station status (this can take a few seconds)...</div>
 <script>const b=document.getElementById('board');
 fetch('/board').then(r=>r.text()).then(t=>{b.innerHTML=t})
 .catch(()=>{b.textContent='Could not load the board.'})</script>
-</body></html>"""
+__SIGNIN__</body></html>"""
 
 
 def render_rows(rows: list[StationRow], generated_at: str) -> str:
@@ -50,8 +51,11 @@ def create_app(
     cache: dict[str, Any] = {"etag": None, "payload": None}
     cutoff = timedelta(hours=settings.overnight_cutoff_hours)
 
+    who, signin_script = signin_html(settings)
+    shell = _SHELL.replace("__WHO__", who).replace("__SIGNIN__", signin_script)
+
     def index() -> str:
-        return _SHELL
+        return shell
 
     def board() -> HTMLResponse:
         try:

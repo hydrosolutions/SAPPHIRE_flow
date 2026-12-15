@@ -491,6 +491,32 @@ class TestScopedCors:
         )
         assert response.status_code == 400
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/review/forecasts",
+            "/api/v1/stations/s1/rejected-forecasts",
+            "/api/v1/stations/s1/evaluation-forecasts",
+        ],
+    )
+    def test_named_human_get_routes_allow_only_the_dashboard_origin(
+        self, path: str
+    ) -> None:
+        app = FastAPI()
+        app.get(path)(lambda: {"ok": True})
+        app.add_middleware(
+            ScopedCorsMiddleware,
+            consumer_origins=["https://consumer.example.org"],
+            human_dashboard_origin="https://dashboard.example.org",
+        )
+        client = TestClient(app)
+        ok = client.get(path, headers={"Origin": "https://dashboard.example.org"})
+        assert ok.headers["access-control-allow-origin"] == (
+            "https://dashboard.example.org"
+        )
+        other = client.get(path, headers={"Origin": "https://evil.example.org"})
+        assert "access-control-allow-origin" not in other.headers
+
     def test_wildcard_and_origin_path_are_rejected(self) -> None:
         for origin in ("*", "https://dashboard.example.org/path"):
             with pytest.raises(ConfigurationError):

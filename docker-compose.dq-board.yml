@@ -26,6 +26,10 @@ services:
       DQ_API_BASE_URL: http://api:8000
       DQ_NETWORK: ${DQ_NETWORK:?DQ_NETWORK is required (network code the board shows)}
       DQ_OVERNIGHT_CUTOFF_HOURS: ${DQ_OVERNIGHT_CUTOFF_HOURS:-12}
+      # Optional browser sign-in (docs/plans/2026-12-09-local-human-sign-in.md M4); both empty = no sign-in
+      # UI. The board's own origin must equal SAPPHIRE_HUMAN_DASHBOARD_ORIGIN (realm redirect URI + CORS).
+      DQ_SIGNIN_ISSUER: ${DQ_SIGNIN_ISSUER:-}
+      DQ_SIGNIN_API_BASE_URL: ${DQ_SIGNIN_API_BASE_URL:-}
     secrets:
       - dq_api_token
     depends_on:

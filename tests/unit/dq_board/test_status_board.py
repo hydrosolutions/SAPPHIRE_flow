@@ -275,3 +275,34 @@ def test_settings_reject_empty_token() -> None:
         BoardSettings.from_env(
             {"DQ_API_BASE_URL": "http://x", "DQ_API_TOKEN": "", "DQ_NETWORK": "n"}
         )
+
+
+class TestSignIn:
+    def _page(self, **kw: Any) -> str:
+        s = BoardSettings(api_base_url="http://x", api_token="t", network="n", **kw)
+        return TestClient(create_app(s, client=None)).get("/").text  # type: ignore[arg-type]
+
+    def test_absent_by_default(self) -> None:
+        page = self._page()
+        assert 'id="who"' not in page and "oidc_tx" not in page
+
+    def test_configured_page_carries_pkce_flow_and_memory_only_tokens(self) -> None:
+        page = self._page(
+            signin_issuer="https://idp.example/realms/sapphire",
+            signin_api_base_url="https://api.example",
+        )
+        assert "https://idp.example/realms/sapphire" in page
+        assert "S256" in page and "code_verifier" in page
+        assert "localStorage" not in page
+        assert "'POST'" not in page.replace(
+            "method:'POST',body:new URLSearchParams", ""
+        )
+
+    def test_issuer_and_api_must_be_set_together(self) -> None:
+        with pytest.raises(ValueError, match="together"):
+            BoardSettings(
+                api_base_url="http://x",
+                api_token="t",
+                network="n",
+                signin_issuer="https://idp.example/realms/sapphire",
+            )
