@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypeVar, cast
 
@@ -65,6 +65,7 @@ from forecast_interface import (
 from forecast_interface import (
     Unknown as FIUnknown,
 )
+from forecast_interface.common.temporal import validate_on_grid
 from forecast_interface.input.variable import effective_label
 
 from sapphire_flow.exceptions import (
@@ -89,9 +90,11 @@ from sapphire_flow.types.group_input import (
     GroupMemberInputReason,
 )
 from sapphire_flow.types.model import (
+    BranchFrames,
     BranchRequirement,
     GroupModelInputs,
     ModelDataRequirements,
+    StationInputData,
 )
 from sapphire_flow.types.time_grid import ModelTimeGrid, PeriodLabel, TimeGrid
 
@@ -106,7 +109,6 @@ if TYPE_CHECKING:
         GroupTrainingData,
         ModelArtifact,
         ModelParams,
-        StationInputData,
         StationModelInputs,
         StationTrainingData,
     )
@@ -600,6 +602,14 @@ def _log_variable_output_warning(
     )
 
 
+@dataclass(frozen=True, kw_only=True, slots=True)
+class _InputProblem:
+    reason: GroupMemberInputReason
+    cause: FailureCause
+    message: str
+    counts: dict[str, int] = field(default_factory=dict[str, int])
+
+
 class ForecastInterfaceAdapter:
     def __init__(
         self,
@@ -1055,11 +1065,12 @@ class ForecastInterfaceAdapter:
             )
         branch_names = {name for name, _ in (*past, *future)}
         canonical_units: dict[str, str] = {}
+        unsupported_units: set[str] = set()
         for name in branch_names:
             try:
                 canonical_units[name] = fi_unit_to_canonical(units[name])
             except ConfigurationError:
-                continue
+                unsupported_units.add(name)
         return BranchRequirement(
             time_step=time_step,
             time_grid=self._project_time_grid(req, time_step),
@@ -1078,6 +1089,7 @@ class ForecastInterfaceAdapter:
             declared_aggregations=frozenset(aggregation.items()),
             declared_units=frozenset(canonical_units.items()),
             max_nan=frozenset(max_nan.items()),
+            unsupported_units=frozenset(unsupported_units),
         )
 
     @staticmethod
@@ -1518,15 +1530,7 @@ class ForecastInterfaceAdapter:
             serviceable_station_ids = tuple(
                 station_id
                 for station_id in inputs.station_ids
-                if not self._variables_over_nan_tolerance(
-                    past_targets=inputs.for_station(station_id).past_targets,
-                    past_dynamic=inputs.for_station(station_id).past_dynamic,
-                    future_dynamic=inputs.for_station(station_id).future_dynamic,
-                    time_step=inputs.time_step,
-                    forcing_route=inputs.forcing_route,
-                    time_grid=inputs.time_grid,
-                    issue_time=inputs.issue_time,
-                )
+                if self._member_problem(inputs, station_id) is None
             )
             return self._model_inputs_from_group_data(
                 inputs, station_ids=serviceable_station_ids
@@ -1549,7 +1553,7 @@ class ForecastInterfaceAdapter:
         # ConfigurationError ("missing <past-only-branch variable>") rather
         # than the real cause. The guard must be the FIRST thing every
         # delivery entry point does.
-        self._assert_single_deliverable_dynamic_branch()
+        self._assert_deliverable_dynamic_branches()
         self._validate_artifact_grid(artifact)
         self._input_grid(inputs.time_grid, inputs.time_step)
 
@@ -1567,6 +1571,22 @@ class ForecastInterfaceAdapter:
                 "ForecastInterface input max_nan tolerance exceeded for "
                 f"station {inputs.station_id}: "
                 f"{self._format_nan_tolerance_counts(over_tolerance)}"
+            )
+        # Plan 805 A2b: an incomplete secondary branch is an anticipated input
+        # failure; it is returned as FI's ModelFailure (translated like the
+        # model's own), never half-delivered and never a bare exception.
+        if (
+            problem := self._secondary_branch_problem(
+                inputs.data, inputs.issue_time, inputs.station_id
+            )
+        ) is not None:
+            _output_from_result(
+                ModelFailure(
+                    model_name=self.wrapped_model_class,
+                    issue_datetime=ensure_utc(inputs.issue_time),
+                    cause=problem.cause,
+                    message=problem.message,
+                )
             )
 
         model_inputs = self._model_inputs_from_data(inputs)
@@ -1601,32 +1621,113 @@ class ForecastInterfaceAdapter:
     def assess_group_inputs(
         self, inputs: GroupModelInputs
     ) -> tuple[GroupMemberInputIssue, ...]:
-        self._assert_single_deliverable_dynamic_branch()
+        self._assert_deliverable_dynamic_branches()
         issues: list[GroupMemberInputIssue] = []
         for station_id in inputs.station_ids:
-            data = inputs.for_station(station_id)
+            problem = self._member_problem(inputs, station_id)
+            if problem is None:
+                continue
+            log.warning(
+                "forecast_interface.station_input_nan_tolerance_exceeded"
+                if problem.reason is GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED
+                else "forecast_interface.station_input_branch_unusable",
+                station_id=str(station_id),
+                variables=problem.counts,
+                reason=problem.reason.value,
+            )
+            issues.append(
+                GroupMemberInputIssue(station_id=station_id, reason=problem.reason)
+            )
+        return tuple(issues)
+
+    def _member_problem(
+        self, inputs: GroupModelInputs, station_id: StationId
+    ) -> _InputProblem | None:
+        data = inputs.for_station(station_id)
+        over_tolerance = self._variables_over_nan_tolerance(
+            past_targets=data.past_targets,
+            past_dynamic=data.past_dynamic,
+            future_dynamic=data.future_dynamic,
+            time_step=inputs.time_step,
+            forcing_route=inputs.forcing_route,
+            time_grid=inputs.time_grid,
+            issue_time=inputs.issue_time,
+        )
+        if over_tolerance:
+            return _InputProblem(
+                reason=GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED,
+                cause=FailureCause.INPUT_DATA,
+                message="max_nan tolerance exceeded: "
+                + self._format_nan_tolerance_counts(over_tolerance),
+                counts=over_tolerance,
+            )
+        return self._secondary_branch_problem(data, inputs.issue_time, station_id)
+
+    def _secondary_branch_problem(
+        self,
+        data: StationInputData,
+        issue_time: UtcDatetime,
+        station_id: StationId,
+    ) -> _InputProblem | None:
+        """First anticipated shortfall in a secondary branch's delivered frames.
+
+        Absent frames, off-grid stamps and ``max_nan`` are SAP3's to catch;
+        a series that is merely too short is the model's own ModelFailure.
+        """
+        for branch in self.secondary_branches:
+            label = f"station {station_id} branch {branch.time_step}"
+            frames = next(
+                (b for b in data.secondary_dynamic if b.time_step == branch.time_step),
+                None,
+            )
+            if frames is None or not (
+                frames.past_targets.height
+                or frames.past_dynamic.height
+                or frames.future_dynamic.height
+            ):
+                return _InputProblem(
+                    reason=GroupMemberInputReason.INPUTS_UNAVAILABLE,
+                    cause=FailureCause.INPUT_DATA,
+                    message=f"no input frames delivered for {label}",
+                )
+            if (stamp := self._off_grid_stamp(branch, frames)) is not None:
+                return _InputProblem(
+                    reason=GroupMemberInputReason.CADENCE_MISMATCH,
+                    cause=FailureCause.GRID_MISMATCH,
+                    message=f"{label} has timestamps off its declared grid: {stamp}",
+                )
             over_tolerance = self._variables_over_nan_tolerance(
-                past_targets=data.past_targets,
-                past_dynamic=data.past_dynamic,
-                future_dynamic=data.future_dynamic,
-                time_step=inputs.time_step,
-                forcing_route=inputs.forcing_route,
-                time_grid=inputs.time_grid,
-                issue_time=inputs.issue_time,
+                past_targets=frames.past_targets,
+                past_dynamic=frames.past_dynamic,
+                future_dynamic=frames.future_dynamic,
+                time_step=branch.time_step,
+                forcing_route=ForcingRoute.PER_TRACK,
+                time_grid=branch.time_grid,
+                issue_time=issue_time,
             )
             if over_tolerance:
-                log.warning(
-                    "forecast_interface.station_input_nan_tolerance_exceeded",
-                    station_id=str(station_id),
-                    variables=over_tolerance,
+                return _InputProblem(
+                    reason=GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED,
+                    cause=FailureCause.INPUT_DATA,
+                    message=f"{label} max_nan tolerance exceeded: "
+                    + self._format_nan_tolerance_counts(over_tolerance),
+                    counts=over_tolerance,
                 )
-                issues.append(
-                    GroupMemberInputIssue(
-                        station_id=station_id,
-                        reason=GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED,
-                    )
-                )
-        return tuple(issues)
+        return None
+
+    @staticmethod
+    def _off_grid_stamp(branch: BranchRequirement, frames: BranchFrames) -> str | None:
+        if branch.time_grid is None:
+            return None
+        grid = branch.time_grid.grid
+        for frame in (frames.past_targets, frames.past_dynamic, frames.future_dynamic):
+            if "timestamp" not in frame.columns or frame.is_empty():
+                continue
+            try:
+                validate_on_grid(frame["timestamp"], grid.step, grid.phase, "timestamp")
+            except ValueError as exc:
+                return str(exc)
+        return None
 
     def predict_batch(
         self,
@@ -1638,7 +1739,7 @@ class ForecastInterfaceAdapter:
             raise ConfigurationError("dispatch must key on artifact_scope")
 
         # BEFORE the per-station NaN gate — see predict() above.
-        self._assert_single_deliverable_dynamic_branch()
+        self._assert_deliverable_dynamic_branches()
         self._validate_artifact_grid(artifact)
         self._input_grid(inputs.time_grid, inputs.time_step)
 
@@ -2002,6 +2103,38 @@ class ForecastInterfaceAdapter:
             static=data.static,
             time_step=time_step,
             forcing_route=forcing_route,
+            secondary_dynamic=(
+                data.secondary_dynamic if isinstance(data, StationInputData) else ()
+            ),
+        )
+
+    def _assert_deliverable_dynamic_branches(self) -> None:
+        # Plan 805 A2b: a model with several future-forced branches delivers
+        # its primary plus every secondary branch. What stays undeliverable is
+        # a PAST-ONLY branch beside one future-forced branch (Plan 156): it is
+        # folded into the primary lookback, so SAP3 has no frames of its own
+        # for it and would omit it silently.
+        secondary = set(self._secondary_time_steps(self._model.input_requirement))
+        primary = sorted(
+            step
+            for step in self._model.input_requirement.dynamic
+            if step not in secondary
+        )
+        if len(primary) > 1:
+            raise self._undeliverable_branches_error(primary)
+
+    @staticmethod
+    def _undeliverable_branches_error(
+        steps: list[timedelta],
+    ) -> UnsupportedModelRequirementError:
+        resolutions = ", ".join(str(step) for step in steps)
+        return UnsupportedModelRequirementError(
+            "ForecastInterface InputRequirement declares more than one "
+            f"time_step branch ({resolutions}) that SAP3 cannot deliver: a "
+            "past-only branch beside a single future-forced branch has no "
+            "input frames of its own and would be silently omitted from "
+            "ModelInputs (Plan 156). Training and batch hindcast of a "
+            "multi-branch model are not supported yet (Plan 806)."
         )
 
     def _assert_single_deliverable_dynamic_branch(self) -> None:
@@ -2020,15 +2153,7 @@ class ForecastInterfaceAdapter:
         # adapter claiming full operational support.
         branches = self._model.input_requirement.dynamic
         if len(branches) > 1:
-            resolutions = ", ".join(str(step) for step in sorted(branches))
-            raise UnsupportedModelRequirementError(
-                "ForecastInterface InputRequirement declares more than one "
-                f"time_step branch ({resolutions}); SAP3 can only deliver "
-                "ONE branch's dynamic inputs per predict/train call, so the "
-                "non-active branch(es) would be silently omitted from "
-                "ModelInputs. Multi-resolution input delivery is not yet "
-                "supported (Plan 153)."
-            )
+            raise self._undeliverable_branches_error(sorted(branches))
 
     def _station_inputs_from_frames(
         self,
@@ -2039,8 +2164,9 @@ class ForecastInterfaceAdapter:
         static: pl.DataFrame | None,
         time_step: timedelta,
         forcing_route: ForcingRoute = ForcingRoute.LEGACY_SUPERSET,
+        secondary_dynamic: tuple[BranchFrames, ...] = (),
     ) -> StationInputs:
-        self._assert_single_deliverable_dynamic_branch()
+        self._assert_deliverable_dynamic_branches()
         rep, spec = self._dynamic_spec_for_time_step(time_step)
         dynamic_inputs = DynamicInputs(
             past_known=self._past_known_inputs(
@@ -2057,8 +2183,44 @@ class ForecastInterfaceAdapter:
         return StationInputs(
             dynamic={
                 time_step: SpatialInputs(data={rep: dynamic_inputs}),
+                **{
+                    branch.time_step: self._secondary_spatial_inputs(
+                        branch, secondary_dynamic
+                    )
+                    for branch in self.secondary_branches
+                },
             },
             static=self._static_inputs(static),
+        )
+
+    def _secondary_spatial_inputs(
+        self, branch: BranchRequirement, delivered: tuple[BranchFrames, ...]
+    ) -> SpatialInputs:
+        frames = next((b for b in delivered if b.time_step == branch.time_step), None)
+        if frames is None:
+            # Unreachable after `_secondary_branch_problem` at predict time;
+            # a caller that skipped it has a SAP3-side wiring fault.
+            raise ConfigurationError(
+                f"no input frames delivered for secondary branch {branch.time_step}"
+            )
+        rep, spec = self._dynamic_spec_for_time_step(branch.time_step)
+        return SpatialInputs(
+            data={
+                rep: DynamicInputs(
+                    past_known=self._past_known_inputs(
+                        spec=spec,
+                        past_targets=frames.past_targets,
+                        past_dynamic=frames.past_dynamic,
+                    ),
+                    # A secondary branch is always assembled per branch, so
+                    # each variable is cut to its own declared future_steps.
+                    future_known=self._future_known_inputs(
+                        spec=spec,
+                        future_dynamic=frames.future_dynamic,
+                        forcing_route=ForcingRoute.PER_TRACK,
+                    ),
+                )
+            }
         )
 
     def _past_known_inputs(

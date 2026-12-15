@@ -40,6 +40,7 @@ from sapphire_flow.types.ids import (
     StationGroupId,
     StationId,
 )
+from sapphire_flow.types.model import secondary_branches_of
 from sapphire_flow.types.model_onboarding import (
     CompatibilityReport,
     ModelOnboardingResult,
@@ -229,7 +230,16 @@ def _fi_compatibility_checks(
     mismatches: set[str] = set()
     unsupported = set(model.unsupported_units())
 
-    for name, declared_unit in declared_units.items():
+    # Plan 805 A2b: every secondary branch is checked on its own declarations;
+    # a unit may legitimately differ between branches, never from the catalog.
+    secondary = secondary_branches_of(model)
+    branch_units = (
+        *declared_units.items(),
+        *(item for branch in secondary for item in branch.declared_units),
+    )
+    unsupported.update(*(branch.unsupported_units for branch in secondary))
+
+    for name, declared_unit in branch_units:
         expected_unit = catalog.get(name)
         if expected_unit is None:
             unsupported.add(name)
@@ -280,8 +290,16 @@ def validate_compatibility_for_unit(
     # Past-dynamic and future-dynamic availability are distinct (Plan 115b1
     # §1E): a reanalysis-only parameter (e.g. relative_sunshine_duration) may
     # be past-available with no forecast counterpart.
-    missing_past = req.past_dynamic_features - available_past_features
-    missing_future = req.future_dynamic_features - available_future_features
+    # Plan 805 A2b: a secondary branch's features must be available too.
+    secondary = secondary_branches_of(model)
+    missing_past = req.past_dynamic_features.union(
+        *(branch.past_dynamic_features for branch in secondary)
+    )
+    missing_past -= available_past_features
+    missing_future = req.future_dynamic_features.union(
+        *(branch.future_dynamic_features for branch in secondary)
+    )
+    missing_future -= available_future_features
     time_step_ok = requested_time_step in req.supported_time_steps
 
     # Union of all missing targets/static across member stations

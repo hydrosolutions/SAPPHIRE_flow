@@ -17,6 +17,7 @@ from sapphire_flow.exceptions import (
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.ids import StationGroupId, StationId
 from sapphire_flow.types.model import (
+    BranchFrames,
     GroupModelInputs,
     GroupTrainingData,
     StationInputData,
@@ -583,8 +584,8 @@ def test_past_only_second_branch_rejected_at_every_delivery_entry_point() -> Non
 
 
 def _two_future_forced_requirement() -> fi_boundary.InputRequirement:
-    """1h future-forced branch plus a 24h future-forced branch (Plan 805
-    A2a: constructs; delivery still refuses until A2b)."""
+    """1h future-forced branch plus a 24h future-forced branch (Plan 805:
+    constructs at A2a, delivered at A2b)."""
     base = _requirement()
     daily_spec = fi_boundary.DynamicInputSpec(
         past_known={"obs": {"discharge": _past(fi_boundary.Unit.M3_PER_S)}},
@@ -602,30 +603,82 @@ def _two_future_forced_requirement() -> fi_boundary.InputRequirement:
     )
 
 
-def test_two_future_forced_branches_construct_but_delivery_still_refuses() -> None:
-    model = RecordingFIForecastModel(_two_future_forced_requirement())
-    adapter = fi_boundary.ForecastInterfaceAdapter(model)
+def _daily_branch_frames(*, offset: float) -> BranchFrames:
+    days = [
+        ensure_utc(datetime(2024, 12, 29, tzinfo=UTC) + timedelta(days=d))
+        for d in range(3)
+    ]
+    future_days = [
+        ensure_utc(datetime(2025, 1, 1, tzinfo=UTC) + timedelta(days=d))
+        for d in range(3)
+    ]
+    return BranchFrames(
+        time_step=timedelta(hours=24),
+        past_targets=_time_frame(
+            {"timestamp": days, "discharge": [offset + 1.0, offset + 2.0, offset + 3.0]}
+        ),
+        past_dynamic=pl.DataFrame(),
+        future_dynamic=_time_frame(
+            {"timestamp": future_days, "precipitation_forecast": [offset + 7.0] * 3}
+        ),
+    )
+
+
+def test_two_future_forced_branches_are_delivered_not_refused() -> None:
+    adapter = fi_boundary.ForecastInterfaceAdapter(
+        RecordingFIForecastModel(_two_future_forced_requirement())
+    ).with_station_code_resolver(lambda sid: {_SID_A: "AARE", _SID_B: "RHINE"}[sid])
     assert adapter.data_requirements.supported_time_steps == frozenset({_STEP})
+    group = _group_model_inputs()
+    inputs = replace(
+        group,
+        secondary_dynamic=(
+            replace(
+                _daily_branch_frames(offset=0.0),
+                past_targets=_stack_by_station(
+                    {
+                        _SID_A: _daily_branch_frames(offset=0.0).past_targets,
+                        _SID_B: _daily_branch_frames(offset=100.0).past_targets,
+                    }
+                ),
+                past_dynamic=_stack_by_station(
+                    {
+                        _SID_A: _time_frame({"timestamp": _timestamps(0)}),
+                        _SID_B: _time_frame({"timestamp": _timestamps(0)}),
+                    }
+                ),
+                future_dynamic=_stack_by_station(
+                    {
+                        _SID_A: _daily_branch_frames(offset=0.0).future_dynamic,
+                        _SID_B: _daily_branch_frames(offset=100.0).future_dynamic,
+                    }
+                ),
+            ),
+        ),
+    )
+
+    delivered = adapter.evidence_inputs(inputs)
+
+    assert set(delivered.stations) == {"AARE", "RHINE"}
+    for code, offset in (("AARE", 0.0), ("RHINE", 100.0)):
+        dynamic = delivered.stations[code].dynamic
+        assert set(dynamic) == {_STEP, timedelta(hours=24)}
+        (daily,) = dynamic[timedelta(hours=24)].data.values()
+        assert daily.past_known["obs"]["discharge"].data["discharge"].to_list() == [
+            offset + 1.0,
+            offset + 2.0,
+            offset + 3.0,
+        ]
+        assert daily.future_known["nwp"]["precipitation_forecast"].data.height == 3
+
+
+def test_two_future_forced_branches_still_refuse_training() -> None:
+    adapter = fi_boundary.ForecastInterfaceAdapter(
+        RecordingFIForecastModel(_two_future_forced_requirement())
+    )
 
     with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
         adapter.train(_station_training_data(static=None), {}, random.Random(1))
-
-    station_adapter = fi_boundary.ForecastInterfaceAdapter(
-        RecordingFIForecastModel(
-            _two_future_forced_requirement(),
-            artifact_scope=fi_boundary.FIArtifactScope.STATION,
-        )
-    )
-    with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
-        station_adapter.predict(b"artifact", _station_model_inputs(), random.Random(1))
-
-    group_adapter = adapter.with_station_code_resolver(
-        lambda sid: {_SID_A: "AARE", _SID_B: "RHINE"}[sid]
-    )
-    with pytest.raises(UnsupportedModelRequirementError, match="time_step branch"):
-        group_adapter.predict_batch(
-            b"artifact", _group_model_inputs(), random.Random(1)
-        )
 
 
 def test_adapter_retrain_delivers_the_donor_and_a_non_default_config() -> None:

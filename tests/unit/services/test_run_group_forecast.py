@@ -41,6 +41,7 @@ from sapphire_flow.types.enums import (
 )
 from sapphire_flow.types.ids import ArtifactId, ModelId, StationGroupId, StationId
 from sapphire_flow.types.model import (
+    BranchFrames,
     GroupModelInputs,
     StationInputData,
     StationModelInputs,
@@ -3080,3 +3081,126 @@ def test_group_target_projection_preserves_mixed_availability(
         None,
     ]
     assert result.inputs.for_station(second).past_targets.schema[column] == pl.Int64
+
+
+_DAY = timedelta(days=1)
+
+
+def _daily_branch(sids: list[StationId]) -> list[tuple[StationId, BranchFrames]]:
+    return [
+        (
+            sid,
+            BranchFrames(
+                time_step=_DAY,
+                past_targets=_time_frame(
+                    {"timestamp": [_ISSUE - _DAY], "discharge": [float(index)]}
+                ),
+                past_dynamic=_time_frame(
+                    {"timestamp": [_ISSUE - _DAY], "precipitation": [1.0]}
+                ),
+                future_dynamic=_time_frame(
+                    {"timestamp": [_ISSUE], "precipitation": [2.0]}
+                ),
+            ),
+        )
+        for index, sid in enumerate(sids)
+    ]
+
+
+def _with_secondary(
+    group_inputs: GroupModelInputs, per_station: list[tuple[StationId, BranchFrames]]
+) -> GroupModelInputs:
+    stacked = service._stack_secondary_frames(
+        [
+            StationModelInputs(
+                station_id=sid,
+                data=StationInputData(
+                    past_targets=pl.DataFrame(),
+                    past_dynamic=pl.DataFrame(),
+                    future_dynamic=pl.DataFrame(),
+                    static=None,
+                    secondary_dynamic=(branch,),
+                ),
+                issue_time=_ISSUE,
+                forecast_horizon_steps=2,
+                time_step=_STEP,
+            )
+            for sid, branch in per_station
+        ]
+    )
+    return replace(group_inputs, secondary_dynamic=stacked)
+
+
+class TestSecondaryBranchesFollowTheGroupMembers:
+    """Plan 805 A2b: a station dropped from the group is dropped from every
+    secondary branch too, so no model sees a branch row for a station whose
+    primary row is gone."""
+
+    def test_stacking_keeps_one_frame_per_step_with_station_ids(self) -> None:
+        sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
+        inputs = _with_secondary(
+            _precip_group_inputs(_make_group(sid_a, sid_b), future_rows=2),
+            _daily_branch([sid_a, sid_b]),
+        )
+
+        (branch,) = inputs.secondary_dynamic
+        assert branch.time_step == _DAY
+        assert branch.past_targets.columns[0] == "station_id"
+        assert set(branch.past_targets["station_id"]) == {str(sid_a), str(sid_b)}
+
+    def test_selecting_members_filters_secondary_frames(self) -> None:
+        sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
+        inputs = _with_secondary(
+            _precip_group_inputs(_make_group(sid_a, sid_b), future_rows=2),
+            _daily_branch([sid_a, sid_b]),
+        )
+
+        selected = service._select_group_members(inputs, (sid_a,))
+
+        (branch,) = selected.secondary_dynamic
+        for frame in (branch.past_targets, branch.past_dynamic, branch.future_dynamic):
+            assert set(frame["station_id"]) == {str(sid_a)}
+
+    def test_no_secondary_frames_stays_empty(self) -> None:
+        sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
+        inputs = _precip_group_inputs(_make_group(sid_a, sid_b), future_rows=2)
+
+        assert service._select_group_members(inputs, (sid_a,)).secondary_dynamic == ()
+
+    def test_member_dropped_by_the_coverage_guard_loses_its_secondary_rows(
+        self,
+    ) -> None:
+        sid_a, sid_b = sorted([StationId(uuid4()), StationId(uuid4())], key=str)
+        group = _make_group(sid_a, sid_b)
+        group_inputs = _with_secondary(
+            _precip_group_inputs(group, future_rows=2),
+            _daily_branch([sid_a, sid_b]),
+        )
+        group_inputs = replace(
+            group_inputs,
+            future_dynamic=group_inputs.future_dynamic.filter(
+                (pl.col("station_id") != str(sid_b))
+                | (pl.col("timestamp") == _ISSUE + _STEP)
+            ),
+        )
+        artifact_store = FakeModelArtifactStore()
+        _seed_group_artifact(artifact_store, group)
+        model = _NwpBatchGroupModel(
+            {
+                sid_a: ({"discharge": _make_ensemble(sid_a, 10.0)}, None),
+                sid_b: ({"discharge": _make_ensemble(sid_b, 20.0)}, None),
+            }
+        )
+
+        _call_run_group_forecast(
+            group=group,
+            group_inputs=group_inputs,
+            metadata_by_station=_make_metadata_by_station(group_inputs.station_ids),
+            model=model,  # type: ignore[arg-type]
+            artifact_store=artifact_store,
+        )
+
+        assert model.predict_inputs is not None
+        assert model.predict_inputs.station_ids == (sid_a,)
+        (branch,) = model.predict_inputs.secondary_dynamic
+        assert set(branch.past_targets["station_id"]) == {str(sid_a)}
