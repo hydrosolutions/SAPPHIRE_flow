@@ -560,6 +560,38 @@ upgrade with the scratch-realm diff.
 only the runbook onboards a test hydrologist end to end, and the R4 restore
 rehearsal restores the IdP DB and `users` together and the test user can sign in.
 
+#### M3 implementation notes (2026-12-15; branch feat/sign-in-m3-realm-lint-runbook)
+
+What shipped: `scripts/idp_realm_lint.py` (R6 lint, enforced by `tests/unit/deploy/test_idp_realm_lint.py`),
+the runbook `docs/runbooks/sign-in-operations.md` (first admin, two named admins, bootstrap admin removal,
+admin events, onboarding, offboarding order, key rotation, upgrade scratch-diff, R4 restore order) with the
+rehearsal record in its section 7, and new `scripts/idp_admin.py` actions: `enable-admin-events`,
+`list-keys`/`add-passive-key`/`activate-key`/`retire-key`, `scratch-diff`. The rehearsal ran for real on a
+scratch compose project (see the runbook table for what was live and what is only written).
+
+Findings that differ from, or add to, the plan text:
+
+- The lint covers the file only; the committed realm does NOT contain the password+TOTP flow (the MVP runs
+  with the second factor off), so the "MFA required action when `SAPPHIRE_HUMAN_REQUIRE_MFA` is true" lint is
+  `--require-mfa` and FAILS on the committed realm by design (tested). Adding the flow to the realm is the
+  switch-on work, not done here.
+- The plan's "two named administrators, bootstrap admin deleted" works as written (Keycloak does not recreate
+  `bootstrap-admin` on restart while other master users exist). Removing the secret mount from the overlay
+  needs a wrapper change and stays with M5 (R6 wrapper item).
+- A restore also rolls back the IdP: the person disabled after the dump is enabled in BOTH databases, so the
+  runbook replays the offboarding list through the CLI AND the IdP disable. Reopening before the replay lets
+  the person sign in (observed once in the rehearsal).
+- Restore ordering that works: restore `sapphire`, run `init` (creates the empty `keycloak` role/database),
+  restore `keycloak` as the `keycloak` role, run `init` again so the backup roles get grants on the restored
+  tables. A fresh volume also loses `caddy_data`, so the proxy CA root changes (rebuild the bundle, recreate
+  `api`, re-trust).
+- The offboarding-list line has spaces around `|`, so a naive `read` split feeds the CLI an invalid UUID;
+  the runbook uses `awk -F' [|] '`.
+- `idp_admin.py` key rotation: Keycloak returns provider config values as lists; priority steps by 100 above
+  the highest existing key.
+- Not done (outside M3): the dashboard screens (M4), marking/correcting (M5), the writer login (R5), the
+  wrapper/secret-mount removal and container hardening (M5/deferred), a TOTP flow in the realm.
+
 ### M4. Dashboard sign-in contract (HIGH RISK: authentication, CORS)
 
 Hand the dashboard repository the contract: issuer, client id, PKCE, redirect

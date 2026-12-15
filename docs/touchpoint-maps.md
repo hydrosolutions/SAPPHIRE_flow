@@ -2226,14 +2226,14 @@ the `{$KEYCLOAK_HOST...}` block in `Caddyfile` (the Nepal cloud `Caddyfile.nepal
 yet), `config/keycloak/sapphire-realm.json`, `scripts/idp_ca_bundle.sh`, the Keycloak
 section of `docker/bootstrap-roles.sql`/`.sh` plus the unconditional
 `REVOKE CONNECT ON DATABASE sapphire FROM PUBLIC`, and the Keycloak dump in
-`flows/backup.py`. Must not change: the base stack needs no Keycloak secret and `init`
+`flows/backup.py`, `scripts/idp_admin.py`, `scripts/idp_realm_lint.py` and `docs/runbooks/sign-in-operations.md` (restore order). Must not change: the base stack needs no Keycloak secret and `init`
 skips the role/database when the password file is unset; the Caddy block allowlists realm
 paths and answers 404 to everything else (admin console, master realm, account console,
 registration, health, metrics never routed); `caddy_data` is mounted only into `caddy`
 (the API gets ONE bundle file); issuer, `KC_HOSTNAME`, JWKS URL and the Caddy alias come
 from one host name; a new database role that must reach `sapphire` gets an explicit
 `GRANT CONNECT`. Verify: `tests/unit/deploy/test_compose_keycloak_overlay.py`,
-`tests/integration/test_idp_proxy_allowlist.py`,
+`tests/unit/deploy/test_idp_realm_lint.py`, `tests/integration/test_idp_proxy_allowlist.py`,
 `tests/integration/db/test_sapphire_connect_matrix.py`,
 `tests/integration/db/test_keycloak_provisioning_optional.py`, the whole
 `tests/integration/db` directory (the PUBLIC revoke touches every role) and
