@@ -21,9 +21,18 @@
 }
 
 # Level-1 station status board (optional docker-compose.dq-board.yml). Reached by host name
-# only, from private source IPs only, and only its two routes. The board has no auth of its
-# own: this block IS the access control. Inert while the service is not running (502).
-http://{$DQ_BOARD_HOST:dq-board.internal.invalid} {
+# only, over HTTPS (certificate from Caddy's local CA, like the login host below: browser
+# sign-in needs a secure context), from private source IPs only, and only its two routes. Port
+# 80 for this name redirects to HTTPS automatically. The board has no auth of its own: this
+# block IS the access control. Inert while the service is not running (502) and while the host
+# stays at the unreachable `.invalid` default. Replaces the former plain-http block (same
+# DQ_BOARD_HOST). A separate site block inherits nothing from the default site (no CSP here).
+{$DQ_BOARD_HOST:dq-board.internal.invalid}:{$DQ_BOARD_PORT:443} {
+    tls internal
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
     @allowed {
         remote_ip private_ranges
         path / /board
@@ -31,6 +40,28 @@ http://{$DQ_BOARD_HOST:dq-board.internal.invalid} {
     }
     handle @allowed {
         reverse_proxy dq-board:8001
+    }
+    handle {
+        respond 404
+    }
+}
+
+# HTTPS API origin for the board's browser sign-in (a page served over https may not call a
+# plain-http API: mixed content). Optional; only needed when the base site is still plain http
+# (no SAPPHIRE_DOMAIN). Private source IPs and /api/v1/* only; the same API behind the same
+# bearer auth as the default site. Inert at the `.invalid` default.
+{$DQ_API_HOST:api.internal.invalid}:{$DQ_API_PORT:443} {
+    tls internal
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    @api {
+        remote_ip private_ranges
+        path /api/v1/*
+    }
+    handle @api {
+        reverse_proxy api:8000
     }
     handle {
         respond 404

@@ -312,6 +312,27 @@ own network segment. Internal network only; second factor off (owner decision 20
   Dev Mac (trust once, system-wide, needs an administrator password; the owner runs it):
   `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/idp-ca-bundle-root.crt`.
   `*.localhost` names resolve to the local machine in browsers; use `idp.localhost`.
+- **Board and its API over HTTPS (2026-12-15).** Browser sign-in needs `crypto.subtle`
+  (https or localhost only), so the data-quality board is served at
+  `https://<DQ_BOARD_HOST>[:<DQ_BOARD_PORT>]/` from the same local CA as the login host (same
+  `root.crt`; a leaf per host name). The Caddy block keeps the old controls: private source IPs
+  only, `GET /` and `GET /board` only, 404 for the rest; the plain-http block is replaced (port
+  80 for that name now 308-redirects to https). The board page calls the API from the browser, and
+  an https page may not call a plain-http API (mixed content), so an optional second block
+  `DQ_API_HOST` proxies `/api/v1/*` (private IPs only; same bearer auth as the default site) and
+  nothing else; skip it if the base site is already https (`SAPPHIRE_DOMAIN`). The realm takes
+  the board origin only through the import placeholder `${SAPPHIRE_HUMAN_DASHBOARD_ORIGIN}`
+  (redirect URI `<origin>/`, web origin, post-logout URI): no wildcard in the file, the lint
+  still passes, and the value is substituted by Keycloak when the realm is FIRST imported.
+  Each viewing computer trusts the proxy root once (needs the root file, e.g.
+  `certs/idp-ca-bundle-root.crt` after `scripts/idp_ca_bundle.sh`): macOS
+  `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certs/idp-ca-bundle-root.crt`;
+  Debian/Ubuntu `sudo cp root.crt /usr/local/share/ca-certificates/sapphire-proxy-root.crt && sudo update-ca-certificates`
+  (Chrome on Linux additionally: `certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n sapphire-proxy -i root.crt`);
+  Windows (administrator shell) `certutil -addstore -f Root root.crt`; Firefox: Settings, Certificates,
+  Authorities, Import (or enterprise roots on). The root must be handed to staff over a trusted
+  channel; whoever holds the root private key (inside `caddy_data`) can mint certificates for any
+  name that computer visits, so never trust a root from a download link.
 - **Own database role (R3).** `bootstrap-roles.sql` (run by `init` on every deploy, also on
   existing volumes) creates a non-superuser `keycloak` role owning only the `keycloak`
   database, only when the overlay supplies `SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE`; without
