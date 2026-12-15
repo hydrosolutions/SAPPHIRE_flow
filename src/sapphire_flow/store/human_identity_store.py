@@ -156,10 +156,12 @@ class PgHumanIdentityStore:
         ).scalar_one_or_none()
         if station_tenant is None or station_tenant != user.tenant_id:
             raise HumanIdentityError("station is unknown or outside user's tenant")
-        if permission is HumanPermission.PUBLISH and not self._has_grant(
+        if permission is not HumanPermission.REVIEW and not self._has_grant(
             user_id, station_id, HumanPermission.REVIEW
         ):
-            raise HumanIdentityError("publish requires a review grant on the station")
+            raise HumanIdentityError(
+                f"{permission.value} requires a review grant on the station"
+            )
         inserted = self._conn.execute(
             pg_insert(human_station_grants)
             .values(
@@ -183,7 +185,9 @@ class PgHumanIdentityStore:
                 sa.delete(human_station_grants).where(
                     human_station_grants.c.user_id == user_id,
                     human_station_grants.c.station_id == station_id,
-                    human_station_grants.c.permission == HumanPermission.PUBLISH.value,
+                    human_station_grants.c.permission.in_(
+                        [HumanPermission.PUBLISH.value, HumanPermission.CORRECT.value]
+                    ),
                 )
             )
         result = self._conn.execute(

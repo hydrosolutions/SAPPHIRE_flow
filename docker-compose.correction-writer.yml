@@ -1,0 +1,34 @@
+# Optional: the level-correction WRITER login (Stage 2 M2-write; sign-in plan R5).
+# OFF by default. Without this overlay `sapphire_correction_writer` is NOLOGIN with no
+# password, the API has no writer pool, and the level-correction write routes answer 404.
+#
+# Enable (after the sign-in activation, sign-in plan M5):
+#   printf '%s' "$(openssl rand -base64 33)" > ./secrets/sapphire_correction_writer_db_password
+#   (permissions: host-specific, see docs/standards/security.md, `./secrets/` row of
+#   the VM hardening table: chmod 600 root-owned on on-prem hosts; on Linux cloud
+#   hosts directory 750 root:docker and file 644)
+#   docker compose -f docker-compose.yml [-f <host overlay>] \
+#       -f docker-compose.correction-writer.yml up -d
+# `init` reads the secret and sets LOGIN and the password; `api` reads it to open its
+# own small writer pool. Roll back: redeploy WITHOUT this overlay (the bootstrap sets
+# the role NOLOGIN again and ends its open sessions). For an immediate stop see
+# docs/standards/cicd.md (NOLOGIN plus pg_terminate_backend).
+#
+# The secret is declared HERE and never in the base file, so a host that does not use
+# corrections needs no secret file and the base `api` service never mounts it.
+services:
+  init:
+    environment:
+      SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE: /run/secrets/sapphire_correction_writer_db_password
+    secrets:
+      - sapphire_correction_writer_db_password
+
+  api:
+    environment:
+      SAPPHIRE_CORRECTION_WRITER_DB_PASSWORD_FILE: /run/secrets/sapphire_correction_writer_db_password
+    secrets:
+      - sapphire_correction_writer_db_password
+
+secrets:
+  sapphire_correction_writer_db_password:
+    file: ./secrets/sapphire_correction_writer_db_password

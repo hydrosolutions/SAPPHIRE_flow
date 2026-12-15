@@ -171,3 +171,12 @@ from sapphire_flow.api.routes import (  # noqa: E402
 # Plan 545 M3 - read-only diagnosis; reviewer or admin token only. The one reader
 # of the restricted manual-stage and CHWRR daily-discharge reference tables.
 app.include_router(_level_correction.router, dependencies=[Depends(require_reviewer)])
+
+from sapphire_flow.api.routes import (  # noqa: E402
+    api_level_correction_write as _level_correction_write,
+)
+
+# Stage 2 M2-write - a signed-in person with the `correct` station grant (route-level
+# `require_human_principal`, matrix class HUMAN); registered without a router-level
+# service-token gate. Writes need the opt-in correction writer pool (404 without it).
+app.include_router(_level_correction_write.router)

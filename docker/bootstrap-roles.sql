@@ -201,6 +201,35 @@ SELECT EXISTS (
     END $$;
 \endif
 
+-- ── sapphire_correction_writer: safe state (Stage 2 M2-write, sign-in plan R5) ──
+-- The writer login is OFF by default. Every bootstrap first ends the role's open
+-- sessions, then (bounded by a lock timeout) disables login and clears the
+-- password, then sweeps for sessions opened in between; the convergence block
+-- below turns login back on only when the writer overlay supplied a password.
+-- Unlike the operator, the writer holds no privilege that could abort a
+-- preflight, so no retry rounds are needed.
+SELECT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_correction_writer'
+) AS writer_exists
+\gset
+\if :writer_exists
+    SELECT count(pg_catalog.pg_terminate_backend(pid)) AS writer_terminated
+    FROM pg_catalog.pg_stat_activity
+    WHERE usename = 'sapphire_correction_writer'
+      AND pid <> pg_catalog.pg_backend_pid();
+    SET lock_timeout = '2s';
+    ALTER ROLE sapphire_correction_writer NOLOGIN PASSWORD NULL;
+    RESET lock_timeout;
+    SELECT count(pg_catalog.pg_terminate_backend(pid)) AS writer_terminated
+    FROM pg_catalog.pg_stat_activity
+    WHERE usename = 'sapphire_correction_writer'
+      AND pid <> pg_catalog.pg_backend_pid();
+    -- A persistent large object (lo_creat is PUBLIC) would abort the ownership
+    -- preflight below, as for the operator above.
+    SELECT pg_catalog.lo_unlink(oid) FROM pg_catalog.pg_largeobject_metadata
+    WHERE lomowner = 'sapphire_correction_writer'::regrole;
+\endif
+
 -- psql client-side variables `:'api_password'` / `:'worker_password'` are
 -- substituted (and SQL-literal-quoted) by psql BEFORE the query is sent.
 -- NOTE: this substitution does NOT happen inside a dollar-quoted ($$...$$)
@@ -337,7 +366,7 @@ BEGIN
     FOREACH f IN ARRAY ARRAY['native_rating_curve_guard()',
         'native_rating_lineage_guard()', 'native_rating_lineage(uuid,boolean)'] LOOP
         FOREACH r IN ARRAY ARRAY['PUBLIC', 'sapphire_api', 'sapphire_worker',
-            'sapphire_operator', 'sapphire_publication_health'] LOOP
+            'sapphire_operator', 'sapphire_correction_writer', 'sapphire_publication_health'] LOOP
             IF r = 'PUBLIC' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
                 EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM %s', f,
                     CASE WHEN r = 'PUBLIC' THEN r ELSE quote_ident(r) END);
@@ -356,7 +385,7 @@ BEGIN
         'rating_history_sample_json_nodes(text,integer,text)'] LOOP
         IF to_regprocedure('public.' || f) IS NOT NULL THEN
             FOREACH r IN ARRAY ARRAY['PUBLIC','sapphire_api','sapphire_worker',
-                'sapphire_operator','sapphire_publication_health'] LOOP
+                'sapphire_operator', 'sapphire_correction_writer','sapphire_publication_health'] LOOP
                 IF r = 'PUBLIC' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname=r) THEN
                     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM %s',f,
                         CASE WHEN r='PUBLIC' THEN r ELSE quote_ident(r) END);
@@ -392,7 +421,7 @@ BEGIN
         SELECT string_agg(quote_ident(attname), ', ') INTO cols FROM pg_attribute
         WHERE attrelid = to_regclass('public.' || t) AND attnum > 0 AND NOT attisdropped;
         FOREACH r IN ARRAY ARRAY['PUBLIC', 'sapphire_api', 'sapphire_worker',
-                                'sapphire_operator', 'sapphire_publication_health'] LOOP
+                                'sapphire_operator', 'sapphire_correction_writer', 'sapphire_publication_health'] LOOP
             IF r = 'PUBLIC' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
                 EXECUTE format('REVOKE ALL ON public.%I FROM %s', t,
                                CASE WHEN r = 'PUBLIC' THEN r ELSE quote_ident(r) END);
@@ -410,7 +439,7 @@ DECLARE t text; r text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['forecasts', 'rejected_forecasts'] LOOP
         FOREACH r IN ARRAY ARRAY['PUBLIC', 'sapphire_api', 'sapphire_worker',
-                                'sapphire_operator', 'sapphire_publication_health'] LOOP
+                                'sapphire_operator', 'sapphire_correction_writer', 'sapphire_publication_health'] LOOP
             IF r = 'PUBLIC' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
                 EXECUTE format('REVOKE SELECT ON public.%I FROM %s', t,
                     CASE WHEN r = 'PUBLIC' THEN r ELSE quote_ident(r) END);
@@ -426,7 +455,7 @@ DO $$
 DECLARE checked_role record;
 BEGIN
     FOR checked_role IN SELECT rolname FROM pg_roles WHERE rolname IN
-        ('sapphire_api', 'sapphire_worker', 'sapphire_operator',
+        ('sapphire_api', 'sapphire_worker', 'sapphire_operator', 'sapphire_correction_writer',
             'sapphire_publication_health') LOOP
         IF has_column_privilege(checked_role.rolname, 'public.forecasts',
             'input_lineage', 'SELECT')
@@ -460,7 +489,7 @@ BEGIN
           AND (n.nspname = 'public' OR EXISTS (
             SELECT 1 FROM pg_roles r CROSS JOIN pg_roles runtime_role
             WHERE runtime_role.rolname IN
-                ('sapphire_api', 'sapphire_worker', 'sapphire_operator',
+                ('sapphire_api', 'sapphire_worker', 'sapphire_operator', 'sapphire_correction_writer',
                     'sapphire_publication_health')
               AND pg_has_role(runtime_role.oid, r.oid, 'SET')
               AND has_any_column_privilege(r.oid, c.oid, 'SELECT')
@@ -483,7 +512,7 @@ BEGIN
           AND d.refobjsubid IN (0, a.attnum)
           AND f.prosecdef AND EXISTS (
               SELECT 1 FROM pg_roles r WHERE r.rolname IN
-                ('sapphire_api', 'sapphire_worker', 'sapphire_operator',
+                ('sapphire_api', 'sapphire_worker', 'sapphire_operator', 'sapphire_correction_writer',
                     'sapphire_publication_health')
                 AND has_function_privilege(r.oid, f.oid, 'EXECUTE')
           )
@@ -496,7 +525,7 @@ BEGIN
         SELECT 1 FROM pg_roles runtime_role CROSS JOIN pg_roles granted_role
         WHERE runtime_role.rolname IN (
             'sapphire_api', 'sapphire_worker',
-            'sapphire_operator', 'sapphire_publication_health')
+            'sapphire_operator', 'sapphire_correction_writer', 'sapphire_publication_health')
           AND pg_has_role(runtime_role.oid, granted_role.oid, 'SET')
           AND (has_column_privilege(granted_role.oid,
                 'public.forecasts', 'input_lineage', 'SELECT')
@@ -528,7 +557,7 @@ BEGIN
               CROSS JOIN pg_roles granted_role
               WHERE runtime_role.rolname IN (
                   'sapphire_api', 'sapphire_worker',
-                  'sapphire_operator', 'sapphire_publication_health')
+                  'sapphire_operator', 'sapphire_correction_writer', 'sapphire_publication_health')
                 AND pg_has_role(runtime_role.oid, granted_role.oid, 'SET')
                 AND has_function_privilege(granted_role.oid, f.oid, 'EXECUTE'))
     ) THEN
@@ -1105,8 +1134,9 @@ GRANT USAGE ON SCHEMA public TO sapphire_operator;
 -- pg_trigger.tgtype (BEFORE=2, ROW=1, INSERT=4, DELETE=8, UPDATE=16,
 -- TRUNCATE=32), present AND enabled ('O' origin, 'A' always; a DISABLE
 -- TRIGGER leaves the row present with 'D'), and carrying EXACTLY the WHEN
--- predicate `session_user = 'sapphire_operator'` (a missing, `false` or
--- wrong-role condition is a broken guard).
+-- predicate in the last column (a missing, `false` or wrong-role condition is a
+-- broken guard): `session_user = 'sapphire_operator'` for all but the two
+-- level_corrections INSERT/UPDATE guards, which admit the correction writer too.
 -- The three manual_stage_readings guards (migration 0103) and the three
 -- level_corrections guards (migration 0104) and the two reference_daily_discharge
 -- guards (migration 0105) are expected only while their table exists, so a
@@ -1115,6 +1145,11 @@ GRANT USAGE ON SCHEMA public TO sapphire_operator;
 -- gauge_zero_points) are expected while their guard function exists: the tables
 -- outlive a downgrade of 0111 (they belong to 0109), so keying on the table would
 -- leave the unguarded tables expected to carry guards.
+-- The catalog's rendering of the WHEN predicates. The two 0104 level_corrections
+-- row guards (INSERT, UPDATE) also admit the correction writer (migration 0112);
+-- every other guard stays operator-only.
+\set operator_when '((SESSION_USER = ''sapphire_operator''::name))'
+\set writer_when '((SESSION_USER = ANY (ARRAY[''sapphire_operator''::name, ''sapphire_correction_writer''::name])))'
 SELECT count(*) = 10
     + CASE WHEN to_regclass('public.manual_stage_readings') IS NULL
            THEN 0 ELSE 3 END
@@ -1126,62 +1161,62 @@ SELECT count(*) = 10
            THEN 0 ELSE 6 END AS operator_guard_ok
 FROM (VALUES
     ('observations', 'trg_observations_operator_guard_insert',
-        'operator_guard_delivery_row', 7),
+        'operator_guard_delivery_row', 7, :'operator_when'),
     ('observations', 'trg_observations_operator_guard_update',
-        'operator_guard_delivery_row', 19),
+        'operator_guard_delivery_row', 19, :'operator_when'),
     ('observations', 'trg_observations_operator_guard_delete',
-        'operator_guard_delivery_row', 11),
+        'operator_guard_delivery_row', 11, :'operator_when'),
     ('rating_curves', 'trg_rating_curves_operator_guard_insert',
-        'operator_guard_delivery_row', 7),
+        'operator_guard_delivery_row', 7, :'operator_when'),
     ('rating_curves', 'trg_rating_curves_operator_guard_update',
-        'operator_guard_delivery_row', 19),
+        'operator_guard_delivery_row', 19, :'operator_when'),
     ('rating_curves', 'trg_rating_curves_operator_guard_delete',
-        'operator_guard_delivery_row', 11),
+        'operator_guard_delivery_row', 11, :'operator_when'),
     ('stations', 'trg_stations_operator_guard_insert',
-        'operator_guard_station_insert', 7),
+        'operator_guard_station_insert', 7, :'operator_when'),
     ('observations', 'trg_observations_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('rating_curves', 'trg_rating_curves_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('stations', 'trg_stations_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_insert',
-        'operator_guard_manual_stage_row', 7),
+        'operator_guard_manual_stage_row', 7, :'operator_when'),
     ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_update',
-        'operator_guard_manual_stage_row', 19),
+        'operator_guard_manual_stage_row', 19, :'operator_when'),
     ('manual_stage_readings', 'trg_manual_stage_readings_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('level_corrections', 'trg_level_corrections_operator_guard_insert',
-        'operator_guard_level_correction_row', 7),
+        'operator_guard_level_correction_row', 7, :'writer_when'),
     ('level_corrections', 'trg_level_corrections_operator_guard_update',
-        'operator_guard_level_correction_row', 19),
+        'operator_guard_level_correction_row', 19, :'writer_when'),
     ('level_corrections', 'trg_level_corrections_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('reference_daily_discharge',
         'trg_reference_daily_discharge_operator_guard_insert',
-        'operator_guard_reference_discharge_row', 7),
+        'operator_guard_reference_discharge_row', 7, :'operator_when'),
     ('reference_daily_discharge',
         'trg_reference_daily_discharge_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('reference_discharge_deliveries',
         'trg_reference_discharge_deliveries_operator_guard_insert',
-        'operator_guard_reference_discharge_row', 7),
+        'operator_guard_reference_discharge_row', 7, :'operator_when'),
     ('reference_discharge_deliveries',
         'trg_reference_discharge_deliveries_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('gauge_locations', 'trg_gauge_locations_operator_guard_insert',
-        'operator_guard_gauge_location_row', 7),
+        'operator_guard_gauge_location_row', 7, :'operator_when'),
     ('gauge_locations', 'trg_gauge_locations_operator_guard_update',
-        'operator_guard_gauge_location_row', 19),
+        'operator_guard_gauge_location_row', 19, :'operator_when'),
     ('gauge_locations', 'trg_gauge_locations_operator_guard_truncate',
-        'operator_guard_truncate', 34),
+        'operator_guard_truncate', 34, :'operator_when'),
     ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_insert',
-        'operator_guard_gauge_zero_point_row', 7),
+        'operator_guard_gauge_zero_point_row', 7, :'operator_when'),
     ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_update',
-        'operator_guard_gauge_zero_point_row', 19),
+        'operator_guard_gauge_zero_point_row', 19, :'operator_when'),
     ('gauge_zero_points', 'trg_gauge_zero_points_operator_guard_truncate',
-        'operator_guard_truncate', 34)
-) AS expected(rel, trigger_name, function_name, trigger_type)
+        'operator_guard_truncate', 34, :'operator_when')
+) AS expected(rel, trigger_name, function_name, trigger_type, predicate)
 JOIN pg_catalog.pg_trigger t
     ON t.tgname = expected.trigger_name
    AND t.tgrelid = to_regclass('public.' || expected.rel)
@@ -1189,7 +1224,7 @@ JOIN pg_catalog.pg_trigger t
    AND t.tgenabled IN ('O', 'A')
    AND substring(pg_catalog.pg_get_triggerdef(t.oid)
        FROM ' WHEN (.*) EXECUTE FUNCTION ')
-       = '((SESSION_USER = ''sapphire_operator''::name))'
+       = expected.predicate
    AND t.tgtype = expected.trigger_type
 JOIN pg_catalog.pg_proc p
     ON p.oid = t.tgfoid
@@ -1271,6 +1306,96 @@ WHERE expected.rel NOT IN ('gauge_locations', 'gauge_zero_points')
     ALTER ROLE sapphire_operator LOGIN PASSWORD :'operator_password';
 \else
     ALTER ROLE sapphire_operator NOLOGIN;
+\endif
+
+-- ── sapphire_correction_writer: OWN CONVERGENCE BLOCK (Stage 2 M2-write) ────
+-- The login the API's level-correction write routes use. It is a LOGIN role
+-- (not SET ROLE) because migration 0104/0112's guards test session_user. It is
+-- ALWAYS NOLOGIN with no password unless `-v correction_writer_password` is
+-- passed (bootstrap-roles.sh sets it only when the opt-in overlay
+-- docker-compose.correction-writer.yml mounts the secret; sign-in plan R5). With
+-- the role NOLOGIN the API has no writer pool and the write routes answer 404.
+-- Its grants are issued only while `operator_guard_ok` holds, so a drifted guard
+-- leaves it with no table privilege. `DROP OWNED` is the REVOKE-all baseline.
+SELECT 'CREATE ROLE sapphire_correction_writer NOLOGIN NOSUPERUSER NOCREATEDB '
+       'NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS'
+WHERE NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'sapphire_correction_writer'
+)
+\gexec
+ALTER ROLE sapphire_correction_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT -1 VALID UNTIL 'infinity';
+ALTER ROLE sapphire_correction_writer RESET ALL;
+ALTER ROLE sapphire_correction_writer IN DATABASE sapphire RESET ALL;
+SELECT format('REVOKE %I FROM sapphire_correction_writer', granted.rolname)
+FROM pg_catalog.pg_auth_members am
+JOIN pg_catalog.pg_roles granted ON granted.oid = am.roleid
+JOIN pg_catalog.pg_roles member ON member.oid = am.member
+WHERE member.rolname = 'sapphire_correction_writer'
+\gexec
+DO $$
+DECLARE
+    owned_objects integer;
+BEGIN
+    SELECT count(*) INTO owned_objects
+    FROM pg_catalog.pg_shdepend sd
+    JOIN pg_catalog.pg_roles r ON r.oid = sd.refobjid
+    LEFT JOIN pg_catalog.pg_database d
+        ON d.datname = pg_catalog.current_database() AND d.oid = sd.dbid
+    LEFT JOIN LATERAL (
+        SELECT i.schema
+        FROM pg_catalog.pg_identify_object(sd.classid, sd.objid, sd.objsubid) i
+        WHERE d.oid IS NOT NULL
+    ) o ON true
+    WHERE r.rolname = 'sapphire_correction_writer' AND sd.deptype = 'o'
+      AND NOT COALESCE(o.schema ~ '^pg_(toast_)?temp_', false);
+    IF owned_objects > 0 THEN
+        RAISE EXCEPTION 'sapphire_correction_writer owns % object(s)', owned_objects;
+    END IF;
+END $$;
+SET lock_timeout = '10s';
+DROP OWNED BY sapphire_correction_writer;
+RESET lock_timeout;
+SELECT format('REVOKE sapphire_correction_writer FROM %I', member.rolname)
+FROM pg_catalog.pg_auth_members am
+JOIN pg_catalog.pg_roles granted ON granted.oid = am.roleid
+JOIN pg_catalog.pg_roles member ON member.oid = am.member
+WHERE granted.rolname = 'sapphire_correction_writer'
+\gexec
+GRANT CONNECT ON DATABASE sapphire TO sapphire_correction_writer;
+GRANT USAGE ON SCHEMA public TO sapphire_correction_writer;
+
+\if :operator_guard_ok
+    -- SELECT on tenants and stations is what the guard's own tenant lookup needs
+    -- (it runs as the invoker). The audit append needs INSERT and the sequence.
+    GRANT SELECT ON tenants, stations TO sapphire_correction_writer;
+    GRANT INSERT ON audit_log TO sapphire_correction_writer;
+    GRANT USAGE ON SEQUENCE audit_log_id_seq TO sapphire_correction_writer;
+    DO $$ BEGIN
+        IF to_regclass('public.level_corrections') IS NOT NULL THEN
+            -- SELECT on manual_stage_readings is the conflict check; add and
+            -- end only on level_corrections (the column UPDATE is the end marker).
+            GRANT SELECT ON public.manual_stage_readings
+                TO sapphire_correction_writer;
+            GRANT SELECT, INSERT ON public.level_corrections
+                TO sapphire_correction_writer;
+            GRANT UPDATE (valid_to, ended_by, ended_at, end_reason)
+                ON public.level_corrections TO sapphire_correction_writer;
+        END IF;
+    END $$;
+\else
+    DO $$
+    BEGIN
+        RAISE WARNING 'sapphire_correction_writer: a guard trigger is missing, not '
+            'enabled or carries the wrong predicate: the role is granted NO table '
+            'privileges';
+    END $$;
+\endif
+
+\if :{?correction_writer_password}
+    ALTER ROLE sapphire_correction_writer LOGIN PASSWORD :'correction_writer_password';
+\else
+    ALTER ROLE sapphire_correction_writer NOLOGIN PASSWORD NULL;
 \endif
 
 -- Plan 545 M0: restricted manual stage is excluded from the blanket SELECT above;
@@ -1450,4 +1575,5 @@ GRANT SELECT, INSERT, UPDATE ON public.operational_weather_cache TO sapphire_wor
 -- (tests/integration/db/test_sapphire_connect_matrix.py) is the safety net.
 REVOKE CONNECT ON DATABASE sapphire FROM PUBLIC;
 GRANT CONNECT ON DATABASE sapphire TO sapphire_api, sapphire_worker, sapphire_backup,
-    sapphire_operator, sapphire_publication_health, sapphire_bafu_maintenance;
+    sapphire_operator, sapphire_correction_writer, sapphire_publication_health,
+    sapphire_bafu_maintenance;

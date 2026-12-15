@@ -46,8 +46,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         load_config() if os.environ.get("SAPPHIRE_CONFIG") else None
     )
     app.state.engine = create_engine_from_env()
+    from sapphire_flow.db.correction_writer import build_writer_engine
+
+    app.state.correction_writer_engine = build_writer_engine()
     yield
     app.state.engine.dispose()
+    if app.state.correction_writer_engine is not None:
+        app.state.correction_writer_engine.dispose()
 
 
 def get_connection(request: Request) -> Generator[sa.Connection, None, None]:

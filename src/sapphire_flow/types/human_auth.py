@@ -7,6 +7,7 @@ from sapphire_flow.types.ids import StationId, TenantId, UserId
 class HumanPermission(Enum):
     REVIEW = "review"
     PUBLISH = "publish"
+    CORRECT = "correct"
 
 
 class HumanStatus(Enum):
@@ -32,10 +33,7 @@ class HumanPrincipal:
             return False
         if permission is HumanPermission.REVIEW:
             return True
-        publish = StationGrant(
-            station_id=station_id, permission=HumanPermission.PUBLISH
-        )
-        return publish in self.grants
+        return StationGrant(station_id=station_id, permission=permission) in self.grants
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

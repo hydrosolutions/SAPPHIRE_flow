@@ -1614,6 +1614,7 @@ partially realized by Plan 341 T1 with `id`, `tenant_id`, nullable `username`, `
 class HumanPermission(Enum):
     REVIEW = "review"
     PUBLISH = "publish"
+    CORRECT = "correct"  # Stage 2 M2-write (migration 0112): level-correction writes
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class HumanPrincipal:
@@ -1626,7 +1627,9 @@ class HumanPrincipal:
 
 `HumanTokenVerifier` (`api/human_auth.py`) validates a configured OIDC access token, then
 `PgHumanIdentityStore.resolve_principal(issuer, subject)` loads the active local user and current
-grants. A publish permission requires review on the same station. Every human review/write route
+grants. A publish or correct permission requires review on the same station (database trigger
+`human_publish_requires_review`, migration 0112; revoking review also deletes both, and the audit detail
+says `also_revoked_publish` / `also_revoked_correct`). Every human review/write route
 must use this dependency, not the GET-only `require_principal` service-token dependency.
 
 ```python

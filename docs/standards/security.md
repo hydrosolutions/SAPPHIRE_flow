@@ -1472,6 +1472,36 @@ reference-table guard set that is absent together with a surviving trigger (not 
 check-then-grant is not atomic (it is operator-run during maintenance); the station advisory lock used by the command
 assumes the default READ COMMITTED isolation.
 
+**Correction writer (Stage 2 M2-write, migration `0112`, sign-in plan R5).** The API's level-correction write routes
+connect as a separate LOGIN role, `sapphire_correction_writer`, never with `SET ROLE` or `SET SESSION AUTHORIZATION`
+(the guards test `session_user`; a unit test greps the pool code and an integration test shows a `SET ROLE` write is
+not guarded). The role is created `NOLOGIN` with no password on every bootstrap and gets `LOGIN` and a password only when
+`docker-compose.correction-writer.yml` mounts `sapphire_correction_writer_db_password` (that overlay mounts it into
+`init` and `api` only, never the base file). Every bootstrap first sets the role NOLOGIN and ends its sessions. With it
+NOLOGIN the API has no writer pool and the write routes answer 404; there is no separate application switch. Its grants
+are exactly: `SELECT` on `tenants`, `stations` (the guard's tenant lookup) and `manual_stage_readings`; `INSERT` on
+`audit_log` and `USAGE` on `audit_log_id_seq`; `SELECT`, `INSERT` and `UPDATE (valid_to, ended_by, ended_at, end_reason)`
+on `level_corrections`; and are issued only while `operator_guard_ok` holds, where the two `level_corrections` row
+guards must carry the operator-or-writer predicate (a tampered trigger leaves the writer with no table privilege). The
+writer pool sets `statement_timeout` 5 s and `lock_timeout` 2 s (a stuck station lock answers 503). The writer cannot read
+`observations`, so the preview digest is recomputed on the API connection in an earlier transaction; inputs may change
+between that read and the write (accepted for the MVP). Once enabled the API process is the trust boundary: the database
+cannot tell which person wrote, so `requested_by` and the audit actor come from the verified OIDC person and the audit row
+says `attribution: application_asserted`. Every write route requires a signed-in person (`require_human_principal`) plus the
+`correct` station grant (and `review`); per-station grants are application-level, the database enforces tenant `chwrr`
+only. `acknowledge_offset_zero` is required on add and change; it is honoured only where no confirmed feed offset is
+recorded, and the audit row records it. The bootstrap ends writer sessions first, then (under `lock_timeout` 2 s) sets
+NOLOGIN and clears the password, then sweeps again, and unlinks any large object the role owns (as for the operator); it
+also revokes any role that holds membership in the writer. The pool waits at most 5 s for a connection, and a pool timeout
+or a database connection failure answers 503. The downgrade of `0112` also sets the writer NOLOGIN, clears its password
+and revokes its table and sequence privileges before the guards revert.
+
+Known limits (MVP, accepted): (1) the writer password is passed to `psql` as a command-line variable at bootstrap, so it is
+visible in the process list of the `init` container for the duration of the run, the same accepted limit as the operator
+role; (2) the `check_human_publish_grant` replacement reads grants after taking a row lock on the user, which is sound under
+the default READ COMMITTED isolation that every grant writer here uses (no grant path sets REPEATABLE READ); a caller that
+opened its own REPEATABLE READ transaction could see a stale snapshot, so do not change grants that way.
+
 **Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
 `operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers
