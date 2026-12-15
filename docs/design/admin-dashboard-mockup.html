@@ -15,7 +15,7 @@
   2026-12-09: that offset became a level correction of the automatic gauge against the manual gauge (check
   alignment plots, constant/linear/by-hand fit, surveyed or estimated basis, checked range, held above it).
 
-  2026-12-15: level corrections now show the decided states (proposed / estimated / confirmed), the rating table each
+  2026-12-15: level corrections now show the decided states (estimated / confirmed), the rating table each
   was derived against with a review flag, raw against corrected level, large-shift caution above 1 m (never blocks),
   no editing or deleting (change = end + add). New "Data quality" area: morning status board, marking periods to leave
   out or flag (separate from corrections), import of a corrections file with a dry run. Roles: hydrologists review and
@@ -318,7 +318,7 @@ function seedAlign(o){
   by('NP-0107').of=[
     {id:'o1',state:'confirmed',conf:{who:'Sita Gurung',role:'Lead hydrologist',when:'2 Jun 2026'},rtv:null,method:'constant',c0:0.05,k:0,h0:2.1,lo:1.1,hi:3.0,n:9,basis:'est',from:'2026-06-01',to:'2026-09-30',why:'Sensor swapped; compared with manual staff-gauge readings.',who:'Sita Gurung',when:'2 Jun 2026'},
     {id:'o2',state:'estimated',conf:null,rtv:1,method:'constant',c0:0.03,k:0,h0:2.1,lo:1.0,hi:3.3,n:13,basis:'est',from:'2026-10-01',to:null,why:'Second comparison after the monsoon: automatic readings sit about 3 cm below the manual gauge.',who:'Sita Gurung',when:'4 Oct 2026'}];
-  by('NP-0114').of=[{id:'o1',state:'proposed',conf:null,rtv:1,method:'constant',hand:true,c0:0.18,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'Sita Gurung',sdate:'2026-11-14',from:'2026-11-14',to:null,why:'Gauge zero re-levelled on 14 Nov; automatic readings sit 18 cm below the manual gauge.',who:'Sita Gurung',when:'25 Nov 2026'}];
+  by('NP-0114').of=[{id:'o1',state:'estimated',conf:null,rtv:1,method:'constant',hand:true,c0:0.18,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'Sita Gurung',sdate:'2026-11-14',from:'2026-11-14',to:null,why:'Gauge zero re-levelled on 14 Nov; automatic readings sit 18 cm below the manual gauge.',who:'Sita Gurung',when:'25 Nov 2026'}];
   o.marks=[
     {id:'m1',st:'NP-0107',series:'level',from:'2026-11-27',to:'2026-11-29',kind:'exclude',use:'both',why:'Sensor out of the water during maintenance.',who:'Prakash Thapa',when:'30 Nov 2026',lifted:null},
     {id:'m2',st:'NP-0101',series:'daily',from:'2019-03-06',to:'2019-03-06',kind:'flag',use:'train',why:'Peak looks too high; the gauge may have been blocked by debris.',who:'Sita Gurung',when:'8 Dec 2026',lifted:null}];
@@ -834,7 +834,7 @@ function alProposal(s,fit){
 function alSetFit(s,fit){ Object.assign(S.al.f,{fit},fit==='hand'?{}:alProposal(s,fit)); }
 const slope=(s)=>Math.max(5,Math.round(s.area/55));
 const curRt=(s)=>s.rt.find(r=>r.to===null)||null;
-const curOf=(s)=>s.of.filter(p=>p.state!=='proposed'&&p.from<=TODAY&&(!p.to||p.to>=TODAY));
+const curOf=(s)=>s.of.filter(p=>p.from<=TODAY&&(!p.to||p.to>=TODAY));
 const alPerm=()=>can('onboard')||can('approve');
 function alOpen(s,kind,edit){
   const p=edit?s.of.find(x=>x.id===edit):null, P=alPairs(s), hasP=P.pairs.length>0;
@@ -862,7 +862,7 @@ function alPlan(s){
   if(z.edit) items.push('When activated, this one replaces the current correction, which then ends on '+fmtD(dayBefore(f.from))+'. The old record is kept');
   items.push('Readings from '+fmtD(f.from)+' to '+(f.to?fmtD(f.to):'today and onward')+' ('+days+' day'+(days===1?'':'s')+') are corrected by '+desc+'. The correction is added to the automatic gauge\'s water level, before the rating table. Raw readings stay stored; the correction is a visible layer');
   items.push('Example: raw reading 2.31 m → '+(2.31+corrAt(V,2.31)).toFixed(2)+' m. Discharge derived from level changes by about '+sgn(V.c0*slope(s),0)+' m³/s at a typical level'+(cur?' (rating table v'+cur.v+')':''));
-  items.push(f.fit==='hand'?'State after saving: Proposed. It is recorded with your name and reason and has no effect anywhere yet.':'State after saving: Estimated. Once you accept this preview it is applied to the stored level series. It reaches forecasts only after a lead hydrologist activates this station.');
+  items.push('State after saving: Estimated. Once you accept this preview it is applied to the stored level series. It reaches forecasts only after a lead hydrologist activates this station.');
   items.push(f.re?'Recompute requested: a dry run of derived discharge from '+fmtD(f.from)+' is shown first. Nothing changes until you confirm it; results are stored as a new version':'Saving does not recompute history. Recomputing from '+fmtD(f.from)+' is a separate step, dry run first');
   items.push('The rating table this is worked out against ('+(cur?'version '+cur.v+', valid '+fmtD(cur.from)+' – '+(cur.to?fmtD(cur.to):'open-ended'):'none stored')+') is recorded with it. If a newer table is stored later, the correction is flagged for review; nothing is carried over automatically. Alerts stay on the raw sensor level.');
   items.push(V.hi!=null?'Above the checked range (over '+V.hi.toFixed(2)+' m) the value at the edge is held ('+sgn(corrAt(V,V.hi))+' m). It is not extended upward':'No checked range: the same correction applies at every level and no value is held at an edge');
@@ -895,7 +895,7 @@ function alValidate(s){
   return true;
 }
 function alApply(s){
-  const z=S.al, f=z.f, why=(f.why||'').trim(), who=f.who||nameNow(); S.lastState=f.fit==='hand'?'proposed':'estimated';
+  const z=S.al, f=z.f, why=(f.why||'').trim(), who=f.who||nameNow(); S.lastState='estimated';
   if(why.length<8){toast('Please give a reason (a short sentence).');return;}
   if(z.kind==='rating'?!can('approve'):!can('correct')){toast('Your role cannot save this.');return;}
   if(z.kind==='offset'&&!alValidate(s))return;
@@ -908,13 +908,13 @@ function alApply(s){
   } else {
     const V=alVals(f), rec={method:f.fit==='lin'||(f.fit==='hand'&&V.k)?'linear':'constant',hand:f.fit==='hand',ack:!!f.ack,c0:Math.round(V.c0*100)/100,k:Math.round(V.k*1000)/1000,h0:V.h0,lo:V.lo,hi:V.hi,n:V.lo==null?0:alPairs(s).pairs.length,basis:f.basis,sby:f.basis==='surv'?f.sby.trim():'',sdate:f.basis==='surv'?f.sdate:'',from:f.from,to:f.to||null,why,who,when:dayNow()};
     const lab=sgn(rec.c0)+' m'+(rec.k?' with tilt':'');
-    const old=z.edit&&s.of.find(p=>p.id===z.edit); rec.state=f.fit==='hand'?'proposed':'estimated'; rec.conf=null; rec.rtv=(curRt(s)||{}).v||null; if(old) old.to=dayBefore(f.from);
+    const old=z.edit&&s.of.find(p=>p.id===z.edit); rec.state='estimated'; rec.conf=null; rec.rtv=(curRt(s)||{}).v||null; if(old) old.to=dayBefore(f.from);
     rec.id='o'+(s.of.length+1)+'-'+hex4();s.of.push(rec);what='Level correction '+lab+' saved as '+rec.state+' (from '+fmtD(f.from)+(old?'; the earlier one ends the day before':'')+')';
     s.of.sort((a,b)=>a.from<b.from?-1:1);
   }
   s.last=what+' just now';
   S.audit.push({sid:s.id,t:stamp(),who,what,why});
-  S.al=null; render(); toast(what+(z.kind==='offset'?(S.lastState==='proposed'?'. Recorded only: it has no effect anywhere.':'. Applied to the stored series; forecasts use it only after a lead hydrologist activates the station.'):'')+' Recorded in the history.');
+  S.al=null; render(); toast(what+(z.kind==='offset'?'. Applied to the stored series; forecasts use it only after a lead hydrologist activates the station.':'')+' Recorded in the history.');
 }
 function alField(label,key,type,extra){
   const z=S.al, f=z.f, d=z.preview?' disabled':'';
@@ -1040,9 +1040,9 @@ function alForm(s){
     <label class="switch"><input type="checkbox" id="alf-re" data-alf="re"${f.re?' checked':''}${d}> <span>${isR?'Recompute derived discharge and quality checks for the affected readings':'Also request a recompute of history from the valid-from date (off by default: recompute is a separate step, dry run first)'}</span></label>
     ${pl?`${isR?'':alChart(s)+alQBlock(s,z.f)}${pl.err?`<div class="callout info">Typical error against the ${P.pairs.length} manual readings (mean of the absolute differences): <b>before ${pl.err.b.toFixed(2)} m, after ${pl.err.a.toFixed(2)} m</b>.</div>`:isR?'':'<div class="callout info">No manual readings to compare with, so no before and after numbers.</div>'}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
       ${isR?`<div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. CHWRR re-surveyed the cross-section in October">${esc(f.why)}</textarea></div>`:''}
-      <div class="field" style="max-width:320px"><label for="alf-who">${isR?'Lead hydrologist approving':'Proposed by'} (a label, not a login)</label><input id="alf-who" data-alf="who" type="text" value="${esc(f.who)}"></div>
+      <div class="field" style="max-width:320px"><label for="alf-who">${isR?'Lead hydrologist approving':'Entered by'} (a label, not a login)</label><input id="alf-who" data-alf="who" type="text" value="${esc(f.who)}"></div>
       ${ok||!isR?'':`<div class="callout info">You are viewing as ${S.role}. Only a lead hydrologist applies it, because it changes discharge and alerts.</div>`}
-      <div class="row"><button class="btn primary" data-act="al-do" type="button"${ok?'':' disabled title="Your role cannot do this"'}>${isR?'Apply':f.fit==='hand'?'Save as proposed':'Accept the preview and save'}</button><button class="btn" data-act="al-back" type="button">Back</button></div>`
+      <div class="row"><button class="btn primary" data-act="al-do" type="button"${ok?'':' disabled title="Your role cannot do this"'}>${isR?'Apply':'Accept the preview and save'}</button><button class="btn" data-act="al-back" type="button">Back</button></div>`
       :`<div class="row"><button class="btn primary" data-act="al-preview" type="button">Preview what will happen</button><button class="btn" data-act="al-cancel" type="button">Cancel</button></div>`}
     </div>`;
 }
@@ -1061,7 +1061,7 @@ function rdPanel(s){
       <button class="btn primary" data-act="rd-do" type="button"${dis(ok)}>Save correction</button></div>
     ${rows?`<div class="scroll"><table><thead><tr><th>Reading</th><th>Raw</th><th>Corrected</th><th>Why, who</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}</div>`;
 }
-const STATE={proposed:['Proposed','idle','Recorded only. It has no effect anywhere.'],estimated:['Estimated','info','Our evidence from paired readings. Applied after a person accepts the preview.'],confirmed:['Confirmed','ok','Approved by CHWRR.']};
+const STATE={estimated:['Estimated','info','Our evidence from paired readings. Applied after a person accepts the preview.'],confirmed:['Confirmed','ok','Approved by CHWRR.']};
 function rtReview(s,p){
   const t=p.rtv==null?null:s.rt.find(r=>r.v===p.rtv);
   if(!t) return {k:'none',pill:['Not recorded','idle'],line:'Derived against rating table: not recorded (this correction was made before the table was kept with it).'};
@@ -1078,7 +1078,7 @@ function corrCard(s,p){
     <div class="row between"><div class="row"><b class="num corr-v">${par.split(' (')[0]}</b><span class="pill ${st[1]}">${st[0]}</span><span>${fmtD(p.from)} – ${p.to?fmtD(p.to):'open-ended'}</span></div>${acts}</div>
     <span class="muted">${st[2]}${p.k?' '+par.slice(par.indexOf('('))+'.':''}</span>
     ${Math.abs(p.c0)>1?'<div class="callout warn"><b>Large shift: check the gauge zero.</b> A shift above 1 m usually means the gauge zero or datum changed, not sensor drift. It can still be saved.</div>':''}
-    <div><b>Reason:</b> ${esc(p.why)}<br><small class="muted">Proposed by ${esc(p.who)} · ${esc(p.when)}${p.basis==='surv'?' · gauge zero levelled by '+esc(p.sby||'–')+(p.sdate?' on '+fmtD(p.sdate):''):' · estimated from '+(p.n||'paired')+' paired readings'}</small></div>
+    <div><b>Reason:</b> ${esc(p.why)}<br><small class="muted">Entered by ${esc(p.who)} · ${esc(p.when)}${p.basis==='surv'?' · gauge zero levelled by '+esc(p.sby||'–')+(p.sdate?' on '+fmtD(p.sdate):''):' · estimated from '+(p.n||'paired')+' paired readings'}</small></div>
     <div class="row"><span>${rv.line}</span><span class="pill ${rv.pill[1]}">${rv.pill[0]}</span></div>
     ${rv.k==='newer'?'<span class="muted">A newer rating table is stored. Nothing was changed by itself: a person decides whether this correction still holds.</span>':''}
     <div class="row">${conf}</div></div>`;
@@ -1095,7 +1095,7 @@ function lcSide(s){
     <div class="row"><span class="pill warn">Warning levels: scale to be confirmed</span><span class="muted">Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span></div></div>`;
 }
 function appliedLegend(){
-  const rows=[['proposed','Recorded so the work is not lost. No effect anywhere.'],['estimated','Our evidence from paired readings. Applied to the stored level series after a person accepts the preview.'],['confirmed','Approved by CHWRR (name, role and date are kept). Applied as above.']]
+  const rows=[['estimated','Our evidence from paired readings. Applied to the stored level series after a person accepts the preview.'],['confirmed','Approved by CHWRR (name, role and date are kept). Applied as above.']]
     .map(([k,t])=>`<tr><td><span class="pill ${STATE[k][1]}">${STATE[k][0]}</span></td><td>${t}</td></tr>`).join('');
   return `<div class="panel panel-pad stack"><h2>What is applied where</h2>
     <div class="scroll"><table><tbody>${rows}</tbody></table></div>
@@ -1166,7 +1166,7 @@ function impRows(){
   return IMP_ROWS.map(r=>{const s=byId(r.st); let out;
     if(Math.abs(r.c0)>4) out=['Refused','bad','Above the 4 m limit. Check the gauge zero.'];
     else if(s.of.some(p=>p.from===r.from&&(p.to||null)===(r.to||null)&&p.c0===r.c0)) out=['No change','idle','Already recorded.'];
-    else { const c=s.of.find(p=>!(hi(p.to)<r.from||hi(r.to)<p.from)); out=c?['Conflict','bad','Overlaps the correction '+fmtD(c.from)+' – '+(c.to?fmtD(c.to):'open-ended')+' ('+sgn(c.c0)+' m). Nothing would be changed.']:['Would add','ok','Added as proposed.']; }
+    else { const c=s.of.find(p=>!(hi(p.to)<r.from||hi(r.to)<p.from)); out=c?['Conflict','bad','Overlaps the correction '+fmtD(c.from)+' – '+(c.to?fmtD(c.to):'open-ended')+' ('+sgn(c.c0)+' m). Nothing would be changed.']:['Would add','ok','Added as estimated.']; }
     return {r,s,out};});
 }
 function dqImport(){
@@ -1176,7 +1176,7 @@ function dqImport(){
     <p class="muted">For corrections your office already keeps in a table. The check comes first: it shows what would change and what clashes with a correction already recorded. The check changes nothing.</p>
     <div class="row"><div class="field"><label for="imp-file">File</label><select id="imp-file"${can_?'':' disabled'}><option>corrections-example.csv (5 rows)</option></select></div>
       <button class="btn primary" data-act="imp-check" type="button"${dis(can_)}>Check the file (dry run)</button></div>
-    <span class="muted">Columns: station, from, to (empty if still valid), offset in metres, reason. Every imported row is recorded as <b>proposed</b> and keeps "imported from file" as its author.</span>
+    <span class="muted">Columns: station, from, to (empty if still valid), offset in metres, reason. Every imported row is recorded as <b>estimated</b> and keeps "imported from file" as its author.</span>
     ${res?`<div class="callout ${n?'info':'warn'}"><b>Dry run: nothing was saved.</b> ${n} of ${res.length} rows would be added; ${res.filter(x=>x.out[0]==='Conflict').length} conflict, ${res.filter(x=>x.out[0]==='Refused').length} refused, ${res.filter(x=>x.out[0]==='No change').length} already recorded.</div>
       <div class="scroll"><table><thead><tr><th>Station</th><th>Dates</th><th class="r">Offset</th><th>Reason</th><th>Result</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="row"><button class="btn primary" data-act="imp-do" type="button"${n&&can('confirm')?'':' disabled'}>Import the ${n} rows that can be added</button>${can('confirm')?'':'<span class="muted">A lead hydrologist imports, after the check.</span>'}<span class="muted">Conflicts are never overwritten: end the old correction first, then check again.</span></div>`:''}</div></div>`;
@@ -1566,8 +1566,8 @@ document.addEventListener('click',e=>{
       S.marks.push({id:'m'+(S.marks.length+1)+'-'+hex4(),st:z.st,series:z.series,from:z.from,to:z.to,kind:z.kind,use:z.use,why,who:nameNow(),when:dayNow(),lifted:null}); S.audit.push({sid:z.st,t:stamp(),who:nameNow(),what:MKKIND[z.kind]+': '+fmtD(z.from)+' – '+fmtD(z.to)+' ('+MKUSE[z.use]+')',why}); z.why=''; render(); toast(z.kind==='exclude'?'Saved. The forecast will see a gap there. Nothing was deleted.':'Saved. The values stay in use and carry the flag.'); break; }
     case 'mk-lift': { const m=S.marks.find(x=>x.id===id); m.lifted=dayNow(); S.audit.push({sid:m.st,t:stamp(),who:nameNow(),what:'Mark lifted: '+fmtD(m.from)+' – '+fmtD(m.to),why:''}); render(); toast('Mark lifted. The record is kept.'); break; }
     case 'imp-check': S.imp.ran=true; render(); toast('Dry run done. Nothing was saved.'); break;
-    case 'imp-do': { const add=impRows().filter(x=>x.out[0]==='Would add'); add.forEach(({r,s})=>{s.of.push({id:'o'+(s.of.length+1)+'-'+hex4(),state:'proposed',conf:null,rtv:(curRt(s)||{}).v||null,method:'constant',hand:true,c0:r.c0,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'(from file)',sdate:'',from:r.from,to:r.to,why:r.why,who:'Imported from file',when:dayNow()});s.of.sort((a,b)=>a.from<b.from?-1:1);S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what:'Imported a correction '+sgn(r.c0)+' m as proposed',why:r.why});});
-      render(); toast(add.length+' corrections imported as proposed. They have no effect anywhere yet.'); break; }
+    case 'imp-do': { const add=impRows().filter(x=>x.out[0]==='Would add'); add.forEach(({r,s})=>{s.of.push({id:'o'+(s.of.length+1)+'-'+hex4(),state:'estimated',conf:null,rtv:(curRt(s)||{}).v||null,method:'constant',hand:true,c0:r.c0,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'(from file)',sdate:'',from:r.from,to:r.to,why:r.why,who:'Imported from file',when:dayNow()});s.of.sort((a,b)=>a.from<b.from?-1:1);S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what:'Imported a correction '+sgn(r.c0)+' m as estimated',why:r.why});});
+      render(); toast(add.length+' corrections imported as estimated. They are applied to the stored series once you confirm the preview.'); break; }
     case 'al-cancel': S.al=null; render(); break;
     case 'al-preview': if(alValidate(byId(S.focus))){S.al.preview=true;render();} break;
     case 'al-back': S.al.preview=false; render(); break;
