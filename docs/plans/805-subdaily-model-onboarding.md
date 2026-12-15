@@ -215,7 +215,7 @@ maps. These pass **unchanged** unless named: `tests/unit/adapters/test_forecast_
 `tests/unit/cli/test_register_deployments.py`.
 
 #### Decisions (plain language)
-- **D5 scope: owner decision, before A8a.** Stored RAW shadow forecasts are visible in the staging API, Forecast Lab and the network
+- **D5 scope: DECIDED by the owner 2026-12-15: accept.** The staging host is a development deployment, nothing in production; the link has been shared but nobody is expected to use it now. No hiding is built; it must be built (display-boundary work) before any real user gets the host. Original text: owner decision, before A8a. Stored RAW shadow forecasts are visible in the staging API, Forecast Lab and the network
   overview unless hiding is built; your rule was no user display. **Plainly: with the seven recognised levels this model will be RENDERABLE
   in Forecast Lab (recognised-set rule, `snapshot.py:126-133`), as a 3-hour panel next to the daily models.** Hiding means touching every
   reader in finding 7 (large). *Recommend: accept visibility only if the staging host has no external users (yours to confirm), mark the
