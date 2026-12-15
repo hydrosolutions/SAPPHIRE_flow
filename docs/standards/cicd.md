@@ -89,7 +89,7 @@ Single VM deployment. All services in one `docker-compose.yml`. Swiss v0 targets
 | `init` | custom (sapphire-flow) | postgres (healthy) | — | `no` (one-shot) | v0+v1 |
 | `operator` | sapphire-flow (same tag as `init`; defined ONLY in `docker-compose.operator.yml`, profile `operator`, so a plain `up` never starts it) | postgres (healthy) | — | `no` (`run --rm`) | **Plan 510** — DHM delivery import as `sapphire_operator`; § Operator role for delivery replacement |
 | `dq-board` | sapphire-flow (same tag as `api`; defined ONLY in `docker-compose.dq-board.yml`, profile `dq-board`, so a plain `up` never starts it) | api (healthy) | `urlopen http://localhost:8001/` | `unless-stopped` | MVP staging — level-1 station status board; § Station status board |
-| `keycloak` | `quay.io/keycloak/keycloak:26.6.4` (digest-pinned; defined ONLY in `docker-compose.keycloak.yml`, no profile: present only when the overlay `-f` is given) | postgres (healthy), init (completed) | bash TCP check of `/health/ready` on management port 9000 | `unless-stopped` | MVP staging — local human sign-in; § Local human sign-in (Keycloak) |
+| `keycloak` | `quay.io/keycloak/keycloak:26.8.2-5` (digest-pinned, rehearsed 2026-12-15, updated through Dependabot, rehearse on each bump; defined ONLY in `docker-compose.keycloak.yml`, no profile: present only when the overlay `-f` is given) | postgres (healthy), init (completed) | bash TCP check of `/health/ready` on management port 9000 | `unless-stopped` | MVP staging — local human sign-in; § Local human sign-in (Keycloak) |
 
 ### Custom image
 

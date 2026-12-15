@@ -152,7 +152,7 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
 ## 7. Rehearsal record (2026-12-15, scratch stack, plan R4 / M3)
 
 Environment: scratch compose project on the developer Mac (Docker), `postgis/postgis:16-3.5` (emulated
-amd64), Keycloak 26.6.4 and Caddy from the repo overlay, the repo's real `bootstrap-roles.sh`, alembic head,
+amd64), Keycloak 26.6.4 (later re-checked on 26.8.2-5, below) and Caddy from the repo overlay, the repo's real `bootstrap-roles.sh`, alembic head,
 the repo API run from the local environment against that database (no `sapphire-flow` image could be built:
 the private `recap-dg-client` token is not available to the agent), `idp_admin.py` and the hydrologists CLI
 unchanged except for the new actions. Everything below ran for real; passwords were generated and never
@@ -171,6 +171,16 @@ printed.
 | Replay list through the CLI (sign-in off), IdP disable, reopen | list person inactive; old token 401; IdP login refused; test user 200 |
 | Key rotation (section 4), API left running throughout | passive key: old tokens still 200; after 320 s activate: a new token 200 at once and the old-key token still 200; after retiring the old key and more than 300 s: new token 200, old-key token 401 |
 | `scratch-diff` on the restored realm | `no drift` |
+
+### Keycloak 26.8.2-5 re-check (2026-12-15)
+
+The overlay's image is now `26.8.2-5` (digest-pinned), updated through Dependabot. Each Keycloak bump needs a
+rehearsal like this one. Scratch stack (own Postgres 16, the pinned image, the committed realm, Caddy local CA):
+realm import clean; lint passes; bootstrap admin and `idp_admin.py` create-user, list-users, list-keys, disable-user
+work; a PKCE browser-flow login over HTTPS returns a token and the repo's `HumanTokenVerifier` accepts it (and refuses
+a tampered one); HTTPS fails without the proxy root and works with it; a read-only role dumps the keycloak database
+(`user_entity` present). Not re-run: capability grants (API database, not Keycloak), the full backup flow, scratch-diff
+(needs the dashboard origin variables), the disabled-user login refusal.
 
 Not rehearsed live (written only): the nightly backup FLOW itself (needs Prefect; the dumps were taken by
 hand with the same roles and flags), `scripts/idp_ca_bundle.sh` (needs the api image; the root was

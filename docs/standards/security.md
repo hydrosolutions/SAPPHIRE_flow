@@ -262,7 +262,7 @@ before any external exposure.
 
 ### Local human sign-in (Keycloak overlay, plan 2026-12-09-local-human-sign-in, M2)
 
-Opt-in overlay `docker-compose.keycloak.yml`: a digest-pinned Keycloak 26.6.4 container (26.4.7 was dropped: CVE-2026-7507, login-restart session fixation, is fixed upstream only from 26.6.2; the 26.4.12 fix is a Red Hat build, no upstream 26.4.x tag exists past 26.4.7) on
+Opt-in overlay `docker-compose.keycloak.yml`: a digest-pinned Keycloak 26.8.2-5 container (rehearsed 2026-12-15; updated through Dependabot, each bump needs a rehearsal; 26.4.7 was dropped: CVE-2026-7507, login-restart session fixation, is fixed upstream only from 26.6.2; the 26.4.12 fix is a Red Hat build, no upstream 26.4.x tag exists past 26.4.7) on
 `backend` + `frontend` (it needs postgres and Caddy), `cap_drop: ALL`, `no-new-privileges`,
 1 GB memory ceiling, DB and bootstrap-admin passwords as Docker secrets read by a shell
 wrapper (never `environment:`). Hardening deferred by the plan: `read_only` filesystem,
@@ -397,7 +397,7 @@ own network segment. Internal network only; second factor off (owner decision 20
 - After rebuilding `certs/idp-ca-bundle.pem` the API container must be recreated
   (`docker compose up -d --force-recreate api`): the single-file bind mount keeps the old
   inode.
-- Keycloak 26.6.4 (digest-pinned) replaces 26.4.7, which is affected by CVE-2026-7507.
+- Keycloak 26.8.2-5 (digest-pinned, rehearsed 2026-12-15) replaces 26.4.7, which is affected by CVE-2026-7507; Dependabot bumps it and each bump needs a rehearsal.
 - The Keycloak backup login (`sapphire_keycloak_backup`) uses `pg_read_all_data`, which in
   PostgreSQL also covers the cluster-wide `pg_authid` (password verifiers of every login) from
   its one allowed database; `sapphire_backup` has the same exposure. Accepted for the MVP

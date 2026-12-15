@@ -507,7 +507,7 @@ negative path test (R2), the grant matrix (R3).
 
 #### M2 implementation notes (2026-12-14; branch feat/sign-in-m2-idp-container)
 
-What shipped: `docker-compose.keycloak.yml` (Keycloak 26.6.4 by digest after the review found 26.4.7 affected by CVE-2026-7507, wrapper-read
+What shipped: `docker-compose.keycloak.yml` (Keycloak 26.8.2-5 by digest (rehearsed 2026-12-15; first 26.6.4) after the review found 26.4.7 affected by CVE-2026-7507, wrapper-read
 secrets, loopback-only admin port, management-port health check, `KEYCLOAK_HOST`/`_PORT`
 driving `KC_HOSTNAME`, the API issuer/JWKS URL and the Caddy alias), the Caddy block
 (allowlist, then 404), `scripts/idp_ca_bundle.sh`, the realm import
@@ -538,7 +538,7 @@ Findings that differ from, or add to, the plan text (all tried for real):
 - The Keycloak dump uses its own read-only role `sapphire_keycloak_backup` with its own
   secret (owner decision 2026-12-14, follow-up to M2); `sapphire_backup` has no access to
   the `keycloak` database.
-- Review follow-up: Keycloak is 26.6.4 (26.4.7 is affected by CVE-2026-7507; the upstream
+- Review follow-up: Keycloak is 26.8.2-5, rehearsed 2026-12-15 and updated through Dependabot (each bump needs a rehearsal); it was 26.6.4 earlier (26.4.7 is affected by CVE-2026-7507; the upstream
   fix is 26.6.2, there is no patched upstream 26.4.x). The browser admin console cannot work
   (see `security.md`): admin tasks run through `scripts/idp_admin.py`, so the earlier
   "admin console reachable through a tested SSH tunnel" acceptance is met for the admin
@@ -618,7 +618,7 @@ token endpoint 30 s before expiry (rotation is on; the old one is replaced). Rel
 with `prompt=none` when a non-secret `signed_in` flag is in `sessionStorage`. Sign-out: end-session endpoint with
 `id_token_hint` and `post_logout_redirect_uri` (the realm allows `<origin>/`).
 
-Findings (tried for real, headless Chromium, scratch stack: Keycloak 26.6.4 with the committed realm, Caddy local CA
+Findings (tried for real, headless Chromium, scratch stack: Keycloak 26.6.4 (now 26.8.2-5, see section 7 of the runbook) with the committed realm, Caddy local CA
 block, API run locally):
 
 - PKCE needs `crypto.subtle`, which browsers expose only on `https://` or `http://localhost`. The board's staging
@@ -650,7 +650,7 @@ The realm needed no change: Keycloak substitutes `${SAPPHIRE_HUMAN_DASHBOARD_ORI
 import (no wildcard; lint passes). One place sets the address: `DQ_BOARD_HOST`/`DQ_BOARD_PORT` in `.env`, with the
 interpolated `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, `DQ_SIGNIN_ISSUER`, `DQ_SIGNIN_API_BASE_URL` lines from `.env.example`.
 Staff browsers trust the one proxy `root.crt` (commands in `security.md`). Live on a scratch stack (real Caddy 2.11.9 with the
-repo Caddyfile, Keycloak 26.6.4 with the committed realm, API and board run from this branch, headless Chrome trusting
+repo Caddyfile, Keycloak 26.6.4 (now 26.8.2-5) with the committed realm, API and board run from this branch, headless Chrome trusting
 only the proxy intermediate by SPKI): board loads on `https://board.localhost:18444/` in a secure context, login on the
 https login host returns to the board, the API accepts the bearer (board shows "accepted", HTTP 404 = linked user, no
 grant) with `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN` set to that https origin, sign-out works, port 80 redirects to https, POST
