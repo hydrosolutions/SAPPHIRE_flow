@@ -280,7 +280,7 @@ verify_evidence_chain() {
 }
 
 # The nightly backup-database dump is SLIM: it carries no weather_forecasts
-# and no forecast-evidence data (flows/backup.py DEFAULT_EXCLUDE_TABLE_DATA).
+# and no forecast-evidence data (config/backup.py DEFAULT_EXCLUDE_TABLE_DATA).
 # The restore above is still proven by the content checks, but the evidence
 # chain cannot be verified on it. A slim dump is recognised by its table of
 # contents having no `TABLE DATA public forecast_evidence_blobs` entry; the

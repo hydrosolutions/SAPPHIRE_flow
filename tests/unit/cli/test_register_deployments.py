@@ -899,7 +899,7 @@ class TestForecastDeploymentRegistration:
 class TestBackupDeploymentRegistration:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("existing", [False, True])
-    async def test_preserves_complete_parameters_on_repeated_registration(
+    async def test_preserves_operator_parameters_but_drops_config_owned_ones(
         self, existing: bool
     ) -> None:
         from types import SimpleNamespace
@@ -910,6 +910,13 @@ class TestBackupDeploymentRegistration:
         parameters = {
             "backup_dir": "/operator/backups",
             "keep_count": 2,
+            "exclude_table_data": [],
+            "future_parameter": {"preserve": ["all", "values"]},
+        }
+        # keep_count / exclude_table_data are owned by the deployment config's
+        # [backup] section; a stored copy would silently override it.
+        expected = {
+            "backup_dir": "/operator/backups",
             "future_parameter": {"preserve": ["all", "values"]},
         }
         client = AsyncMock()
@@ -941,7 +948,7 @@ class TestBackupDeploymentRegistration:
             "backup-database/backup-database"
         )
         for call in sourced.adeploy.await_args_list:
-            assert call.kwargs["parameters"] == (parameters if existing else {})
+            assert call.kwargs["parameters"] == (expected if existing else {})
             assert "job_variables" not in call.kwargs
             assert call.kwargs["work_pool_name"] == BACKUP_POOL
             assert call.kwargs["cron"] == "0 2 * * *"
@@ -972,7 +979,7 @@ class TestBackupDeploymentRegistration:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("existing", [False, True])
-    async def test_real_prefect_deployment_carries_preserved_parameters(
+    async def test_real_prefect_deployment_drops_config_owned_parameters(
         self, existing: bool
     ) -> None:
         from prefect.client.schemas.responses import DeploymentResponse
@@ -980,7 +987,11 @@ class TestBackupDeploymentRegistration:
 
         from sapphire_flow.flows.backup import backup_database_flow
 
-        parameters = {"backup_dir": "/operator/backups", "keep_count": 2}
+        parameters = {
+            "backup_dir": "/operator/backups",
+            "keep_count": 2,
+            "exclude_table_data": [],
+        }
         client = AsyncMock()
         if existing:
             client.read_deployment_by_name.return_value = DeploymentResponse(
@@ -1012,7 +1023,7 @@ class TestBackupDeploymentRegistration:
             # The real pinned Prefect Flow.adeploy / ato_deployment constructs
             # the model used for the API update. Omitting parameters resets it.
             assert deployment.model_dump(exclude_unset=True)["parameters"] == (
-                parameters if existing else {}
+                {"backup_dir": "/operator/backups"} if existing else {}
             )
             await backup_database_flow.adeploy(
                 name="backup-database",
@@ -1027,8 +1038,9 @@ class TestBackupDeploymentRegistration:
             )
         defaults = backup_database_flow.parameters.properties
         assert defaults["backup_dir"]["default"] == "/data/backups"
-        # unset: resolved at run time from BACKUP_KEEP_COUNT, else one copy
+        # unset: resolved at run time from the deployment config's [backup]
         assert defaults["keep_count"]["default"] is None
+        assert defaults["exclude_table_data"]["default"] is None
 
 
 def test_explicit_spec_environment_ignores_ambient(

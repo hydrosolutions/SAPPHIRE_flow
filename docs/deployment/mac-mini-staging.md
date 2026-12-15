@@ -594,13 +594,14 @@ restore readiness: verify the backup destination and a current restore point bef
 1. Confirm a current protected backup (`evidence_backup_host health`) before deleting anything.
 2. Delete the old full `sapphire_*.dump` files by hand. The headroom check requires the newest existing
    dump x 2 free (212 GB needs 424 GB free); the run fails loudly otherwise.
-3. Clear the stored `keep_count` deployment parameter (this host has 2), using the snippet in
-   `docs/standards/cicd.md` § Nightly database dump, so the default of one copy applies.
+3. Recreate the backup worker with the updated compose files so it mounts the host overlay
+   (`SAPPHIRE_CONFIG_OVERLAY`), and let `init` re-register: it drops the stored `keep_count`
+   deployment parameter (this host has 2), so the overlay's `[backup] keep_count = 1` applies.
 4. After the next 02:00 run, check `backup.completed` shows `retained_count=1` and the excluded tables.
 
-Re-registration (including `init`) preserves the entire existing
-`backup-database` parameter mapping, including `backup_dir` and `keep_count`, which is why step 3 is
-needed. New deployments keep the flow defaults (one copy). Reducing retention does not replace verifying a
+Re-registration (including `init`) preserves the existing `backup-database` parameters such as
+`backup_dir`, but drops `keep_count` and `exclude_table_data`: what the nightly dump keeps and skips is
+declared in `config/overlays/mac-mini.toml` under `[backup]` (keep 1, the six default tables). Reducing retention does not replace verifying a
 restore point first.
 
 `scripts/restore-rehearsal.sh` records its newly created container ID in a private

@@ -20,6 +20,7 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+from sapphire_flow.config.backup import DEFAULT_EXCLUDE_TABLE_DATA
 from sapphire_flow.flows import backup as backup_mod
 from sapphire_flow.flows.backup import (
     FINAL_NAME_GLOB,
@@ -71,7 +72,18 @@ _TOC_WITHOUT_ACCESS_TOKENS_DATA = """;
 """
 
 
+def _write_deployment_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backup_section: str = ""
+) -> None:
+    """The backup worker reads `[backup]` from SAPPHIRE_CONFIG (+ overlay)."""
+    config = tmp_path / "config.toml"
+    config.write_text(backup_section)
+    monkeypatch.setenv("SAPPHIRE_CONFIG", str(config))
+    monkeypatch.delenv("SAPPHIRE_CONFIG_OVERLAY", raising=False)
+
+
 def _set_backup_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _write_deployment_config(monkeypatch, tmp_path)
     password_file = tmp_path / "backup_password"
     password_file.write_text("backup-secret-pw\n")
     monkeypatch.setenv("SAPPHIRE_BACKUP_PGHOST", "postgres")
@@ -1185,7 +1197,6 @@ class TestRetentionKeepsOneCopyAndPeaksAtTwo:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.delenv(backup_mod.KEEP_COUNT_ENV, raising=False)
         backup_dir = tmp_path / "backups"
         old = _seed_old_dump(backup_dir)
 
@@ -1351,38 +1362,114 @@ class TestRetentionKeepsOneCopyAndPeaksAtTwo:
         assert list(backup_dir.glob("keycloak_*")) == [old]
 
 
-class TestKeepCountResolution:
-    def test_defaults_to_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv(backup_mod.KEEP_COUNT_ENV, raising=False)
-        assert backup_mod._resolve_keep_count(None) == 1
+class TestBackupSettingsResolution:
+    """Precedence: explicit parameter > deployment config > code default."""
 
-    def test_empty_env_means_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "")
-        assert backup_mod._resolve_keep_count(None) == 1
+    def test_no_section_gives_the_code_defaults(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path)
+        assert backup_mod._resolve_backup_settings(None, None) == (
+            1,
+            DEFAULT_EXCLUDE_TABLE_DATA,
+        )
 
-    def test_env_sets_the_count(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
-        assert backup_mod._resolve_keep_count(None) == 2
+    def test_config_beats_the_code_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(
+            monkeypatch,
+            tmp_path,
+            '[backup]\nkeep_count = 3\nexclude_table_data = ["weather_forecasts"]\n',
+        )
+        assert backup_mod._resolve_backup_settings(None, None) == (
+            3,
+            ("weather_forecasts",),
+        )
 
-    def test_explicit_parameter_beats_env(
+    def test_empty_list_in_config_excludes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(
+            monkeypatch, tmp_path, "[backup]\nexclude_table_data = []\n"
+        )
+        assert backup_mod._resolve_backup_settings(None, None) == (1, ())
+
+    def test_explicit_parameters_beat_the_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(
+            monkeypatch,
+            tmp_path,
+            '[backup]\nkeep_count = 3\nexclude_table_data = ["weather_forecasts"]\n',
+        )
+        assert backup_mod._resolve_backup_settings(2, ()) == (2, ())
+
+    def test_each_setting_falls_back_independently(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path, "[backup]\nkeep_count = 3\n")
+        assert backup_mod._resolve_backup_settings(None, ()) == (3, ())
+        assert backup_mod._resolve_backup_settings(2, None) == (
+            2,
+            DEFAULT_EXCLUDE_TABLE_DATA,
+        )
+
+    def test_overlay_wins_over_the_base_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path, "[backup]\nkeep_count = 3\n")
+        overlay = tmp_path / "overlay.toml"
+        overlay.write_text("[backup]\nkeep_count = 2\nexclude_table_data = []\n")
+        monkeypatch.setenv("SAPPHIRE_CONFIG_OVERLAY", str(overlay))
+        assert backup_mod._resolve_backup_settings(None, None) == (2, ())
+
+    @pytest.mark.parametrize("bad", [0, -1])
+    def test_non_positive_keep_count_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: int
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path)
+        with pytest.raises(BackupConfigError, match="keep_count"):
+            backup_mod._resolve_backup_settings(bad, None)
+
+    def test_explicit_exclusion_is_checked_like_the_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path)
+        with pytest.raises(BackupConfigError, match="not closed"):
+            backup_mod._resolve_backup_settings(1, ("forecast_evidence_blobs",))
+
+    def test_explicit_parameters_do_not_need_the_config(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
-        assert backup_mod._resolve_keep_count(3) == 3
+        monkeypatch.delenv("SAPPHIRE_CONFIG", raising=False)
+        assert backup_mod._resolve_backup_settings(2, ()) == (2, ())
 
-    @pytest.mark.parametrize("bad", ["abc", "1.5", "0", "-1"])
-    def test_bad_env_value_is_rejected(
-        self, monkeypatch: pytest.MonkeyPatch, bad: str
+    def test_missing_config_path_is_loud(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("SAPPHIRE_CONFIG", raising=False)
+        with pytest.raises(BackupConfigError, match="SAPPHIRE_CONFIG"):
+            backup_mod._resolve_backup_settings(None, None)
+
+    def test_unreadable_config_is_loud(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, bad)
-        with pytest.raises(BackupConfigError, match="BACKUP_KEEP_COUNT|keep_count"):
-            backup_mod._resolve_keep_count(None)
+        monkeypatch.setenv("SAPPHIRE_CONFIG", str(tmp_path / "missing.toml"))
+        monkeypatch.delenv("SAPPHIRE_CONFIG_OVERLAY", raising=False)
+        with pytest.raises(BackupConfigError, match="could not be loaded"):
+            backup_mod._resolve_backup_settings(None, None)
 
-    def test_flow_reads_the_env_when_the_parameter_is_unset(
+    def test_invalid_config_is_loud(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _write_deployment_config(monkeypatch, tmp_path, "[backup]\nkeep_count = 0\n")
+        with pytest.raises(BackupConfigError, match="keep_count"):
+            backup_mod._resolve_backup_settings(None, None)
+
+    def test_flow_reads_keep_count_from_the_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.setenv(backup_mod.KEEP_COUNT_ENV, "2")
+        _write_deployment_config(monkeypatch, tmp_path, "[backup]\nkeep_count = 2\n")
         backup_dir = tmp_path / "backups"
         for i in range(4):
             _seed_old_dump(backup_dir, i)
@@ -1391,6 +1478,77 @@ class TestKeepCountResolution:
             backup_database_flow.fn(backup_dir=str(backup_dir))
 
         assert len(list(backup_dir.glob(FINAL_NAME_GLOB))) == 2
+
+    def test_flow_reads_the_exclusions_from_the_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        _write_deployment_config(
+            monkeypatch,
+            tmp_path,
+            '[backup]\nexclude_table_data = ["weather_forecasts"]\n',
+        )
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake):
+            backup_database_flow.fn(backup_dir=str(tmp_path / "backups"))
+
+        pg_dump_cmd = next(
+            c.args[0] for c in fake.call_args_list if c.args[0][0] == "pg_dump"
+        )
+        assert pg_dump_cmd[3:] == ["--exclude-table-data=public.weather_forecasts"]
+
+    def test_flow_parameter_beats_the_config_for_that_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        _write_deployment_config(
+            monkeypatch,
+            tmp_path,
+            '[backup]\nexclude_table_data = ["weather_forecasts"]\n',
+        )
+        fake = _dispatch_fake_subprocess_run()
+
+        with _patch_subprocess_run(fake):
+            backup_database_flow.fn(
+                backup_dir=str(tmp_path / "backups"), exclude_table_data=[]
+            )
+
+        pg_dump_cmd = next(
+            c.args[0] for c in fake.call_args_list if c.args[0][0] == "pg_dump"
+        )
+        assert len(pg_dump_cmd) == 3
+
+    def test_bad_config_fails_the_run_before_anything_is_touched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        _write_deployment_config(
+            monkeypatch,
+            tmp_path,
+            '[backup]\nexclude_table_data = ["forecast_evidence_blobs"]\n',
+        )
+        backup_dir = tmp_path / "backups"
+        # More old dumps than the pre-prune keeps (1), so a prune that ran
+        # before the settings were resolved would delete some of them.
+        olds = [_seed_old_dump(backup_dir, i) for i in range(3)]
+        before = sorted(p.name for p in backup_dir.iterdir())
+        prune = MagicMock()
+        headroom = MagicMock()
+        monkeypatch.setattr(backup_mod, "_prune_retention", prune)
+        monkeypatch.setattr(backup_mod, "_check_headroom", headroom)
+
+        with (
+            _patch_subprocess_run(MagicMock()) as mock_run,
+            pytest.raises(BackupConfigError),
+        ):
+            dump_database_task.fn(str(backup_dir))
+
+        mock_run.assert_not_called()
+        prune.assert_not_called()
+        headroom.assert_not_called()
+        assert sorted(backup_dir.glob(FINAL_NAME_GLOB)) == sorted(olds)
+        assert sorted(p.name for p in backup_dir.iterdir()) == before
 
 
 _EXPECTED_DEFAULT_EXCLUSIONS = [
@@ -1403,123 +1561,10 @@ _EXPECTED_DEFAULT_EXCLUSIONS = [
 ]
 
 
-class TestExcludeTableDataResolution:
-    def test_default_excludes_weather_forecasts_and_evidence_blobs(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
-        assert backup_mod._resolve_exclude_table_data(None) == (
-            "weather_forecasts",
-            "forecast_evidence_blobs",
-            "forecast_evidence",
-            "forecast_preservation_attestations",
-            "forecast_weather_summaries",
-            "protected_backup_forecast_proofs",
-        )
-
-    def test_explicitly_empty_env_excludes_nothing(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "")
-        assert backup_mod._resolve_exclude_table_data(None) == ()
-
-    def test_env_list_is_parsed_and_trimmed(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv(
-            backup_mod.EXCLUDE_TABLE_DATA_ENV, " audit_log , rejected_forecasts "
-        )
-        assert backup_mod._resolve_exclude_table_data(None) == (
-            "audit_log",
-            "rejected_forecasts",
-        )
-
-    def test_default_set_is_closed_under_foreign_key_reference(self) -> None:
-        """Every table with a foreign key into an excluded table is excluded
-        too: otherwise `pg_restore --single-transaction --exit-on-error` aborts
-        at the constraint. Computed from the live metadata, so a future foreign
-        key into these tables fails here instead of at a restore."""
-        from sapphire_flow.db.metadata import metadata
-
-        excluded = set(backup_mod.DEFAULT_EXCLUDE_TABLE_DATA)
-        referencing = {
-            table.name
-            for table in metadata.tables.values()
-            for fk in table.foreign_keys
-            if fk.column.table.name in excluded
-        }
-        assert referencing <= excluded
-        assert excluded <= set(metadata.tables)
-
-    def test_list_missing_a_referencing_table_is_rejected(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv(
-            backup_mod.EXCLUDE_TABLE_DATA_ENV,
-            "weather_forecasts,forecast_evidence_blobs",
-        )
-        with pytest.raises(BackupConfigError, match="forecast_evidence") as exc:
-            backup_mod._resolve_exclude_table_data(None)
-        assert "not closed under foreign keys" in str(exc.value)
-
-    def test_explicit_parameter_is_checked_like_the_env(self) -> None:
-        with pytest.raises(BackupConfigError, match="not closed"):
-            backup_mod._resolve_exclude_table_data(("forecast_evidence_blobs",))
-
-    def test_unknown_table_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "no_such_table")
-        with pytest.raises(BackupConfigError, match="do not exist"):
-            backup_mod._resolve_exclude_table_data(None)
-
-    def test_leaf_table_can_be_excluded_alone(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "weather_forecasts")
-        assert backup_mod._resolve_exclude_table_data(None) == ("weather_forecasts",)
-
-    @pytest.mark.parametrize(
-        "bad",
-        [
-            "weather_forecasts;rm",
-            "--schema=public",
-            "public.weather_forecasts",
-            "weather_*",
-            "a,,b",
-            "Upper",
-            "weather forecasts",
-        ],
-    )
-    def test_non_identifier_entries_are_rejected(
-        self, monkeypatch: pytest.MonkeyPatch, bad: str
-    ) -> None:
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, bad)
-        with pytest.raises(BackupConfigError, match="BACKUP_EXCLUDE_TABLE_DATA"):
-            backup_mod._resolve_exclude_table_data(None)
-
-    def test_bad_exclusion_fails_the_run_before_anything_is_touched(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "x;y")
-        backup_dir = tmp_path / "backups"
-        old = _seed_old_dump(backup_dir)
-
-        with (
-            _patch_subprocess_run(MagicMock()) as mock_run,
-            pytest.raises(BackupConfigError),
-        ):
-            dump_database_task.fn(str(backup_dir))
-
-        mock_run.assert_not_called()
-        assert list(backup_dir.glob(FINAL_NAME_GLOB)) == [old]
-
-
 class TestPgDumpArguments:
     def test_exact_argument_list_with_default_exclusions(self, tmp_path: Path) -> None:
         temp = tmp_path / "x.dump.tmp"
-        assert backup_mod._pg_dump_command(
-            temp, backup_mod.DEFAULT_EXCLUDE_TABLE_DATA
-        ) == [
+        assert backup_mod._pg_dump_command(temp, DEFAULT_EXCLUDE_TABLE_DATA) == [
             "pg_dump",
             "--format=custom",
             f"--file={temp}",
@@ -1538,7 +1583,6 @@ class TestPgDumpArguments:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
         fake = _dispatch_fake_subprocess_run()
 
         with _patch_subprocess_run(fake):
@@ -1550,11 +1594,13 @@ class TestPgDumpArguments:
         assert pg_dump_cmd[3:] == _EXPECTED_DEFAULT_EXCLUSIONS
         assert not any("keycloak" in arg for arg in pg_dump_cmd)
 
-    def test_empty_env_runs_pg_dump_without_exclusions(
+    def test_empty_config_list_runs_pg_dump_without_exclusions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.setenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, "")
+        _write_deployment_config(
+            monkeypatch, tmp_path, "[backup]\nexclude_table_data = []\n"
+        )
         fake = _dispatch_fake_subprocess_run()
 
         with _patch_subprocess_run(fake):
@@ -1596,7 +1642,7 @@ class TestValidationWithExcludedData:
             backup_mod._validate_dump(
                 dump,
                 timeout_s=5.0,
-                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+                required_tables=DEFAULT_EXCLUDE_TABLE_DATA,
             )
 
     def test_dump_that_lost_an_excluded_tables_structure_is_rejected(
@@ -1616,7 +1662,7 @@ class TestValidationWithExcludedData:
             backup_mod._validate_dump(
                 dump,
                 timeout_s=5.0,
-                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+                required_tables=DEFAULT_EXCLUDE_TABLE_DATA,
             )
 
     def test_similarly_named_table_does_not_satisfy_the_structure_check(
@@ -1636,7 +1682,7 @@ class TestValidationWithExcludedData:
             backup_mod._validate_dump(
                 dump,
                 timeout_s=5.0,
-                required_tables=backup_mod.DEFAULT_EXCLUDE_TABLE_DATA,
+                required_tables=DEFAULT_EXCLUDE_TABLE_DATA,
             )
 
     def test_run_without_the_excluded_structure_publishes_nothing(
@@ -1659,7 +1705,6 @@ class TestValidationWithExcludedData:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
-        monkeypatch.delenv(backup_mod.EXCLUDE_TABLE_DATA_ENV, raising=False)
         events: list[tuple[str, dict[str, object]]] = []
         monkeypatch.setattr(
             backup_mod,
@@ -1675,9 +1720,7 @@ class TestValidationWithExcludedData:
             dump_database_task.fn(str(tmp_path / "backups"))
 
         completed = dict(events)["backup.completed"]
-        assert completed["excluded_table_data"] == list(
-            backup_mod.DEFAULT_EXCLUDE_TABLE_DATA
-        )
+        assert completed["excluded_table_data"] == list(DEFAULT_EXCLUDE_TABLE_DATA)
         assert completed["retained_count"] == 1
 
 
