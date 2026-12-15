@@ -1193,17 +1193,29 @@ _TOC_KEYCLOAK = """;
 """
 
 
+dumped_logins: list[tuple[str, str]] = []
+
+
+def _set_keycloak_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    secret = tmp_path / "keycloak_backup_pw"
+    secret.write_text("kc-backup-pw\n")
+    monkeypatch.setenv(backup_mod.KEYCLOAK_USER_ENV, "sapphire_keycloak_backup")
+    monkeypatch.setenv(backup_mod.KEYCLOAK_PASSWORD_FILE_ENV, str(secret))
+
+
 def _fake_run_by_database(
     *, keycloak_toc: str = _TOC_KEYCLOAK
 ) -> tuple[MagicMock, list[str]]:
     """pg_dump writes its target; pg_restore --list answers per file prefix."""
     dumped_databases: list[str] = []
+    dumped_logins.clear()
 
     def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if cmd[0] == "pg_dump":
             env = kwargs["env"]
             assert isinstance(env, dict)
             dumped_databases.append(env["PGDATABASE"])
+            dumped_logins.append((env["PGUSER"], env["PGPASSWORD"]))
             for arg in cmd:
                 if arg.startswith("--file="):
                     Path(arg.split("=", 1)[1]).write_bytes(b"fake dump bytes")
@@ -1235,11 +1247,14 @@ class TestKeycloakDumpInTheSameJob:
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
         monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
         mock_run, dumped = _fake_run_by_database()
         backup_dir = tmp_path / "backups"
         with _patch_subprocess_run(mock_run):
             dump_database_task.fn(str(backup_dir))
         assert dumped == ["sapphire", "keycloak"]
+        assert dumped_logins[1] == ("sapphire_keycloak_backup", "kc-backup-pw")
+        assert dumped_logins[0][0] != "sapphire_keycloak_backup"
         keycloak_files = list(backup_dir.glob("keycloak_*.dump"))
         assert len(keycloak_files) == 1
         assert stat.S_IMODE(keycloak_files[0].stat().st_mode) == 0o600
@@ -1251,6 +1266,7 @@ class TestKeycloakDumpInTheSameJob:
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
         monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
         mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
         backup_dir = tmp_path / "backups"
         with (
@@ -1265,6 +1281,7 @@ class TestKeycloakDumpInTheSameJob:
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
         monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
         mock_run, _ = _fake_run_by_database(keycloak_toc=";\n")
         backup_dir = tmp_path / "backups"
         with (
@@ -1279,6 +1296,7 @@ class TestKeycloakDumpInTheSameJob:
     ) -> None:
         _set_backup_env(monkeypatch, tmp_path)
         monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        _set_keycloak_login(monkeypatch, tmp_path)
         backup_dir = tmp_path / "backups"
         backup_dir.mkdir()
         for i in range(3):
@@ -1416,3 +1434,18 @@ class TestBackupDatabaseFlow:
 
         assert "sapphire_" in result
         assert list(backup_dir.glob(FINAL_NAME_GLOB)) != []
+
+    def test_missing_keycloak_login_fails_the_run_without_a_dump(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_backup_env(monkeypatch, tmp_path)
+        monkeypatch.setenv(backup_mod.KEYCLOAK_DATABASE_ENV, "keycloak")
+        monkeypatch.delenv(backup_mod.KEYCLOAK_USER_ENV, raising=False)
+        mock_run, _ = _fake_run_by_database()
+        backup_dir = tmp_path / "backups"
+        with (
+            _patch_subprocess_run(mock_run),
+            pytest.raises(RuntimeError, match=backup_mod.KEYCLOAK_USER_ENV),
+        ):
+            dump_database_task.fn(str(backup_dir))
+        assert list(backup_dir.glob("keycloak_*")) == []

@@ -5,7 +5,7 @@
 #   1. Start the BASE stack (no overlay), e.g. `docker compose up -d`. Caddy creates its CA.
 #   2. scripts/idp_ca_bundle.sh   -> ./certs/idp-ca-bundle.pem (system CAs + the proxy root.crt,
 #      copied out of the caddy_data volume as ONE file; the volume is never mounted elsewhere).
-#   3. Create ./secrets/keycloak_db_password (ALPHANUMERIC ONLY, e.g. `openssl rand -hex 24`: Keycloak
+#   3. Create ./secrets/keycloak_db_password and ./secrets/keycloak_backup_db_password (ALPHANUMERIC ONLY, e.g. `openssl rand -hex 24`: Keycloak
 #      expands `${...}` in config values) and ./secrets/keycloak_admin_password (never in env files), set KEYCLOAK_HOST and SAPPHIRE_HUMAN_DASHBOARD_ORIGIN in .env, then:
 #      docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up -d
 #      Host disk encryption (FileVault/LUKS) is REQUIRED on any host running this overlay.
@@ -97,8 +97,10 @@ services:
   init:
     environment:
       SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE: /run/secrets/keycloak_db_password
+      SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE: /run/secrets/keycloak_backup_db_password
     secrets:
       - keycloak_db_password
+      - keycloak_backup_db_password
 
   # Human sign-in settings are derived from the one host name; the API trusts the proxy CA
   # through ONE bind-mounted bundle file (system CAs + root.crt), and SSL_CERT_FILE replaces the
@@ -123,12 +125,20 @@ services:
 
   # R4: the same backup job also dumps the keycloak database (password hashes, TOTP seeds and
   # the realm signing key live there) next to the sapphire dump, on the same backup volume.
+  # It uses its OWN read-only login (sapphire_keycloak_backup, own secret); sapphire_backup
+  # cannot connect to keycloak.
   prefect-worker-backup:
     environment:
       SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE: keycloak
+      SAPPHIRE_BACKUP_KEYCLOAK_PGUSER: sapphire_keycloak_backup
+      SAPPHIRE_BACKUP_KEYCLOAK_DB_PASSWORD_FILE: /run/secrets/keycloak_backup_db_password
+    secrets:
+      - keycloak_backup_db_password
 
 secrets:
   keycloak_db_password:
     file: ./secrets/keycloak_db_password
+  keycloak_backup_db_password:
+    file: ./secrets/keycloak_backup_db_password
   keycloak_admin_password:
     file: ./secrets/keycloak_admin_password

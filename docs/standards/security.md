@@ -321,9 +321,10 @@ own network segment. Internal network only; second factor off (owner decision 20
   seeds and the realm signing key. The backup job (`flows/backup.py`) dumps it in the same
   run as `sapphire`, when the overlay sets `SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE`, to
   `keycloak_<timestamp>_<id>.dump` on the same (encrypted, separately mounted) backup
-  volume with its own retention, using the existing read-only `sapphire_backup` role (a
-  deviation from "own backup role": it already has `pg_read_all_data` and no write
-  access). A restored `sapphire` database can reactivate someone disabled since the dump,
+  volume with its own retention, using its OWN read-only login `sapphire_keycloak_backup`
+  (`pg_read_all_data`, `CONNECT` on `keycloak` only, own secret `keycloak_backup_db_password`,
+  provisioned only when the overlay supplies it). `sapphire_backup` cannot connect to
+  `keycloak`, and the new role cannot connect to `sapphire` (connect-matrix test). A restored `sapphire` database can reactivate someone disabled since the dump,
   so `docs/runbooks/sign-in-offboarding-list.txt` records every offboarding (person, time,
   operator) outside the database. Restore: restore both databases, start the API with
   `SAPPHIRE_HUMAN_OIDC_*` unset (human sign-in answers 503), replay the list through the
@@ -359,10 +360,6 @@ own network segment. Internal network only; second factor off (owner decision 20
   Mac mini, LUKS on Linux). The Keycloak dump is a raw `pg_dump` archive on the ordinary
   backups volume: it holds password hashes, TOTP seeds and the realm signing key, and
   nothing else encrypts it.
-- **Backup credential reuse (deviation from R4's own backup role).** `sapphire_backup`
-  now also reads the `keycloak` database. Accepted for the MVP by the orchestrator (2026-12-14 review round);
-  the owner confirms or rejects in the PR. Revisit (own role, own secret) before any
-  exposure.
 - The `keycloak` role keeps the default `CONNECT` on the stock `postgres` and `template1`
   databases (catalog metadata only, no application data). The DB password appears in the
   psql argument list and statement logs inside the short-lived `init` container (existing
@@ -375,6 +372,13 @@ own network segment. Internal network only; second factor off (owner decision 20
   (`docker compose up -d --force-recreate api`): the single-file bind mount keeps the old
   inode.
 - Keycloak 26.6.4 (digest-pinned) replaces 26.4.7, which is affected by CVE-2026-7507.
+- The Keycloak backup login (`sapphire_keycloak_backup`) uses `pg_read_all_data`, which in
+  PostgreSQL also covers the cluster-wide `pg_authid` (password verifiers of every login) from
+  its one allowed database; `sapphire_backup` has the same exposure. Accepted for the MVP
+  (internal network, secrets in files); before any exposure replace it with explicit SELECT
+  grants on the Keycloak tables. Smaller, same status: an already-open session survives a
+  CONNECT revoke, the login can create large objects in `keycloak` (default PUBLIC rights),
+  and the connect matrix does not seed the pre-change grant or a password rotation.
 
 ### API key authentication (external consumers)
 

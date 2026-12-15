@@ -177,6 +177,8 @@ _ACCESS_TOKENS_TOC_RE = re.compile(
 # overlay sets this. It holds password hashes, TOTP seeds and the realm signing key,
 # so it lands on the same (encrypted) backup volume, never in the sapphire dump.
 KEYCLOAK_DATABASE_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_PGDATABASE"
+KEYCLOAK_USER_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_PGUSER"
+KEYCLOAK_PASSWORD_FILE_ENV = "SAPPHIRE_BACKUP_KEYCLOAK_DB_PASSWORD_FILE"
 KEYCLOAK_PREFIX = "keycloak"
 _KEYCLOAK_USERS_TOC_RE = re.compile(
     r"^\d+;\s+\d+\s+\d+\s+TABLE DATA\s+public\s+user_entity\s", re.MULTILINE
@@ -502,7 +504,14 @@ def _dump_keycloak_database(
     try:
         _dump_to_temp(
             temp_path=temp_path,
-            env={**env, "PGDATABASE": database},
+            env={
+                **env,
+                "PGDATABASE": database,
+                "PGUSER": _read_required_env(KEYCLOAK_USER_ENV),
+                "PGPASSWORD": _read_backup_password(
+                    _read_required_env(KEYCLOAK_PASSWORD_FILE_ENV)
+                ),
+            },
             timeout_s=timeout_s,
         )
         _validate_dump(

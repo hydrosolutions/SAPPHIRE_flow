@@ -72,4 +72,17 @@ if [ -n "${SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE:-}" ]; then
     fi
 fi
 
+# Dedicated read-only login for the keycloak dump: same optional pattern, own secret.
+if [ -n "${SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE:-}" ]; then
+    if [ -r "${SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE}" ]; then
+        KEYCLOAK_BACKUP_PASSWORD=$(cat "${SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE}")
+    else
+        KEYCLOAK_BACKUP_PASSWORD=""
+        echo "bootstrap-roles.sh: SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE is set but unreadable; sapphire_keycloak_backup not provisioned" >&2
+    fi
+    if [ -n "${KEYCLOAK_BACKUP_PASSWORD}" ]; then
+        set -- "$@" -v keycloak_backup_password="${KEYCLOAK_BACKUP_PASSWORD}"
+    fi
+fi
+
 psql "$@" "${OWNER_LIBPQ_URL}" -f "${SCRIPT_DIR}/bootstrap-roles.sql"

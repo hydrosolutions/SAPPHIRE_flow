@@ -112,6 +112,7 @@ class _RoleBootstrapHarness:
         operator_password_file: str | None = None,
         keycloak_password: str | None = None,
         keycloak_password_file: str | None = None,
+        keycloak_backup_password: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """``operator_password`` mounts the overlay-only secret file (Plan 510);
         ``operator_password_file`` instead names a path without writing it (a
@@ -129,6 +130,14 @@ class _RoleBootstrapHarness:
             operator_env += [
                 "-e",
                 f"SAPPHIRE_KEYCLOAK_DB_PASSWORD_FILE={keycloak_password_file}",
+            ]
+        if keycloak_backup_password is not None:
+            self._write_secret_file_in_container(
+                "/tmp/keycloak_backup_password", keycloak_backup_password
+            )
+            operator_env += [
+                "-e",
+                "SAPPHIRE_KEYCLOAK_BACKUP_DB_PASSWORD_FILE=/tmp/keycloak_backup_password",
             ]
         if operator_password is not None:
             self._write_secret_file_in_container(
@@ -163,7 +172,10 @@ class _RoleBootstrapHarness:
         )
 
     def dump_as_backup_role(
-        self, password: str, database: str = "sapphire"
+        self,
+        password: str,
+        database: str = "sapphire",
+        role: str = "sapphire_backup",
     ) -> subprocess.CompletedProcess[str]:
         """Runs the REAL `pg_dump` binary (shipped in the postgis/postgis
         image, same family docker-compose.yml pins) INSIDE the container as
@@ -184,7 +196,7 @@ class _RoleBootstrapHarness:
                 "-h",
                 "localhost",
                 "-U",
-                "sapphire_backup",
+                role,
                 "-d",
                 database,
                 "--format=custom",

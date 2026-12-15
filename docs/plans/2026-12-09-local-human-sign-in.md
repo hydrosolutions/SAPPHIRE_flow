@@ -535,9 +535,9 @@ Findings that differ from, or add to, the plan text (all tried for real):
 - The `aud` claim also carries `account` (Keycloak's roles scope); the verifier accepts
   a list that includes the API audience. Access tokens carry `typ: Bearer`, `nbf: 0`,
   no `amr`/`acr` meaning (MFA off), `iat`/`exp` 300 s apart.
-- Deviation: the Keycloak dump reuses the existing read-only `sapphire_backup` role
-  (it already has `pg_read_all_data` and no write access) instead of a second backup
-  role; a separate role would add a secret for no extra read restriction.
+- The Keycloak dump uses its own read-only role `sapphire_keycloak_backup` with its own
+  secret (owner decision 2026-12-14, follow-up to M2); `sapphire_backup` has no access to
+  the `keycloak` database.
 - Review follow-up: Keycloak is 26.6.4 (26.4.7 is affected by CVE-2026-7507; the upstream
   fix is 26.6.2, there is no patched upstream 26.4.x). The browser admin console cannot work
   (see `security.md`): admin tasks run through `scripts/idp_admin.py`, so the earlier
