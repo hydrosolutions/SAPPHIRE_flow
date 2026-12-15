@@ -1529,7 +1529,14 @@ class TestBackupSettingsResolution:
             '[backup]\nexclude_table_data = ["forecast_evidence_blobs"]\n',
         )
         backup_dir = tmp_path / "backups"
-        old = _seed_old_dump(backup_dir)
+        # More old dumps than the pre-prune keeps (1), so a prune that ran
+        # before the settings were resolved would delete some of them.
+        olds = [_seed_old_dump(backup_dir, i) for i in range(3)]
+        before = sorted(p.name for p in backup_dir.iterdir())
+        prune = MagicMock()
+        headroom = MagicMock()
+        monkeypatch.setattr(backup_mod, "_prune_retention", prune)
+        monkeypatch.setattr(backup_mod, "_check_headroom", headroom)
 
         with (
             _patch_subprocess_run(MagicMock()) as mock_run,
@@ -1538,7 +1545,10 @@ class TestBackupSettingsResolution:
             dump_database_task.fn(str(backup_dir))
 
         mock_run.assert_not_called()
-        assert list(backup_dir.glob(FINAL_NAME_GLOB)) == [old]
+        prune.assert_not_called()
+        headroom.assert_not_called()
+        assert sorted(backup_dir.glob(FINAL_NAME_GLOB)) == sorted(olds)
+        assert sorted(p.name for p in backup_dir.iterdir()) == before
 
 
 _EXPECTED_DEFAULT_EXCLUSIONS = [
