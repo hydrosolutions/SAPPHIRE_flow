@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 from sapphire_flow.api import app
 from sapphire_flow.api.deps import get_connection
 from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
+from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import AccessTokenRole
-from sapphire_flow.types.ids import LevelCorrectionId, StationId
+from sapphire_flow.types.enums import AccessTokenRole, InterpolationMethod
+from sapphire_flow.types.ids import LevelCorrectionId, RatingCurveId, StationId
 from sapphire_flow.types.level_correction import LevelCorrection
+from sapphire_flow.types.rating_curve import RatingCurve
 from tests.integration.api.test_level_correction_diagnosis import (
     CHWRR_TENANT,
     OTHER_TENANT,
@@ -47,6 +49,25 @@ def client(db_connection: sa.Connection) -> Generator[TestClient, None, None]:
     with TestClient(app, raise_server_exceptions=True) as c:
         yield c
     app.dependency_overrides.pop(get_connection, None)
+
+
+def _curve(
+    sid: StationId, version: int, valid_from: datetime, valid_to: datetime | None
+) -> RatingCurve:
+    return RatingCurve(
+        id=RatingCurveId(uuid4()),
+        station_id=sid,
+        version=version,
+        valid_from=ensure_utc(valid_from),
+        valid_to=None if valid_to is None else ensure_utc(valid_to),
+        points=[
+            {"water_level": 0.0, "discharge": 0.0},
+            {"water_level": 4.0, "discharge": 100.0},
+        ],
+        interpolation=InterpolationMethod.LINEAR,
+        uploaded_by=None,
+        created_at=ensure_utc(_T),
+    )
 
 
 def _record(
@@ -163,7 +184,57 @@ class TestRecords:
             "ended_by": None,
             "ended_at": None,
             "end_reason": None,
+            "rating_curve_id": None,
+            "rating_version": None,
+            "rating_valid_from": None,
+            "rating_valid_to": None,
+            "rating_review_needed": "not_recorded",
         }
+
+    def test_the_rating_pairing_is_read_through_the_curve_and_flags_a_newer_table(
+        self, client: TestClient, db_connection: sa.Connection, station: StationId
+    ) -> None:
+        curves = PgRatingCurveStore(db_connection)
+        old = _curve(
+            station,
+            1,
+            datetime(2024, 1, 1, tzinfo=UTC),
+            datetime(2025, 1, 1, tzinfo=UTC),
+        )
+        curves.store_rating_curve(old)
+        PgLevelCorrectionStore(db_connection).add(
+            _record(
+                station,
+                valid_from=datetime(2020, 1, 1, tzinfo=UTC),
+                valid_to=datetime(2020, 6, 1, tzinfo=UTC),
+                ended_by="x",
+                ended_at=ensure_utc(datetime(2020, 6, 1, tzinfo=UTC)),
+                end_reason="y",
+                rating_curve_id=old.id,
+            )
+        )
+        headers = _token(db_connection, station)
+
+        def paired() -> dict:
+            records = client.get(LIST_URL.format(sid=station), headers=headers).json()[
+                "records"
+            ]
+            (row,) = [r for r in records if r["rating_curve_id"] is not None]
+            one = client.get(
+                ONE_URL.format(sid=station, rid=row["id"]), headers=headers
+            )
+            assert one.json() == row
+            return row
+
+        row = paired()
+        assert row["rating_version"] == 1
+        assert row["rating_valid_from"] == "2024-01-01T00:00:00Z"
+        assert row["rating_valid_to"] == "2025-01-01T00:00:00Z"
+        assert row["rating_review_needed"] == "current"
+        curves.store_rating_curve(
+            _curve(station, 2, datetime(2025, 1, 1, tzinfo=UTC), None)
+        )
+        assert paired()["rating_review_needed"] == "newer_table_stored"
 
     def test_an_unknown_record_is_404(
         self, client: TestClient, db_connection: sa.Connection, station: StationId

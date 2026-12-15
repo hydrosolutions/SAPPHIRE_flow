@@ -1002,6 +1002,61 @@
             ],
             "title": "Range Min M"
           },
+          "rating_curve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Curve Id"
+          },
+          "rating_review_needed": {
+            "enum": [
+              "current",
+              "newer_table_stored",
+              "not_recorded"
+            ],
+            "title": "Rating Review Needed",
+            "type": "string"
+          },
+          "rating_valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Valid From"
+          },
+          "rating_valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Valid To"
+          },
+          "rating_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Version"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -1088,7 +1143,12 @@
           "created_at",
           "ended_by",
           "ended_at",
-          "end_reason"
+          "end_reason",
+          "rating_curve_id",
+          "rating_version",
+          "rating_valid_from",
+          "rating_valid_to",
+          "rating_review_needed"
         ],
         "title": "LevelCorrectionRecord",
         "type": "object"
@@ -1294,13 +1354,71 @@
       "PreviewDigest": {
         "additionalProperties": false,
         "properties": {
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "rating_curve_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Curve Id"
+          },
+          "rating_valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Valid From"
+          },
+          "rating_valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Valid To"
+          },
+          "rating_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Version"
           }
         },
         "required": [
-          "digest"
+          "digest",
+          "assumptions",
+          "rating_curve_id",
+          "rating_version",
+          "rating_valid_from",
+          "rating_valid_to"
         ],
         "title": "PreviewDigest",
         "type": "object"

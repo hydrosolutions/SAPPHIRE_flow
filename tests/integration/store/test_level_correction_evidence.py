@@ -521,7 +521,7 @@ class TestCaptureGuard:
         "changes",
         [
             {"method": "quadratic"},
-            {"offset_m": 1.5},
+            {"offset_m": 4.01},
             {"slope": 0.5},
             {"record_id": "not-a-uuid"},
             {"valid_from": "2099-01-01T00:00:00+00:00"},

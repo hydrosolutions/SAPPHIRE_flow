@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.ids import LevelCorrectionId, StationId
+from sapphire_flow.types.ids import LevelCorrectionId, RatingCurveId, StationId
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -29,7 +29,12 @@ StageCorrectionMethod = Literal["constant", "linear"]
 linear in STAGE; `linear_time` drifts over TIME and is never proposed."""
 CorrectionBasis = Literal["estimated_from_pairs", "surveyed_datum"]
 
-MAX_OFFSET_M = 1.0
+MAX_OFFSET_M = 4.0
+"""Limit of a stored or hand-entered record. The suggestion keeps its own cap
+(`MAX_SUGGESTED_OFFSET_M`)."""
+MAX_SUGGESTED_OFFSET_M = 1.0
+WARN_OFFSET_M = 1.0
+"""Above this a preview cautions that the shift is probably a datum problem."""
 MAX_SLOPE = 0.2
 MAX_RESIDUAL_M = 1.0
 """The correction (residual) never exceeds this, whatever the slope gives."""
@@ -151,6 +156,8 @@ class LevelCorrection:
     offset_end_m: float | None = None
     """`linear_time` only: the offset at `valid_to` (`offset_m` is the one at
     `valid_from`)."""
+    rating_curve_id: RatingCurveId | None = None
+    """The station's active rating table when the record was added (server-set)."""
 
     def __post_init__(self) -> None:
         if not _finite(

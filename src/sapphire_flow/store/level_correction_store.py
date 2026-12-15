@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import level_corrections as t
 from sapphire_flow.store._helpers import utc_from_row, utc_or_none
-from sapphire_flow.types.ids import LevelCorrectionId, StationId
+from sapphire_flow.types.ids import LevelCorrectionId, RatingCurveId, StationId
 from sapphire_flow.types.level_correction import (
     LevelCorrection,
     LevelCorrectionOverlapError,
@@ -54,6 +54,9 @@ def _record(row: Any) -> LevelCorrection:
         ended_at=utc_or_none(row.ended_at),
         end_reason=row.end_reason,
         offset_end_m=row.offset_end_m,
+        rating_curve_id=(
+            None if row.rating_curve_id is None else RatingCurveId(row.rating_curve_id)
+        ),
     )
 
 

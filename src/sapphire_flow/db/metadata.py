@@ -4119,6 +4119,12 @@ level_corrections = sa.Table(
     sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
     sa.Column("end_reason", sa.Text, nullable=True),
     sa.Column("offset_end_m", sa.Double, nullable=True),
+    sa.Column("rating_curve_id", UUID(as_uuid=True), nullable=True),
+    sa.ForeignKeyConstraint(
+        ["rating_curve_id", "station_id"],
+        ["rating_curves.id", "rating_curves.station_id"],
+        name="fk_level_corrections_rating_curve",
+    ),
     sa.Index(
         "uq_level_corrections_open",
         "station_id",
@@ -4149,8 +4155,8 @@ level_corrections = sa.Table(
         name="ck_level_corrections_finite",
     ),
     sa.CheckConstraint(
-        "abs(offset_m) <= 1.0 AND abs(slope) <= 0.2 AND slope > -1 "
-        "AND (offset_end_m IS NULL OR abs(offset_end_m) <= 1.0)",
+        "abs(offset_m) <= 4.0 AND abs(slope) <= 0.2 AND slope > -1 "
+        "AND (offset_end_m IS NULL OR abs(offset_end_m) <= 4.0)",
         name="ck_level_corrections_bounds",
     ),
     sa.CheckConstraint(

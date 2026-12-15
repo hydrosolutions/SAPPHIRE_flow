@@ -124,7 +124,8 @@ _ALEMBIC_VERSIONS_DIR = Path(__file__).resolve().parents[3] / "alembic" / "versi
 # Migration 0110 adds the time-linear level-correction method (plan M-T1).
 # Migration 0111 adds the operator guards for the gauge-link tables (plan M2a).
 # Migration 0112 adds the correction writer guard predicate and the `correct` grant.
-_RELEASE_B_HEAD = "0112"
+# Migration 0113 raises the level-correction offset limit and pairs the rating table.
+_RELEASE_B_HEAD = "0113"
 
 
 def _down_revisions() -> dict[str, str | None]:
