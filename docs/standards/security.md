@@ -282,7 +282,12 @@ own network segment. Internal network only; second factor off (owner decision 20
   console does NOT work there (tried in headless Chrome: its login and 3p-cookie check go
   to the public login host, where the proxy answers 404 for `master`), so admin tasks use
   the admin REST API through `scripts/idp_admin.py` (list-users, create-user,
-  set-password, disable-user, create-admin, delete-user; passwords never in argv).
+  set-password, disable-user, create-admin, delete-user, enable-admin-events, key rotation
+  actions, `scratch-diff`; passwords never in argv). The realm FILE is linted by
+  `scripts/idp_realm_lint.py` (R6, in the unit suite: only the dashboard client enabled,
+  no wildcard redirect, no direct-access/implicit flow, no `offline_access`, mapper set,
+  events on). Operations, offboarding order, key rotation, upgrade diff and the R4 restore
+  order with its rehearsal record: `docs/runbooks/sign-in-operations.md`.
   `tests/integration/test_idp_proxy_allowlist.py` runs the real Caddyfile against an echo
   upstream and asserts allowed paths reach it and 20 unwanted or traversal paths get 404.
 - **One host name, one issuer (R1).** `KEYCLOAK_HOST` (and optional `KEYCLOAK_PORT`) feed
@@ -338,7 +343,7 @@ own network segment. Internal network only; second factor off (owner decision 20
   email reset in the MVP). The TOTP flow arrives with M3.
 - **First admin.** `./secrets/keycloak_admin_password` bootstraps `bootstrap-admin` once;
   with `scripts/idp_admin.py` run `create-admin` twice for two named administrators,
-  `delete-user --realm master bootstrap-admin`, then remove the secret mount (M3 runbook).
+  `delete-user --realm master bootstrap-admin`, then the secret file is inert (M3 runbook: `docs/runbooks/sign-in-operations.md`; removing the mount is the M5 wrapper item).
   Create a hydrologist with `create-user`; its printed id is the `sub` for
   `hydrologists create --subject`. Offboarding: the CLI `disable <local user UUID>` first,
   then `disable-user`; record both ids in the offboarding list.
