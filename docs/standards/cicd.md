@@ -820,7 +820,7 @@ uv run ruff format --check src/ tests/
 uv run ruff check src/ tests/
 uv run pyright --outputjson src/ > /tmp/pyright.json || true
 uv run python tools/pyright_ratchet.py /tmp/pyright.json tools/pyright_baseline.json
-shellcheck -x scripts/launchd/start-sapphire.sh scripts/launchd/watchdog.sh scripts/launchd/install-launchd.sh scripts/launchd/run-recap-probe.sh scripts/launchd/prune-docker.sh scripts/launchd/run-nepal-forcing.sh scripts/launchd/docker-endpoint.sh scripts/bootstrap-mac-mini.sh
+shellcheck -x scripts/launchd/start-sapphire.sh scripts/launchd/watchdog.sh scripts/launchd/install-launchd.sh scripts/launchd/run-recap-probe.sh scripts/launchd/prune-docker.sh scripts/launchd/ensure-docker-desktop.sh scripts/launchd/run-nepal-forcing.sh scripts/launchd/docker-endpoint.sh scripts/bootstrap-mac-mini.sh
 
 # PR/base-sensitive classifiers.
 uv run python tools/check_map_contract_version.py --base-ref <BASE_SHA>
@@ -991,7 +991,7 @@ Two workflow-level properties of `ci.yml` that the table below does not carry, b
 | 1 | `lint` | `uv sync --frozen` | — | `uv sync` (developers typically have a synced venv already) | No |
 | 1 | `lint` | `uv run ruff check src/ tests/` | — | `uv run ruff check src/ tests/` (also via `uv run check` and pre-commit) | No |
 | 1 | `lint` | `uv run ruff format --check src/ tests/` | — | `uv run ruff format --check src/ tests/` (also via `uv run check` and pre-commit) | No |
-| 1 | `lint` | `shellcheck -x scripts/launchd/start-sapphire.sh scripts/launchd/watchdog.sh scripts/launchd/install-launchd.sh scripts/launchd/run-recap-probe.sh scripts/launchd/prune-docker.sh scripts/launchd/run-nepal-forcing.sh scripts/launchd/docker-endpoint.sh scripts/bootstrap-mac-mini.sh` (Plan 199 T2: `-x` follows the `source docker-endpoint.sh` line in four wrappers — plain shellcheck flags it SC1091; `prune-docker.sh`/`run-nepal-forcing.sh`/`docker-endpoint.sh` were previously omitted from this list) | — | Same command (also via pre-commit `shellcheck`, which also passes `-x`) | No |
+| 1 | `lint` | `shellcheck -x scripts/launchd/start-sapphire.sh scripts/launchd/watchdog.sh scripts/launchd/install-launchd.sh scripts/launchd/run-recap-probe.sh scripts/launchd/prune-docker.sh scripts/launchd/ensure-docker-desktop.sh scripts/launchd/run-nepal-forcing.sh scripts/launchd/docker-endpoint.sh scripts/bootstrap-mac-mini.sh` (Plan 199 T2: `-x` follows the `source docker-endpoint.sh` line in four wrappers — plain shellcheck flags it SC1091; `prune-docker.sh`/`run-nepal-forcing.sh`/`docker-endpoint.sh` were previously omitted from this list) | — | Same command (also via pre-commit `shellcheck`, which also passes `-x`) | No |
 | 1 | `lint` | `uv run pyright --outputjson src/ > /tmp/pyright.json \|\| true` | — | `uv run pyright src/` | No |
 | 1 | `lint` | `uv run python tools/pyright_ratchet.py /tmp/pyright.json tools/pyright_baseline.json` | — | `uv run pyright src/` (then compare against `tools/pyright_baseline.json`) | No |
 | 1 | `lint` | `Check map contract version` (Plan 402 T4/D14; `pull_request` only) — `uv run python tools/check_map_contract_version.py --base-ref "${{ github.event.pull_request.base.sha }}"`, fails a PR that changes `docs/spec/api-v1-map.openapi.json` without a greater `info.version` | — | `uv run python tools/check_map_contract_version.py --base-ref <base-sha>` against any base commit | Yes — needs the PR base SHA (`github.event.pull_request.base.sha`) and the checkout's `fetch-depth: 0` |
@@ -1382,6 +1382,29 @@ SAPPHIRE_CONFIG=config.toml \
 SAPPHIRE_CONFIG_OVERLAY=config/overlays/staging-5-stations.toml \
 uv run python -m sapphire_flow.cli.register_deployments
 ```
+
+## Docker Desktop must be running (mac-mini)
+
+Everything on the mini depends on Docker Desktop being up: containers restart by
+themselves (`restart: unless-stopped`) only while the engine runs, and
+`start-sapphire.sh` waits for Docker but never starts it. Docker Desktop's own
+"Start Docker Desktop when you sign in" setting is not reliable on its own: on
+2026-12-15 it was found off (`AutoStart: false` in
+`~/Library/Group Containers/group.com.docker/settings-store.json`) after the app
+had auto-updated on 2026-11-19, and the settings file is rewritten on every start.
+
+`scripts/launchd/ensure-docker-desktop.sh` (agent
+`ch.hydrosolutions.sapphire-docker-ensure`, at load and every 5 minutes) opens
+Docker Desktop in the background when `docker info` fails and the app is not
+running. If the app is running but the engine is silent it only logs: a starting
+or hung engine is left alone. It does not alert on a silent engine; `watchdog.py` already posts
+"health check FAILED ... unreachable" to Slack when the API stops answering.
+Log: `~/Library/Logs/sapphire-docker-ensure.log`. It is installed by hand (copy the plist to `~/Library/LaunchAgents`, `launchctl bootstrap gui/$(id -u) <plist>`), like the recap probe, so it stays out of `install-launchd.sh` and the watchdog's monitored-label list; a failed start (exit 1) shows only in its log. To stop Docker on purpose (maintenance, a manual update), first `launchctl bootout gui/$(id -u)/ch.hydrosolutions.sapphire-docker-ensure`, or the agent reopens it within 5 minutes. Restart by hand:
+`docker desktop restart` (about 3 minutes, containers return by themselves).
+
+After any Docker Desktop update on the mini, confirm `AutoStart` is still `true`
+and that `launchctl list | grep docker-ensure` shows the agent. Prerequisite: the
+mini auto-logs in as `sapphire` (LaunchAgents only run in a logged-in session).
 
 ## Host-level Docker image / build-cache prune (mac-mini, Plan 105 D3)
 
