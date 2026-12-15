@@ -64,7 +64,11 @@ log = structlog.get_logger(__name__)
 # Settings that are not forecast inputs (display-only, or operational concerns
 # such as the nightly backup) stay out of the evidence snapshot so adding or
 # changing them never changes a forecast's snapshot digest.
-_NON_FORECAST_INPUT_CONFIG_FIELDS = {"delivered_data_provider", "backup"}
+_NON_FORECAST_INPUT_CONFIG_FIELDS = {
+    "delivered_data_provider",
+    "backup",
+    "shadow_model_ids",
+}
 
 
 @lru_cache(maxsize=1)
