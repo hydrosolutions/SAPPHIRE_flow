@@ -259,13 +259,16 @@ points, and store which is which.
 
 ### M2b — Hourly forcing for the past
 
-Basin-mean hourly P and T2m for the training and fine-tuning period. M0 found no open hourly gridded
+Basin-mean hourly P and T2m for the training and fine-tuning period (Plan 803). M0 found no open hourly gridded
 archive. Owner rule (2026-12-11, D9 withdrawn): only openly published MeteoSwiss data is used, no data requests.
-So: SwissMetNet hourly stations (precipitation and temperature) interpolated to the basins (biased in
-high catchments), plus our own ICON archive, which grows from 2026-07. The weaker precipitation
-forcing limits M3/M4 and is reported as a caveat. A new reader (CSV for SwissMetNet) is needed.
-**Exit gate:** forcing aligned to the model's 3-hourly grid, checked against ICON lead-0 on an
-overlap period.
+So: SwissMetNet hourly stations (precipitation and temperature) interpolated to the basins, with precipitation
+rescaled to the stored RhiresD daily basin totals (plain interpolation kept beside it). Biased in high catchments
+(stated caveat). A new reader (CSV for SwissMetNet) is needed. **Default period from 2018:** before 2018 the
+hourly stamps use a legacy SYNOP-based window (16:00 covers 15:50 to 16:40), so those hours are never pooled with
+later ones. The ICON archive only grows from 2026-07 and serves as an overlap check.
+**Exit gate (Plan 803):** forcing aligned to the model's 3-hourly UTC grid; binding checks are the daily-grid
+comparison (RhiresD/TabsD), the leave-one-out station check and the ICON check, the last using the stitched
+ICON leads 1 to 12 h on the 2026 overlap (lead-0 precipitation is zero by construction) and covering only that period.
 
 ### M2c — Forward collectors (Plan 801)
 
