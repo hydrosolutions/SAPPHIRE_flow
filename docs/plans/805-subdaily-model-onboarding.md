@@ -1,5 +1,5 @@
 ---
-status: READY   # set by the orchestrator 2026-12-12 after three independent reviews of the final text; READY covers Track B (B0-B4) only; Track A needs its own go and a re-review
+status: READY   # Track B (B0-B4) READY since 2026-12-12. Track A: READY only for PRs A2a, A2b, A3, A8a, set by the orchestrator 2026-12-15 after the independent Track A review (final text commit 4dad7ec4a; D5 must be answered by the owner before A8a merges). Every other Track A task stays DRAFT: D2/D3/D4/D7 undecided, needs a re-check after A2b lands
 created: 2026-12-12
 plan: 805
 title: Run the sub-daily model `cmal_global_subdaily_PT` as an evaluation-only shadow model on the Swiss gauges
@@ -300,7 +300,8 @@ here), with a test over both cron strings in `register_deployments.py`; the DB i
 (`on_conflict_do_nothing`, `weather_forecast_store.py:46`). A rerun of an issue hour does not replace the stored row:
 `forecast_store.py:269-283` hands it to `_resolve_retry` (`:891`), which resumes the stored forecast or refuses (the Plan 327 table was not
 read in full), so the first stored forecast stands even if inputs changed. Gate: fake clock, four issues a day; a rerun does not duplicate;
-daily deployment not blocked; **pre-activation equivalence: through the SAP3 path in a scratch DB, forecasts for the B0 issues at 2 gauges
+daily deployment not blocked; an all-shadow cron run (no explicit `cycle_time`) writes none of `FORECAST_FRESHNESS`, `FORECAST_STATION_DARK`,
+the `NWP_DELIVERY` staleness record, `_pooled` or combined forecasts; **pre-activation equivalence: through the SAP3 path in a scratch DB, forecasts for the B0 issues at 2 gauges
 equal the Track B/M3 output within the B0 bounds**; the assignment is created INACTIVE and activated by hand only after that gate, with
 priority lowest (never `is_primary`; test it in Forecast Lab).
 **A1 Roster (ops, after A8a and A3).** Record hashes; import with the existing flow; 35-gauge group and 3 h group assignment
