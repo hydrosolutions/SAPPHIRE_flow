@@ -3396,6 +3396,12 @@ def run_forecast_cycle_flow(
 
                 config = DeploymentConfig(max_retention_days=600)
 
+        # Plan 805 A8a: a shadow-only run must not write the daily-cycle
+        # freshness, station-dark or NWP-staleness heartbeats (fetch-outcome
+        # NWP_DELIVERY records stay).
+        shadow_run = _is_shadow_run(selected_model_ids, config)
+        daily_heartbeat_store = None if shadow_run else pipeline_health_store
+
         if (
             data_use is ForecastDataUse.PROVISIONAL_RATING
             and selected_model_ids == frozenset({PERSISTENCE_DAILY_GRID_MODEL_ID})
@@ -3503,7 +3509,7 @@ def run_forecast_cycle_flow(
                     )
             except Exception as exc:
                 emit_freshness_on_fatal_exit(
-                    pipeline_health_store
+                    daily_heartbeat_store
                     if data_use is ForecastDataUse.STANDARD
                     else None,
                     cycle_time_param=cycle_time,
@@ -3642,10 +3648,6 @@ def run_forecast_cycle_flow(
             models = discover_models(config=config)
 
         models = _select_cycle_models(models, selected_model_ids, config)
-        # Plan 805 A8a: a shadow-only run must not write the daily-cycle
-        # station-dark or NWP-staleness heartbeats (fetch-outcome records stay).
-        shadow_run = _is_shadow_run(selected_model_ids, config)
-        daily_heartbeat_store = None if shadow_run else pipeline_health_store
 
         # Plan 312: a GROUP-scoped ForecastInterface model needs a
         # `station_code_resolver` for input conversion and predict_batch.
@@ -3784,7 +3786,7 @@ def run_forecast_cycle_flow(
             return _no_operational_result(
                 daily_execution=daily_execution,
                 daily_preflight_errors=daily_preflight_errors,
-                pipeline_health_store=pipeline_health_store,
+                pipeline_health_store=daily_heartbeat_store,
                 data_use=data_use,
                 cycle_time=cycle_time,
                 resolved_cycle_time=resolved_cycle_time,
@@ -4200,7 +4202,7 @@ def run_forecast_cycle_flow(
                 eligible_station_ids = frozenset(forecast_bindings)
             except Exception as exc:
                 emit_freshness_on_fatal_exit(
-                    pipeline_health_store
+                    daily_heartbeat_store
                     if data_use is ForecastDataUse.STANDARD
                     else None,
                     cycle_time_param=cycle_time,
@@ -4264,7 +4266,7 @@ def run_forecast_cycle_flow(
                 StoreError,
             ) as exc:
                 emit_freshness_on_fatal_exit(
-                    pipeline_health_store
+                    daily_heartbeat_store
                     if data_use is ForecastDataUse.STANDARD
                     else None,
                     cycle_time_param=cycle_time,
@@ -4373,7 +4375,7 @@ def run_forecast_cycle_flow(
                     "forecast_cycle.nwp_fetch_failed_aborting", reason=abort_reason
                 )
                 _emit_forecast_freshness_record(
-                    pipeline_health_store
+                    daily_heartbeat_store
                     if data_use is ForecastDataUse.STANDARD
                     else None,
                     cycle_time_param=cycle_time,
@@ -5408,7 +5410,7 @@ def run_forecast_cycle_flow(
                                     error=str(exc),
                                 )
                                 _emit_forecast_freshness_record(
-                                    pipeline_health_store
+                                    daily_heartbeat_store
                                     if data_use is ForecastDataUse.STANDARD
                                     else None,
                                     cycle_time_param=cycle_time,
@@ -5558,7 +5560,7 @@ def run_forecast_cycle_flow(
         total_ms = round((time.perf_counter() - flow_t0) * 1000, 1)
 
         _emit_forecast_freshness_record(
-            pipeline_health_store if data_use is ForecastDataUse.STANDARD else None,
+            daily_heartbeat_store if data_use is ForecastDataUse.STANDARD else None,
             cycle_time_param=cycle_time,
             resolved_cycle_time=resolved_cycle_time,
             forecasts_stored=forecasts_stored,

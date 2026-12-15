@@ -420,6 +420,20 @@ class DeploymentConfig(BaseModel):
             )
         return v
 
+    @model_validator(mode="after")
+    def _validate_shadow_excludes_daily_model(self) -> Self:
+        if (
+            self.daily_evaluation is not None
+            and ModelId(self.daily_evaluation.model_id) in self.shadow_model_ids
+        ):
+            from sapphire_flow.exceptions import ConfigurationError
+
+            raise ConfigurationError(
+                f"shadow_model_ids must not contain the daily_evaluation model "
+                f"{self.daily_evaluation.model_id}"
+            )
+        return self
+
     @field_validator("min_operational_quantile_levels")
     @classmethod
     def _validate_min_quantile_levels(cls, v: int) -> int:

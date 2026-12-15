@@ -264,6 +264,33 @@ class TestExplicitCycleTimeShadowRunWritesNoDailyHeartbeats:
             _SHADOW_ID
         }
 
+    def test_shadow_run_without_cycle_time_writes_no_freshness_record(self) -> None:
+        stores, *_ = _seed_shadow_and_daily()
+        health = FakePipelineHealthStore()
+
+        _run(
+            stores,
+            config=_make_config(shadow_model_ids=[str(_SHADOW_ID)]),
+            models=_both_models(),
+            health_store=health,
+            model_ids=[str(_SHADOW_ID)],
+        )
+
+        assert _heartbeat_records(health) == []
+
+    def test_daily_run_without_cycle_time_still_writes_freshness(self) -> None:
+        stores, *_ = _seed_shadow_and_daily()
+        health = FakePipelineHealthStore()
+
+        _run(
+            stores,
+            config=_make_config(shadow_model_ids=[str(_SHADOW_ID)]),
+            models=_both_models(),
+            health_store=health,
+        )
+
+        assert PipelineCheckType.FORECAST_FRESHNESS in _heartbeat_records(health)
+
     def test_a_dark_shadow_station_writes_no_station_dark_record(self) -> None:
         stores = _Stores()
         sid = StationId(uuid4())

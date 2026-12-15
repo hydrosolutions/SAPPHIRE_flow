@@ -192,6 +192,17 @@ class TestShadowModelIds:
         with pytest.raises(ConfigurationError, match="shadow_model_ids"):
             make_deployment_config(shadow_model_ids=[bad])
 
+    def test_rejects_overlap_with_the_daily_evaluation_model(self) -> None:
+        from tests.unit.flows.test_run_forecast_cycle_shadow import (
+            _daily_evaluation_config,
+        )
+
+        with pytest.raises(ConfigurationError, match="shadow_model_ids.*cmal_small"):
+            make_deployment_config(
+                shadow_model_ids=["cmal_small"],
+                daily_evaluation=_daily_evaluation_config(),
+            )
+
 
 class TestEnableSkillGenerationsDefault:
     """Plan 235 independent-review fixer round (blocker): the two-release

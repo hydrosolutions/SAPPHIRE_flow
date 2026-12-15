@@ -81,7 +81,9 @@ min_operational_quantile_levels = 7       # minimum quantile levels (must be >= 
 
 # --- Shadow models (Plan 805 A8a) ---
 # Models that run only when named in the forecast cycle's `model_ids`; the default
-# cycle never loads them. Empty (default) leaves the cycle unchanged.
+# cycle never loads them. Empty (default) leaves the cycle unchanged. An id that
+# matches no discovered model has no effect. Must not contain the daily_evaluation
+# model.
 shadow_model_ids = []                     # e.g. ["my_shadow_model"]
 
 # --- Warm-up state (conceptual models) ---
