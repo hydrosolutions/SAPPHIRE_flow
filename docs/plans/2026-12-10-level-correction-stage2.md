@@ -1,6 +1,6 @@
 ---
 status: READY
-ready_scope: M2-read, M4a and M6a (all three merged: M2-read #774, M4a #778, M6a) M2-write (independently reviewed 2026-12-15 at f5c1988d6; merged #811) and M2c (independently reviewed in this exact text, 2026-12-15, at e9f0b67ef; PROTECTED change: needs independent Claude + Codex patch reviews and owner PR approval). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
+ready_scope: M2-read, M4a and M6a (all three merged: M2-read #774, M4a #778, M6a) M2-write (independently reviewed 2026-12-15 at f5c1988d6; merged #811) and M2c (independently reviewed in this exact text, 2026-12-15, at e9f0b67ef; PROTECTED change: needs independent Claude + Codex patch reviews and owner PR approval); and M2d (independently reviewed in this exact text, 2026-12-15, at 387846a02; PROTECTED change: needs independent Claude + Codex patch reviews and owner PR approval). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
 created: 2026-12-10
 parent: docs/plans/2026-12-09-level-correction-alignment.md
 related: docs/plans/2026-12-09-local-human-sign-in.md
@@ -373,7 +373,7 @@ Places (verified on main e44d7c3c4, same code as 754a9aa98):
 - Owner decision 2026-12-15: alerts stay on the raw sensor level until CHWRR confirms which reference (sensor scale or manual gauge) the warning and danger thresholds use. The question goes to CHWRR on 2026-12-18. No correction changes any alert comparison before then; a later change needs its own plan. M2c does not touch alert code.
 - No other open owner questions.
 
-### M2d: apply limit and M2c review fixes (after M2c; DRAFT, NOT in `ready_scope`)
+### M2d: apply limit and M2c review fixes (after M2c; READY, in `ready_scope`)
 
 Status: DRAFT. Not in `ready_scope`; the orchestrator adds it after one independent review. No agent implements it before that. **Protected change** (replaces a SQL function the capture and history guards call, touches a migration and the validator's neighbours): independent Claude AND Codex patch reviews and owner PR approval. Migration: next free after 0113, `0114` (confirm at merge).
 
