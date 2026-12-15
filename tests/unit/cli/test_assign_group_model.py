@@ -36,6 +36,7 @@ from tests.fakes.fake_stores import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     import pytest
 
@@ -251,3 +252,35 @@ class TestTwoBranchModelAssignment:
         adapter = self._adapter(primary_only=True)
         assert rig.run(["--apply"], installed_model=lambda _id: adapter) == 0
         assert len(rig.assignments()) == 1
+
+    def test_main_wires_the_installed_model_into_the_refusal(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        rig = Rig()
+        adapter = self._adapter()
+
+        class _Conn:
+            def __enter__(self) -> _Conn:
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                return None
+
+        class _Engine:
+            def begin(self) -> _Conn:
+                return _Conn()
+
+        monkeypatch.setenv("SAPPHIRE_CONFIG", str(tmp_path / "config.toml"))
+        monkeypatch.setattr(agm, "load_deployment_identity_config", lambda _p: SCOPED)
+        monkeypatch.setattr(agm, "create_engine_from_env", lambda: _Engine())
+        monkeypatch.setattr(agm, "PgTenantStore", lambda _conn: FakeTenantStore())
+        monkeypatch.setattr(agm, "PgStationGroupStore", lambda _conn, **_kw: rig.groups)
+        monkeypatch.setattr(agm, "PgModelStore", lambda _conn: rig.models)
+        monkeypatch.setattr(agm, "PgAuditLogStore", lambda _conn: rig.audit)
+        monkeypatch.setattr(
+            "sapphire_flow.services.model_registry.discover_models",
+            lambda: {MODEL: adapter},
+        )
+
+        assert agm.main([*BASE, "--apply"]) == 3
+        assert rig.assignments() == []

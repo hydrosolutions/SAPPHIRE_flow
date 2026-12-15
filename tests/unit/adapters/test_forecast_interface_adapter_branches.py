@@ -77,6 +77,35 @@ class TestTwoBranchProjection:
             label=PeriodLabel.START,
         )
 
+    def test_past_only_branch_beside_two_future_forced_ones_is_secondary(self) -> None:
+        requirement = two_branch_fi_input_requirement()
+        hourly = fi_boundary.DynamicInputSpec(
+            past_known={
+                "obs": {
+                    "precip": fi_boundary.PastKnownVariable(
+                        lookback=336, max_nan=2, unit=fi_boundary.Unit.CM
+                    )
+                }
+            }
+        )
+        requirement.dynamic[timedelta(hours=1)] = fi_boundary.SpatialInputSpec(
+            data={fi_boundary.FISpatialRepresentation.POINT: hourly}
+        )
+
+        adapter = _adapter(requirement)
+
+        assert adapter.data_requirements.supported_time_steps == frozenset(
+            {TWO_BRANCH_PRIMARY_STEP}
+        )
+        hourly_branch, daily_branch = adapter.secondary_branches
+        assert daily_branch.time_step == TWO_BRANCH_SECONDARY_STEP
+        assert hourly_branch.time_step == timedelta(hours=1)
+        assert hourly_branch.lookback_steps == 336
+        assert hourly_branch.forecast_horizon_steps is None
+        assert hourly_branch.future_dynamic_features == frozenset()
+        assert dict(hourly_branch.declared_units) == {"precip": "cm"}
+        assert dict(hourly_branch.max_nan) == {"precip": 2}
+
 
 class TestPerBranchConflictChecks:
     def test_unit_difference_across_branches_does_not_raise(self) -> None:
