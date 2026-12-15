@@ -186,7 +186,7 @@ Acceptance tests (M2-read).
 
 **Write side (migration 0112 or later, numbered at merge; HIGH RISK: authorization, grants, live DB).**
 
-M2-write OWNS creating `sapphire_correction_writer`; the gauge-link and data-quality-tool plans reuse it. Scope also includes the time-linear write route (M-T2, see `2026-12-12-level-correction-time-linear.md`): the 12-field `linear_time` evidence record, an end date required for every correction, and regeneration of the contract file.
+M2-write OWNS creating `sapphire_correction_writer`; the gauge-link and data-quality-tool plans reuse it. Scope also includes the time-linear write route (M-T2, see `2026-12-12-level-correction-time-linear.md`): the 12-field `linear_time` evidence record, and regeneration of the contract file. Per the time-linear plan, the end date is required for `linear_time` only (no "end early" for that shape); other methods keep today's optional end. M-T2 acceptance tests: the `linear_time` record round-trips as the 12-field evidence; `offset_end_m` is rejected on `constant` and `linear`; a `linear_time` add without an end date is refused; "end early" on a `linear_time` record is refused.
 
 *Writer role (F1).* The 0104 guards fire `WHEN (session_user =
 'sapphire_operator')`. `SET ROLE` does not change `session_user`, and a NOLOGIN
@@ -205,13 +205,14 @@ operator predicate, with counts: today 10 fixed + 3 (`manual_stage_readings`) + 
 (`level_corrections`) + 4 (`reference_daily_discharge`) + 6 (gauge-link guards,
 conditional on `to_regprocedure('public.operator_guard_gauge_zero_point_row()')`).
 The M2-write migration therefore specifies:
-- exact new predicate text for the `level_corrections` and entries triggers:
+- exact new predicate text, for the 0104 `level_corrections` INSERT and UPDATE row triggers (`trg_level_corrections_operator_guard_insert` and `_update`) ONLY:
   `(SESSION_USER = ANY (ARRAY['sapphire_operator'::name,
   'sapphire_correction_writer'::name]))` as the catalog renders it (the exact
   string is copied from a test database, not written by hand);
 - per-row expectations for each new trigger (function name and trigger-type
-  oracle value); each new writer trigger adds its own conditional term to the
-  count (keyed on its guard function, like the gauge-link term); copy the exact
+  oracle value); the two changed triggers keep the count unchanged (same
+  triggers, new predicate text); any later writer-guarded trigger (for example the gauge-link M4 zero-point edits) adds its own conditional term to the
+  count, keyed on its guard function like the gauge-link term; copy the exact
   predicate string from a test database;
 - writer grants are issued inside a block gated on that check, like the
   operator's, so a drifted trigger leaves the writer with no grants;
@@ -243,16 +244,17 @@ operator CLI writes (as today, handle in audit detail).
 `lock_timeout` (2 s): the insert trigger takes a station-keyed advisory lock, so
 a stuck holder must fail the request, not hang it.
 
-*Capability code.* Replace `ck_human_station_grants_permission`, the grant CLI
-and the 0062 trigger together; extend `HumanPermission` and
-`HumanPrincipal.allows` to capabilities; keep existing grants; do not map
-existing publishers to Lead.
+*Capability code.* Today `HumanPermission` has `REVIEW = "review"` and `PUBLISH = "publish"` (`types/human_auth.py`); the CHECK `ck_human_station_grants_permission` allows `('review','publish')` and the 0062 trigger enforces it. Add `CORRECT = "correct"`. In one migration: the CHECK becomes `('review','publish','correct')` and the 0062 trigger accepts `correct`; the grant CLI (`choices` come from the enum) accepts it with no further change. `HumanPrincipal.allows(station, CORRECT)` is true iff the person holds the station's `review` grant and a `correct` grant (same rule shape as `publish`: review is the base). Bundles are grant sets, not code names: Hydrologist = review + correct; Lead = Hydrologist + publish (+ Manage, not a station grant); Administrator separate. Existing grants are kept; no automatic backfill and publishers are not auto-mapped: an operator adds `correct` grants with the CLI per hydrologist and station (MVP). Migration tests: existing grants survive; a `correct` grant without `review` is refused as today for `publish`.
 
 *Guard predicate per row.* The `operator_guard_ok` VALUES list gets a
-per-row predicate column: the 0103-0105 triggers and all older triggers keep
-the operator-only predicate; only the new M2-write triggers carry the
-operator-or-writer predicate. The guard functions' error messages say
+per-row predicate column. Exactly two existing triggers change to the
+operator-or-writer predicate: the 0104 `level_corrections` INSERT and UPDATE
+guards (the writer's grants are INSERT and end-only UPDATE on that table plus
+`audit_log`). The `level_corrections` TRUNCATE guard, all 0103 and 0105
+triggers and all older triggers keep the operator-only predicate (the writer has no grant on them). The guard functions' error messages say
 "operator"; the M2-write migration rewords them ("operator or correction writer").
+
+*Exit gate (protected change).* M2-write adds a LOGIN role, grants and guard-predicate changes that `operator_guard_ok` depends on: it needs independent Claude AND Codex patch reviews and owner PR approval, plus the full suite and integration tests on the real PostGIS container.
 
 *Plumbing like the operator role.* `docker/bootstrap-roles.sh`, a password
 variable and secret-file env var (used only when the enable flag is set), the opt-in compose overlay `docker-compose.correction-writer.yml`, `tests/unit/deploy/
@@ -278,9 +280,8 @@ the fit window do not invalidate a preview.
 
 *Other rules.* `stacks_on_proof_offset`: the API role cannot read the feed
 offset, so a write is refused ("offset unknown") unless the station is recorded
-as same-zero or the hydrologist acknowledges offset 0; real enforcement moves to M6a.
-An end in the past is rejected before M6 (a correction has no effect yet); only
-an end after `valid_from` is accepted; the boundary rule is M6d.
+as same-zero or the request carries the required field `acknowledge_offset_zero` set true; real enforcement moves to M6a. That field is accepted only from a principal with the Correct-data capability (403 otherwise), is recorded in the audit row, and when set the route calls `check_stacks_on_proof_offset(record, 0.0, True)`; without it and without a same-zero record the route calls it with an unresolved offset and refuses. Acceptance: refused without the field on a station not recorded same-zero; accepted with it; a caller lacking Correct data cannot set it; the audit row shows it.
+An end in the past is rejected before M6 (a correction has no effect yet); where an end date is given (always for `linear_time`, optional for the other methods) it must be after `valid_from`; the boundary rule is M6d.
 
 Acceptance tests (M2-write).
 1. A person without Correct data gets 403 on writes; writes are 404 when the writer login is disabled (default). R5: login disabled by default; write-route matrix (signed-in person plus station grant on every write route).
@@ -313,7 +314,7 @@ with each offset, standard error, pair count, period), the proposed record field
 when a bucket proposes one, `pairs_missing` (how many more pairs are needed when short), `reason` text, and
 the same `provisional` and
 gap fields as the diagnosis (including `unchecked_inputs`, new in M2-read).
-Nothing is stored. A lead can still add any correction by hand (M2-write); the
+Nothing is stored. A person with Correct data can still add any correction by hand (M2-write); the
 rule only informs.
 
 Sub-windows: N = `SUBWINDOW_COUNT` windows of EQUAL TIME across the period, where
@@ -343,7 +344,7 @@ pooled sign but at least one lies beyond `AGREEMENT_SE_FACTOR` standard errors
 of the pooled offset); `constant` (all within); `linear` only when `constant`
 holds and the pooled linear candidate beats it under the existing 0.8x rule.
 Only `constant` and `linear` propose record fields; `consistent_sign_unstable_size`,
-`no_correction_justified` and `insufficient_data` propose none (a lead can still
+`no_correction_justified` and `insufficient_data` propose none (a person with Correct data can still
 add one by hand). Linear is evaluated only when `constant` holds, intentionally:
 an unstable constant offset is not made believable by adding a slope.
 Implementation notes (M4a): a sixth bucket `inconsistent_sign` (a window beyond the agreement band

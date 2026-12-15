@@ -8,7 +8,7 @@ related: docs/plans/2026-12-09-level-correction-alignment.md
 
 # Level correction: a time-linear shape (`linear_time`)
 
-Design only. Not READY; no agent implements it until the orchestrator sets READY after an
+Design. READY scope is M-T1 only (front matter); no agent implements the later items until the orchestrator sets READY after an
 independent review. It answers Stage 2 owner answer 5 (the head hydrologist wants a
 correction that drifts over time, e.g. +1.9 cm at the start of a period to +4.1 cm at the
 end). The change touches SECURITY DEFINER functions and the live capture guard, so its
