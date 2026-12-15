@@ -35,7 +35,7 @@ a new container) clears; its required changes are R1-R6 below, and an independen
 review of that R1-R6 revision is itself part of the gate. No author approves their own output, and only the
 orchestrator sets READY.
 
-First consumers: lead-hydrologist corrections (level-correction plan M4b,
+First consumers: hydrologist corrections (level-correction plan M4b,
 `2026-12-09-level-correction-alignment.md:332`) and forecast publication
 (Plan 341 T3, `341-chwrr-forecast-publication-api.md:57`).
 

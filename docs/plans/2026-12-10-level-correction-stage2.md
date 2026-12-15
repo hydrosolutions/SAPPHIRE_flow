@@ -1,6 +1,6 @@
 ---
 status: READY
-ready_scope: M2-read, M4a and M6a only. M2-write, M5, M6b, M6c, M6d are NOT READY (owner answers and the sign-in security review pending).
+ready_scope: M2-read, M4a and M6a only (all three merged: M2-read #774, M4a #778, M6a). M2-write is READY-worthy after the 2026-12-15 revision but NOT set READY (the orchestrator sets that after an independent review). M6b, M6c, M6d are NOT READY. Corrections are not enabled until sign-in M5 (staging activation) plus R5 (see the sign-in plan).
 created: 2026-12-10
 parent: docs/plans/2026-12-09-level-correction-alignment.md
 related: docs/plans/2026-12-09-local-human-sign-in.md
@@ -8,7 +8,7 @@ related: docs/plans/2026-12-09-local-human-sign-in.md
 
 # Level correction, Stage 2: review, suggest, enter, apply
 
-Design. READY scope is limited to M2-read, M4a and M6a (independently reviewed in this exact text, 2026-12-10); no agent may implement any other milestone. M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
+Design. READY scope is limited to M2-read, M4a and M6a (independently reviewed in this exact text, 2026-12-10; all merged); no agent may implement any other milestone. The sign-in plan is READY and its M2-M4 are merged; the correction-writing login (R5) is an M2-write exit item. Corrections are not enabled until sign-in M5 (staging activation) plus R5. Note: "M5" means different things in three plans (sign-in M5 = staging activation; alignment-plan M5 = recompute; this plan's old M5, manual reading entry, is superseded). M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
 CHWRR reference discharge table, `level_corrections` table with the pure apply
 function, read-only diagnosis endpoint) is merged. Stage 2 makes corrections
 usable by people and, last, effective in the live paths.
@@ -20,15 +20,15 @@ things. This plan uses the owner's new labels; mapping:
 |---|---|
 | M2 reviewer screen and API (view, add, end) | M4a write routes |
 | M4a automatic suggestions | new |
-| M5 manual-gauge reading entry (single-reading correction deferred) | M6 |
 | M6 link into rating, training, forecast (split M6a-M6d below) | M2 apply + M5 recompute |
 
 ## Decisions carried in (not reopened)
 
 - Three capability bundles only: Hydrologist (hydrologist + consultant) = View +
-  Review; Lead (shift lead + head) = Hydrologist + Correct data + Publish +
-  Manage; Administrator. Code checks capabilities, never role names. Leads may
-  correct during testing.
+  Review + Correct data; Lead (shift lead + head) = Hydrologist + Publish +
+  Manage; Administrator. Code checks capabilities, never role names. Owner
+  decision 2026-12-15: hydrologists may apply corrections (supersedes the earlier
+  "Leads may correct during testing").
 - Own sign-in; nothing depends on the CHWRR identity provider.
 - Raw data never modified. Records are add and end only; a change is end plus
   add in one transaction. Hydrologists must see discharge next to stage.
@@ -56,7 +56,7 @@ things. This plan uses the owner's new labels; mapping:
 
 - `sapphire_api` has SELECT only on `level_corrections`, `manual_stage_readings`,
   `reference_daily_discharge` and its delivery ledger
-  (`docker/bootstrap-roles.sql` ~1228-1252). INSERT/UPDATE on them belong to
+  (`docker/bootstrap-roles.sql`). INSERT/UPDATE on them belong to
   `sapphire_operator` only, and the 0103/0104/0105 guard triggers fire only
   `WHEN session_user = 'sapphire_operator'` (0104 line 103). So an API write
   today would be rejected by grants and, if granted, would bypass the overlap,
@@ -87,33 +87,30 @@ things. This plan uses the owner's new labels; mapping:
 
 ## Dependencies and what can be built now
 
-| Piece | Needs sign-in M2-M5 (NOT READY, security review pending)? | Buildable now on existing token auth? |
+| Piece | Needs sign-in (M2-M4 merged; M5 = staging activation; R5 for writes)? | Buildable now on existing token auth? |
 |---|---|---|
 | M2 read side | No | Yes (reviewer/admin tokens, like the diagnosis route) |
-| M2 write routes | Yes for verified-person attribution and browser use | Backend and tests with an injected test principal; wired up later; OFF by default |
+| M2 write routes | Yes for verified-person attribution and browser use | Backend and tests with an injected test principal; writer login off until R5 enable |
 | M4a suggestions (on demand, no table) | No | Yes |
-| M5 entry | Yes for attribution | Backend with test principal; operator CLI is the interim path |
 | M6a evidence and function changes, no activation | No | Yes |
 | M6b apply behind activation | Activation and source routes need the same principal as any lead write | Code yes; switching on waits for sign-in and review |
 | M6c training source | No (but needs owner answers) | Yes after gate |
 | M6d recompute | No | Yes |
 
-**Migrations.** Migration `0108` ("API write grants and guards") is the FIRST
-Stage 2 migration (0107 is head). Later ones, numbered at merge: M5 (entry table
-or columns), M6b/M6c (discharge_source CHECK, only if the owner says yes to new
+**Migrations.** The head is 0111 (0108 evidence, 0109 gauge_link, 0110
+time-linear, 0111 gauge zero-point guards). M2-write's "API write grants and
+guards" migration is numbered `0112 or later, at merge`. Later ones, numbered at
+merge: M6b/M6c (discharge_source CHECK, only if the owner says yes to new
 values), M6d (archive key per correction id), and the 0095 function replacement
 in M6a. M2 read, M4a: none.
 
-Ordering: M2 read and M4a in parallel; 0108 + M2 write (test principal, off by
-default); M5 entry; M6a -> M6b; M6c only after its gate; M6d; sign-in wire-up as
-it clears. The single-reading correction layer (old M5b) is deferred until M2 and
-M4a show that corrections are wanted; M6's reading-correction use then becomes a
-later increment.
+Ordering: M2 read and M4a in parallel (merged); M2 write migration + routes (writer login off by default); M6a -> M6b; M6c only after its gate; M6d; sign-in wire-up as
+it clears. No single-reading correction layer (owner answer 9).
 
 ## M2. Reviewer screen and API: view, preview, add, end
 
 Two milestones: **M2-read** (no migration, buildable now) and **M2-write**
-(migration 0108, behind the sign-in review).
+(migration 0112 or later, behind R5).
 
 ### M2-read: list, one record, diagnosis, discharge preview
 
@@ -187,41 +184,47 @@ Acceptance tests (M2-read).
 
 ### M2-write: add, end, preview-to-save (after M2-read)
 
-**Write side (migration 0108, HIGH RISK: authorization, grants, live DB).**
+**Write side (migration 0112 or later, numbered at merge; HIGH RISK: authorization, grants, live DB).**
+
+M2-write OWNS creating `sapphire_correction_writer`; the gauge-link and data-quality-tool plans reuse it. Scope also includes the time-linear write route (M-T2, see `2026-12-12-level-correction-time-linear.md`): the 12-field `linear_time` evidence record, an end date required for every correction, and regeneration of the contract file.
 
 *Writer role (F1).* The 0104 guards fire `WHEN (session_user =
 'sapphire_operator')`. `SET ROLE` does not change `session_user`, and a NOLOGIN
 role can never be one. So the writer is a separate LOGIN role,
 `sapphire_correction_writer`, with its own connection pool and its own
-password-convergence block in `docker/bootstrap-roles.sql` modelled on the
-operator's (Plan 510 block, ~1016-1100: create-if-missing, attribute
+convergence block in `docker/bootstrap-roles.sql` modelled on the
+operator's (Plan 510 block, ~1016-1100, but see the R5 rule below on login: create-if-missing, attribute
 normalisation, membership revocation, owned-object check, REVOKE-all baseline,
 then explicit grants). `SET ROLE` and `SET SESSION AUTHORIZATION` are forbidden
 for this path (a unit test greps the writer pool code, and an integration test
 shows a `SET ROLE` write is not guarded). `sapphire_api` stays read-only.
 
 *Guards and the operator_guard_ok check (F2).* `operator_guard_ok`
-(~1104-1166) requires every guard trigger's WHEN text to equal exactly the
-operator predicate, with hard-coded counts. 0108 therefore specifies:
+requires every guard trigger's WHEN text to equal exactly the
+operator predicate, with counts: today 10 fixed + 3 (`manual_stage_readings`) + 3
+(`level_corrections`) + 4 (`reference_daily_discharge`) + 6 (gauge-link guards,
+conditional on `to_regprocedure('public.operator_guard_gauge_zero_point_row()')`).
+The M2-write migration therefore specifies:
 - exact new predicate text for the `level_corrections` and entries triggers:
   `(SESSION_USER = ANY (ARRAY['sapphire_operator'::name,
   'sapphire_correction_writer'::name]))` as the catalog renders it (the exact
   string is copied from a test database, not written by hand);
 - per-row expectations for each new trigger (function name and trigger-type
-  oracle value) and the new total (counts updated for 0108 and, if M5 lands, the
-  entries table: 3 more triggers);
+  oracle value); each new writer trigger adds its own conditional term to the
+  count (keyed on its guard function, like the gauge-link term); copy the exact
+  predicate string from a test database;
 - writer grants are issued inside a block gated on that check, like the
   operator's, so a drifted trigger leaves the writer with no grants;
 - add the writer to every hard-coded role list in the bootstrap (REVOKE loops
   ~340, 359, 395, 413; input_lineage exposure ~429, 463, 486; SET-reachability
   and membership checks ~499, 531) and to the REVOKE-all baseline;
-- tests: extend `tests/integration/db/test_operator_grant_matrix.py` (writer
+- tests (both files exist): extend `tests/integration/db/test_operator_grant_matrix.py` (writer
   matrix) and `tests/integration/db/test_role_bootstrap.py` (convergence,
   membership, lists).
 
 *Writer's full grants (F3), nothing else:* SELECT on `stations` and `tenants`
 (the tenant guard), INSERT on `audit_log` and USAGE on `audit_log_id_seq`,
-SELECT on `manual_stage_readings` and, after M5, the entries table (for the
+SELECT on `manual_stage_readings` (for the
 conflict check), INSERT and column-scoped UPDATE (`valid_to` and end fields
 only) plus SELECT on `level_corrections`. A grant-matrix test asserts the exact
 set.
@@ -232,7 +235,7 @@ checks them, the database does not. Multi-tenant writes are unsupported in
 Stage 2 (a station of another tenant is refused by the trigger).
 
 *Attribution (F7).* Until sign-in clears, the person recorded
-(`requested_by`, and `entered_by` in M5) is asserted by the application layer from
+(`requested_by`) is asserted by the application layer from
 the principal, not proven by a login. The audit row says so. Interim path: the
 operator CLI writes (as today, handle in audit detail).
 
@@ -245,21 +248,18 @@ and the 0062 trigger together; extend `HumanPermission` and
 `HumanPrincipal.allows` to capabilities; keep existing grants; do not map
 existing publishers to Lead.
 
-*Switch.* `level_correction_writes_enabled` default false: write routes return
-404 and the writer pool is not opened.
-
 *Guard predicate per row.* The `operator_guard_ok` VALUES list gets a
 per-row predicate column: the 0103-0105 triggers and all older triggers keep
-the operator-only predicate; only the new 0108 triggers carry the
+the operator-only predicate; only the new M2-write triggers carry the
 operator-or-writer predicate. The guard functions' error messages say
-"operator"; 0108 rewords them ("operator or correction writer").
+"operator"; the M2-write migration rewords them ("operator or correction writer").
 
 *Plumbing like the operator role.* `docker/bootstrap-roles.sh`, a password
-variable and secret-file env var, a compose overlay, `tests/unit/deploy/
+variable and secret-file env var (used only when the enable flag is set), the opt-in compose overlay `docker-compose.correction-writer.yml`, `tests/unit/deploy/
 test_compose_*`, `docs/standards/cicd.md` and `docs/standards/security.md`,
 and the first-block session-termination logic of the bootstrap (rows ~45-200).
 
-*Writer login off by default (sign-in plan R5, 2026-12-14).* The convergence block must create the writer `NOLOGIN` with no password unless an explicit bootstrap enable flag is set (flag sets LOGIN and password); the secret is mounted only by an opt-in overlay; exit items: grant-matrix test "login disabled by default" and a write-route matrix test (every write route requires a signed-in person plus the station grant). See `2026-12-09-local-human-sign-in.md` R5.
+*Writer login off by default (the single rule; sign-in plan R5, 2026-12-14).* The convergence block creates `sapphire_correction_writer` `NOLOGIN` with no password unless an explicit bootstrap enable flag is set (the flag sets LOGIN and the password). Do NOT copy the operator's always-on password block. The secret is mounted only by the opt-in overlay `docker-compose.correction-writer.yml` (mirroring `docker-compose.operator.yml` and `docker-compose.dq-board.yml`), never by the base `api` service. With the writer NOLOGIN there is no pool and the write routes return 404; there is no separate application switch. Exit tests: grant-matrix test "login disabled by default", and a write-route matrix test (every write route requires a signed-in person plus the station grant). See `2026-12-09-local-human-sign-in.md` R5.
 
 *Digest verification gap.* The writer cannot SELECT `observations`, so the
 digest is recomputed on the API role's connection in a separate transaction.
@@ -278,15 +278,15 @@ the fit window do not invalidate a preview.
 
 *Other rules.* `stacks_on_proof_offset`: the API role cannot read the feed
 offset, so a write is refused ("offset unknown") unless the station is recorded
-as same-zero or the lead acknowledges offset 0; real enforcement moves to M6a.
+as same-zero or the hydrologist acknowledges offset 0; real enforcement moves to M6a.
 An end in the past is rejected before M6 (a correction has no effect yet); only
 an end after `valid_from` is accepted; the boundary rule is M6d.
 
 Acceptance tests (M2-write).
-1. Hydrologist gets 403 on writes; writes are 404 when the setting is off.
+1. A person without Correct data gets 403 on writes; writes are 404 when the writer login is disabled (default). R5: login disabled by default; write-route matrix (signed-in person plus station grant on every write route).
 2. Connecting as the writer LOGIN role (not via SET ROLE): a station of another
    tenant is refused by the trigger; an overlapping add is refused; a direct
-   UPDATE of parameters fails; end is the only update. Route-level: a lead with
+   UPDATE of parameters fails; end is the only update. Route-level: a person with Correct data and
    a grant on station A is refused on station B by the application check.
 3. Stale or mismatched digest refused, including identical parameters with a
    changed value or qc_status inside the fit window (unchanged count and max
@@ -374,63 +374,9 @@ Acceptance tests (synthetic; each bucket hit by construction).
 (The "hand-added correction accepted" check belongs to M2-write acceptance, not
 here.)
 
-## M5. Manual-gauge reading entry (single-reading correction layer deferred)
+## M5. Manual-gauge reading entry: superseded
 
-Entry only. `manual_stage_readings` (0103) requires `delivery_id`,
-`source_file`, `stage_reference`, `imported_by/at`, has supersede columns, a
-unique current index and operator-only guards. So person-entered readings go to
-a SEPARATE table `manual_stage_entries` (own migration): station, timestamp UTC,
-`stage_m`, `stage_reference`, `entered_by`, `entered_at`, optional note,
-`ended_at`, `ended_by`.
-
-Protection checklist for the new table (all named in the tests):
-- excluded from the blanket SELECT (bootstrap ~563-580) and added to the
-  restricted-table lists;
-- `tests/unit/test_restricted_reference_readers.py`: today each restricted
-  table has an ALLOWED set of 5 modules; the new table's set is stated
-  explicitly: the diagnosis path (reader), the writer path (insert and the
-  conflict check), the operator CLI, the migration and the bootstrap check; the
-  writer's SELECT on `manual_stage_readings` for the conflict check adds the
-  writer module to that table's set too;
-- excluded in `api/routes/tables.py`;
-- guard triggers for INSERT/UPDATE/TRUNCATE with the writer-or-operator
-  predicate, trigger-type oracle entries, operator-guard counts updated, and a
-  `to_regclass` branch so a downgrade or older database passes the check;
-- grants: writer INSERT and column-scoped UPDATE (`ended_at`, `ended_by`) and
-  SELECT; API SELECT; no worker access; operator SELECT/INSERT for the interim
-  CLI.
-
-Relation to "raw never modified": an entry is never edited; a wrong entry is
-ended and a new one added; the diagnosis uses non-ended entries. This is not the
-importer's `--supersede` (operator-only, imported rows). An entry on an
-existing imported timestamp is refused by a DATABASE trigger on the entries table
-(a new guard function that checks `manual_stage_readings` for a current row;
-the operator-guard counts change accordingly), not by an application check,
-which would race with the importer.
-
-Diagnosis reads the UNION of current imported rows and non-ended entries. Entries
-need a `stage_reference`; default `assumed_same_as_rating` (same as imports),
-overridable to `confirmed_same_as_rating`; owner question.
-
-Interim path before sign-in: an operator CLI writes entries into this
-writer-guarded table, with the operator handle as application-asserted
-`entered_by`. Capability: no locked bundle contains "enter readings";
-recommendation: Leads only (under Correct data), bundles unchanged.
-
-Acceptance tests.
-1. Local time to UTC (historical date, midnight).
-2. As the writer LOGIN role: other-tenant refused by trigger; Lead with grant
-   can enter, Hydrologist cannot (403); out-of-grant station refused by the
-   application check.
-3. Conflicting entry on an imported timestamp refused; imported rows unchanged.
-4. Ending an entry removes it from the diagnosis; the row remains.
-5. Protection: worker role and table browser cannot read the table; the
-   restricted-reader test passes with exactly one reader; operator-guard check
-   passes with the new counts and the downgrade branch; writer cannot UPDATE
-   other columns.
-6. Audit per entry and per end, marked application-asserted.
-7. Diagnosis counts entries and imported readings separately and uses the
-   default `stage_reference`.
+Superseded by owner answer 8 (2026-12-11): manual readings enter by file import only; the importer (dry run by default, reports conflicts, supersede only when asked) is the workflow. No screen entry, no entries table. Owner answer 9: no single-reading fix.
 
 ## M6. Link into rating, training, forecast (HIGH RISK), split in four
 
@@ -518,8 +464,7 @@ Acceptance tests.
     and fingerprint are byte-identical to before.
 
 *M6a implementation notes (decisions, 2026-12-10).* (1) Migration number: M6a landed as
-`0108_level_correction_evidence`, so the "0108 API write grants" migration of M2-write is renumbered to the next
-free number (0109 or later, at merge). (2) Where the correction lineage lives: in the evidence JSON, not a column.
+`0108_level_correction_evidence`, so the M2-write grants migration is numbered 0112 or later, at merge (0109-0111 are taken). (2) Where the correction lineage lives: in the evidence JSON, not a column.
 The protected provisional row's `content` text is hash-bound by its fingerprint and already carries all other
 lineage, so the key `level_correction` goes there (and in `rating_derived_discharge.content`); no new column,
 table, trigger or grant. (3) The peak inverse in `api/forecast_peak_comparison.py` does NOT read frozen evidence
@@ -642,7 +587,7 @@ old values; repeated corrections do not collide; ending a record recomputes.
 ## Risks
 
 - A wrong correction silently shifts every forecast: per-station activation,
-  preview with effect table, lead only, and advisory suggestions that often say
+  preview with effect table, Correct-data capability only, and advisory suggestions that often say
   "no".
 - Offsets of 4 to 40 mm sit inside sensor noise; applying them may add
   complexity for no gain.
@@ -650,9 +595,9 @@ old values; repeated corrections do not collide; ending a record recomputes.
   at the boundary. Mark and report, do not blend.
 - Provisional feed offset until bindings are proven.
 - 5-minute readings unchecked by QC.
-- Sign-in security review open: writes stay off in shared deployments; test
+- Writer login is off until R5 (opt-in enable flag and overlay); test
   principal tests do not prove real sign-in.
-- Live-database migrations: 0108, M5, M6a, M6d (and M6c if approved). Each needs
+- Live-database migrations: M2-write (0112 or later), M6a, M6d (and M6c if approved). Each needs
   dump-copy up and down.
 - Hindsight leakage remains a named follow-up.
 - `docs/workflow.md` referenced by AGENTS.md is missing on main.
@@ -665,6 +610,8 @@ correction; changing rating tables; production deployment; the single-reading
 correction layer until the owner asks for it.
 
 ## Questions for the owner
+
+Questions 1-12 are all answered: see "Owner answers (2026-12-11)" below; the recommendations listed here are history. Question 8 is moot (no screen entry, owner answer 8). The Correct-data capability sits in the Hydrologist bundle (owner decision 2026-12-15).
 
 1. **Do we apply corrections at all for the two pilot stations?** The measured
    differences are a few millimetres to four centimetres and move between
@@ -726,4 +673,4 @@ correction layer until the owner asks for it.
 12. **Sign-in review**: read-only parts and preparation go ahead now; any screen write waits for the security review.
 
 ### Open boundary question (owner, 2026-12-11)
-Station data management (observation correction, consistent time series) may belong in a separate operational-hydrology data assistant, outside the forecast system, which would then receive only a consistent runoff series. Asked of CHWRR whether they have a data-management system that allows offset correction. Until they answer: **minimum effort**, nothing is built beyond the merged read-only comparison and suggestions and the inactive M6a groundwork. If CHWRR already has such a system, the write side (M2-write, M5, M6b-d) shrinks to consuming its corrected data. Fallback boundary: simple QC checks plus a hydrologist-entered correction (constant or linear over time), raw data preserved, history kept; rating shifts, formal approval and reprocessing stay out of scope.
+Station data management (observation correction, consistent time series) may belong in a separate operational-hydrology data assistant, outside the forecast system, which would then receive only a consistent runoff series. Asked of CHWRR whether they have a data-management system that allows offset correction. Until they answer: **minimum effort**, nothing is built beyond the merged read-only comparison and suggestions and the inactive M6a groundwork. If CHWRR already has such a system, the write side (M2-write, M6b-d) shrinks to consuming its corrected data. Fallback boundary: simple QC checks plus a hydrologist-entered correction (constant or linear over time), raw data preserved, history kept; rating shifts, formal approval and reprocessing stay out of scope.

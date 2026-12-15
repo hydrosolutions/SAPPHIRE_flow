@@ -57,7 +57,7 @@ Level 1 spec (proposals, adjust in implementation review):
 Until levels 2-3 exist the forecast reads what it reads today; level 1 adds no view. When built: columns station, timestamp, value, source (CHWRR or calculated), correction id, rating version, marked flag; same unit and time-grid conventions as observations. The forecast switches to the view behind a flag (default off) with a parity test (view equals today's series when nothing is marked). "Marked" and "calculated" stay distinct states, so calculated discharge on days without a CHWRR value (Stage 2 answer 3) is unaffected by marks.
 
 ## Writer role
-Level 2 marks and level 3 corrections both go through `sapphire_correction_writer` (Stage 2 M2-write), unless the owner decides otherwise in the levels 2-3 plan; new tables of this tool get their own grants in a later migration. No second writer role. Stage 2 gates authorisation by capability ("Correct data"), not by role name.
+Level 2 marks and level 3 corrections both go through `sapphire_correction_writer` (Stage 2 M2-write), unless the owner decides otherwise in the levels 2-3 plan; new tables of this tool get their own grants in a later migration. No second writer role (Stage 2 M2-write creates `sapphire_correction_writer`; this tool reuses it). Stage 2 gates authorisation by capability ("Correct data"), not by role name.
 
 ## Import boundary
 A test at tests/unit/ asserting no module under src/sapphire_flow outside the tool's folder imports it, and the tool imports only shared types.
