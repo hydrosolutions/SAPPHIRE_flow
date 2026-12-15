@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Starts Docker Desktop when it is not running (login, crash, app update).
+  Independent of Docker Desktop's own "start at login" setting.
+  See scripts/launchd/ensure-docker-desktop.sh.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ch.hydrosolutions.sapphire-docker-ensure</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/sapphire/SAPPHIRE_flow/scripts/launchd/ensure-docker-desktop.sh</string>
+    </array>
+    <key>StartInterval</key>
+    <integer>300</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>UserName</key>
+    <string>sapphire</string>
+    <key>StandardOutPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-docker-ensure.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sapphire/Library/Logs/sapphire-docker-ensure.log</string>
+</dict>
+</plist>

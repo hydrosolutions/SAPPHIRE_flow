@@ -15,6 +15,7 @@ PLISTS=(
     "ch.hydrosolutions.sapphire.plist"
     "ch.hydrosolutions.sapphire-watchdog.plist"
     "ch.hydrosolutions.sapphire-docker-prune.plist"
+    "ch.hydrosolutions.sapphire-docker-ensure.plist"
 )
 
 log() { printf '[install-launchd] %s\n' "$1"; }
