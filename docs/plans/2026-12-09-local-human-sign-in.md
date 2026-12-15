@@ -602,6 +602,44 @@ another origin gets no CORS headers. Keycloak redirect URIs and web origins must
 chosen origin; negative test for a different origin; token expired/unlinked user
 returns 401.
 
+#### M4 implementation notes (2026-12-15; branch feat/sign-in-m4-dashboard-login)
+
+What shipped: browser sign-in on the data-quality board (the only dashboard in this repo; `sapphire-flow-map` is a
+separate repo and gets the contract below). `src/sapphire_flow/dq_board/signin.py` (inline script, enabled only when
+`DQ_SIGNIN_ISSUER` + `DQ_SIGNIN_API_BASE_URL` are set; passed through `docker-compose.dq-board.yml`), a CORS test for the
+three named-human GET routes (exact origin allowed, other origin gets no `Access-Control-Allow-Origin`), board tests.
+No write capability: the one bearer call is a GET.
+
+Contract for any dashboard: issuer `https://<KEYCLOAK_HOST>[:port]/realms/sapphire`; public client `sapphire-dashboard`;
+Authorization Code + PKCE S256 (`state` checked, one-shot verifier kept in `sessionStorage`, removed on return);
+redirect URI exactly `<SAPPHIRE_HUMAN_DASHBOARD_ORIGIN>/`; scope `openid`; the API audience arrives through the realm
+mapper; tokens (access, refresh, id) live in JS variables only. Renewal: refresh token held in memory, exchanged at the
+token endpoint 30 s before expiry (rotation is on; the old one is replaced). Reload loses memory, so the page re-enters
+with `prompt=none` when a non-secret `signed_in` flag is in `sessionStorage`. Sign-out: end-session endpoint with
+`id_token_hint` and `post_logout_redirect_uri` (the realm allows `<origin>/`).
+
+Findings (tried for real, headless Chromium, scratch stack: Keycloak 26.6.4 with the committed realm, Caddy local CA
+block, API run locally):
+
+- PKCE needs `crypto.subtle`, which browsers expose only on `https://` or `http://localhost`. The board's staging
+  host name is plain `http://`, so sign-in there shows "Sign-in needs HTTPS or localhost". Fix before M5 on staging:
+  serve the board over HTTPS (proxy local CA, like the login host) or accept a pure-JS SHA-256. Owner decision.
+- There is no named-human "who am I" route and the plan adds no CORS routes, so the page probes
+  `GET /api/v1/review/forecasts` with a nil station id: 401 = the API refused the token (also an unlinked or disabled
+  user), 404/403 = the API accepted the person but they hold no grant. A `/api/v1/me` route would be cleaner (owner call).
+- Keycloak's CORS for the token endpoint works through the allowlisted Caddy paths with the realm's single web origin.
+- Realm needed no change: redirect URI, web origin and post-logout URI already match `<origin>/`.
+- Third-party-cookie blocking was not tested (headless Chromium, `localhost` and `idp.localhost` are same-site); the
+  `prompt=none` recovery is a full-page redirect, so it needs the IdP cookie in a top-level navigation only.
+
+Live vs written: LIVE on the scratch stack: full browser login (username/password form on the HTTPS login host),
+code-for-token exchange with PKCE, name shown, bearer accepted by the API (404 with a linked user and no grant),
+reload recovery, sign-out and reload (stays signed out), no tokens in `localStorage`/`sessionStorage`/cookies, exact
+origin gets CORS headers and a different origin gets none (also on the preflight, 400), CLI-disabled user gets 401
+with a still-valid token. WRITTEN only: refresh-token renewal at expiry (the 5-minute lifetime was not waited out),
+state-mismatch rejection (unit-level string checks only), the board behind the real Caddy `dq-board` block, TOTP.
+Not done (M5/R5): any marking or correcting, the `sapphire-flow-map` repository itself.
+
 ### M5. Activation on staging (HIGH RISK: deployment)
 
 Owner-triggered, on the staging host only, after the security review clears.
