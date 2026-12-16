@@ -1,0 +1,330 @@
+# cmal_global_subdaily_PT -- packaged serving config (Plan 805 A3).
+#
+# PLACEHOLDER, NOT THE TRAINED CONFIG. The checkpoint's own `config.yaml` (the
+# modeller's training folder) was not available when this was written. This file is the
+# aquacast reference `configs/global/subdaily/cmal_global_subdaily.yaml` restricted to the
+# contract Plan 800 M3 verified for the checkpoint: precipitation + mean_temperature only,
+# the 50 pooled statics (`scripts/m3_core.py` STATIC_FEATURES), a 3-hourly branch (168 h
+# past = 56 steps, 72 h future = 24 steps) and a daily branch (210 days past, 4 days
+# future), issue hours 00/06/12/18. Architecture values (model:, daily_encoder:, transfer:)
+# are the reference's and are UNVERIFIED against the checkpoint.
+#
+# Before the artifact is imported (Plan 805 A1) replace this file, byte for byte, with
+# the checkpoint's `config.yaml` and record its SHA-256: that digest is the import's
+# `expected_config_hash` and `CmalGlobalSubdailyPT.config_hash`. The shim asks the model
+# for M3's 99 dense quantile levels in code (`INFERENCE_QUANTILE_LEVELS`), so the
+# `inference.quantile_levels` below is not what runs and need not be edited.
+# Global SUB-DAILY run -- 3-hourly camelsh + lamah on top of the frozen global daily encoder.
+#
+# The daily donor (experiments/global/daily/cmal_global, 15.5k gauges) is loaded FROZEN and used as
+# the long-term feature extractor: its hidden/cell states initialise the sub-daily LSTM, its static
+# latent replaces the raw static vector on the sub-daily side, and a per-daily-step embedding of its
+# hidden state is concatenated onto the sub-daily tokenizer input. Only the sub-daily branch trains.
+#
+# Regions are exactly the two with NATIVE hourly ERA5-Land in the hive (camelsh, lamah); everything
+# else is daily-only or disaggregated. The 1-hourly record is aggregated to 3-hour steps at load
+# time, so "72h forecast" = 24 steps and "1 week lookback" = 56 steps.
+#
+# Splits come from scripts/make_subdaily_splits.py (10y train / 5y val / 5y test, per region because
+# lamah hourly discharge stops in 2017 and camelsh runs to 2024). The spatial holdout is INHERITED
+# from the donor's own holdout (global_daily_pool - global_daily_train) rather than redrawn: a gauge
+# the frozen encoder trained on is not ungauged, whatever the sub-daily branch saw.
+#
+# forecast_days is 4, NOT 3: at issue hour 18 the 72h sub-daily window ends at +90h, so the daily
+# branch needs 4 daily steps to outrun it (WindowSpec.min_forecast_days_for_subdaily).
+name: global_subdaily_cmal
+output_dir: experiments/global/subdaily/cmal_global_subdaily
+seed: 42
+resolutions:
+- daily
+- hourly
+supervised:
+- hourly                    # daily head not emitted -> dropout_backbone cannot touch the donor
+window:
+  lookback_days: 210        # the donor's own lookback regime
+  forecast_days: 4
+  lookback_hours: 168       # 1 week = 56 steps x 3h
+  forecast_hours: 72        # 24 steps x 3h
+  issue_hours:
+  - 0                   # IFS 00Z
+  - 6                      # IFS 06Z
+  - 12                      # IFS 12Z
+  - 18                      # IFS 18Z
+aggregation:
+  hourly: 3h
+daily:
+  # VERBATIM from the donor run config (experiments/global/daily/cmal_global/config.yaml).
+  # Changing anything here changes what the frozen weights are fed.
+  targets:
+  - discharge
+  is_target_in_past: true
+  past_dynamic:
+  - discharge
+  future_dynamic:
+  - precipitation
+  - mean_temperature
+hourly:
+  targets:
+  - discharge
+  is_target_in_past: true
+  past_dynamic:
+  - discharge
+  future_dynamic:
+  - precipitation
+  - mean_temperature
+static_features:
+- area
+- slope
+- stream_gradient
+- lake_fraction
+- air_temperature
+- precip_annual
+- pet_annual
+- aet_annual
+- aridity_index
+- climate_moisture_index
+- snow_cover
+- snow_cover_max
+- glacier_fraction
+- cropland_fraction
+- pasture_fraction
+- clay_fraction
+- silt_fraction
+- sand_fraction
+- soil_organic_carbon
+- soil_water_content
+- karst_fraction
+- irrigated_fraction
+- p_mean
+- frac_snow
+- high_prec_freq
+- high_prec_dur
+- low_prec_freq
+- low_prec_dur
+- glc_pc_s01
+- glc_pc_s02
+- glc_pc_s03
+- glc_pc_s04
+- glc_pc_s05
+- glc_pc_s06
+- glc_pc_s07
+- glc_pc_s08
+- glc_pc_s09
+- glc_pc_s10
+- glc_pc_s11
+- glc_pc_s12
+- glc_pc_s13
+- glc_pc_s14
+- glc_pc_s15
+- glc_pc_s16
+- glc_pc_s17
+- glc_pc_s18
+- glc_pc_s19
+- glc_pc_s20
+- glc_pc_s21
+- glc_pc_s22
+model:
+  type: mtslstm
+  hidden_size: 512          # the donor's width; both branch widths are set explicitly below
+  dropout_token: 0.0        # must stay 0 with a daily_encoder: applied on the parent, outside
+                            # the frozen branch's eval mode
+  dropout_backbone: 0.4     # sub-daily LSTM output only (supervised is [hourly])
+  backbone:
+    type: lstm
+    num_layers: 1
+    dropout: 0.0
+  hidden_size_daily: 512    # frozen donor -- do not change
+  hidden_size_subdaily: 256
+  tokenizer:
+    type: factored
+    static:
+      # This block builds the DONOR's static MLP (one tokenizer spec serves both resolutions), so
+      # it is the donor's, verbatim. The sub-daily side does NOT rebuild it: static_from_encoder
+      # forces its static branch to identity and feeds it the donor's 16-d latent through
+      # transfer.static below -- that is the 32 -> 16 MLP.
+      network: mlp
+      hidden_dims:
+      - 100
+      - 64
+      - 16
+      activation:
+      - tanh
+      - tanh
+      - linear
+      dropout: 0.3
+    dynamic:
+      network: identity
+  daily_encoder:
+    checkpoint: experiments/global/daily/cmal_global/checkpoints/last.pt
+    embed_dim: 16           # on/off flag here; transfer.daily_embed's last width is what counts
+    static_from_encoder: true
+  transfer:
+    # h/c: plain linear downcast 512 -> 256 (no dropout on an LSTM initial state).
+    hidden:
+      hidden_dims:
+      - 256
+      activation:
+      - linear
+    cell:
+      hidden_dims:
+      - 256
+      activation:
+      - linear
+    # static: the donor's frozen 16-d static latent, re-embedded 16 -> 32 -> 16. Only the INPUT is
+    # pinned to the donor (16 = the last entry of tokenizer.static.hidden_dims); the last width is
+    # free -- the sub-daily tokenizer is sized from it.
+    static:
+      hidden_dims:
+      - 32
+      - 16
+      activation:
+      - tanh
+      - linear
+      dropout: 0.2
+    # daily state as a per-step sub-daily feature: 512 -> 128 -> 64 -> 16.
+    daily_embed:
+      hidden_dims:
+      - 128
+      - 32
+      activation:
+      - tanh
+      - linear
+      dropout: 0.2
+  head:
+    type: cmal
+    num_components: 3
+data:
+  data_root: ../workspace/data
+  regions:
+  - camelsh
+  - lamah
+  region_configs:
+    camelsh: configs/regions/camelsh.yaml
+    lamah: configs/regions/lamah.yaml
+  basins_files:
+    train: configs/basins/global_subdaily/global_subdaily_train.txt
+    val: configs/basins/global_subdaily/global_subdaily_val.txt
+    test: configs/basins/global_subdaily/global_subdaily_test.txt
+  splits:
+    # Top-level values are defaults only -- both regions are pinned explicitly below.
+    val:
+    - '2005-01-01'
+    - '2009-12-31'
+    train:
+    - '2010-01-01'
+    - '2019-12-31'
+    test:
+    - '2020-01-01'
+    - '2024-12-31'
+    regions:
+      camelsh:
+        val:
+        - '2005-01-01'
+        - '2009-12-31'
+        train:
+        - '2010-01-01'
+        - '2019-12-31'
+        # 2020 is the ONLY test year the donor also trained on (its camelsh train ends 2020-12-31);
+        # cut the test window to 2021-01-01 if you need a strictly donor-clean 4-year score.
+        test:
+        - '2020-01-01'
+        - '2024-12-31'
+      lamah:
+        # lamah hourly discharge stops at 2017-12-31, so the whole 20-year block sits earlier.
+        val:
+        - '1998-01-01'
+        - '2002-12-31'
+        train:
+        - '2003-01-01'
+        - '2012-12-31'
+        # Same one-year donor overlap as camelsh (its lamah train ends 2013-12-31).
+        test:
+        - '2013-01-01'
+        - '2017-12-31'
+  batch_size: 1024
+  num_workers: 2
+  # Rotating train stride: an epoch is 1/7 of the ~24.5M (gauge, issue hour) windows -- 4 IFS cycles
+  # a day, so double what 00Z/12Z gave -- and 7 epochs cover the index exactly once, nothing
+  # dropped. Measured on a 5060 Ti at 2 cycles: ~1 min per 880k windows, so ~4 min/epoch here plus
+  # ~1.1M unstrided val windows. This and batch_size are the throughput knobs;
+  # val/test are never strided by data.stride -- inference.stride below thins prediction instead.
+  stride: 1
+  # Past-Q gaps are filled + flagged rather than dropping the window (the donor's regime, and the
+  # whole point of the discharge augmentations); forcing NaNs still reject.
+  validator_daily:
+    validation_mode: drop_input_nan_target_forecast
+  validator_hourly:
+    validation_mode: drop_input_nan_target_forecast
+  coherent_masking: true
+  augmentations:
+  # 30% of samples lose the discharge channel entirely, 20% get 30% of its steps NaN'd, 50% are
+  # untouched. Two scoped entries, one per resolution: with coherent_masking on, a daily-only entry
+  # would make the propagation a silent no-op.
+  - feature: discharge
+    resolution: daily
+    p_channel: 0.3
+    p_random: 0.2
+    element_probability: 0.3
+  - feature: discharge
+    resolution: hourly
+    p_channel: 0.3
+    p_random: 0.2
+    element_probability: 0.3
+training:
+  max_epochs: 45
+  check_val_every_n_epoch: 2
+  precision: bf16-mixed
+  optimizer:
+    optimizer:
+      type: adamw
+      lr: 0.0005
+      weight_decay: 1e-4
+      scheduler:
+        type: reduce_on_plateau
+        patience: 2
+        factor: 0.5
+        monitor: val_loss
+  loss:
+    function: cmal_nll
+    weights:
+      hourly: 1.0
+  early_stopping:
+    enabled: true
+    monitor: [val_loss, val_nse_median]
+    mode: [min, max]
+    min_delta: [0.05, 0.003]
+    patience: 4
+  progress_bar: true
+  verbose_validation_every_n: 1
+  augmentations:
+    target_noise:
+      enabled: true
+      sigma: 0.01
+      sigma_abs: 0.0001
+  max_grad_steps_per_epoch: 2048
+
+inference:
+  strategy:
+    kind: point
+  n_aleatoric: 200          # matches the donor; 1000 is pure compute at 24 steps x 2 issue hours
+  # One forecast every 3rd day per issue hour: 5 test years still leave ~1200 samples per
+  # (gauge, horizon), well over the 200 the per-horizon evaluation needs.
+  stride: 3
+  quantile_levels:
+  - 0.05
+  - 0.1
+  - 0.25
+  - 0.5
+  - 0.75
+  - 0.9
+  - 0.95
+evaluation:
+  forecast_type: probabilistic
+  metrics:
+  - nse
+  - kge
+  - persistence_index
+  - coverage_50
+  - coverage_80
+  - coverage_90
+  - crps
