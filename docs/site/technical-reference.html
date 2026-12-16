@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow architecture, configuration, local demo, and API guide.">
+    <meta name="description" content="SAPPHIRE Flow standards and interfaces, configuration, time conventions and the REST API.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Technical reference &amp; API · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css?v=2">
@@ -45,8 +45,8 @@
           <ul>
             <li><a href="#architecture">Architecture</a></li>
             <li><a href="#standards">Standards and interfaces</a></li>
-            <li><a href="#time-conventions">Time conventions</a></li>
             <li><a href="#configuration">Run and configure</a></li>
+            <li><a href="#time-conventions">Time conventions</a></li>
             <li><a href="#api-guide">Connect through the API</a></li>
           </ul>
         </nav>
@@ -83,18 +83,18 @@
 
           <section id="time-conventions" aria-labelledby="time-conventions-heading">
             <h2 id="time-conventions-heading">Time conventions</h2>
-            <p>API timestamps are UTC. A daily value is the mean over a period described by
-              <code>period_definition</code>:</p>
+            <p>API timestamps are UTC. When present, <code>period_definition</code> describes the
+              period each forecast value covers:</p>
             <dl>
               <dt><code>step_seconds</code></dt><dd>Period length, 86400 for a daily model.</dd>
               <dt><code>origin_seconds</code></dt><dd>Offset of the period grid from UTC midnight.
                 A station-local day in UTC+03:00 has an origin of 75600 (21:00 UTC).</dd>
               <dt><code>label</code></dt><dd>Whether <code>valid_times</code> mark the start or the
                 end of each period.</dd>
-              <dt><code>aggregation</code></dt><dd>How values were aggregated, for example <code>mean</code>.</dd>
+              <dt><code>aggregation</code></dt><dd>How values were aggregated over the period: <code>mean</code>, <code>sum</code> or <code>max</code>.</dd>
             </dl>
-            <p>Lead is measured from <code>issued_at</code>. A period can begin before issue, in
-              which case its start lead is negative; report such periods separately in
+            <p>Periods are placed relative to <code>issued_at</code>. A period can begin before
+              issue, giving a negative start lead; report such periods separately in
               verification. A daily mean can smooth a short peak within the period.</p>
           </section>
 
