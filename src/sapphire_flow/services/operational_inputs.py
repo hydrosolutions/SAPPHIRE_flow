@@ -98,6 +98,11 @@ class OperationalInputMetadata:
     # Plan 805 A4b: newest daily-past days taken from ICON (sub-daily path
     # only, 0 to 3); `None` on every daily path.
     icon_filled_days: int | None = None
+    # Plan 805 A10b: past discharge buckets left NaN (CET days, 3 h bins) and
+    # imported hourly means used in the past windows; sub-daily path only.
+    discharge_missing_days: int | None = None
+    discharge_missing_bins: int | None = None
+    discharge_imported_hours: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

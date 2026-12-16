@@ -859,7 +859,9 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   model id, cycle_time = issue, detail by station code): expected members
   (`_expect_shadow_members`: operational members of the model's ACTIVE groups)
   minus stored members, with the member reason/category or
-  `model_failure`/`model_dropped`/`qc_rejected`, and `icon_filled_days`. The group
+  `model_failure`/`model_dropped`/`qc_rejected`, `icon_filled_days` and the A10b
+  `discharge_missing_days`, `discharge_missing_bins`, `discharge_imported_hours`
+  (null on a failed gauge and on a record written before A10b). The group
   loop records twice (`record_assembly` after assembly, `record_run` after the
   store loop); a member never recorded (assembly exception, skipped group) and
   every later exception path stay `model_failure`. Written after the group loop
@@ -895,7 +897,11 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   `cycle_time` by `checked_at`), takes failures as the latest record's gauges
   minus gauge-issues with a stored forecast (reason = the category, else the
   record's reason, `not_stored` for an `ok` without a forecast), takes
-  `icon_filled_days` from the newest `ok` entry, shifts SAP3 valid times by
+  `icon_filled_days` and the three A10b discharge counts from the newest `ok` entry (a
+  record without the counts reads as null: group `gaps_unknown`; `extract shadow
+  --sap3-model-id` prints SAP3 gauge-issues per group `without_discharge_gaps` /
+  `with_discharge_gaps` / `gaps_unknown`, and the merged parquet carries the counts,
+  null on Track B rows), shifts SAP3 valid times by
   `SAP3_VALID_TIME_SHIFT` (+3 h, `--sap3-valid-shift-hours`; A5c may set 0) and
   merges by D7 (Track B issues before the switch, SAP3 from it on, one label;
   a gauge-issue counted twice raises). The watchdog's dead-man (A9, off unless
@@ -936,13 +942,19 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   (`stitch_past_leg`), secondary past weather = stored daily reanalysis plus at most 3
   trailing ICON-filled CET days (`icon_filled_days` on `OperationalInputMetadata`;
   `fill_past_forcing_tail` is NOT used); discharge is never filled (hourly means 5 of 6
-  ten-minute readings, an on-the-hour reading before a gauge's first sub-hourly one is
-  an imported hourly row; 3 of 3 hours per 3 h bin, 23 of 24 per CET day; any absent
-  bucket is `past_discharge`, because the checkpoint's discharge `max_nan` equals its
-  lookback); exactly 21 issuing-cycle members as `name_<k>` columns (numeric order) on
-  both branches; every past bucket required (a hole fails the gauge); both past-target
-  frames carry Int64 `available_at_us:discharge` = bucket stamp + step (epoch us),
-  without which the pinned aquacast silently nulls observed discharge; CET days
+  ten-minute readings; an on-the-hour `manual_import` row, or one before a gauge's first
+  sub-hourly reading, is an imported hourly row that beats the live readings of its
+  hour (split from live rows before any de-duplication, de-duplicated per timestamp and
+  source); 3 of 3 hours per 3 h bin, 23 of 24 per CET day). A bucket that fails its
+  rule stays NaN (Plan 805 A10b): up to `MAX_MISSING_DISCHARGE_BINS` bins and
+  `MAX_MISSING_DISCHARGE_DAYS` days (module constants, placeholder 0 and 0 until A10a
+  sets them), more is `past_discharge` with the counts in the message; the counts
+  travel as `discharge_missing_days`, `discharge_missing_bins`,
+  `discharge_imported_hours` on `OperationalInputMetadata`. Exactly 21 issuing-cycle
+  members as `name_<k>` columns (numeric order) on
+  both branches; both past-target
+  frames carry Int64 `available_at_us:discharge` = bucket stamp + step (epoch us), on
+  NaN rows too, without which the pinned aquacast silently nulls all observed discharge; CET days
   relabelled `D 00:00 UTC`; nothing stamped after the issue is read. Failures: resolved cycle != issue `WEATHER_EXPIRED`
   / `late_icon_cycle`; discharge `MISSING_REQUIRED_TARGET` / `past_discharge`; past
   weather (daily, or any 3 h bin including the stitched hours of issue day D)

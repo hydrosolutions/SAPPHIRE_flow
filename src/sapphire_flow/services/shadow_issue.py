@@ -40,6 +40,9 @@ class ShadowGaugeOutcome:
     reason: ShadowOutcomeReason | GroupMemberInputReason
     detail: InputFailureDetail | None = None
     icon_filled_days: int | None = None
+    discharge_missing_days: int | None = None
+    discharge_missing_bins: int | None = None
+    discharge_imported_hours: int | None = None
 
     def to_json(self) -> dict[str, object]:
         reason = self.reason
@@ -49,7 +52,19 @@ class ShadowGaugeOutcome:
             else reason,
             "detail": self.detail,
             "icon_filled_days": self.icon_filled_days,
+            "discharge_missing_days": self.discharge_missing_days,
+            "discharge_missing_bins": self.discharge_missing_bins,
+            "discharge_imported_hours": self.discharge_imported_hours,
         }
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class DischargeGaps:
+    """Plan 805 A10b counts of one gauge-issue (sub-daily path)."""
+
+    missing_days: int | None = None
+    missing_bins: int | None = None
+    imported_hours: int | None = None
 
 
 def _floor_to_cycle(t: UtcDatetime) -> UtcDatetime:
@@ -91,27 +106,41 @@ def group_member_outcomes(
     results: Collection[StationId] = (),
     stored: Collection[StationId] = (),
     filled_days: Mapping[StationId, int | None] | None = None,
+    discharge_gaps: Mapping[StationId, DischargeGaps] | None = None,
 ) -> dict[StationId, ShadowGaugeOutcome]:
     """One outcome per member: `ok` if stored, else the input issue, else
     `qc_rejected` (rejected or not admitted), `model_failure` (no result at all)
     or `model_dropped` (missing from a partial batch)."""
     by_station = {issue.station_id: issue for issue in issues}
     filled = filled_days or {}
+    gaps = discharge_gaps or {}
 
     def outcome(sid: StationId) -> ShadowGaugeOutcome:
-        days = filled.get(sid)
+        gap = gaps.get(sid, DischargeGaps())
+
+        def made(
+            reason: ShadowOutcomeReason | GroupMemberInputReason,
+            detail: InputFailureDetail | None = None,
+        ) -> ShadowGaugeOutcome:
+            return ShadowGaugeOutcome(
+                reason=reason,
+                detail=detail,
+                icon_filled_days=filled.get(sid),
+                discharge_missing_days=gap.missing_days,
+                discharge_missing_bins=gap.missing_bins,
+                discharge_imported_hours=gap.imported_hours,
+            )
+
         if sid in stored:
-            return ShadowGaugeOutcome(reason="ok", icon_filled_days=days)
+            return made("ok")
         issue = by_station.get(sid)
         if issue is not None:
-            return ShadowGaugeOutcome(
-                reason=issue.reason, detail=issue.detail, icon_filled_days=days
-            )
+            return made(issue.reason, issue.detail)
         if sid in rejected or sid in results:
-            return ShadowGaugeOutcome(reason="qc_rejected", icon_filled_days=days)
+            return made("qc_rejected")
         if not results:
-            return ShadowGaugeOutcome(reason="model_failure", icon_filled_days=days)
-        return ShadowGaugeOutcome(reason="model_dropped", icon_filled_days=days)
+            return made("model_failure")
+        return made("model_dropped")
 
     return {sid: outcome(sid) for sid in member_ids}
 
@@ -210,6 +239,14 @@ class ShadowIssueLedger:
                 results=outcome.results.keys(),
                 stored={sid for sid, result in admitted.items() if result.forecasts},
                 filled_days={sid: m.icon_filled_days for sid, m in metadata.items()},
+                discharge_gaps={
+                    sid: DischargeGaps(
+                        missing_days=m.discharge_missing_days,
+                        missing_bins=m.discharge_missing_bins,
+                        imported_hours=m.discharge_imported_hours,
+                    )
+                    for sid, m in metadata.items()
+                },
             ),
         )
 

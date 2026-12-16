@@ -23,6 +23,7 @@ import pytest
 from sapphire_flow.adapters import forecast_interface as fi_boundary
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services import run_group_forecast as group_service
+from sapphire_flow.services import subdaily_operational_inputs as subdaily
 from sapphire_flow.services.subdaily_operational_inputs import (
     SubdailyInputFailure,
     assemble_subdaily_station_inputs,
@@ -59,6 +60,8 @@ from tests.unit.adapters.test_forecast_interface_adapter_delivery import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sapphire_flow.services.operational_inputs import OperationalInputMetadata
     from sapphire_flow.types.model import StationModelInputs
 
@@ -172,14 +175,19 @@ class _RecordingModel(TwoBranchRecordingModel):
         )
 
 
-def _observation(sid: StationId, stamp: UtcDatetime, value: float) -> Observation:
+def _observation(
+    sid: StationId,
+    stamp: UtcDatetime,
+    value: float,
+    source: ObservationSource = ObservationSource.MEASURED,
+) -> Observation:
     return Observation(
         id=ObservationId(uuid4()),
         station_id=sid,
         timestamp=stamp,
         parameter="discharge",
         value=value,
-        source=ObservationSource.MEASURED,
+        source=source,
         rating_curve_id=None,
         rating_curve_correction_version=None,
         qc_status=QcStatus.QC_PASSED,
@@ -236,6 +244,7 @@ class _World:
     drop_member_hours: frozenset[tuple[int, UtcDatetime]] = frozenset()
     drop_control_cycles: frozenset[UtcDatetime] = frozenset()
     area: float | None = 100.0
+    extra_observations: tuple[Observation, ...] = ()
 
     def observations(self) -> list[Observation]:
         imported = [
@@ -250,7 +259,11 @@ class _World:
             )
             if t not in self.drop_discharge
         ]
-        return imported + readings
+        # the real store returns rows ordered by (timestamp, source)
+        return sorted(
+            [*imported, *readings, *self.extra_observations],
+            key=lambda o: (o.timestamp, o.source.value),
+        )
 
     def control(self) -> list[WeatherForecastRecord]:
         cycles = _hours(
@@ -695,6 +708,223 @@ class TestFailureRules:
             GroupMemberInputReason.MISSING_REQUIRED_TARGET,
             "past_discharge",
         )
+
+
+def _hour_readings(
+    hour_end: UtcDatetime, *, keep: tuple[int, ...] = ()
+) -> frozenset[UtcDatetime]:
+    """The ten-minute stamps of the hour ending at `hour_end` to drop: all six
+    except those `keep` minutes before the end (`keep=(0, 10)` keeps HH:00 and
+    HH:50 of the hour's last ten minutes)."""
+    return frozenset(
+        _utc(hour_end - timedelta(minutes=m)) for m in range(0, 60, 10) if m not in keep
+    )
+
+
+class TestImportedHoursBeatLiveRows:
+    """Plan 805 A10b: `fetch_observations` orders by (timestamp, source), so the
+    live `measured` row at HH:00 sorts after an imported `manual_import` row."""
+
+    _HOUR_END = _utc(_ISSUE - _HOUR)  # 11:00, the hour (10:00, 11:00]
+
+    def _world(self, *, keep_live: tuple[int, ...]) -> _World:
+        """Live readings of the 11:00 hour kept at `keep_live` minutes before
+        the end, plus an imported hourly mean of 12.0 for that hour."""
+        sid = StationId(uuid4())
+        return _World(
+            sid=sid,
+            drop_discharge=_hour_readings(self._HOUR_END, keep=keep_live),
+            extra_observations=(
+                _observation(
+                    sid, self._HOUR_END, 12.0, ObservationSource.MANUAL_IMPORT
+                ),
+            ),
+        )
+
+    def _last_bin(self, world: _World) -> float:
+        inputs, _ = _ok(_assemble(world))
+        return float(inputs.data.past_targets["discharge"][-1])
+
+    def test_imported_hour_replaces_a_live_mean_with_five_readings(self) -> None:
+        # live readings at HH:10..HH:40 and HH:00 (the 11:00 reading): 5 of 6
+        world = self._world(keep_live=(0, 20, 30, 40, 50))
+
+        # bin 09:00-12:00 = hours ending 10, 11, 12 = 6, imported 12, 6
+        assert self._last_bin(world) == pytest.approx((6.0 + 12.0 + 6.0) / 3)
+
+    def test_imported_hour_replaces_a_complete_live_hour(self) -> None:
+        world = self._world(keep_live=(0, 10, 20, 30, 40, 50))
+
+        assert self._last_bin(world) == pytest.approx((6.0 + 12.0 + 6.0) / 3)
+
+    def test_imported_hour_fills_an_hour_the_live_record_lacks(self) -> None:
+        world = self._world(keep_live=(0, 10))  # 2 of 6 live readings: absent
+
+        inputs, metadata = _ok(_assemble(world))
+
+        assert inputs.data.past_targets["discharge"][-1] == pytest.approx(8.0)
+        assert metadata.discharge_missing_bins == 0
+
+    def test_live_wins_where_no_imported_row_exists(self) -> None:
+        assert self._last_bin(_World()) == pytest.approx(6.0)
+
+    def test_imported_hours_are_counted_in_the_past_windows(self) -> None:
+        # default world: hourly import to the seam (11-11 12:00); the windows
+        # start at the 11-06 CET day start (23:00 UTC), so 4 days + 13 hours
+        _, metadata = _ok(_assemble(_World()))
+        assert metadata.discharge_imported_hours == 4 * 24 + 13
+
+        _, with_live_import = _ok(_assemble(self._world(keep_live=(0, 10))))
+        assert with_live_import.discharge_imported_hours == 4 * 24 + 13 + 1
+
+
+class TestTolerantDischargeAssembly:
+    @pytest.fixture
+    def tolerate(self, monkeypatch: pytest.MonkeyPatch) -> Callable[[int, int], None]:
+        def set_bound(days: int, bins: int) -> None:
+            monkeypatch.setattr(subdaily, "MAX_MISSING_DISCHARGE_DAYS", days)
+            monkeypatch.setattr(subdaily, "MAX_MISSING_DISCHARGE_BINS", bins)
+
+        return set_bound
+
+    @staticmethod
+    def _bin_holes(*hours_before_issue: int) -> frozenset[UtcDatetime]:
+        """Every reading of the hours ending N hours before the issue."""
+        return frozenset().union(
+            *(_hour_readings(_utc(_ISSUE - h * _HOUR)) for h in hours_before_issue)
+        )
+
+    @staticmethod
+    def _two_hours_of_a_past_day() -> frozenset[UtcDatetime]:
+        old = _utc(_DAY0 - 4 * _DAY + 5 * _HOUR)
+        return frozenset({old, _utc(old + _HOUR)})
+
+    def test_the_placeholder_bound_keeps_the_old_rule(self) -> None:
+        assert subdaily.MAX_MISSING_DISCHARGE_DAYS == 0
+        assert subdaily.MAX_MISSING_DISCHARGE_BINS == 0
+
+    def test_missing_bins_reach_the_model_as_nan_not_as_values(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(0, 2)
+        # the hours ending 11:00 and 05:00 are absent: bins 09-12 and 03-06
+        world = _World(drop_discharge=self._bin_holes(1, 7))
+
+        inputs, metadata = _ok(_assemble(world))
+
+        values = inputs.data.past_targets["discharge"]
+        assert values.is_nan().to_list() == [
+            False, False, False, False, False, True, False, True
+        ]  # fmt: skip
+        assert values.drop_nans().to_list() == pytest.approx([6.0] * 6)
+        assert (metadata.discharge_missing_bins, metadata.discharge_missing_days) == (
+            2,
+            0,
+        )
+
+    def test_nan_rows_keep_their_availability_stamp(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(1, 1)
+        world = _World(
+            drop_discharge=self._bin_holes(1) | self._two_hours_of_a_past_day()
+        )
+
+        inputs, _ = _ok(_assemble(world))
+
+        (branch,) = inputs.data.secondary_dynamic
+        for frame, step in (
+            (inputs.data.past_targets, _3H),
+            (branch.past_targets, _DAY),
+        ):
+            assert frame["discharge"].is_nan().sum() == 1
+            expected = [
+                int((t + step).timestamp() * 1_000_000) for t in frame["timestamp"]
+            ]
+            assert frame["available_at_us:discharge"].to_list() == expected
+
+    def test_missing_days_are_counted_and_stay_nan(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(1, 0)
+        world = _World(drop_discharge=self._two_hours_of_a_past_day())
+
+        inputs, metadata = _ok(_assemble(world))
+
+        (branch,) = inputs.data.secondary_dynamic
+        assert branch.past_targets["discharge"].is_nan().sum() == 1
+        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
+            1,
+            0,
+        )
+
+    def test_complete_inputs_report_zero_counts(self) -> None:
+        _, metadata = _ok(_assemble(_World()))
+
+        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
+            0,
+            0,
+        )
+
+    def test_bins_beyond_the_bound_fail_with_the_counts_in_the_message(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(0, 1)
+
+        result = _assemble(_World(drop_discharge=self._bin_holes(1, 7)))
+
+        assert _failure(result) == (
+            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
+            "past_discharge",
+        )
+        assert isinstance(result, SubdailyInputFailure)
+        assert "2 3 h bins (bound 1)" in result.message
+        assert "0 CET days (bound 0)" in result.message
+
+    def test_days_beyond_the_bound_fail_with_the_counts_in_the_message(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(1, 1)
+        holes = frozenset(
+            _utc(_DAY0 - d * _DAY + h * _HOUR) for d in (3, 4) for h in (5, 6)
+        )
+
+        result = _assemble(_World(drop_discharge=holes))
+
+        assert _failure(result)[1] == "past_discharge"
+        assert isinstance(result, SubdailyInputFailure)
+        assert "2 CET days (bound 1)" in result.message
+
+    def test_a_gauge_beyond_the_bound_fails_alone_and_the_group_runs(
+        self, tolerate: Callable[[int, int], None]
+    ) -> None:
+        tolerate(0, 1)
+        good = _World(code="2009")
+        gappy = _World(code="2056", drop_discharge=self._bin_holes(1))  # in bound
+        broken = _World(code="2099", drop_discharge=self._bin_holes(1, 7))
+        adapter, model = _adapter({w.sid: w.code for w in (good, gappy, broken)})
+
+        outcome = _group_outcome([good, gappy, broken], adapter)
+
+        assert [
+            (i.station_id, i.reason, i.detail) for i in outcome.unavailable_members
+        ] == [
+            (
+                broken.sid,
+                GroupMemberInputReason.MISSING_REQUIRED_TARGET,
+                "past_discharge",
+            )
+        ]
+        assert outcome.inputs is not None
+        assert set(outcome.inputs.station_ids) == {good.sid, gappy.sid}
+        assert adapter.assess_group_inputs(outcome.inputs) == ()
+        forecasts = adapter.predict_batch(b"artifact", outcome.inputs, random.Random(1))
+        assert set(forecasts) == {good.sid, gappy.sid}
+        assert model.received is not None
+        data = next(iter(model.received.stations["2056"].dynamic[_3H].data.values()))
+        delivered = data.past_known["aquacast"]["discharge"].data
+        assert delivered["available_at_us"].null_count() == 0
+        assert delivered["discharge"].is_nan().sum() == 1
 
 
 class TestNoLeakage:

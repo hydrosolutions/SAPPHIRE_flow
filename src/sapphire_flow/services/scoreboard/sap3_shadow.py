@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 import polars as pl
 
 from sapphire_flow.services.scoreboard.extract import (
+    GAP_COLUMNS,
     ICON_COLUMN,
     shadow_forecasts_to_long,
 )
@@ -50,6 +51,7 @@ FAILURE_COLUMNS: dict[str, pl.DataType | type[pl.DataType]] = {
 _ENTRY_COLUMNS: dict[str, pl.DataType | type[pl.DataType]] = {
     **FAILURE_COLUMNS,
     ICON_COLUMN: pl.Int64,
+    **dict.fromkeys(GAP_COLUMNS, pl.Int64),
 }
 _KEYS = ["station_code", "issue_time_utc"]
 
@@ -86,6 +88,13 @@ def latest_per_issue(
     return [latest[t] for t in sorted(latest)]
 
 
+def _count(entry: dict[str, object], key: str) -> int | None:
+    """An integer count of a SHADOW_ISSUE entry; None when absent (a record
+    written before the key existed) or not an integer."""
+    value = entry.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _entry(
     record: PipelineHealthRecord, code: object, raw: object
 ) -> tuple[object, ...]:
@@ -95,7 +104,6 @@ def _entry(
             "keyed by station code with one object per gauge"
         )
     entry = cast("dict[str, object]", raw)
-    icon = entry.get(ICON_COLUMN)
     detail = entry.get("detail")
     return (
         record.cycle_time,
@@ -103,7 +111,8 @@ def _entry(
         str(entry.get("reason")),
         detail if isinstance(detail, str) else None,
         record.checked_at,
-        icon if isinstance(icon, int) and not isinstance(icon, bool) else None,
+        _count(entry, ICON_COLUMN),
+        *(_count(entry, key) for key in GAP_COLUMNS),
     )
 
 
@@ -152,10 +161,21 @@ def icon_days(entries: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def gap_counts(entries: pl.DataFrame) -> pl.DataFrame:
+    """The A10b discharge counts per gauge-issue from the newest `ok` entry
+    (`entries` newest first); null for a record written before they existed."""
+    return (
+        entries.filter(pl.col("reason") == OK_REASON)
+        .unique(subset=_KEYS, keep="first", maintain_order=True)
+        .select(*_KEYS, *GAP_COLUMNS)
+    )
+
+
 def sap3_shadow_forecasts(
     sap3_long: pl.DataFrame,
     icons: pl.DataFrame,
     *,
+    gaps: pl.DataFrame | None = None,
     model: str,
     shift: timedelta,
 ) -> tuple[pl.DataFrame, int]:
@@ -163,14 +183,25 @@ def sap3_shadow_forecasts(
     moved by `shift` to the END convention, `icon_filled_days` joined, source
     `shadow` and one model label. The shadow view then refuses any step but 3 h
     (a daily table) and any first valid time but issue + 3 h. Gauge-issues with
-    no `icon_filled_days` are left out; their count is returned."""
-    joined = parse_forecast_table(
-        sap3_long.with_columns(
-            pl.col("valid_time_utc") + shift,
-            pl.lit(SHADOW_SOURCE).alias("source"),
-            pl.lit(model).alias("model"),
+    no `icon_filled_days` are left out; their count is returned. `gaps`
+    (`gap_counts`) adds the A10b discharge counts, null when absent."""
+    no_gaps = pl.DataFrame(
+        schema={
+            **{k: _ENTRY_COLUMNS[k] for k in _KEYS},
+            **dict.fromkeys(GAP_COLUMNS, pl.Int64),
+        }
+    )
+    joined = (
+        parse_forecast_table(
+            sap3_long.with_columns(
+                pl.col("valid_time_utc") + shift,
+                pl.lit(SHADOW_SOURCE).alias("source"),
+                pl.lit(model).alias("model"),
+            )
         )
-    ).join(icons, on=_KEYS, how="left")
+        .join(icons, on=_KEYS, how="left")
+        .join(no_gaps if gaps is None else gaps, on=_KEYS, how="left")
+    )
     unclassified = joined.filter(pl.col(ICON_COLUMN).is_null())
     table = shadow_forecasts_to_long(joined.filter(pl.col(ICON_COLUMN).is_not_null()))
     return table, unclassified.select(_KEYS).unique().height
@@ -228,6 +259,11 @@ def merge_tracks(
     gauge-issue counted twice."""
     before = pl.col("issue_time_utc") < switch_at
     columns = list(sap3.columns)
+    track_b = track_b.with_columns(
+        pl.lit(None, dtype=pl.Int64).alias(c)
+        for c in columns
+        if c not in track_b.columns
+    )
     forecasts = pl.concat(
         [
             track_b.filter(before).select(columns).cast(sap3.schema),
@@ -244,3 +280,39 @@ def merge_tracks(
     )
     _assert_one_source(forecasts, failures)
     return forecasts, failures
+
+
+GAP_GROUPS = ("without_discharge_gaps", "with_discharge_gaps", "gaps_unknown")
+
+
+def discharge_gap_split(sap3: pl.DataFrame) -> pl.DataFrame:
+    """Gauge-issues of the SAP3 table (`sap3_shadow_forecasts`) per group:
+    `without_discharge_gaps` (no NaN day or bin in the past discharge),
+    `with_discharge_gaps`, and `gaps_unknown` (a record without the counts).
+    `imported_hours_issues` counts the gauge-issues of the group with at least
+    one imported hourly mean. Every group is present, with 0 when empty."""
+    days, bins = pl.col("discharge_missing_days"), pl.col("discharge_missing_bins")
+    imported = pl.col("discharge_imported_hours")
+    grouped = (
+        sap3.select(*_KEYS, *GAP_COLUMNS)
+        .unique(subset=_KEYS)
+        .with_columns(
+            pl.when(days.is_null() | bins.is_null())
+            .then(pl.lit(GAP_GROUPS[2]))
+            .when(days + bins > 0)
+            .then(pl.lit(GAP_GROUPS[1]))
+            .otherwise(pl.lit(GAP_GROUPS[0]))
+            .alias("group")
+        )
+        .group_by("group")
+        .agg(
+            pl.len().alias("gauge_issues"),
+            (imported.fill_null(0) > 0).sum().alias("imported_hours_issues"),
+        )
+    )
+    return (
+        pl.DataFrame({"group": list(GAP_GROUPS)})
+        .join(grouped, on="group", how="left")
+        .with_columns(pl.col("gauge_issues", "imported_hours_issues").fill_null(0))
+        .cast({"gauge_issues": pl.Int64, "imported_hours_issues": pl.Int64})
+    )
