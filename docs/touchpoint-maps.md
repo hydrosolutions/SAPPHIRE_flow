@@ -473,6 +473,22 @@ include them in the task context packet.
   secondary-branch units and features. `train`/`retrain`/`hindcast_batch` still
   refuse any multi-branch model (Plan 806). A past-only branch beside ONE
   future-forced branch stays undeliverable (below).
+- Plan 805 A2c (member-column delivery): a future-known variable reaches FI
+  as its `name_<k>` member columns when the frame has any (they win over a
+  bare `name`, as in `ensemble_fanout._slice_member`), else as the bare
+  column (daily path unchanged, the pinned missing-column `ConfigurationError`
+  stays for non-ENSEMBLE variables). Resolution is by frame content in
+  `_future_columns` (reuses `nwp_coverage.col_matches_feature`); sites:
+  `_future_frame`, `_future_input_series`/`_input_series_from_frame`,
+  `_slice_to_future_steps` (drops a row only when ALL members are null), the
+  `max_nan` gate (worst member, not the sum, under the unchanged key
+  `future_known.<name>`), `_missing_branch_columns` (`name` or `name_k`) and
+  the `_unavailable_ensemble_inputs` pre-check in `_member_problem` (an
+  ENSEMBLE variable with neither column is `INPUTS_UNAVAILABLE`, never a
+  raise). The adapter delivers whatever members exist; "21" is A4b's check.
+  The past leg is untouched. The `name_k` layout is a SAP3 convention pending
+  FI issue #2 (the FI does not define it); the aquacast shim's
+  `_split_members` reads it (`test_forecast_interface_adapter_members.py`).
 - Plan 156 (follow-up): the accepted one-future-forced-plus-past-only shape is
   only constructible, not deliverable — `_station_inputs_from_frames`
   (predict/train time) raises `UnsupportedModelRequirementError` via

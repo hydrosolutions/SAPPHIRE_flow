@@ -74,6 +74,7 @@ from sapphire_flow.exceptions import (
     ModelPredictionFailure,
     UnsupportedModelRequirementError,
 )
+from sapphire_flow.services.nwp_coverage import col_matches_feature
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.ensemble import ForecastEnsemble
 from sapphire_flow.types.enums import (
@@ -100,7 +101,7 @@ from sapphire_flow.types.time_grid import ModelTimeGrid, PeriodLabel, TimeGrid
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from datetime import datetime
 
     from sapphire_flow.types.forcing_track import FeatureFetchHorizons
@@ -608,6 +609,20 @@ class _InputProblem:
     cause: FailureCause
     message: str
     counts: dict[str, int] = field(default_factory=dict[str, int])
+
+
+def _future_columns(columns: Sequence[str], name: str) -> list[str]:
+    """Plan 805 A2c: the value columns delivering future variable ``name``.
+
+    ``name_<k>`` member columns win, in member order (as in
+    ``ensemble_fanout._slice_member``); otherwise the bare column; otherwise
+    none. The ``name_k`` layout is a SAP3 convention pending FI issue #2.
+    """
+    members = sorted(
+        (c for c in columns if c != name and col_matches_feature(c, name)),
+        key=lambda c: int(c[len(name) + 1 :]),
+    )
+    return members or ([name] if name in columns else [])
 
 
 class ForecastInterfaceAdapter:
@@ -1403,11 +1418,7 @@ class ForecastInterfaceAdapter:
                 over_tolerance[f"past_known.{name}"] = missing_count
 
         for name, tolerance in future_tolerances.items():
-            frame = self._frame_with_column(
-                name=name,
-                frames=(("future_dynamic", future_dynamic),),
-                temporality="future_known",
-            )
+            frame = self._future_frame(name=name, future_dynamic=future_dynamic)
             # Plan 151 T6 (D9): slice to THIS variable's own declared
             # `future_steps` before counting — a short-horizon feature must
             # not be evaluated over the whole (possibly longer, D5/D26)
@@ -1428,7 +1439,12 @@ class ForecastInterfaceAdapter:
                 frame = self._slice_to_future_steps(
                     frame=frame, name=name, future_steps=future_steps_by_name[name]
                 )
-            missing_count = self._missing_value_count(frame=frame, name=name)
+            # Plan 805 A2c: the worst member (not the sum) is the count; a bare
+            # column is its own single "member".
+            missing_count = max(
+                self._missing_value_count(frame=frame, name=column)
+                for column in _future_columns(frame.columns, name)
+            )
             if missing_count > tolerance:
                 over_tolerance[f"future_known.{name}"] = missing_count
 
@@ -1644,6 +1660,15 @@ class ForecastInterfaceAdapter:
         self, inputs: GroupModelInputs, station_id: StationId
     ) -> _InputProblem | None:
         data = inputs.for_station(station_id)
+        if unavailable := self._unavailable_ensemble_inputs(
+            inputs.time_step, data.future_dynamic
+        ):
+            return _InputProblem(
+                reason=GroupMemberInputReason.INPUTS_UNAVAILABLE,
+                cause=FailureCause.INPUT_DATA,
+                message="no bare or member column for ensemble input(s): "
+                + ", ".join(unavailable),
+            )
         over_tolerance = self._variables_over_nan_tolerance(
             past_targets=data.past_targets,
             past_dynamic=data.past_dynamic,
@@ -1662,6 +1687,21 @@ class ForecastInterfaceAdapter:
                 counts=over_tolerance,
             )
         return self._secondary_branch_problem(data, inputs.issue_time, station_id)
+
+    def _unavailable_ensemble_inputs(
+        self, time_step: timedelta, future_dynamic: pl.DataFrame
+    ) -> list[str]:
+        """Plan 805 A2c: ENSEMBLE future variables with neither a bare nor a
+        member column. A failure the gauge is excluded for, never a raise (FI:
+        anticipated failure is returned); non-ENSEMBLE variables keep the
+        pinned ``_frame_with_column`` ConfigurationError."""
+        return sorted(
+            name
+            for _, variables in self._future_known_for_time_step(time_step)
+            for name, variable in variables.items()
+            if variable.ensemble_mode is FIEnsembleMode.ENSEMBLE
+            and not _future_columns(future_dynamic.columns, name)
+        )
 
     def _secondary_branch_problem(
         self,
@@ -1733,12 +1773,16 @@ class ForecastInterfaceAdapter:
             *(frames.past_dynamic.columns if frames.past_dynamic.height else ()),
             *(frames.past_targets.columns if frames.past_targets.height else ()),
         }
-        have_future = set(
-            frames.future_dynamic.columns if frames.future_dynamic.height else ()
+        future_columns = (
+            frames.future_dynamic.columns if frames.future_dynamic.height else []
         )
-        return sorted(
-            [*(past - have_past), *(branch.future_dynamic_features - have_future)]
-        )
+        # A future variable is present as a bare column or as `name_k` members.
+        missing_future = {
+            name
+            for name in branch.future_dynamic_features
+            if not _future_columns(future_columns, name)
+        }
+        return sorted([*(past - have_past), *missing_future])
 
     @staticmethod
     def _off_grid_stamp(branch: BranchRequirement, frames: BranchFrames) -> str | None:
@@ -2295,11 +2339,7 @@ class ForecastInterfaceAdapter:
         forcing_route: ForcingRoute = ForcingRoute.LEGACY_SUPERSET,
     ) -> dict[str, dict[str, InputSeries]]:
         def _series_frame(name: str, variable: FutureKnownVariable) -> pl.DataFrame:
-            frame = self._frame_with_column(
-                name=name,
-                frames=(("future_dynamic", future_dynamic),),
-                temporality="future_known",
-            )
+            frame = self._future_frame(name=name, future_dynamic=future_dynamic)
             if forcing_route is ForcingRoute.PER_TRACK:
                 frame = self._slice_to_future_steps(
                     frame=frame, name=name, future_steps=variable.future_steps
@@ -2311,7 +2351,7 @@ class ForecastInterfaceAdapter:
             for product, variables in spec.future_known.items()
             if (
                 product_inputs := {
-                    name: self._input_series_from_frame(
+                    name: self._future_input_series(
                         frame=_series_frame(name, variable),
                         name=name,
                         unit=variable.unit,
@@ -2353,8 +2393,15 @@ class ForecastInterfaceAdapter:
         superset route never calls it."""
         if "timestamp" not in frame.columns:
             return frame
+        # Plan 805 A2c: with member columns a row is structural only when ALL
+        # of them are null (a bare column is its own single member).
         return (
-            frame.filter(pl.col(name).is_not_null())
+            frame.filter(
+                pl.any_horizontal(
+                    pl.col(column).is_not_null()
+                    for column in _future_columns(frame.columns, name)
+                )
+            )
             .sort("timestamp")
             .head(future_steps)
         )
@@ -2381,6 +2428,16 @@ class ForecastInterfaceAdapter:
             availability_column=f"available_at_us:{name}",
         )
 
+    def _future_input_series(
+        self, *, frame: pl.DataFrame, name: str, unit: Unit
+    ) -> InputSeries:
+        return self._input_series_from_frame(
+            frame=frame,
+            name=name,
+            unit=unit,
+            value_columns=_future_columns(frame.columns, name),
+        )
+
     def _input_series_from_frame(
         self,
         *,
@@ -2388,18 +2445,31 @@ class ForecastInterfaceAdapter:
         name: str,
         unit: Unit,
         availability_column: str | None = None,
+        value_columns: list[str] | None = None,
     ) -> InputSeries:
         if "timestamp" not in frame.columns:
             raise ConfigurationError(
                 f"missing timestamp column for ForecastInterface input {name!r}"
             )
-        columns: list[str | pl.Expr] = ["timestamp", name]
+        columns: list[str | pl.Expr] = ["timestamp", *(value_columns or [name])]
         if availability_column is not None:
             columns.append(
                 _availability_expr(frame, availability_column).alias("available_at_us")
             )
         data = frame.select(columns).rename({"timestamp": "datetime"})
         return InputSeries(unit=unit, data=data.sort("datetime"))
+
+    def _future_frame(self, *, name: str, future_dynamic: pl.DataFrame) -> pl.DataFrame:
+        """``future_dynamic`` if it carries ``name`` as a bare or ``name_k``
+        member column (Plan 805 A2c); otherwise the pinned missing-column
+        ConfigurationError."""
+        if _future_columns(future_dynamic.columns, name):
+            return future_dynamic
+        return self._frame_with_column(
+            name=name,
+            frames=(("future_dynamic", future_dynamic),),
+            temporality="future_known",
+        )
 
     def _frame_with_column(
         self,
