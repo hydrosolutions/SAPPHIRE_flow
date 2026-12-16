@@ -59,8 +59,8 @@ publication routes do; single tenant at MVP), filtered to the Administrator's te
 Audit export (A3): `scripts/export-admin-audit.sh` runs hourly and copies `python -m
 sapphire_flow.cli.export_admin_audit` output off the host (rsync to `AUDIT_EXPORT_DEST`, held in the host
 environment, never the repo). It runs in `prefect-worker-backup`, the only container whose login
-(`sapphire_backup`, read-only) can read `audit_log`; `sapphire_api` and `sapphire_worker` stay INSERT-only, no
-grant changes. Content: grant changes, disables, ended corrections (with the paired ADDED half) and withdrawals,
+(`sapphire_backup`, read-only) holds a read-only login; `sapphire_api` and `sapphire_worker` can also SELECT
+`audit_log` (INSERT+SELECT, never UPDATE/DELETE; verified in the A4 rehearsal), no grant changes. Content: grant changes, disables, ended corrections (with the paired ADDED half) and withdrawals,
 with user and station ids and reason text, no secrets: the destination must be access-restricted and encrypted.
 Recovery point: up to one hour of in-app changes. Replay (runbook section 6): disables, then revokes; ended
 corrections and withdrawals are listed for an Administrator, since no host command can redo them. Not undoable:

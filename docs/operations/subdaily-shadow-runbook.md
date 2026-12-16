@@ -220,7 +220,7 @@ Then score as above with `--shadow-failures $W/failures_merged.parquet` (the mer
 Track B heartbeat covers only issues before it: leave `--shadow-heartbeat` out for windows past the switch. SAP3 rows
 are moved +3 h to the END stamp (`--sap3-valid-shift-hours`, default 3; A5c checks the stored stamp on the first manual
 issue and sets 0 if it is END already; a wrong value is refused). `SAP3 gauge-issues without icon_filled_days,
-excluded: N` counts stored forecasts with no `ok` entry in any `SHADOW_ISSUE` record of their issue (they are neither scored nor failures); `6 h issues without a SHADOW_ISSUE record: N <issues>` lists nominal issues after the switch with no record at all (a missed run); failures with
+excluded: N` counts stored forecasts with no `ok` entry in any `SHADOW_ISSUE` record of their issue (they are neither scored nor failures); `SAP3 gauge-issues without_discharge_gaps / with_discharge_gaps / gaps_unknown: N (with imported hourly means: M)` splits the stored SAP3 gauge-issues by the A10b counts (a gap = a NaN CET day or 3 h bin in the past discharge; `gaps_unknown` = a record written before the counts existed), and the merged parquet carries the three count columns (null on Track B rows); `6 h issues without a SHADOW_ISSUE record: N <issues>` lists nominal issues after the switch with no record at all (a missed run); failures with
 reason `not_stored` are gauges a record calls `ok` without a current stored forecast. For the 7-day A-versus-B
 comparison run once with `--switch-at` before the window (all SAP3) and once without the SAP3 options (all Track B).
 

@@ -318,9 +318,11 @@ def _merge_sap3(
         if args.sap3_valid_shift_hours is None
         else timedelta(hours=args.sap3_valid_shift_hours)
     )
+    entries = sap3_shadow.issue_entries(selected)
     sap3_table, unclassified = sap3_shadow.sap3_shadow_forecasts(
         sap3_long,
-        sap3_shadow.icon_days(sap3_shadow.issue_entries(selected)),
+        sap3_shadow.icon_days(entries),
+        gaps=sap3_shadow.gap_counts(entries),
         model=model_id,
         shift=shift,
     )
@@ -338,9 +340,15 @@ def _merge_sap3(
         model=model_id,
     )
     failures.write_parquet(args.failures_output)
+    split = sap3_shadow.discharge_gap_split(sap3_table)
     sys.stdout.write(
         f"SAP3 gauge-issues without icon_filled_days, excluded: {unclassified}\n"
-        f"SAP3 6 h issues without a SHADOW_ISSUE record: {len(missing)}"
+        + "".join(
+            f"SAP3 gauge-issues {r['group']}: {r['gauge_issues']} "
+            f"(with imported hourly means: {r['imported_hours_issues']})\n"
+            for r in split.iter_rows(named=True)
+        )
+        + f"SAP3 6 h issues without a SHADOW_ISSUE record: {len(missing)}"
         + "".join(f" {t:%Y-%m-%d %H}Z" for t in missing[:10])
         + (" ..." if len(missing) > 10 else "")
         + "\n"
@@ -351,6 +359,9 @@ def _merge_sap3(
         sap3_issues=len(sap3_shadow.latest_per_issue(selected)),
         sap3_rows=sap3_table.height,
         sap3_unclassified=unclassified,
+        sap3_gauge_issues_by_gap_group=dict(
+            split.select("group", "gauge_issues").iter_rows()
+        ),
         failures=failures.height,
         sap3_issues_without_record=len(missing),
         valid_shift_hours=shift.total_seconds() / 3600,

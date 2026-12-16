@@ -529,6 +529,47 @@ class TestShadowSap3Merge:
         )
         assert sap3_failed["station_code"].to_list() == ["E"]
 
+    def test_issues_with_and_without_discharge_gaps_are_reported_apart(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        self._fake_db(
+            monkeypatch,
+            detail={
+                "A": {
+                    "reason": "ok",
+                    "detail": None,
+                    "icon_filled_days": 3,
+                    "discharge_missing_days": 1,
+                    "discharge_missing_bins": 2,
+                    "discharge_imported_hours": 7,
+                },
+            },
+        )
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        out = tmp_path / "shadow.parquet"
+        scoreboard.main(
+            [
+                "extract", "shadow", "--shadow-dir", str(d), "--output", str(out),
+                "--sap3-model-id", self.MODEL_ID,
+                "--switch-at", "2026-08-01T06:00:00",
+                "--end", "2026-08-02T00:00:00",
+                "--failures-output", str(tmp_path / "failures.parquet"),
+            ]
+        )  # fmt: skip
+        printed = capsys.readouterr().out
+        assert "gauge-issues without_discharge_gaps: 0 " in printed
+        assert (
+            "gauge-issues with_discharge_gaps: 1 (with imported hourly means: 1)"
+            in printed
+        )
+        sap3_rows = pl.read_parquet(out).filter(pl.col("issue_time_utc") == at(9))
+        assert sap3_rows.select(
+            "discharge_missing_days", "discharge_missing_bins"
+        ).unique().rows() == [(1, 2)]
+
     def test_issues_without_a_record_are_printed(
         self,
         tmp_path: Path,

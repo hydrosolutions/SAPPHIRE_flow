@@ -390,7 +390,10 @@ class PipelineCheckType(Enum):
         # daily heartbeat writer). `subject` = model id, `cycle_time` = the
         # nominal issue (= the forecasts' `issued_at`). `detail` is keyed by
         # station code, one entry per expected member (operational members of
-        # the model's ACTIVE groups): `{"reason", "detail", "icon_filled_days"}`
+        # the model's ACTIVE groups): `{"reason", "detail", "icon_filled_days",
+        # "discharge_missing_days", "discharge_missing_bins",
+        # "discharge_imported_hours"}` (the last three: Plan 805 A10b, null
+        # when unknown; a record without them still reads)
         # with `reason` = `ok`, a `GroupMemberInputReason` value, `model_failure`,
         # `model_dropped`, `qc_rejected` or `nwp_fetch_failed` (written before
         # the NWP-abort raise), `detail` = the input category or null. OK iff
@@ -5473,7 +5476,11 @@ stamp + step, UTC epoch microseconds).
 adapter's NaN-gate issues from their `past_known.*` / `future_known.*` count keys);
 every daily path keeps `None`. `OperationalInputMetadata.icon_filled_days: int | None =
 None` carries the number (0 to 3) of newest daily-past days taken from ICON on that
-path only.
+path only. Plan 805 A10b adds `discharge_missing_days`, `discharge_missing_bins` and
+`discharge_imported_hours` (`int | None = None`, same path only): past discharge
+CET days and 3 h bins left NaN (never filled), and the imported hourly end-stamps in
+(earliest past-window start, issue], counted whether or not their bucket then passed
+(this includes the first live hour when a gauge's first live row sits exactly on the hour).
 
 ### Forecast combination service
 

@@ -4,12 +4,14 @@ Primary branch, 3-hourly: past weather is the stitched ICON control leg (never
 reanalysis), future weather the issuing ICON cycle's 21 members. Secondary
 branch, fixed-CET days (UTC+1): past weather is the stored daily reanalysis, its
 1 to 3 newest missing days built from the stitched ICON control leg. Discharge
-is never filled: hourly means (5 of 6 ten-minute readings; an imported hourly
-row is one complete hour), 3 of 3 hours per 3 h bin, 23 of 24 per CET day.
-Every past bucket is required; a hole fails the gauge. Observed discharge
-carries ``available_at_us:discharge`` (bucket stamp + step, epoch us): the
-pinned aquacast nulls observed values without it. Nothing stamped after the
-issue is read.
+is never filled or interpolated: hourly means (5 of 6 ten-minute readings; an
+imported hourly row is one complete hour and beats the live readings of its
+hour), 3 of 3 hours per 3 h bin, 23 of 24 per CET day. A bucket that fails its
+rule stays NaN; up to ``MAX_MISSING_DISCHARGE_BINS`` bins and
+``MAX_MISSING_DISCHARGE_DAYS`` days may be NaN (Plan 805 A10b), more fails the
+gauge. Observed discharge carries ``available_at_us:discharge`` (bucket stamp +
+step, epoch us) on NaN rows too: the pinned aquacast nulls all observed values
+without it. Nothing stamped after the issue is read.
 
 A CET day is bucketed at its START (D-1 23:00 UTC) and relabelled ``D 00:00
 UTC``, the label aquacast and the M3/Track B scripts use. Every anticipated
@@ -36,7 +38,7 @@ from sapphire_flow.services.operational_inputs import (
     load_warm_up_state,
     raw_forcing_to_dataframe,
 )
-from sapphire_flow.services.scoreboard.align import hourly_truth
+from sapphire_flow.services.scoreboard.align import ceil_hours, hourly_truth
 from sapphire_flow.services.subdaily_resample import (
     CET_DAY_GRID,
     HOUR,
@@ -49,7 +51,7 @@ from sapphire_flow.services.subdaily_resample import (
     stitch_past_leg,
 )
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import AggregationMethod
+from sapphire_flow.types.enums import AggregationMethod, ObservationSource
 from sapphire_flow.types.forecast_evidence import StationSourceEvidence
 from sapphire_flow.types.group_input import GroupMemberInputReason
 from sapphire_flow.types.model import (
@@ -82,6 +84,10 @@ if TYPE_CHECKING:
 N_ICON_MEMBERS = 21
 MAX_ICON_FILLED_DAYS = 3
 MIN_READINGS_PER_HOUR = 5
+# Plan 805 A10b gap bound for the past discharge, set after A10a (the sensitivity
+# measurement has not run): 0 and 0 is the old rule (any absent bucket fails).
+MAX_MISSING_DISCHARGE_DAYS = 0
+MAX_MISSING_DISCHARGE_BINS = 0
 
 _DAY = timedelta(days=1)
 # CET bucket start (D-1 23:00 UTC) to the aquacast label (D 00:00 UTC).
@@ -152,7 +158,7 @@ def assemble_subdaily_station_inputs(
     ]
     up_to_issue = ensure_utc(issue + timedelta(microseconds=1))
 
-    # --- discharge: never filled; any absent bucket fails the gauge ---
+    # --- discharge: never filled; absent buckets stay NaN up to the A10b bound ---
     observations = obs_store.fetch_observations(
         station_id=station_id,
         parameter="discharge",
@@ -160,19 +166,30 @@ def assemble_subdaily_station_inputs(
         end=up_to_issue,
         qc_status=MODEL_INPUT_QC_STATUSES,
     )
-    hourly_q = end_to_start(_hourly_discharge(observations))
+    hourly, imported = _hourly_discharge(observations)
+    hourly_q = end_to_start(hourly)
     q_bins = complete_bucket_resample(
         hourly_q, THREE_HOUR_GRID.step, phase=THREE_HOUR_GRID.phase, rule=_DISCHARGE_3H
     )
     q_days = complete_bucket_resample(
         hourly_q, CET_DAY_GRID.step, phase=CET_DAY_GRID.phase, rule=_DISCHARGE_DAY
     )
-    if missing := _absent(q_bins, past_bins) + _absent(q_days, past_days):
+    missing_bins = _absent(q_bins, past_bins)
+    missing_days = _absent(q_days, past_days)
+    if (
+        len(missing_bins) > MAX_MISSING_DISCHARGE_BINS
+        or len(missing_days) > MAX_MISSING_DISCHARGE_DAYS
+    ):
         return _fail(
             GroupMemberInputReason.MISSING_REQUIRED_TARGET,
             "past_discharge",
-            f"{len(missing)} discharge buckets incomplete, first {min(missing)}",
+            f"{len(missing_days)} CET days (bound {MAX_MISSING_DISCHARGE_DAYS}) and "
+            f"{len(missing_bins)} 3 h bins (bound {MAX_MISSING_DISCHARGE_BINS}) "
+            f"of the past discharge incomplete, first "
+            f"{min(missing_days + missing_bins)}",
         )
+    window_start = min(past_bins[0], past_days[0])
+    imported_hours = sum(window_start < t <= issue for t in imported)
 
     # --- past weather: stitched control leg; daily reanalysis + capped fill ---
     control = weather_forecast_store.fetch_lookback(
@@ -313,6 +330,9 @@ def assemble_subdaily_station_inputs(
         nwp_age_hours=max(0.0, (now - issue).total_seconds() / 3600.0),
         observation_qc_coverage=classify_observation_qc_coverage(observations),
         icon_filled_days=filled_days,
+        discharge_missing_days=len(missing_days),
+        discharge_missing_bins=len(missing_bins),
+        discharge_imported_hours=imported_hours,
     )
     return inputs, metadata
 
@@ -408,38 +428,64 @@ def _with_availability(frame: pl.DataFrame, step: timedelta) -> pl.DataFrame:
     )
 
 
-def _hourly_discharge(observations: Sequence[Observation]) -> pl.DataFrame:
-    """End-stamped hourly means. Readings before the first sub-hourly one that
-    sit on the hour are imported hourly rows (Plan 805 A6 loads them only
-    before a gauge's first live row): each is one complete hour. Every other
-    reading counts under the 5-of-6 rule (`scoreboard.align.hourly_truth`)."""
+def _hourly_discharge(
+    observations: Sequence[Observation],
+) -> tuple[pl.DataFrame, list[UtcDatetime]]:
+    """End-stamped hourly means and the stamps of the imported hours among them.
+
+    An on-the-hour row is an imported hourly mean (one complete hour) when its
+    source is `MANUAL_IMPORT`, or when it lies before the first sub-hourly
+    reading (Plan 805 A6 stores those as `MEASURED`). Imported rows are split
+    from live readings before any de-duplication, which is per (timestamp,
+    source): an imported hour replaces the live-derived mean of its hour, and
+    that hour's live readings (the 10 minute readings in (hour - 1 h, hour])
+    do not count towards the 5-of-6 rule. Every other reading counts under the
+    5-of-6 rule (`scoreboard.align.hourly_truth`)."""
     frame = (
         pl.DataFrame(
             {
                 "timestamp": [o.timestamp for o in observations],
                 "value": [o.value for o in observations],
+                "manual": [
+                    o.source is ObservationSource.MANUAL_IMPORT for o in observations
+                ],
             },
-            schema={"timestamp": _TS, "value": pl.Float64},
+            schema={"timestamp": _TS, "value": pl.Float64, "manual": pl.Boolean},
         )
         .filter(pl.col("value").is_finite())
-        .unique(subset="timestamp", keep="last")
+        .unique(subset=["timestamp", "manual"], keep="last", maintain_order=True)
     )
     on_hour = pl.col("timestamp") == pl.col("timestamp").dt.truncate("1h")
     first_live = frame.filter(~on_hour)["timestamp"].min()
-    imported = (
-        on_hour if first_live is None else on_hour & (pl.col("timestamp") < first_live)
+    imported_rule = on_hour & (
+        pl.col("manual")
+        if first_live is None
+        else pl.col("manual") | (pl.col("timestamp") < first_live)
     )
-    readings = frame.filter(~imported).with_columns(pl.lit("").alias("station_code"))
-    means = hourly_truth(readings, min_readings=MIN_READINGS_PER_HOUR)
-    return pl.concat(
+    # An imported hour held under both sources: the MANUAL_IMPORT row wins.
+    imported = (
+        frame.filter(imported_rule)
+        .sort("manual", descending=True, maintain_order=True)
+        .unique(subset="timestamp", keep="first", maintain_order=True)
+        .select("timestamp", pl.col("value").alias("discharge"))
+    )
+    live = (
+        frame.filter(~imported_rule)
+        .unique(subset="timestamp", keep="last", maintain_order=True)
+        .filter(~ceil_hours("timestamp", 1).is_in(imported["timestamp"].implode()))
+        .select("timestamp", "value", pl.lit("").alias("station_code"))
+    )
+    means = hourly_truth(live, min_readings=MIN_READINGS_PER_HOUR)
+    hourly = pl.concat(
         [
-            frame.filter(imported).rename({"value": "discharge"}),
+            imported,
             means.select(
                 pl.col("valid_time_utc").alias("timestamp"),
                 pl.col("truth").alias("discharge"),
             ),
         ]
     ).sort("timestamp")
+    return hourly, [ensure_utc(t) for t in imported["timestamp"].to_list()]
 
 
 def _daily_past_weather(

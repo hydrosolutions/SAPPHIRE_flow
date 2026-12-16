@@ -383,6 +383,110 @@ class TestSweepBeforeCheck:
         assert not stale.exists(), "stale dir was not swept before disk check"
 
 
+class TestActiveCycleSweptWhenRefetched:
+    """Plan 805 A5d — a same-cycle directory left by the previous run is deleted by
+    _fetch_grib_files anyway, so the tripwire must not count it as used space."""
+
+    _ACTIVE = _CYCLE.strftime("%Y%m%dT%H%M")
+
+    def _adapter(
+        self, tmp_path: Path, *, cleanup_scratch_on_fetch: bool
+    ) -> MeteoSwissNwpAdapter:
+        client = httpx.Client(
+            transport=_published_transport(), base_url="https://dummy"
+        )
+        return MeteoSwissNwpAdapter(
+            stac_base_url=_STAC_BASE,
+            stac_collection=_STAC_COLLECTION,
+            scratch_path=tmp_path,
+            http_client=client,
+            disk_guard_enabled=True,
+            cleanup_scratch_on_fetch=cleanup_scratch_on_fetch,
+        )
+
+    def _free_depends_on(
+        self, monkeypatch: pytest.MonkeyPatch, *dirs: Path, free_with_gb: float
+    ) -> None:
+        """Report `free_with_gb` while any of `dirs` exists, 50 GB once all are gone."""
+
+        def _usage(_path: object) -> Any:
+            free = int((free_with_gb if any(d.exists() for d in dirs) else 50.0) * _GB)
+            return _DiskUsage(total=100 * _GB, used=100 * _GB - free, free=free)
+
+        monkeypatch.setattr(meteoswiss_nwp.shutil, "disk_usage", _usage)
+
+    def test_same_cycle_dir_does_not_trip_soft_limit_when_refetched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        active = tmp_path / self._ACTIVE
+        active.mkdir()
+        (active / "previous_run.grib2").write_bytes(b"x" * 1024)
+        self._free_depends_on(monkeypatch, active, free_with_gb=1.0)  # soft breach
+        adapter = self._adapter(tmp_path, cleanup_scratch_on_fetch=True)
+        fetched: list[Path] = []
+
+        def _fetch(_cycle: object, scratch_dir: Path | None = None) -> list[Path]:
+            fetched.append(scratch_dir or tmp_path)
+            raise exceptions.AdapterError("stop after fetch")
+
+        monkeypatch.setattr(adapter, "_fetch_grib_files", _fetch)
+        with pytest.raises(exceptions.AdapterError, match="stop after fetch"):
+            adapter.fetch_forecasts([], _CYCLE)
+        assert fetched == [active]
+
+    def test_same_cycle_dir_is_kept_when_cleanup_is_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        active = tmp_path / self._ACTIVE
+        active.mkdir()
+        (active / "previous_run.grib2").write_bytes(b"x" * 1024)
+        _patch_free_gb(monkeypatch, 50.0)
+        adapter = self._adapter(tmp_path, cleanup_scratch_on_fetch=False)
+        seen: list[bool] = []
+
+        def _fetch(_cycle: object, scratch_dir: Path | None = None) -> list[Path]:
+            seen.append((active / "previous_run.grib2").exists())
+            raise exceptions.AdapterError("stop after fetch")
+
+        monkeypatch.setattr(adapter, "_fetch_grib_files", _fetch)
+        with pytest.raises(exceptions.AdapterError, match="stop after fetch"):
+            adapter.fetch_forecasts([], _CYCLE)
+        assert seen == [True]
+
+    def test_other_cycle_dirs_are_still_swept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = tmp_path / "20260101T0000"
+        other.mkdir()
+        (other / "leftover.grib2").write_bytes(b"x")
+        self._free_depends_on(monkeypatch, other, free_with_gb=1.0)
+        adapter = self._adapter(tmp_path, cleanup_scratch_on_fetch=True)
+        monkeypatch.setattr(adapter, "_parse_grib_files", lambda _f: _boom_returns())
+        with contextlib.suppress(exceptions.AdapterError):
+            adapter.fetch_forecasts([], _CYCLE)
+        assert not other.exists()
+
+    @pytest.mark.parametrize(
+        ("free_gb", "error"),
+        [
+            (0.1, exceptions.DiskHardLimitError),
+            (1.0, exceptions.DiskSoftLimitError),
+        ],
+    )
+    def test_genuinely_full_disk_still_raises_with_same_cycle_dir(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        free_gb: float,
+        error: type[exceptions.AdapterError],
+    ) -> None:
+        (tmp_path / self._ACTIVE).mkdir()
+        _patch_free_gb(monkeypatch, free_gb)  # full even after the sweep
+        adapter = self._adapter(tmp_path, cleanup_scratch_on_fetch=True)
+        with pytest.raises(error):
+            adapter.fetch_forecasts([], _CYCLE)
+
+
 class TestPreFetchDiskTripwire:
     """D2 — pre-fetch tripwire on ABSOLUTE free-GB (plan defaults 1.5 / 0.5)."""
 

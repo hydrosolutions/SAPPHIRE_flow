@@ -8,7 +8,9 @@ from uuid import uuid4
 import pytest
 
 from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.operational_inputs import OperationalInputMetadata
 from sapphire_flow.services.shadow_issue import (
+    DischargeGaps,
     ShadowGaugeOutcome,
     ShadowIssueLedger,
     group_member_outcomes,
@@ -16,7 +18,12 @@ from sapphire_flow.services.shadow_issue import (
     shadow_issue_time,
 )
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import NwpCycleSource, PipelineHealthStatus
+from sapphire_flow.types.enums import (
+    NwpCycleSource,
+    ObservationQcCoverage,
+    PipelineHealthStatus,
+    WarmUpSource,
+)
 from sapphire_flow.types.group_input import (
     GroupMemberInputIssue,
     GroupMemberInputReason,
@@ -87,6 +94,24 @@ class TestGroupMemberOutcomes:
 
         assert out == {_A: ShadowGaugeOutcome(reason="ok", icon_filled_days=3)}
 
+    def test_stored_member_carries_its_discharge_counts(self) -> None:
+        out = group_member_outcomes(
+            [_A, _B],
+            results={_A},
+            stored={_A},
+            discharge_gaps={
+                _A: DischargeGaps(missing_days=1, missing_bins=2, imported_hours=3)
+            },
+        )
+
+        assert out[_A] == ShadowGaugeOutcome(
+            reason="ok",
+            discharge_missing_days=1,
+            discharge_missing_bins=2,
+            discharge_imported_hours=3,
+        )
+        assert out[_B].discharge_missing_days is None
+
     def test_input_issue_keeps_reason_and_category(self) -> None:
         issue = GroupMemberInputIssue(
             station_id=_A,
@@ -130,9 +155,38 @@ class TestShadowIssueDetail:
         )
 
         assert status is PipelineHealthStatus.OK
+        no_gaps = {
+            "discharge_missing_days": None,
+            "discharge_missing_bins": None,
+            "discharge_imported_hours": None,
+        }
         assert detail == {
-            "2056": {"reason": "ok", "detail": None, "icon_filled_days": 1},
-            "2099": {"reason": "ok", "detail": None, "icon_filled_days": 2},
+            "2056": {"reason": "ok", "detail": None, "icon_filled_days": 1, **no_gaps},
+            "2099": {"reason": "ok", "detail": None, "icon_filled_days": 2, **no_gaps},
+        }
+
+    def test_discharge_counts_are_written_with_the_issue_detail(self) -> None:
+        _, detail = shadow_issue_detail(
+            _CODES,
+            {
+                _A: ShadowGaugeOutcome(
+                    reason="ok",
+                    icon_filled_days=1,
+                    discharge_missing_days=2,
+                    discharge_missing_bins=3,
+                    discharge_imported_hours=40,
+                ),
+                _B: ShadowGaugeOutcome(reason="ok"),
+            },
+        )
+
+        assert detail["2056"] == {  # type: ignore[index]
+            "reason": "ok",
+            "detail": None,
+            "icon_filled_days": 1,
+            "discharge_missing_days": 2,
+            "discharge_missing_bins": 3,
+            "discharge_imported_hours": 40,
         }
 
     def test_one_failed_gauge_is_a_warning_with_the_enum_value(self) -> None:
@@ -152,6 +206,9 @@ class TestShadowIssueDetail:
             "reason": "missing_required_target",
             "detail": "past_discharge",
             "icon_filled_days": None,
+            "discharge_missing_days": None,
+            "discharge_missing_bins": None,
+            "discharge_imported_hours": None,
         }
 
     def test_an_expected_member_without_outcome_is_model_failure(self) -> None:
@@ -244,3 +301,43 @@ class TestShadowIssueLedger:
 
         assert status is PipelineHealthStatus.WARNING
         assert {g["reason"] for g in detail.values()} == {"nwp_fetch_failed"}  # type: ignore[index]
+
+
+class TestRecordRunCarriesDischargeCounts:
+    def test_metadata_counts_reach_the_stored_outcome(self) -> None:
+        from types import SimpleNamespace
+
+        ledger = ShadowIssueLedger(ensure_utc(_utc(17, 6)))
+        model = ModelId("shadow")
+        ledger.expect({model: _CODES})
+        metadata = OperationalInputMetadata(
+            warm_up_source=WarmUpSource.COLD_START,
+            warm_up_state_age_hours=None,
+            observation_staleness_hours=None,
+            nwp_age_hours=0.0,
+            observation_qc_coverage=ObservationQcCoverage.ALL_CHECKED,
+            icon_filled_days=1,
+            discharge_missing_days=2,
+            discharge_missing_bins=1,
+            discharge_imported_hours=5,
+        )
+        outcome = SimpleNamespace(unavailable_members=(), rejected=(), results={_A: 1})
+        admitted = {_A: SimpleNamespace(forecasts=[object()])}
+
+        ledger.record_run(
+            model,
+            [_A, _B],
+            outcome,  # type: ignore[arg-type]
+            admitted,  # type: ignore[arg-type]
+            {_A: metadata},
+        )
+        [(_, _, detail)] = ledger.records()
+
+        assert detail["2056"] == {  # type: ignore[index]
+            "reason": "ok",
+            "detail": None,
+            "icon_filled_days": 1,
+            "discharge_missing_days": 2,
+            "discharge_missing_bins": 1,
+            "discharge_imported_hours": 5,
+        }
