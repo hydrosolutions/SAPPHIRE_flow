@@ -3621,6 +3621,11 @@ preview and publish refuse the Administrator; the writer login, grants and guard
 disable stay reduce-only with a mandatory reason. Verify `tests/integration/db/test_administrator_api.py`,
 `tests/integration/api/test_forecast_publication_api.py` and the matrix in `tests/unit/api/test_security.py`.
 
+Audit export (A3): `cli/export_admin_audit.py` and `scripts/export-admin-audit.sh` (hourly, off-host, backup-worker
+container and `sapphire_backup` login, read-only; no role grant changes). Must-not-change: the event types it
+selects and the ENDED/ADDED pairing, since runbook section 6 replays from them; no secret in the repo
+(`AUDIT_EXPORT_DEST` is host environment). Verify `tests/integration/cli/test_export_admin_audit_pg.py`.
+
 Stage 2 M2-write adds the write routes `POST .../level-correction/records/preview`, `.../records` (add),
 `.../records/{record_id}/end` and `.../records/{record_id}/change` (end plus add, one writer transaction), in
 `api/routes/api_level_correction_write.py` (matrix class HUMAN: `require_human_principal`, then the station

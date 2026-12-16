@@ -11,3 +11,10 @@
 # Format: <UTC time, ISO 8601> | <person / username> | <local user UUID> | <IdP user id (sub)> | <operator handle>
 # Example (delete this line when the first real entry is added):
 # 2026-01-01T00:00:00Z | example.person | 00000000-0000-0000-0000-000000000001 | 00000000-0000-0000-0000-000000000002 | operator-handle
+#
+# Second line type (plan 2026-12-16, A3): a station permission removed with the CLI `revoke`, appended in
+# the same step. It starts with the word REVOKE and is replayed AFTER every disable above, with
+#   python -m sapphire_flow.cli.hydrologists --operator <handle> revoke <local user UUID> <station UUID> <permission>
+# Format: REVOKE <UTC time, ISO 8601> | <person / username> | <local user UUID> | <station UUID> <permission> | <operator handle>
+# Example (delete this line when the first real entry is added):
+# REVOKE 2026-01-01T00:00:00Z | example.person | 00000000-0000-0000-0000-000000000001 | 00000000-0000-0000-0000-000000000003 publish | operator-handle

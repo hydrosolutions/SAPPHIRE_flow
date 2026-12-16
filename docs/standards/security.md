@@ -56,6 +56,17 @@ last-Administrator invariant still holds (rerun the aborted command).
 The admin publications list and its cursor use the global publication sequence (as the existing
 publication routes do; single tenant at MVP), filtered to the Administrator's tenant.
 
+Audit export (A3): `scripts/export-admin-audit.sh` runs hourly and copies `python -m
+sapphire_flow.cli.export_admin_audit` output off the host (rsync to `AUDIT_EXPORT_DEST`, held in the host
+environment, never the repo). It runs in `prefect-worker-backup`, the only container whose login
+(`sapphire_backup`, read-only) can read `audit_log`; `sapphire_api` and `sapphire_worker` stay INSERT-only, no
+grant changes. Content: grant changes, disables, ended corrections (with the paired ADDED half) and withdrawals,
+with user and station ids and reason text, no secrets: the destination must be access-restricted and encrypted.
+Recovery point: up to one hour of in-app changes. Replay (runbook section 6): disables, then revokes; ended
+corrections and withdrawals are listed for an Administrator, since no host command can redo them. Not undoable:
+a withdrawn forecast cannot be republished; data read or published while a correction was active stays as it
+was.
+
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,
 `AUDIENCE`, `JWKS_URL`, `ALGORITHM`, and, while `SAPPHIRE_HUMAN_REQUIRE_MFA` is
