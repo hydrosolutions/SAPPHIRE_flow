@@ -85,6 +85,7 @@ class TestFlow:
             "filled": 1,
             "still_missing": 0,
             "flagged": 0,
+            "unchecked": 0,
             "unjudged": 0,
         }
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -33,18 +34,22 @@ from sapphire_flow.services.bafu_hourly_gap_fill import (
     GapFillReport,
     GaugeStatus,
     RunOutcome,
+    UncheckedPolicy,
     WriteMode,
     fill_hourly_gaps,
 )
 from sapphire_flow.services.tenant_boundary import resolve_tenant_code
 from sapphire_flow.services.write_principal import resolve_flow_run_principal
+from sapphire_flow.store.observation_store import PgObservationStore
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import PipelineCheckType, PipelineHealthStatus
 from sapphire_flow.types.pipeline import PipelineHealthRecord
 from sapphire_flow.types.tenant import DEFAULT_TENANT_CODE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+
+    import sqlalchemy as sa
 
     from sapphire_flow.protocols.stores import (
         PipelineHealthStore,
@@ -71,10 +76,18 @@ class HttpxFetcher:
         return FetchResponse(status=response.status_code, content=response.content)
 
 
+@contextmanager
+def _transaction(engine: sa.Engine) -> Iterator[PgObservationStore]:
+    """One gauge's write and QC in one transaction, rolled back if anything raises."""
+    with engine.begin() as connection:
+        yield PgObservationStore(connection)
+
+
 def _health_status(report: GapFillReport) -> PipelineHealthStatus:
-    refused = report.outcome is RunOutcome.REFUSED_FLAGGED_ABOVE_THRESHOLD or any(
-        g.status is GaugeStatus.REFUSED_LITRE_LABELLED for g in report.gauges
-    )
+    refused = report.outcome in {
+        RunOutcome.REFUSED_FLAGGED_ABOVE_THRESHOLD,
+        RunOutcome.REFUSED_UNCHECKED,
+    } or any(g.status is GaugeStatus.REFUSED_LITRE_LABELLED for g in report.gauges)
     return PipelineHealthStatus.WARNING if refused else PipelineHealthStatus.OK
 
 
@@ -108,6 +121,7 @@ def fill_bafu_hourly_gaps_flow(
     until: datetime | None = None,
     mode: WriteMode = WriteMode.DRY_RUN,
     allow_flagged_above_threshold: FlaggedGate = FlaggedGate.ENFORCE,
+    allow_unchecked: UncheckedPolicy = UncheckedPolicy.REFUSE,
     deps: object | None = None,
     group_store: object | None = None,
     pipeline_health_store: object | None = None,
@@ -138,6 +152,7 @@ def fill_bafu_hourly_gaps_flow(
             clock=clock_fn,
             sleep=time.sleep,
             new_id=uuid4,
+            write_scope=lambda: _transaction(conn.engine),
             principal=resolve_flow_run_principal(
                 tenant_store=tenants, tenant_code=tenant_code, operator=None
             ),
@@ -166,6 +181,7 @@ def fill_bafu_hourly_gaps_flow(
                 until=ensure_utc(until) if until is not None else now,
                 mode=mode,
                 gate=allow_flagged_above_threshold,
+                unchecked=allow_unchecked,
                 excluded_gauges=litre_labelled_gauges(registry),
             )
         except GapFillError as exc:

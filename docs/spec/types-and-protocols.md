@@ -401,10 +401,11 @@ class PipelineCheckType(Enum):
         # Plan 805 A10c — one record per run of the `fill-bafu-hourly-gaps`
         # flow (dry runs too; `detail.mode` says which). `subject` = the station
         # group name. `detail`: `mode`, `outcome`, `until`, `filled`, `flagged`,
-        # `flagged_share`, `above_flagged_threshold`, `files_sha256`,
+        # `unchecked`, `flagged_share`, `above_flagged_threshold`, `files_sha256`,
         # `months_unpublished`, and `gauges` keyed by station code (`status`,
-        # `holes`, `filled`, `still_missing`, `flagged`, `unjudged`). A file that
-        # could not be read writes a CRITICAL record with `error` only.
+        # `holes`, `filled`, `still_missing`, `flagged`, `unchecked`, `unjudged`). A
+        # failed run (unreadable file, store UPDATE, QC that did not settle) writes
+        # a CRITICAL record with `error` only.
 
 class FetchOutcomeCause(Enum):
     # Per-station observation fetch failure taxonomy (Plans 175/300).

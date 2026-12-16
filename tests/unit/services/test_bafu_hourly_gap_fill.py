@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import gzip
-from dataclasses import dataclass
+import math
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import count
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,17 +18,27 @@ from sapphire_flow.services.bafu_hourly_gap_fill import (
     FlaggedGate,
     GapFillDeps,
     GapFillError,
+    GapFillReport,
+    GaugeReport,
     GaugeStatus,
+    QcNotSettledError,
     RunOutcome,
+    UncheckedPolicy,
     WriteMode,
     fill_hourly_gaps,
     first_live_row,
     hole_hours,
 )
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import QcRuleSet
 from sapphire_flow.types.enums import ObservationSource, QcStatus
-from sapphire_flow.types.ids import StationGroupId, TenantId
-from sapphire_flow.types.observation import Observation, RawObservation
+from sapphire_flow.types.ids import StationGroupId, StationId, TenantId
+from sapphire_flow.types.observation import (
+    Observation,
+    RawObservation,
+    RawObservationWriteResult,
+)
+from sapphire_flow.types.observation_read import ObservationReadPurpose
 from sapphire_flow.types.station import StationGroup
 from sapphire_flow.types.write_principal import WritePrincipal
 from tests.conftest import make_station_config
@@ -35,6 +48,9 @@ from tests.fakes.fake_stores import (
     FakeStationStore,
     FakeTenantStore,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 HEADER = (
     "station_name,station_latitude,station_longitude,parameter_name,ts_name,"
@@ -94,16 +110,55 @@ def hour_mean(series: list[tuple[datetime, float]], hour_end: datetime) -> float
     return sum(window) / len(window)
 
 
+class FakeUpdatingStore(FakeObservationStore):
+    """A store whose upsert reports that it UPDATED the rows it was given."""
+
+    def store_raw_observations_detailed(
+        self, observations: list[RawObservation]
+    ) -> RawObservationWriteResult:
+        ids = super().store_raw_observations_detailed(observations).written_ids
+        return RawObservationWriteResult(written_ids=ids, updated_ids=ids)
+
+
+class FakeStaleReader(FakeObservationStore):
+    def update_qc_batch_if_current(self, updates, qc_rule_version=None) -> bool:  # type: ignore[no-untyped-def]  # noqa: ANN001
+        return False
+
+
+class FakeStaleStore(FakeObservationStore):
+    """Its QC-context reader always reports the stored data changed meanwhile."""
+
+    def qc_context_reader(self) -> FakeObservationStore:
+        reader = FakeStaleReader(purpose=ObservationReadPurpose.QC_CONTEXT)
+        reader._observations = self._observations  # noqa: SLF001
+        return reader
+
+
+class SpyStore(FakeObservationStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[tuple[datetime, datetime]] = []
+
+    def fetch_observations(self, station_id, parameter, start, end, **kw):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN003, ANN201
+        self.reads.append((start, end))
+        return super().fetch_observations(station_id, parameter, start, end, **kw)
+
+
+NO_RULES = QcRuleSet(version="none", rules=())
+
+
 @dataclass
 class Rig:
     gauge: int = 2016
     code: str | None = None
+    store: FakeObservationStore = field(default_factory=FakeObservationStore)
+    qc_rules: QcRuleSet | None = None
 
     def __post_init__(self) -> None:
         self.station = make_station_config(code=self.code or str(self.gauge))
         self.stations = FakeStationStore()
         self.stations.store_station(self.station)
-        self.observations = FakeObservationStore()
+        self.observations = self.store
         self.group = StationGroup(
             id=StationGroupId(uuid4()),
             name="bafu-subdaily-shadow",
@@ -145,13 +200,25 @@ class Rig:
             baselines=FakeClimBaselineStore(),
             tenants=FakeTenantStore(),
             audit=None,
-            qc_rules=resolve_qc_rules()[0],
+            qc_rules=self.qc_rules or resolve_qc_rules()[0],
             fetcher=self.fetcher,
             clock=lambda: ensure_utc(now),
             sleep=lambda _s: None,
             new_id=lambda: UUID(int=next(self._ids)),
+            write_scope=self.write_scope,
             principal=self.principal,
         )
+
+    @contextmanager
+    def write_scope(self) -> Iterator[FakeObservationStore]:
+        """A transaction: what was written is undone if the body raises."""
+        before = dict(self.observations._observations)  # noqa: SLF001
+        try:
+            yield self.observations
+        except BaseException:
+            self.observations._observations.clear()  # noqa: SLF001
+            self.observations._observations.update(before)  # noqa: SLF001
+            raise
 
     def run(
         self,
@@ -159,6 +226,7 @@ class Rig:
         until: datetime,
         mode: WriteMode = WriteMode.DRY_RUN,
         gate: FlaggedGate = FlaggedGate.ENFORCE,
+        unchecked: UncheckedPolicy = UncheckedPolicy.REFUSE,
         excluded: frozenset[str] = LITRE_LABELLED,
     ):  # noqa: ANN201
         return fill_hourly_gaps(
@@ -167,6 +235,7 @@ class Rig:
             until=ensure_utc(until),
             mode=mode,
             gate=gate,
+            unchecked=unchecked,
             excluded_gauges=excluded,
         )
 
@@ -565,3 +634,140 @@ class TestFlaggedGate:
         rig.run(until=END, mode=WriteMode.APPLY)
         (row,) = rig.stored(ObservationSource.MANUAL_IMPORT)
         assert row.qc_status in {QcStatus.QC_PASSED, QcStatus.QC_UNCHECKED}
+
+
+class TestInsertOnlyGuard:
+    def test_a_store_that_updates_an_existing_row_fails_the_run_and_rolls_back(
+        self,
+    ) -> None:
+        rig = Rig(store=FakeUpdatingStore())
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        before = len(rig.stored())
+
+        with pytest.raises(GapFillError, match=r"2016.*UPDATED 1.*2026-12-10T12:00"):
+            rig.run(until=END, mode=WriteMode.APPLY)
+
+        assert len(rig.stored()) == before
+        assert rig.stored(ObservationSource.MANUAL_IMPORT) == []
+
+
+class TestQcMustSettle:
+    def test_verdicts_still_stale_after_the_retries_roll_the_gauge_back(self) -> None:
+        rig = Rig(store=FakeStaleStore())
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        before = len(rig.stored())
+
+        with pytest.raises(QcNotSettledError, match="stale after 3 attempts"):
+            rig.run(until=END, mode=WriteMode.APPLY)
+
+        assert len(rig.stored()) == before
+
+    def test_rows_no_rule_applies_to_refuse_the_apply_by_default(self) -> None:
+        rig = Rig(qc_rules=NO_RULES)
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        dry = rig.run(until=END)
+        report = rig.run(until=END, mode=WriteMode.APPLY)
+
+        assert dry.gauges[0].unchecked == 1
+        assert report.outcome is RunOutcome.REFUSED_UNCHECKED
+        assert rig.stored(ObservationSource.MANUAL_IMPORT) == []
+
+    def test_an_explicit_policy_allows_unchecked_rows(self) -> None:
+        rig = Rig(qc_rules=NO_RULES)
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        report = rig.run(
+            until=END, mode=WriteMode.APPLY, unchecked=UncheckedPolicy.ALLOW
+        )
+
+        assert report.outcome is RunOutcome.APPLIED
+        assert report.gauges[0].unchecked == 1
+        (row,) = rig.stored(ObservationSource.MANUAL_IMPORT)
+        assert row.qc_status is QcStatus.QC_UNCHECKED
+
+
+class TestFlaggedThresholdBoundary:
+    @staticmethod
+    def share(flagged: int, filled: int) -> GapFillReport:
+        return GapFillReport(
+            mode=WriteMode.DRY_RUN,
+            outcome=RunOutcome.DRY_RUN,
+            until=ensure_utc(END),
+            group_name="g",
+            gauges=(
+                GaugeReport(
+                    code="2016",
+                    status=GaugeStatus.PROCESSED,
+                    filled=filled,
+                    flagged=flagged,
+                ),
+            ),
+        )
+
+    @pytest.mark.parametrize(("flagged", "filled"), [(0, 1000), (5, 1000), (1, 200)])
+    def test_at_or_below_half_a_percent_passes(self, flagged: int, filled: int) -> None:
+        assert not self.share(flagged, filled).above_flagged_threshold
+
+    @pytest.mark.parametrize(("flagged", "filled"), [(6, 1000), (2, 200), (1, 1)])
+    def test_more_than_half_a_percent_is_above(self, flagged: int, filled: int) -> None:
+        assert self.share(flagged, filled).above_flagged_threshold
+
+    def test_nothing_filled_is_never_above(self) -> None:
+        assert not self.share(0, 0).above_flagged_threshold
+
+
+class TestHoleRuleMatchesA4b:
+    def obs(self, minute: int, value: float, source=ObservationSource.MEASURED):  # noqa: ANN001, ANN202
+        from dataclasses import replace
+
+        from tests.conftest import make_observation
+
+        base = make_observation(
+            station_id=StationId(UUID(int=1)),
+            timestamp=ensure_utc(utc(2026, 12, 10, 11, minute)),
+            value=value,
+        )
+        return replace(base, source=source)
+
+    def holes(self, rows):  # noqa: ANN001, ANN202
+        first = ensure_utc(utc(2026, 12, 10, 8, 10))
+        return hole_hours(
+            [*rows], first_live=first, until=ensure_utc(utc(2026, 12, 10, 12))
+        )
+
+    def test_a_nan_reading_is_not_a_live_reading(self) -> None:
+        rows = [self.obs(m, 1.0) for m in (10, 20, 30, 40)] + [self.obs(50, math.nan)]
+        assert utc(2026, 12, 10, 12) in self.holes(rows)
+
+    def test_two_sources_at_one_stamp_count_once(self) -> None:
+        rows = [self.obs(m, 1.0) for m in (10, 20, 30, 40)]
+        rows.append(self.obs(10, 1.0, ObservationSource.RATING_CURVE_DERIVED))
+        assert utc(2026, 12, 10, 12) in self.holes(rows)
+
+    def test_five_distinct_finite_readings_make_the_hour_present(self) -> None:
+        rows = [self.obs(m, 1.0) for m in (10, 20, 30, 40, 50)]
+        assert utc(2026, 12, 10, 12) not in self.holes(rows)
+
+
+class TestReadsStartAtTheFirstLiveRow:
+    def test_history_before_the_first_live_row_is_never_read_in_one_go(self) -> None:
+        spy = SpyStore()
+        rig = Rig(store=spy)
+        # About 100 days of A6-style hourly rows, then the live record.
+        history = [(utc(2026, 8, 1) + k * HOUR, 9.0) for k in range(24 * 100)]
+        rig.seed(history)
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        spy.reads.clear()
+
+        rig.run(until=END)
+
+        spans = [end - start for start, end in spy.reads]
+        assert max(spans) <= timedelta(days=90, microseconds=1)
+        starts = sorted(start for start, _ in spy.reads)
+        assert starts[-1] == START - timedelta(hours=2)

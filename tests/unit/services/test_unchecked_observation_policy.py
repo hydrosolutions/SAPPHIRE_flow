@@ -622,9 +622,13 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     "src/sapphire_flow/flows/ingest_observations.py": ("<unfiltered>", "<unfiltered>"),
     # Plan 805 A10c: the gap fill reads every row (all sources and QC statuses) to
     # find the first live reading and the hours already served, and counts usable
-    # ones itself with `MODEL_INPUT_QC_STATUSES`; the QC-on-load read is the
+    # ones itself with `MODEL_INPUT_QC_STATUSES` (a scan for the first live row, then
+    # the rows from it); the QC-on-load read is the
     # unfiltered QC-context cohort.
-    "src/sapphire_flow/services/bafu_hourly_gap_fill.py": ("<unfiltered>",),
+    "src/sapphire_flow/services/bafu_hourly_gap_fill.py": (
+        "<unfiltered>",
+        "<unfiltered>",
+    ),
     "src/sapphire_flow/services/calculated_station_onboarding.py": ("<unfiltered>",),
     "src/sapphire_flow/services/station_observation_qc.py": ("<unfiltered>",),
     # Import collision detection must see all QC states, never model inputs.
