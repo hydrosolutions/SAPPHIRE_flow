@@ -221,14 +221,14 @@ maps. These pass **unchanged** unless named: `tests/unit/adapters/test_forecast_
   reader in finding 7 (large). *Recommend: accept visibility only if the staging host has no external users (yours to confirm), mark the
   model `shadow` in one place, and set its assignment priority lowest so it is never `is_primary`; build hiding before any user sees the
   host.*
-- **D4 evidence: before A5.** Evidence cannot be removed once written (finding 8), so "leave on and measure" is irreversible.
+- **D4 evidence: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A5.** Evidence cannot be removed once written (finding 8), so "leave on and measure" is irreversible.
   *Recommend: skip capture for this model by default* (a model attribute checked at `run_group_forecast.py:1281`, stores
   `incomplete_evidence("shadow_model")`, about 10 lines); the inputs stay reproducible from the archives. If capture is
   ever enabled, `capture_group_evidence` (`forecast_evidence.py:429-462`) must record the daily branch first.
-- **D3 checkpoint: before A1.** Copy once under the staged-incoming folder, record both SHA-256, original untouched;
+- **D3 checkpoint: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A1.** Copy once under the staged-incoming folder, record both SHA-256, original untouched;
   owner or modeller confirms it is the M3 file. *Recommend yes* (Track B already does it; reuse its hashes).
-- **D2 history: before A6.** Load the Plan 802 hourly history into the observation store. *Recommend yes*, with the A6 gates.
-- **D7 switch-over: before A9.** One source per (gauge, issue) on the scoreboard: Track B until the switch date, Track A after;
+- **D2 history: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A6.** Load the Plan 802 hourly history into the observation store. *Recommend yes*, with the A6 gates.
+- **D7 switch-over: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A9.** One source per (gauge, issue) on the scoreboard: Track B until the switch date, Track A after;
   the overlap window (7 days) is only an A-versus-B comparison, never counted twice. *Recommend yes.*
 
 #### Tasks (PR order)
