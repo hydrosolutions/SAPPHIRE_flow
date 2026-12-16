@@ -200,9 +200,8 @@ admin names, the sign-in host name, and who trusts the proxy certificate on staf
 
 1. **AGENT: check the host config.** The host's proxy file must contain the login block and (if the
    board is used) the board and API HTTPS blocks. The base `Caddyfile` has all three. `Caddyfile.nepal`
-   (the Nepal cloud host) has NONE of them today: on that host a block for the login host (and for
-   the board, if used) must be added first, as its own small PR, and the keycloak overlay's proxy
-   wiring checked against it. Confirm which file the staging host actually uses before anything else.
+   (the Nepal cloud host) gets Tailscale-only copies of all three from the edge-split PR (section 9);
+   check that PR is merged and deployed, and that Tailscale is installed (section 9) first. Confirm which file the staging host actually uses before anything else.
 2. **OWNER: set `.env` on the host** (`.env.example` has the lines, copy them as written):
    `KEYCLOAK_HOST`, `DQ_BOARD_HOST`, `DQ_API_HOST` (only if the base site is not https), and the
    derived `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, `DQ_SIGNIN_ISSUER`, `DQ_SIGNIN_API_BASE_URL`. Leave
@@ -286,3 +285,56 @@ admin names, the sign-in host name, and who trusts the proxy certificate on staf
   that M5 uses grants only.
 - How long admin events are kept beyond 90 days (plan question 9d); default is fine for MVP.
 - The dump-copy rehearsal (step 3) has never been run on real data.
+
+## 9. Nepal host: Tailscale and the public/private route split
+
+Owner decision 2026-12-16: on the Nepal cloud host the API stays public over HTTPS for the read
+routes (bearer keys), and everything else (sign-in host, board, correction routes, review and
+publication writes, admin) is reachable only from Tailscale addresses and answers 404 from the
+public side. Caddy does the filtering (it sees the real visitor address; the API does not).
+Hostnames and keys stay in `.env` / `./secrets/` on the host, never in the repo.
+
+### Install Tailscale on the Nepal host (owner or Infomaniak agent)
+
+1. Install Tailscale on the host with the official install script or package for its Linux
+   distribution (https://tailscale.com/download/linux). Check the script before running it.
+2. Join the tailnet: `sudo tailscale up` and approve the host in the Tailscale admin page (owner).
+   Do NOT enable "advertise as exit node" or subnet routes.
+3. Note the host's Tailscale name and addresses: `tailscale status` and `tailscale ip -4 -6`.
+   The name (MagicDNS, `<host>.<tailnet>.ts.net`) is what staff type; a DNS record pointing a normal
+   name at the Tailscale address also works.
+4. Put the names in the host `.env` (the three below; the board and API-host names are only needed
+   if the board is used) and recreate Caddy with the same `-f` set as always:
+   `KEYCLOAK_HOST`, `DQ_BOARD_HOST`, `DQ_API_HOST`. All three may be the same machine name with
+   different ports (`*_PORT`, publish the port in a local override) or three names for the same
+   Tailscale address. Certificates come from Caddy's local CA, so each viewing computer trusts the
+   proxy root once (security.md "Local human sign-in"); a public certificate cannot be issued for a
+   tailnet-only name by the HTTP challenge.
+5. Test from a tailnet device and from outside (checklist below).
+6. Only after step 5 passes: close public SSH (firewall: allow SSH from the Tailscale interface
+   only, keep 80 and 443 open), and keep one tested way back in (Infomaniak console) before
+   closing it.
+
+### Test checklist for the route split (after the edge PR is deployed)
+
+From OUTSIDE the tailnet (any normal network, Tailscale off):
+- [ ] `GET https://<public domain>/api/v1/health` returns 200 (with a key where the route needs one).
+- [ ] With a normal reviewer key, `GET /api/v1/stations` and one station's `/skill` return 200.
+- [ ] Without a key the read routes return 401, not 404 (they are reachable, the key gate works).
+- [ ] 404 on the public domain: `/api/v1/stations/<id>/level-correction/records` (GET), the same
+      with `POST .../records/preview`, `/api/v1/review/forecasts`, `/api/v1/health/detail`,
+      `/api/v1/stations/<id>/observations.json`, `/`, `/stations/`.
+- [ ] The sign-in host, board host and private-API host names do not answer (404 or no connection)
+      even with the correct Host name sent to the public address.
+- [ ] After a read request with a bearer key and a query value, the Caddy log
+      (`docker compose logs caddy`) shows the path but no `Authorization`, no query, no key.
+
+From a tailnet device (Tailscale on):
+- [ ] The sign-in host shows the login page; the board host shows the board; the private API host
+      answers `GET /api/v1/stations/<id>/level-correction/records` with 401/403/200 (not 404)
+      depending on the sign-in.
+- [ ] The same private URLs through the PUBLIC name still 404 from this device.
+- [ ] Signing in works end to end (the API fetches signing keys through the sign-in host).
+
+Adding a public route later: add it to `@public_read` in `Caddyfile.nepal` and to the test list in
+`tests/unit/deploy/test_compose_nepal_cloud.py` in the same PR; otherwise it stays private.
