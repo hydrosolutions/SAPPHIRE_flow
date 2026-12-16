@@ -542,7 +542,7 @@ Role-to-endpoint mapping. Enforced via FastAPI dependency injection (`Depends(re
 | `GET /api/v1/stations/{id}/forecasts` (all statuses) | ✓ | ✓ | ✓ | ✓ | — | — |
 | `GET /api/v1/stations/{id}/observations` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET /api/v1/alerts` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
+| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`; Plan 808: `GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
 | `POST /api/v1/forecasts/{id}/adjust` | — | — | — | ✓ | — | — |
 | `PATCH /api/v1/forecasts/{id}/status` | — | — | — | ✓ | — | — |
 | `POST /api/v1/alerts/{id}/acknowledge` | — | — | ✓ | ✓ | — | — |

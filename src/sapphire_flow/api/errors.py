@@ -37,6 +37,10 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
             or re.fullmatch(
                 r"/api/v1/stations/[^/]+/evaluation-forecasts", request.url.path
             )
+            or re.fullmatch(
+                r"/api/v1/stations/[^/]+/bafu-forecast-runs(?:/closest)?",
+                request.url.path,
+            )
         )
         else None,
     )

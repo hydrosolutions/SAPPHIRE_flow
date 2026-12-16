@@ -605,3 +605,13 @@ against DHM, so the only live framing concern is the BAFU/LINDAS relationship it
 >
 > **Unblocked by this decision:** Plan 198's BAFU sections. **Still blocked:** Plan 198's T4,
 > Gate G2, Gate G3, and the paper.
+>
+> **Amended 2026-12-16 (Plan 808, owner-approved).** The owner's decision of 2026-11-14 (the
+> BAFU/Swiss public data licence is permissive) supersedes, for the archived-runs read route
+> (`GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest`), the "company LAN only",
+> "research" and "any public Internet exposure" limits above: that route may serve the public
+> Flow Map through its reviewer-role, tenant-scoped key, approved by the owner on 2026-12-16.
+> The other limits are unchanged: no commercial publication of BAFU forecast data, no
+> training or tuning on the data, no BAFU-derived skill score or benchmark, and nothing from
+> the archive feeds model input, alerts or thresholds (Safeguard #2). Discard gains a fourth step: (4) instruct the public Flow Map site to purge
+> its cached archived runs.

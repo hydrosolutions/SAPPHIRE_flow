@@ -16,6 +16,8 @@ available features. All examples below are read-only.
 | Inspect daily rating-derived inputs to a forecast | `GET /forecasts/{forecast_id}/rating-input-history` |
 | Discover stored models and leads for event review | `GET /stations/{station_id}/review-options` |
 | Review stored forecasts at one lead over a past period | `GET /stations/{station_id}/review-series` |
+| List archived BAFU forecast runs issued in a period | `GET /stations/{station_id}/bafu-forecast-runs` |
+| Find the archived BAFU run that existed N hours before a time | `GET /stations/{station_id}/bafu-forecast-runs/closest` |
 
 The [OpenAPI reference](../spec/api-v1-map.openapi.json) defines exact request and
 response structures for the supported dashboard/read routes. It does not describe
@@ -235,6 +237,29 @@ limit and use a five-second SQL timeout. Work/output overflow returns 422
 `review_series_limit_exceeded` with advice to narrow the request; timeout returns
 503 `review_query_timeout`. No per-issue requests, refresh timer, forecast execution
 or skill calculation is triggered. Period skill remains future scope.
+
+### Compare with archived BAFU forecasts
+
+Reviewer/admin keys can read BAFU's own discharge forecasts as archived since
+2026-07-10, for BAFU operational river stations (contract 3.25). A consumer key
+gets `403`; a station outside your scope, unknown, or not eligible gets `404`.
+
+`GET /stations/{station_id}/bafu-forecast-runs?start=&end=` lists the runs whose
+BAFU issue time lies in `[start, end]` (both inclusive, aware timestamps, at most
+7 days and 60 runs; otherwise `422`), oldest first. Each run has `issued_at`,
+`unit` (`m3/s`), `native_step_seconds`, `horizon_start`, `horizon_end`,
+`quality_flags` and `points` (`valid_time`, `minimum`, `p25`, `median`, `p75`,
+`maximum`). A run that cannot be verified or read appears in `unavailable` with
+its `issued_at` and `reason`.
+
+`GET /stations/{station_id}/bafu-forecast-runs/closest?valid_at=&hours_before=`
+answers "what did BAFU forecast N hours before this time": it returns the newest
+run issued at most `max_offset_hours` (default 6, 1–24) before
+`valid_at - hours_before` (0–120), never a later one. `offset_seconds` is zero or
+negative. The run may end before `valid_at`; check `horizon_end`. With no run,
+`run` is null and `reason` says why (`no_matching_run`, `archive_not_mounted`, or
+the reason the selected run could not be read; no other run is substituted).
+See the [maintainer reference](../spec/api-v1-review.md#archived-bafu-forecast-runs-contract-325-plan-808).
 
 ## Read stored model skill
 

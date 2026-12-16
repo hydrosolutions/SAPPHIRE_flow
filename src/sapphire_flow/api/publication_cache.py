@@ -23,6 +23,11 @@ def _forecast_bearing_path(path: str) -> bool:
     return (
         shared_forecast_read_path(path)
         or bool(re.fullmatch(r"/api/v1/stations/[^/]+/evaluation-forecasts", path))
+        or bool(
+            re.fullmatch(
+                r"/api/v1/stations/[^/]+/bafu-forecast-runs(?:/closest)?", path
+            )
+        )
         or path.startswith("/api/v1/review/forecasts")
         or path.startswith("/api/v1/forecasts/")
         or path == "/api/v1/forecast-publications"
