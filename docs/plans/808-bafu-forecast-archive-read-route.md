@@ -1,5 +1,5 @@
 ---
-status: DRAFT   # owner said yes to this plan 2026-12-16; READY only after the independent review of the exact text (round 1 NEEDS FIXES, folded 2026-12-16)
+status: READY   # set by the orchestrator 2026-12-16 after two independent review rounds (round 1 NEEDS FIXES folded; round 2 READY-WORTHY plus two verbatim wording tweaks); owner said yes to the plan 2026-12-16
 created: 2026-12-16
 plan: 808
 title: Read route for the archived BAFU forecast runs (public Flow Map, Event review)
@@ -59,8 +59,7 @@ Both routes live in a new module `api/routes/api_bafu_forecast_runs.py`, registe
 
 **Station, gating order** (copied from `api_event_review.py`): the path carries the station UUID (a malformed one gives 400 as the review
 routes do); then (1) `ensure_station_in_scope` (404, never 403); (2) `fetch_station`, missing or another tenant gives 404; (3) eligibility
-(bafu, river, operational) gives 404, through a public `is_eligible_station` added next to the private `_is_eligible` in `db_sources.py` (or
-the existing public helper if one fits; do not call a private function from the route); (4) publication gate gives 403. The archive file stem
+(bafu, river, operational) gives 404, through a public `is_eligible_station` added next to the private `_is_eligible` in `db_sources.py` (no existing public helper fits a station UUID: `fetch_eligible_station_by_code` needs the `ForecastLabStores` bundle; do not call a private function from the route); (4) publication gate gives 403. The archive file stem
 comes from `station.code` read from the database, never from user input (`_archive_filename_pattern` escapes it; confirmed by the reviewer).
 Discharge only (`q`); level forecasts are out of scope.
 
@@ -113,7 +112,7 @@ Discharge only (`q`); level forecasts are out of scope.
   (AGENTS.md); the `MAP_CONTRACT_VERSION` bump is separate.
 - Ops check after deploy (T2, not a PR gate): on the mini, confirm Ocourt (2210) is bafu/river/operational in the database and that the
   public key's scope contains it; request Ocourt for 2026-11-23 to 2026-11-24 and the `closest` pick for 24, 48 and 72 h before 2026-11-24 12:00
-  UTC; compare one returned run with its parquet file by hand; time both routes.
+  UTC; compare one returned run with its parquet file by hand; time both routes; count how many Ocourt runs from 2026-11-17 to 2026-11-24 land in `unavailable[]` and with which reason (measured 2026-12-16: Ocourt has 1001 parquet and 1001 raw JSON files, so the raw evidence exists).
 
 ## Deploy
 
