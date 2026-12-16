@@ -277,7 +277,7 @@ flow's size limit, change the limit here, not in the flow). Local venv lacks aqu
 **A4a Pure helpers (PR 5, review yes, ~300 lines + goldens).** In `services/`. **Reuse first** (review round 5): the complete-bucket
 grid and rules (`operational_inputs.py:759, 831-1000`), `_freshest_control_points` (`:709`), `fetch_lookback(member_ids=control)`
 (`protocols/stores.py:565`; M3's past leg is also control-member only, `scripts/m3_extract_inputs.py:11`), and `TimeGrid(step, phase)` with
-`lookback_bounds` (the CET day = 1 h phase). New code only for: `complete_bucket_resample(frame, step, *, phase, rule)` (sum needs every
+`lookback_bounds` (the CET day is a fixed UTC+1 day: `TimeGrid` phase 23 h, buckets start at 23:00 UTC; as merged in A4a, `CET_DAY_GRID`). New code only for: `complete_bucket_resample(frame, step, *, phase, rule)` (sum needs every
 native slot; mean the stated minimum; else the bucket is absent; `resample_to_time_step` stays untouched), the end-stamp to start-stamp
 conversion in one place, ICON hourly to 3 h bins, the stitched past leg (the 12 h lead cap and the lead-0 exclusion: `tp` is stored
 de-accumulated and its first step has no interval, `operational_inputs.py:678-682`, as `stitch_past_hourly` does,
@@ -288,7 +288,7 @@ models, dispatched at one call site in `assemble_group_operational_inputs_outcom
 monolith `assemble_station_operational_inputs` (`operational_inputs.py:1192-1953`) is not branched inside. Gate: daily outputs
 byte-identical. **Which source feeds which branch:** primary (3 h) past weather = the stitched ICON control leg of A4a, never reanalysis;
 secondary (daily) past weather = stored daily reanalysis, its 1 to 3 day lag tail built from the ICON control member with A4a's
-`complete_bucket_resample(phase=1 h)` over `fetch_lookback(member_ids=control)` and `_freshest_control_points` (fixed-CET days, as
+`complete_bucket_resample` on the CET day grid (phase 23 h = UTC+1) over `fetch_lookback(member_ids=control)` and `_freshest_control_points` (fixed-CET days, as
 Track B's `bin_to_cet_days`, `scripts/m3_core.py:160-205`), never more than 3 days, beyond that a `past_weather` failure. The existing
 `fill_past_forcing_tail` is NOT reused: it buckets on UTC days with no phase and has no cap (`operational_inputs.py:831-1000`,
 `training_data.py:255-269`). **Where the filled-day count is stored:** in `OperationalInputMetadata`, then in the `SHADOW_ISSUE`
