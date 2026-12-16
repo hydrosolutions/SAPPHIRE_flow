@@ -47,7 +47,7 @@
             A probabilistic model estimates a distribution for each lead time,
             conditional on the data supplied at forecast issue.</p>
           <p>The averaging period follows the model’s declared time grid. The
-            <a href="forecaster-manual.html#forecast-window">reading guide</a> shows how a
+            <a href="technical-reference.html#time-conventions">time conventions</a> describe how a
             station-local day maps to API timestamps.
             Short peaks can be smoothed by a daily mean, which motivates testing
             forecasts on a finer time step.</p>
@@ -106,7 +106,7 @@
             <dt id="stale-observations">Gaps in recent discharge</dt>
             <dd>Models that use recent gauge data have less information about
               the catchment’s current state when those inputs are stale or missing.
-              <a href="forecaster-manual.html#forecast-freshness">Freshness and status fields</a>.</dd>
+              <a href="technical-reference.html#api-freshness">Freshness and status fields</a>.</dd>
             <dt>Rapid rises</dt>
             <dd>A 24-hour mean may stay below a threshold even when flow exceeds
               it for part of the day. Shorter-period forecasts need corresponding
@@ -128,10 +128,8 @@
     </main>
 
     <footer class="site-footer">
-      <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-previous" href="forecaster-manual.html" rel="prev">Previous<span>Reading forecasts</span></a>
+      <nav class="container page-links" aria-label="Documentation">
         <a class="page-home" href="reference.html">Technical docs</a>
-        <a class="page-next" href="forecast-inputs.html" rel="next">Next<span>Forecast inputs &amp; catchments</span></a>
       </nav>
     </footer>
   </body>
