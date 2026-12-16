@@ -183,3 +183,9 @@ from sapphire_flow.api.routes import (  # noqa: E402
 # `require_human_principal`, matrix class HUMAN); registered without a router-level
 # service-token gate. Writes need the opt-in correction writer pool (404 without it).
 app.include_router(_level_correction_write.router)
+
+from sapphire_flow.api.routes import api_administrator as _administrator  # noqa: E402
+
+# Plan 2026-12-16 A2 - tenant Administrator routes (matrix class HUMAN; 404 unless the
+# signed-in person is an active Administrator).
+app.include_router(_administrator.router)

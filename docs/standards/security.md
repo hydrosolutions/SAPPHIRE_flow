@@ -44,9 +44,17 @@ Administrator and another tenant, and write an audit row whose actor is the
 verified person. Withdrawing a forecast has a second authorization path in
 `PgForecastPublicationStore._authorize` (withdraw only): an active
 Administrator of the forecast's tenant, with the actor's `users` row locked
-`FOR SHARE`; publish still needs the station grants. The routes arrive in A2. Two host commands that remove two different
+`FOR SHARE`; publish still needs the station grants. A2 routes (`api/routes/api_administrator.py`,
+`/api/v1/admin/*`, private on the Nepal proxy): list users and grants, open corrections and publications;
+revoke and disable through the A1 actor path (403 for self, another Administrator, other tenant; reason
+mandatory). `_correcting_station` takes `allow_administrator`, set only by the end route, so a tenant
+Administrator may end any open correction through the same writer pool and store `end()`; add, change and
+preview refuse it, and the writer login is not widened. The withdraw route passes the same flag to
+`_human_forecast`; the store's second path still decides. Two host commands that remove two different
 Administrators at the same moment may deadlock; Postgres aborts one, and the
 last-Administrator invariant still holds (rerun the aborted command).
+The admin publications list and its cursor use the global publication sequence (as the existing
+publication routes do; single tenant at MVP), filtered to the Administrator's tenant.
 
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,

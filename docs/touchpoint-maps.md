@@ -3612,6 +3612,15 @@ accepts the marker; withdraw keeps the tenant check and the `FOR SHARE` lock on 
 actor is the verified person. Verify `tests/integration/store/test_hydrologist_identity_store.py` and
 `test_forecast_publication_store.py`.
 
+Administrator routes (A2): `api/routes/api_administrator.py` (`/api/v1/admin/users`, `.../users/{id}/disable`,
+`.../users/{id}/grants/revoke`, `.../level-corrections`, `.../publications`; matrix class HUMAN; a signed-in non-Administrator
+gets 404, a disabled or unauthenticated caller 401), `PgLevelCorrectionStore.fetch_open_for_tenant`, `_correcting_station(allow_administrator=)`
+(only the end route sets it) and `_human_forecast(allow_administrator=)` (only withdraw). Must-not-change: add, change,
+preview and publish refuse the Administrator; the writer login, grants and guards are unchanged; no `/admin/` path on
+`@public_read` in `Caddyfile.nepal` (refused list in `tests/unit/deploy/test_compose_nepal_cloud.py`); revoke and
+disable stay reduce-only with a mandatory reason. Verify `tests/integration/db/test_administrator_api.py`,
+`tests/integration/api/test_forecast_publication_api.py` and the matrix in `tests/unit/api/test_security.py`.
+
 Stage 2 M2-write adds the write routes `POST .../level-correction/records/preview`, `.../records` (add),
 `.../records/{record_id}/end` and `.../records/{record_id}/change` (end plus add, one writer transaction), in
 `api/routes/api_level_correction_write.py` (matrix class HUMAN: `require_human_principal`, then the station

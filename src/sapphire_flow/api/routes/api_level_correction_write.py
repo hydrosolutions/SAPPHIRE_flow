@@ -2,11 +2,13 @@
 """Level-correction write routes (Stage 2 M2-write): preview, add, end, change.
 
 Every route needs a signed-in person (human OIDC token) holding the `correct` grant
-(and so `review`) on the station. Writes run on their own connection pool as the
-`sapphire_correction_writer` LOGIN role, which exists only when the opt-in overlay
-enables it; without it the write routes answer 404 (sign-in plan R5). The API role
-stays read-only. Digest and feed-offset checks read on the API connection; the
-database guard triggers (tenant, overlap, end-only) apply to the writer's session.
+(and so `review`) on the station; only the end route also admits a tenant
+Administrator (no grant needed, plan 2026-12-16 A2). Writes run on their own
+connection pool as the `sapphire_correction_writer` LOGIN role, which exists only
+when the opt-in overlay enables it; without it the write routes answer 404 (sign-in
+plan R5). The API role stays read-only. Digest and feed-offset checks read on the
+API connection; the database guard triggers (tenant, overlap, end-only) apply to the
+writer's session.
 
 The person recorded (`requested_by`, the audit actor) is asserted by this layer from
 the verified token; the database cannot tell which person wrote."""
@@ -105,7 +107,11 @@ def correction_writer_engine(request: Request) -> sa.Engine:
 
 
 def _correcting_station(
-    station_id: str, principal: HumanPrincipal, conn: sa.Connection
+    station_id: str,
+    principal: HumanPrincipal,
+    conn: sa.Connection,
+    *,
+    allow_administrator: bool = False,
 ) -> StationId:
     try:
         sid = StationId(UUID(station_id))
@@ -116,6 +122,8 @@ def _correcting_station(
     station = PgStationStore(conn).fetch_station(sid)
     if station is None or station.tenant_id != principal.tenant_id:
         raise HTTPException(status_code=404, detail="Station not found")
+    if allow_administrator and principal.is_administrator:
+        return sid
     if not principal.allows(sid, HumanPermission.CORRECT):
         raise HTTPException(
             status_code=403, detail="Correct data permission required on this station"
@@ -381,7 +389,8 @@ def end_level_correction(
     conn: sa.Connection = Depends(get_connection),
     now: datetime = Depends(get_observation_clock),
 ) -> LevelCorrectionRecord:
-    sid = _correcting_station(station_id, principal, conn)
+    sid = _correcting_station(station_id, principal, conn, allow_administrator=True)
+    as_administrator = not principal.allows(sid, HumanPermission.CORRECT)
     existing = _existing(conn, sid, record_id)
     valid_to = ensure_utc(body.valid_to)
     if valid_to < ensure_utc(now):
@@ -407,7 +416,11 @@ def end_level_correction(
             principal,
             existing,
             stamp,
-            {"valid_to": valid_to.isoformat(), "reason": body.reason},
+            {
+                "valid_to": valid_to.isoformat(),
+                "reason": body.reason,
+                **({"as_administrator": "true"} if as_administrator else {}),
+            },
         )
         ended = store.fetch(existing.id)
         assert ended is not None

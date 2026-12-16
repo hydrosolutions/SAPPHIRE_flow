@@ -894,6 +894,29 @@ declare a model scientifically superior. Group identity/source is not exposed.
 Inconsistent membership or tenant identity returns a generic 503 without metadata.
 
 
+## Administrator routes (plan 2026-12-16, A2; matrix class HUMAN, private)
+
+A tenant Administrator (marker `users.role = 'org_admin'`, set only by the host CLI) holds no station grant,
+so it has routes of its own, in `api/routes/api_administrator.py`. Each needs a signed-in person: a signed-in person who is
+not an Administrator gets 404; a disabled or unauthenticated caller gets 401 (503 if human auth is off). They are not on the Nepal proxy's public list.
+
+- `GET /api/v1/admin/users`: the tenant's users with their grants and an `is_administrator` flag.
+- `GET /api/v1/admin/level-corrections`: the tenant's open level corrections.
+- `GET /api/v1/admin/publications?cursor=&limit=`: the tenant's publication events (503 while publication is
+  off for the tenant). `decision.selection_version` is the version recorded when that decision was made; a
+  withdrawal must send `current_selection_version` (the key's version now), which differs once a later forecast
+  replaced it. Sequence numbers and the cursor are global across tenants (as on the existing publication routes).
+- `POST /api/v1/admin/users/{user_id}/disable` and `POST .../users/{user_id}/grants/revoke`
+  (`station_id`, `permission`): 204. A non-blank `reason` is mandatory (422). Self, another Administrator,
+  another tenant and an unknown user are refused with 403; a grant the person does not hold is 404. Revoking
+  `review` also removes `publish` and `correct` on that station. The audit row carries the verified
+  Administrator and the reason. There is no in-app grant, user creation or Administrator change.
+
+Two existing routes also admit the Administrator: `POST .../level-correction/records/{record_id}/end`
+(any open record of the tenant, no `correct` grant; the end `reason` must be non-blank and is stored stripped; audit detail `as_administrator: "true"`; still needs the
+correction writer, 404 without it) and `POST /api/v1/review/forecasts/{forecast_id}/withdraw` (no `publish`
+grant). Add, change, preview and publish stay grant-only: an Administrator is refused there.
+
 ## Level-correction diagnosis (Plan 545 M3, REVIEW-gated, read-only)
 
 Stage 2 M2-read also serves `GET /api/v1/stations/{station_id}/level-correction/records` (open and

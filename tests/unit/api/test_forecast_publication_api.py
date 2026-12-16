@@ -599,6 +599,119 @@ class TestHumanReview:
         assert publish.status_code == 503
 
 
+class TestAdministratorRoutes:
+    def _admin(self, station: Any) -> HumanPrincipal:
+        return HumanPrincipal(
+            user_id=UserId(uuid4()),
+            tenant_id=station.tenant_id,
+            grants=frozenset(),
+            is_administrator=True,
+        )
+
+    @staticmethod
+    def _spy(pub: FakePublicationStore) -> list[str]:
+        calls: list[str] = []
+
+        def record(name: str) -> Any:
+            def call(*args: object, **kwargs: object) -> None:
+                calls.append(name)
+                from sapphire_flow.store.forecast_publication_store import (
+                    PublicationNotFoundError,
+                )
+
+                raise PublicationNotFoundError("spy")
+
+            return call
+
+        pub.publish = record("publish")  # type: ignore[attr-defined]
+        pub.withdraw = record("withdraw")  # type: ignore[attr-defined]
+        return calls
+
+    def test_a_grantless_administrator_cannot_publish_or_read_review_detail(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        publication_data: tuple[Any, FakePublicationStore],
+    ) -> None:
+        station, pub = publication_data
+        calls = self._spy(pub)
+        fc = _forecast(station.id, "model_a")
+        fake_stores["forecast_store"].store_forecast(fc)
+        app.dependency_overrides[require_human_principal] = lambda: self._admin(station)
+        detail = client.get(f"/api/v1/review/forecasts/{fc.id}")
+        publish = client.post(
+            f"/api/v1/review/forecasts/{fc.id}/publish",
+            json={"expected_forecast_version": 1, "idempotency_key": "one"},
+        )
+        assert (detail.status_code, publish.status_code) == (404, 404)
+        assert calls == []
+
+    def test_withdraw_reaches_the_store_only_for_a_grant_or_an_administrator(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        publication_data: tuple[Any, FakePublicationStore],
+    ) -> None:
+        station, pub = publication_data
+        calls = self._spy(pub)
+        fc = _forecast(station.id, "model_a")
+        fake_stores["forecast_store"].store_forecast(fc)
+        body = {
+            "expected_selection_version": 1,
+            "reason_code": "other",
+            "reason_text": "x",
+            "idempotency_key": "w",
+        }
+        url = f"/api/v1/review/forecasts/{fc.id}/withdraw"
+        app.dependency_overrides[require_human_principal] = lambda: HumanPrincipal(
+            user_id=UserId(uuid4()),
+            tenant_id=station.tenant_id,
+            grants=frozenset(
+                {StationGrant(station_id=station.id, permission=HumanPermission.REVIEW)}
+            ),
+        )
+        assert client.post(url, json=body).status_code == 404
+        assert calls == []
+        app.dependency_overrides[require_human_principal] = lambda: self._admin(station)
+        client.post(url, json=body)
+        assert calls == ["withdraw"]
+
+    def test_the_list_is_tenant_filtered_with_both_tenants_active(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        publication_data: tuple[Any, FakePublicationStore],
+    ) -> None:
+        station, pub = publication_data
+        other = TenantId(uuid4())
+        app.dependency_overrides[get_publication_gate] = lambda: PublicationGate(
+            active_tenant_ids=frozenset({station.tenant_id, other})
+        )
+        mine = _forecast(station.id, "model_a")
+        theirs = _forecast(station.id, "model_b")
+        pub.add_publish(mine, station.tenant_id)
+        pub.add_publish(theirs, other)
+        app.dependency_overrides[require_human_principal] = lambda: self._admin(station)
+        items = client.get("/api/v1/admin/publications").json()["items"]
+        assert [i["decision"]["forecast_id"] for i in items] == [str(mine.id)]
+
+    def test_the_list_carries_the_current_selection_version(
+        self,
+        client: TestClient,
+        fake_stores: dict[str, Any],
+        publication_data: tuple[Any, FakePublicationStore],
+    ) -> None:
+        station, pub = publication_data
+        first = _forecast(station.id, "model_a")
+        second = _forecast(station.id, "model_b")
+        pub.add_publish(first, station.tenant_id)
+        pub.add_publish(second, station.tenant_id, replace_selected=True)
+        app.dependency_overrides[require_human_principal] = lambda: self._admin(station)
+        items = client.get("/api/v1/admin/publications").json()["items"]
+        assert [i["decision"]["selection_version"] for i in items] == [1, 2]
+        assert [i["current_selection_version"] for i in items] == [2, 2]
+
+
 class TestActivationConfig:
     def test_nonempty_activation_is_rejected_before_plan_342(self) -> None:
         with pytest.raises(ValidationError, match="requires Plan 342"):

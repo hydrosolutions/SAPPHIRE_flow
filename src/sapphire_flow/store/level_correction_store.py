@@ -8,8 +8,14 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from sapphire_flow.db.metadata import level_corrections as t
+from sapphire_flow.db.metadata import stations
 from sapphire_flow.store._helpers import utc_from_row, utc_or_none
-from sapphire_flow.types.ids import LevelCorrectionId, RatingCurveId, StationId
+from sapphire_flow.types.ids import (
+    LevelCorrectionId,
+    RatingCurveId,
+    StationId,
+    TenantId,
+)
 from sapphire_flow.types.level_correction import (
     LevelCorrection,
     LevelCorrectionOverlapError,
@@ -75,6 +81,15 @@ class PgLevelCorrectionStore:
             sa.select(t)
             .where(t.c.station_id == station_id)
             .order_by(t.c.valid_from, t.c.id)
+        )
+        return [_record(row) for row in rows]
+
+    def fetch_open_for_tenant(self, tenant_id: TenantId) -> list[LevelCorrection]:
+        rows = self._conn.execute(
+            sa.select(t)
+            .join(stations, stations.c.id == t.c.station_id)
+            .where(stations.c.tenant_id == tenant_id, t.c.valid_to.is_(None))
+            .order_by(t.c.station_id, t.c.valid_from, t.c.id)
         )
         return [_record(row) for row in rows]
 
