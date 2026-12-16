@@ -62,6 +62,7 @@ from sapphire_flow.types.enums import (
     QcStatus,
 )
 from sapphire_flow.types.forecast import OperationalForecast
+from sapphire_flow.types.forecast_evidence import incomplete_evidence
 from sapphire_flow.types.group_input import (
     GroupMemberInputIssue,
     GroupMemberInputReason,
@@ -1372,17 +1373,22 @@ def run_group_forecast(
 
     artifact_id, artifact_bytes = artifact_result
     rng_state = rng.getstate()
-    evidence = capture_group_evidence(
-        inputs=group_inputs,
-        model=model,
-        model_id=assignment.model_id,
-        artifact_bytes=artifact_bytes,
-        rng_state=rng_state,
-        config=config,
-        qc_rules=qc_rules,
-        qc_overrides=qc_overrides,
-        baselines_by_station=baselines_by_station,
-        water_level_datums_masl=water_level_datums_masl or {},
+    # Plan 805 A5b (D4): a shadow model's forecasts carry no evidence capture.
+    evidence = (
+        incomplete_evidence("shadow_model")
+        if assignment.model_id in config.shadow_model_ids
+        else capture_group_evidence(
+            inputs=group_inputs,
+            model=model,
+            model_id=assignment.model_id,
+            artifact_bytes=artifact_bytes,
+            rng_state=rng_state,
+            config=config,
+            qc_rules=qc_rules,
+            qc_overrides=qc_overrides,
+            baselines_by_station=baselines_by_station,
+            water_level_datums_masl=water_level_datums_masl or {},
+        )
     )
 
     from sapphire_flow.services.selected_weather_evidence import (

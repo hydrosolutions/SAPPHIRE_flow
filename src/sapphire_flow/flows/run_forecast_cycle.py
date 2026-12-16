@@ -76,6 +76,11 @@ from sapphire_flow.services.provisional_station_admission import (
     admitted_onboarding_bindings,
     nepal_se_cmal_roster,
 )
+from sapphire_flow.services.shadow_issue import (
+    ShadowIssueLedger,
+    ShadowOutcomeReason,
+    shadow_issue_time,
+)
 from sapphire_flow.types.daily_forecast_claim import DailyFailureReason
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
@@ -2853,6 +2858,79 @@ def _is_shadow_run(
     )
 
 
+def _shadow_ledger(shadow_run: bool, cycle_time: str | None) -> ShadowIssueLedger:
+    """Plan 805 A5b: an all-shadow run's nominal issue; the scheduled start is
+    read here, once, never from the injected clock."""
+    if not shadow_run:
+        return ShadowIssueLedger(None)
+    return ShadowIssueLedger(
+        shadow_issue_time(
+            cycle_time,
+            prefect_runtime.flow_run.scheduled_start_time,  # pyright: ignore[reportAttributeAccessIssue]
+        )
+    )
+
+
+def _expect_shadow_members(
+    ledger: ShadowIssueLedger,
+    models: dict[ModelId, ForecastModel],
+    group_store: object | None,
+    operational: Iterable[StationConfig],
+) -> None:
+    """Plan 805 A5b: per shadow GROUP model, the expected members — the
+    operational members (by station code) of its ACTIVE groups."""
+    from sapphire_flow.services.run_group_forecast import discover_group_runs
+    from sapphire_flow.types.enums import ArtifactScope
+
+    if ledger.issue is None:
+        return
+    codes = {station.id: station.code for station in operational}
+    expected: dict[ModelId, dict[StationId, str]] = {
+        mid: {}
+        for mid, model in models.items()
+        if getattr(model, "artifact_scope", None) is ArtifactScope.GROUP
+    }
+    runs = (
+        []
+        if group_store is None
+        else discover_group_runs(
+            cast("dict[ModelId, object]", models),
+            cast("StationGroupStore", group_store),
+        )
+    )
+    for group, mid in runs:
+        expected[mid].update(
+            {sid: codes[sid] for sid in group.station_ids if sid in codes}
+        )
+    ledger.expect(expected)
+
+
+def _write_shadow_issue_records(
+    pipeline_health_store: object | None,
+    ledger: ShadowIssueLedger,
+    clock: Callable[[], UtcDatetime],
+    fail_all: ShadowOutcomeReason | None = None,
+) -> None:
+    """One SHADOW_ISSUE record per shadow model, via the run's own
+    `pipeline_health_store` (never the daily heartbeat writer); `fail_all`
+    marks every expected member (the NWP abort, before its raise)."""
+    if ledger.issue is None:
+        return
+    if fail_all is not None:
+        ledger.fail_all(fail_all)
+    checked_at = clock()
+    for model_id, status, detail in ledger.records():
+        _append_pipeline_health_record(
+            pipeline_health_store,
+            check_type=PipelineCheckType.SHADOW_ISSUE,
+            checked_at=checked_at,
+            status=status,
+            subject=str(model_id),
+            detail=detail,
+            cycle_time=ledger.issue,
+        )
+
+
 def _select_cycle_models(
     models: dict[ModelId, ForecastModel],
     selected_model_ids: frozenset[ModelId] | None,
@@ -3401,6 +3479,10 @@ def run_forecast_cycle_flow(
         # NWP_DELIVERY records stay).
         shadow_run = _is_shadow_run(selected_model_ids, config)
         daily_heartbeat_store = None if shadow_run else pipeline_health_store
+        # Plan 805 A5b: an all-shadow run is stamped with its nominal issue
+        # (the scheduled start is read once, here, not from the clock); its
+        # NWP fetch is given issue + 6 h (see Phase A).
+        shadow_ledger = _shadow_ledger(shadow_run, cycle_time)
 
         if (
             data_use is ForecastDataUse.PROVISIONAL_RATING
@@ -3738,10 +3820,10 @@ def run_forecast_cycle_flow(
         if forcing_store is None:
             raise ConfigurationError("forcing_store is required but was not provided")
 
-        resolved_cycle_time: UtcDatetime = (
+        resolved_cycle_time: UtcDatetime = shadow_ledger.stamp(
             selected_cycle_time
             if selected_cycle_time is not None
-            else _resolve_cycle_time(cycle_time, clock)
+            else _resolve_cycle_time(cycle_time, clock),
         )
 
         daily_execution, daily_preflight_errors = _prepare_cycle_daily(
@@ -4285,6 +4367,8 @@ def run_forecast_cycle_flow(
             active_model_assignments, models
         )
 
+        _expect_shadow_members(shadow_ledger, models, group_store, operational)
+
         # --- Phase A: fetch NWP forcing (submit as task) ---
         nwp_future: Any = None
         nwp_outcome: _NwpFetchOutcome | None = selected_nwp_outcome
@@ -4319,7 +4403,7 @@ def run_forecast_cycle_flow(
             nwp_future = _fetch_nwp_task.submit(
                 adapter=cast("WeatherForecastSource", adapter),
                 station_configs=flat_weather_configs,
-                cycle_time=resolved_cycle_time,
+                cycle_time=shadow_ledger.fetch_time(resolved_cycle_time),
                 weather_forecast_store=weather_forecast_store,
                 clock=clock,
                 grid_store=grid_store,
@@ -4384,6 +4468,9 @@ def run_forecast_cycle_flow(
                     checked_at=clock(),
                     reason=abort_reason,
                 )
+                _write_shadow_issue_records(
+                    pipeline_health_store, shadow_ledger, clock, "nwp_fetch_failed"
+                )
                 # Plan 237 T2: raise (not return) so Prefect reports this
                 # run as FAILED rather than COMPLETED, agreeing with the
                 # watchdog that already treats the CRITICAL record just
@@ -4436,10 +4523,8 @@ def run_forecast_cycle_flow(
             nwp_cycle_reference_time = None
         else:
             assert nwp_outcome is not None  # guarded by the abort above
-            nwp_cycle_source = (
-                NwpCycleSource.FALLBACK
-                if nwp_outcome.fallback_used
-                else NwpCycleSource.PRIMARY
+            nwp_cycle_source = shadow_ledger.cycle_source(
+                nwp_outcome.cycle_time, fallback_used=nwp_outcome.fallback_used
             )
             nwp_cycle_reference_time = nwp_outcome.cycle_time
 
@@ -5274,6 +5359,9 @@ def run_forecast_cycle_flow(
                         selected_group_failures.update(selected_attempt_pairs)
                         continue
 
+                    # Plan 805 A5b: the assembly's member issues, else
+                    # `model_failure` until the stored results are recorded.
+                    shadow_ledger.record_assembly(model_id, member_ids, group_assembly)
                     if group_assembly.inputs is None:
                         log.info("forecast_cycle.group_skipped_no_serviceable_stations")
                         selected_group_failures.update(selected_attempt_pairs)
@@ -5449,6 +5537,13 @@ def run_forecast_cycle_flow(
                         if selected_attempt_pairs and result.forecasts:
                             selected_group_successes.add((sid, model_id))
 
+                    shadow_ledger.record_run(
+                        model_id,
+                        member_ids,
+                        group_outcome,
+                        admitted_results,
+                        metadata_by_station,
+                    )
                     log.info(
                         "forecast_cycle.group_completed",
                         stations_forecast=len(group_outcome.results),
@@ -5503,6 +5598,8 @@ def run_forecast_cycle_flow(
                     continue
                 finally:
                     structlog.contextvars.unbind_contextvars("group_id", "model_id")
+
+        _write_shadow_issue_records(pipeline_health_store, shadow_ledger, clock)
 
         # Plan 327 T2 — a REFUSED forecast must not be alerted on. The store
         # rejected this content, so the cycle may not act on it either. TWO

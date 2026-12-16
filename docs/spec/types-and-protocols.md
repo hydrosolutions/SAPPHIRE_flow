@@ -384,6 +384,19 @@ class PipelineCheckType(Enum):
         # is re-reported on every run while it stays in the window: count
         # distinct ids, never records. Rollback: delete these rows first — the
         # store parses `check_type` into this enum.
+    SHADOW_ISSUE = "shadow_issue"
+        # Plan 805 A5b — one record per all-shadow forecast run and shadow
+        # GROUP model, written through `pipeline_health_store` (never the
+        # daily heartbeat writer). `subject` = model id, `cycle_time` = the
+        # nominal issue (= the forecasts' `issued_at`). `detail` is keyed by
+        # station code, one entry per expected member (operational members of
+        # the model's ACTIVE groups): `{"reason", "detail", "icon_filled_days"}`
+        # with `reason` = `ok`, a `GroupMemberInputReason` value, `model_failure`,
+        # `model_dropped`, `qc_rejected` or `nwp_fetch_failed` (written before
+        # the NWP-abort raise), `detail` = the input category or null. OK iff
+        # every expected member stored a forecast, else WARNING. A rerun of an
+        # issue writes another record: readers take the latest per cycle_time.
+        # Rollback: delete these rows first.
 
 class FetchOutcomeCause(Enum):
     # Per-station observation fetch failure taxonomy (Plans 175/300).
