@@ -27,11 +27,14 @@ from sapphire_flow.api import app
 from sapphire_flow.api.forecast_lab_schemas import ForecastLabSnapshot
 from sapphire_flow.api.schemas import ErrorResponse
 
-MAP_CONTRACT_VERSION = "3.24"
+MAP_CONTRACT_VERSION = "3.25"
 _SNAPSHOT_PATH = "/api/v1/forecast-lab/snapshot"
 _RATED_CONTEXT_PATH = (
     "/api/v1/stations/{station_id}/skill-generations/{generation_id}/threshold-context"
 )
+_BAFU_RUNS_PATH = "/api/v1/stations/{station_id}/bafu-forecast-runs"
+_BAFU_CLOSEST_PATH = "/api/v1/stations/{station_id}/bafu-forecast-runs/closest"
+_BAFU_RUN_PATHS = frozenset({_BAFU_RUNS_PATH, _BAFU_CLOSEST_PATH})
 
 # The exact route set the map reads (plan `Endpoint contract` / T4) — no
 # other route may appear in the committed file.
@@ -62,6 +65,9 @@ _MAP_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # Plan 404 T3 — additive (MAP_CONTRACT_VERSION 1.0 -> 1.1, D14).
         ("GET", "/api/v1/stations/{station_id}/rejected-forecasts"),
         ("GET", "/api/v1/stations/{station_id}/evaluation-forecasts"),
+        # Plan 808 — additive (MAP_CONTRACT_VERSION 3.24 -> 3.25, D14).
+        ("GET", _BAFU_RUNS_PATH),
+        ("GET", _BAFU_CLOSEST_PATH),
     }
 )
 
@@ -78,6 +84,7 @@ _REVIEW_PATHS: frozenset[str] = frozenset(
         "/api/v1/swiss/overview",
         "/api/v1/swiss/observation-history",
         "/api/v1/forecasts/{forecast_id}/rating-input-history",
+        *_BAFU_RUN_PATHS,
     }
 )
 
@@ -112,6 +119,7 @@ _400_PATHS: frozenset[str] = frozenset(
         "/api/v1/stations/{station_id}/review-series",
         "/api/v1/stations/{station_id}/rejected-forecasts",
         "/api/v1/stations/{station_id}/evaluation-forecasts",
+        *_BAFU_RUN_PATHS,
     }
 )
 
@@ -133,6 +141,7 @@ _404_PATHS: frozenset[str] = frozenset(
         "/api/v1/stations/{station_id}/review-series",
         "/api/v1/stations/{station_id}/rejected-forecasts",
         "/api/v1/stations/{station_id}/evaluation-forecasts",
+        *_BAFU_RUN_PATHS,
     }
 )
 
@@ -352,6 +361,8 @@ _OPERATION_LABELS: dict[str, tuple[str, str]] = {
         "Observations",
     ),
     "/api/v1/forecast-lab/snapshot": ("Compare archived forecasts", "Forecasts"),
+    _BAFU_RUNS_PATH: ("List archived BAFU forecast runs", "Forecasts"),
+    _BAFU_CLOSEST_PATH: ("Get the archived BAFU run as of a time", "Forecasts"),
     "/api/v1/qc/rules": (
         "Inspect current quality-control rules",
         "Quality and evaluation",
@@ -520,6 +531,24 @@ def build_map_openapi() -> dict[str, Any]:
             if path == "/api/v1/stations/{station_id}/skill-diagrams":
                 responses["422"]["description"] = (
                     "Invalid selectors or stored diagrams exceed response limit."
+                )
+                responses["422"]["content"]["application/json"]["schema"] = {
+                    "anyOf": [
+                        {"$ref": "#/components/schemas/HTTPValidationError"},
+                        {"$ref": "#/components/schemas/ErrorResponse"},
+                    ]
+                }
+            if path in _BAFU_RUN_PATHS:
+                responses["403"] = _error_response(
+                    "Reviewer or admin token required, or the station's tenant "
+                    "is publication-gated."
+                )
+                responses["404"] = _error_response(
+                    "Unknown, out-of-scope or ineligible station (BAFU "
+                    "operational river stations only)."
+                )
+                responses["422"]["description"] = (
+                    "Invalid parameters, or the period exceeds 7 days or 60 runs."
                 )
                 responses["422"]["content"]["application/json"]["schema"] = {
                     "anyOf": [

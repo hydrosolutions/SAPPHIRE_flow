@@ -104,6 +104,12 @@ def _is_eligible(station: StationConfig) -> bool:
     )
 
 
+def is_eligible_station(station: StationConfig) -> bool:
+    """D17a — the Forecast Lab station set, for callers that resolved the
+    station by id (Plan 808)."""
+    return _is_eligible(station)
+
+
 def fetch_eligible_stations(stores: ForecastLabStores) -> list[StationConfig]:
     """D17a — every operational BAFU river station, sorted by `code` (D12)."""
     all_stations = stores.station_store.fetch_all_stations(kind=_ELIGIBLE_KIND)

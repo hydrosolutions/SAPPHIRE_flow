@@ -253,6 +253,189 @@
         "title": "AvailabilitySchema",
         "type": "object"
       },
+      "BafuArchivedRun": {
+        "properties": {
+          "horizon_end": {
+            "format": "date-time",
+            "title": "Horizon End",
+            "type": "string"
+          },
+          "horizon_start": {
+            "format": "date-time",
+            "title": "Horizon Start",
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "native_step_seconds": {
+            "title": "Native Step Seconds",
+            "type": "integer"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/BafuArchivedRunPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "quality_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quality Flags",
+            "type": "array"
+          },
+          "unit": {
+            "const": "m3/s",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issued_at",
+          "unit",
+          "native_step_seconds",
+          "horizon_start",
+          "horizon_end",
+          "quality_flags",
+          "points"
+        ],
+        "title": "BafuArchivedRun",
+        "type": "object"
+      },
+      "BafuArchivedRunGap": {
+        "properties": {
+          "issued_at": {
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issued_at",
+          "reason"
+        ],
+        "title": "BafuArchivedRunGap",
+        "type": "object"
+      },
+      "BafuArchivedRunPoint": {
+        "properties": {
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "p25": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P25"
+          },
+          "p75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P75"
+          },
+          "valid_time": {
+            "format": "date-time",
+            "title": "Valid Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "valid_time",
+          "minimum",
+          "p25",
+          "median",
+          "p75",
+          "maximum"
+        ],
+        "title": "BafuArchivedRunPoint",
+        "type": "object"
+      },
+      "BafuArchivedRunsResponse": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "const": "archive_not_mounted",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/BafuArchivedRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/BafuArchivedRunGap"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs",
+          "unavailable",
+          "reason"
+        ],
+        "title": "BafuArchivedRunsResponse",
+        "type": "object"
+      },
       "BafuAvailable": {
         "properties": {
           "horizon_end": {
@@ -328,6 +511,68 @@
           "peak_valid_time"
         ],
         "title": "BafuAvailable",
+        "type": "object"
+      },
+      "BafuClosestRunResponse": {
+        "properties": {
+          "offset_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset Seconds"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BafuArchivedRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selected_issued_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Issued At"
+          },
+          "target_issued_at": {
+            "format": "date-time",
+            "title": "Target Issued At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_issued_at",
+          "selected_issued_at",
+          "offset_seconds",
+          "run",
+          "reason"
+        ],
+        "title": "BafuClosestRunResponse",
         "type": "object"
       },
       "BafuForecastAvailableSchema": {
@@ -11492,7 +11737,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.24"
+    "version": "3.25"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -12492,6 +12737,255 @@
         "summary": "Get station details",
         "tags": [
           "Stations"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/bafu-forecast-runs": {
+      "get": {
+        "description": "Archived BAFU discharge forecast runs whose issue time lies in the closed period [start, end] (at most 7 days, at most 60 runs), oldest first. A run that fails the unit, identity or raw-evidence check, or does not parse, is listed in unavailable with its reason. Without a mounted archive: reason archive_not_mounted. Reviewer/admin only; all responses are no-store.",
+        "operationId": "list_bafu_forecast_runs_api_v1_stations__station_id__bafu_forecast_runs_get",
+        "parameters": [
+          {
+            "description": "Station UUID returned by the station list, not the provider code.",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive start of the issue time.",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "description": "Inclusive start of the issue time.",
+              "format": "date-time",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive end of the issue time.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "description": "Inclusive end of the issue time.",
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BafuArchivedRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed query value or station_id (error envelope: {\"error\": <message>, \"detail\": null})."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required, or the station's tenant is publication-gated."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or ineligible station (BAFU operational river stations only)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid parameters, or the period exceeds 7 days or 60 runs."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List archived BAFU forecast runs",
+        "tags": [
+          "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/bafu-forecast-runs/closest": {
+      "get": {
+        "description": "The newest archived BAFU discharge run issued at most max_offset_hours before target = valid_at - hours_before, and never after it; offset_seconds is selected minus target. No fallback to another run when the selected run cannot be read. The run may end before valid_at. Absence is 200 with run null and a reason (archive_not_mounted, no_matching_run or the archive reader's reason). Reviewer/admin only; all responses are no-store.",
+        "operationId": "closest_bafu_forecast_run_api_v1_stations__station_id__bafu_forecast_runs_closest_get",
+        "parameters": [
+          {
+            "description": "Station UUID returned by the station list, not the provider code.",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "valid_at",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "Valid At",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours_before",
+            "required": true,
+            "schema": {
+              "maximum": 120,
+              "minimum": 0,
+              "title": "Hours Before",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_offset_hours",
+            "required": false,
+            "schema": {
+              "default": 6,
+              "maximum": 24,
+              "minimum": 1,
+              "title": "Max Offset Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BafuClosestRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed query value or station_id (error envelope: {\"error\": <message>, \"detail\": null})."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reviewer or admin token required, or the station's tenant is publication-gated."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown, out-of-scope or ineligible station (BAFU operational river stations only)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid parameters, or the period exceeds 7 days or 60 runs."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get the archived BAFU run as of a time",
+        "tags": [
+          "Forecasts"
         ]
       }
     },
