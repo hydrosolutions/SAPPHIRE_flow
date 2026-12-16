@@ -19,7 +19,6 @@ from sapphire_flow.services.subdaily_resample import (
     BucketRule,
     complete_bucket_resample,
     end_to_start,
-    start_to_end,
     stitch_past_leg,
 )
 from sapphire_flow.types.datetime import ensure_utc
@@ -175,10 +174,6 @@ class TestCetDays:
 
 
 class TestStampConversion:
-    def test_end_to_start_round_trips(self) -> None:
-        frame = hourly_end_stamped(t(1, 0), 5)
-        assert start_to_end(end_to_start(frame)).equals(frame)
-
     def test_end_to_start_moves_one_native_step_back(self) -> None:
         frame = hourly_end_stamped(t(1, 0), 2)
         assert end_to_start(frame)["timestamp"].to_list() == [t(1, 0), t(1, 1)]
@@ -283,3 +278,60 @@ class TestStitchPastLeg:
 
     def test_empty_records_give_empty_frame(self) -> None:
         assert stitch_past_leg([]).is_empty()
+
+
+class TestChainAndValidation:
+    def test_empty_stitch_has_typed_columns_and_chains(self) -> None:
+        past = stitch_past_leg([])
+        assert past.schema == pl.Schema(
+            {"timestamp": TS, "precipitation": pl.Float64, "temperature": pl.Float64}
+        )
+        binned = complete_bucket_resample(
+            end_to_start(past),
+            THREE_HOUR_GRID.step,
+            phase=THREE_HOUR_GRID.phase,
+            rule=ICON_3H_RULE,
+        )
+        assert binned.is_empty()
+
+    def test_stitch_without_temperature_chains_to_empty_not_error(self) -> None:
+        _, recs = cycles_frame_and_records()
+        past = stitch_past_leg([r for r in recs if r.parameter == "precipitation"])
+        assert past["temperature"].null_count() == past.height
+        binned = complete_bucket_resample(
+            end_to_start(past),
+            THREE_HOUR_GRID.step,
+            phase=THREE_HOUR_GRID.phase,
+            rule=ICON_3H_RULE,
+        )
+        assert binned["precipitation"].null_count() == 0
+        assert binned["temperature"].null_count() == binned.height
+
+    def test_duplicate_timestamps_do_not_double_count_in_a_sum(self) -> None:
+        frame = hourly_end_stamped(t(1, 0), 3)
+        doubled = pl.concat([frame, frame.head(1)])
+        got = helper_3h(doubled)
+        assert got["precipitation"].to_list() == pytest.approx(
+            helper_3h(frame)["precipitation"].to_list()
+        )
+        short = pl.concat([frame.head(2), frame.head(1)])  # 3 rows, only 2 slots
+        assert helper_3h(short).is_empty()
+
+    def test_min_slots_above_slot_count_is_rejected(self) -> None:
+        rule = {"temperature": BucketRule(method=AggregationMethod.MEAN, min_slots=4)}
+        with pytest.raises(ValueError, match="min_slots"):
+            complete_bucket_resample(
+                hourly_end_stamped(t(1, 0), 3),
+                THREE_HOUR_GRID.step,
+                phase=THREE_HOUR_GRID.phase,
+                rule=rule,
+            )
+
+    def test_phase_must_be_a_whole_number_of_native_steps(self) -> None:
+        with pytest.raises(ValueError, match="phase"):
+            complete_bucket_resample(
+                hourly_end_stamped(t(1, 0), 3),
+                THREE_HOUR_GRID.step,
+                phase=timedelta(minutes=30),
+                rule=ICON_3H_RULE,
+            )

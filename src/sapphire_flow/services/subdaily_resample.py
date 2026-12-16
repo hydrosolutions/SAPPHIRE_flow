@@ -4,6 +4,10 @@ Stamp convention: hourly ICON and BAFU values are stamped at the END of their
 interval; model grids (3 h bins, fixed-CET days) are stamped at their START.
 ``end_to_start`` is the single conversion. Logic mirrors ``scripts/m3_core.py``
 (copied, not shared, until the Track B runner is retired).
+
+A CET day is stamped at its bucket START (D-1 23:00 UTC), whereas the M3
+script and aquacast label it "D 00:00 UTC": the caller relabels explicitly.
+NaN is not null, so a NaN value counts as present (and poisons a sum).
 """
 
 from __future__ import annotations
@@ -51,6 +55,11 @@ class BucketRule:
             raise ValueError(f"unsupported bucket method {self.method}")
 
 
+_PAST_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    "timestamp": pl.Datetime("us", "UTC"),
+    "precipitation": pl.Float64,
+    "temperature": pl.Float64,
+}
 _SUM = BucketRule(method=AggregationMethod.SUM)
 ICON_3H_RULE: dict[str, BucketRule] = {
     "precipitation": _SUM,
@@ -67,10 +76,6 @@ def end_to_start(frame: pl.DataFrame, native_step: timedelta = HOUR) -> pl.DataF
     return frame.with_columns(pl.col("timestamp") - native_step)
 
 
-def start_to_end(frame: pl.DataFrame, native_step: timedelta = HOUR) -> pl.DataFrame:
-    return frame.with_columns(pl.col("timestamp") + native_step)
-
-
 def complete_bucket_resample(
     frame: pl.DataFrame,
     step: timedelta,
@@ -84,11 +89,19 @@ def complete_bucket_resample(
 
     A column is null in a bucket that does not satisfy its rule, and a bucket
     where every column fails is absent (never a partial sum or a short mean).
+    Duplicate ``timestamp`` rows are collapsed first (the last one wins), so a
+    repeated slot never counts twice in a sum.
     """
     TimeGrid(step=step, phase=phase)  # validates step and phase
     if step % native_step:
         raise ValueError("step must be a whole number of native steps")
+    if phase % native_step:
+        raise ValueError("phase must be a whole number of native steps")
     slots = step // native_step
+    too_big = [c for c, r in rule.items() if (r.min_slots or 0) > slots]
+    if too_big:
+        raise ValueError(f"min_slots exceeds the {slots} slots of a bucket: {too_big}")
+    frame = frame.unique(subset="timestamp", keep="last", maintain_order=True)
     every = f"{int(step.total_seconds())}s"
     shift = pl.duration(seconds=int(phase.total_seconds()))
     bucket = ((pl.col("timestamp") - shift).dt.truncate(every) + shift).alias("bucket")
@@ -124,8 +137,9 @@ def stitch_past_leg(
 
     ``valid_time`` is the end stamp. Lead 0 is never used (``tp`` is stored
     de-accumulated, its first step has no interval) and leads above ``max_lead``
-    stay a gap. Output: end-stamped wide frame, ``timestamp`` + one column per
-    parameter.
+    stay a gap. Output: end-stamped wide frame with typed ``timestamp``,
+    ``precipitation`` and ``temperature`` columns (null where absent, empty frame
+    when nothing is covered), so it chains into ``complete_bucket_resample``.
     """
     covered = [
         r
@@ -134,9 +148,6 @@ def stitch_past_leg(
     ]
     wide: dict[object, dict[str, object]] = {}
     for (param, valid_time), value in _freshest_control_points(covered).items():
-        wide.setdefault(valid_time, {"timestamp": valid_time})[param] = value
-    if not wide:
-        return pl.DataFrame(
-            {"timestamp": []}, schema={"timestamp": pl.Datetime("us", "UTC")}
-        )
-    return pl.DataFrame(list(wide.values()), infer_schema_length=None).sort("timestamp")
+        if param in _PAST_SCHEMA:
+            wide.setdefault(valid_time, {"timestamp": valid_time})[param] = value
+    return pl.DataFrame(list(wide.values()), schema=_PAST_SCHEMA).sort("timestamp")
