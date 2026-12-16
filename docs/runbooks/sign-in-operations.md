@@ -124,8 +124,8 @@ alone brings back every user as it was at dump time, including people disabled s
 Hourly audit export (plan 2026-12-16, A3): `scripts/export-admin-audit.sh` (cron, hourly) writes
 `admin_audit_<UTC stamp>.jsonl` (one JSON object per line) and copies it with `rsync` to
 `AUDIT_EXPORT_DEST`, a location on ANOTHER machine kept in the host environment, not in the repo. It runs
-`python -m sapphire_flow.cli.export_admin_audit` inside `prefect-worker-backup` (the only container whose
-login can read `audit_log`). Each file is the FULL history of: `human_grant_changed`, `user_deactivated`,
+`python -m sapphire_flow.cli.export_admin_audit` inside `prefect-worker-backup` (the read-only `sapphire_backup`
+login; note `sapphire_api` and `sapphire_worker` can also READ `audit_log`, they just cannot change it). Each file is the FULL history of: `human_grant_changed`, `user_deactivated`,
 `level_correction_ended` (with its `paired_added` half when the end was a "change") and
 `forecast_publication_decided` where `detail.action` is `withdraw`. The newest file is the one to replay.
 **Recovery point: up to ONE HOUR of in-app changes can be lost** (the dump itself is nightly). Files hold user
@@ -173,11 +173,22 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
    dump, see step 9). Rows with `detail.permission` =
    `administrator` or `detail.action` = `grant` are host-operator events: re-check them by hand against the
    people you intend to hold access (a `grant` after the dump is NOT replayed here; repeat it deliberately,
-   section 2). Both commands are repeatable (an already-disabled person or absent grant is a no-op).
+   section 2). `cli revoke` for an absent grant is a no-op; `cli disable` for an already-disabled person
+   prints "user is unknown or already disabled" and exits 1: harmless on a re-run, skip it.
+   Rehearsed commands (`F` = the newest export file; `cli` as in the header of this runbook; needs `jq`):
+   ```
+   for id in $(jq -r 'select(.event_type=="user_deactivated") | .target_id' "$F"); do
+     cli disable "$id" </dev/null
+   done
+   jq -r 'select(.event_type=="human_grant_changed" and .detail.action=="revoke" and .detail.permission!="administrator") | [.target_id,.detail.station_id,.detail.permission]|@tsv' "$F" |
+     while IFS=$'\t' read -r u s p; do cli revoke "$u" "$s" "$p" </dev/null; done
+   ```
    Then list for manual follow-up and give the list to an Administrator, to act after sign-in reopens:
    every `level_correction_ended` row (a correction to end again; for a "change" the `paired_added`
    half shows the replacement that was lost too) and every `forecast_publication_decided` withdraw row
-   (forecast ids to withdraw again). These CANNOT be replayed by a host command: the end route refuses a
+   (forecast to withdraw again: `detail.forecast_id`; `target_id` is the decision id, not the forecast).
+   Listing: `jq -c 'select(.event_type=="level_correction_ended") | {ended:.target_id, station:.detail.station_id, reason:.detail.reason, lost_replacement:.paired_added.target_id}' "$F"` and
+   `jq -c 'select(.event_type=="forecast_publication_decided") | {forecast:.detail.forecast_id, reason:.detail.reason_text}' "$F"`. These CANNOT be replayed by a host command: the end route refuses a
    past end time, and a withdrawn forecast can only be withdrawn, not republished. Not undoable in
    the app and therefore also not recoverable by this replay: data already published or read while a
    correction was active, and forecasts already fetched by consumers.
@@ -228,6 +239,41 @@ hand with the same roles and flags), `scripts/idp_ca_bundle.sh` (needs the api i
 copied from the proxy by hand), TOTP (second factor is off in the MVP), the real browser (the login was
 scripted through the browser flow with PKCE), Keycloak upgrade (scratch-diff ran against the running
 version only), second-person approval of an MFA reset.
+
+## 7b. Administrator rehearsal (2026-12-16, scratch stack, plan 2026-12-16 A4)
+
+Environment: scratch Postgres 16 (`postgis/postgis:16-3.4`, own container, scratch data only), alembic head,
+the repo's real `bootstrap-roles.sh` (real `sapphire_api`, `sapphire_worker`, `sapphire_backup` and writer
+logins, none a superuser). No `sapphire-flow` image (private token): the real FastAPI app code ran in-process
+(TestClient) against that database as the real `sapphire_api` login, with the verified person INJECTED
+(the OIDC token check is covered by its own tests, not by this rehearsal) and the real correction-writer login for
+the end route. Everything below ran for real unless listed under "Not rehearsed".
+
+| Step | Result |
+|---|---|
+| Administrator list routes (users, open corrections, publications) | 200, the Administrator finds what to act on |
+| A hydrologist CHANGES a correction (ENDED plus ADDED at one instant) | 201 |
+| Administrator disables self, or another Administrator | 403 both, nothing changed |
+| Administrator ends another person's open correction (end route only) | 200, audit row carries the Administrator |
+| Administrator revokes `review` (cascades `correct`) | 204, audit row has actor and reason |
+| Administrator disables a user | 204, user inactive |
+| Administrator (no publish grant) withdraws a published forecast | 200 as `sapphire_api` (the `FOR SHARE` on the actor's `users` row works for the non-superuser role) |
+| Concurrent disable of the actor while the withdraw transaction holds `FOR SHARE` | blocks (a 1.5 s lock timeout fires; without a timeout it proceeds only after the commit, waited 3.0 s) |
+| Withdraw while a disable of the actor is in flight | waits, then refused (no grant) |
+| `audit_log` privileges | `sapphire_backup`: SELECT only. `sapphire_api` and `sapphire_worker`: SELECT and INSERT, no UPDATE/DELETE (they CAN read it; earlier text said INSERT-only, corrected in section 6 and `docs/standards/security.md`) |
+| `scripts/export-admin-audit.sh` (a local stand-in for `docker compose exec`, a local directory as `AUDIT_EXPORT_DEST`) | exit 0, 5 rows (change-ENDED with `paired_added`, plain end, revoke, disable, withdraw); file mode 600; fails fast when `AUDIT_EXPORT_DEST` is unset |
+| Dump taken BEFORE the actions (as `sapphire_backup`), restored into a fresh database (section 6 steps 1-2: `pg_restore` with the runbook flags, `alembic upgrade head`, `bootstrap-roles.sh`) | clean; the restored database shows the pre-action state (disabled user active again, revoked grants back, two corrections open) |
+| Section 6b replay, then compare | `disable` and `revoke` work; users and grants of the restored database are identical to the live database after the actions; the two ended corrections (one with its lost replacement) and the withdrawn forecast are listed for manual follow-up |
+| Section 6 offboarding-list loops (literal commands, a two-line synthetic list) | disable then revoke both run |
+
+Fixes made to this runbook from the rehearsal: the replay commands for 6b are written out (they were prose);
+`cli disable` on an already-disabled person exits 1 (the text said no-op); the forecast to withdraw again is
+`detail.forecast_id`; `sapphire_api` and `sapphire_worker` can read `audit_log`.
+
+Not rehearsed: the hourly cron entry itself (scripts run by hand), a real `rsync` over ssh to another machine,
+the `prefect-worker-backup` container (the same Python module ran with the same variable names from the host),
+real OIDC sign-in and Keycloak, the IdP-side disable (section 6 step 7), the `--no-acl` REVOKE for old dumps,
+reopening sign-in.
 
 ## 8. M5 activation checklist (staging host only, owner-triggered)
 
