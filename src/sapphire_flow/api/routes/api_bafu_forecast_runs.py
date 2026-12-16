@@ -155,6 +155,8 @@ def list_bafu_forecast_runs(
         )
     except BafuRunQueryError as exc:
         raise HTTPException(422, str(exc)) from None
+    except OverflowError:
+        raise HTTPException(422, "start or end is out of range") from None
     return BafuArchivedRunsResponse(
         runs=[BafuArchivedRun.from_domain(run) for run in result.runs],
         unavailable=[

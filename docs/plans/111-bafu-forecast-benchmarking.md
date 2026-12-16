@@ -611,7 +611,7 @@ against DHM, so the only live framing concern is the BAFU/LINDAS relationship it
 > (`GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest`), the "company LAN only",
 > "research" and "any public Internet exposure" limits above: that route may serve the public
 > Flow Map through its reviewer-role, tenant-scoped key, approved by the owner on 2026-12-16.
-> The other limits are unchanged: no training or tuning on the data, no BAFU-derived skill
-> score or benchmark, and nothing from the archive feeds model input, alerts or thresholds
-> (Safeguard #2). Discard gains a fourth step: (4) instruct the public Flow Map site to purge
+> The other limits are unchanged: no commercial publication of BAFU forecast data, no
+> training or tuning on the data, no BAFU-derived skill score or benchmark, and nothing from
+> the archive feeds model input, alerts or thresholds (Safeguard #2). Discard gains a fourth step: (4) instruct the public Flow Map site to purge
 > its cached archived runs.

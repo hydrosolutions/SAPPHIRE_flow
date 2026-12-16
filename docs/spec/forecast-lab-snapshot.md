@@ -316,20 +316,22 @@ rows in those tables, could reach this document.
 
 ## Licence marker
 
-`bafu_forecast.licence_status` is always `"unresolved"`, a fixed constant of the
-`forecast-lab-snapshot/v2` schema. When this export was built the data was
-research-only and barred from commercial publication (Plan 111's G1 gate).
-**Amended 2026-12-16 (Plan 808):** the owner's decision of 2026-11-14 (the
-BAFU/Swiss public data licence is permissive) supersedes the research-only and
-no-public-exposure lines for the archived-runs route
-(`GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest`, see
+`bafu_forecast.licence_status` is always `"unresolved"` — this export is
+**research-only**, served on the company LAN only, and must not be used for
+commercial publication of BAFU forecast data (Plan 111's G1 gate). The marker
+travels with every exported copy of the data, because once a snapshot leaves the
+quarantined archive (served over HTTP, written to a file, cached by a consumer)
+it is no longer reachable by a single `rm -rf` of the archive volume — see
+**Data lifecycle** below.
+
+**Exception for the archived-runs route (Plan 808, 2026-12-16).** For
+`GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest` only (see
 [the maintainer reference](api-v1-review.md#archived-bafu-forecast-runs-contract-325-plan-808)),
-which serves the public Flow Map; the owner approved that route and the public key
-on 2026-12-16. This snapshot's marker value is unchanged (changing it is a schema
-change). The marker travels with every exported snapshot, because once a snapshot
-leaves the quarantined archive (served over HTTP, written to a file, cached by a
-consumer) it is no longer reachable by a single `rm -rf` of the archive volume —
-see **Data lifecycle** below.
+the owner's decision of 2026-11-14 (the BAFU/Swiss public data licence is
+permissive) supersedes the LAN-only, research-only and no-public-exposure limits:
+that route serves the public Flow Map, approved by the owner with its public key on
+2026-12-16. Commercial publication stays excluded. This snapshot and its marker
+are unchanged.
 
 ## Data lifecycle — the quarantine's discard property now has four steps
 

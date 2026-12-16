@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from sapphire_flow.api import app
 from sapphire_flow.api.publication_gate import PublicationGate, get_publication_gate
@@ -29,8 +30,6 @@ from tests.unit.services.forecast_lab.test_bafu_runs import write_valid_run
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
-
-    from fastapi.testclient import TestClient
 
     from sapphire_flow.types.station import StationConfig
 
@@ -152,6 +151,8 @@ class TestListRuns:
             {"start": "2026-11-23T13:00:00Z"},
             _query(_T13, _T13 + timedelta(days=7, seconds=1)),
             _query(_T15, _T13),
+            {"start": "0001-01-01T00:00:00+01:00", "end": "0001-01-02T00:00:00+01:00"},
+            {"start": "9999-12-31T22:00:00-01:00", "end": "9999-12-31T23:00:00-01:00"},
         ],
     )
     def test_invalid_period_is_422(
@@ -420,6 +421,21 @@ class TestGating:
     ) -> None:
         _seed(fake_stores)
         assert client.post(path, params=self._PARAMS).status_code == 405
+
+    def test_unhandled_error_is_no_store(
+        self, client: TestClient, fake_stores: dict[str, Any], path: str
+    ) -> None:
+        _seed(fake_stores)
+
+        def broken_config() -> Path | None:
+            raise RuntimeError("private configuration details")
+
+        app.dependency_overrides[get_bafu_forecast_archive_path] = broken_config
+        with TestClient(app, raise_server_exceptions=False) as safe_client:
+            response = safe_client.get(path, params=self._PARAMS)
+        assert response.status_code == 500
+        assert "private" not in response.text
+        assert response.headers["cache-control"] == "no-store"
 
     def test_unauthenticated_errors_are_no_store(
         self, client: TestClient, fake_stores: dict[str, Any], archive: Path, path: str
