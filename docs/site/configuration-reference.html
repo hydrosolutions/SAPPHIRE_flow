@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Configuration reference: retention, input freshness, weather gaps, alerts and danger levels, model priorities, skill and display settings.">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Configuration reference · SAPPHIRE Flow</title>
+    <link rel="stylesheet" href="styles.css?v=2">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="publisher" href="https://www.hydrosolutions.ch/"><b>hydro</b>solutions</a>
+        <a class="brand" href="index.html">SAPPHIRE Flow</a>
+        <div class="header-controls">
+          <nav class="site-nav" aria-label="Main navigation">
+            <a href="reference.html">Technical docs</a>
+          </nav>
+          <details class="language-menu">
+            <summary aria-label="Language · English">EN</summary>
+            <ul role="list">
+              <li><a href="configuration-reference.html" lang="en" hreflang="en" aria-current="page">English</a></li>
+              <li><a href="reference-de.html" lang="de" hreflang="de">Deutsch · Übersicht</a></li>
+              <li><a href="reference-fr.html" lang="fr" hreflang="fr">Français · Sommaire</a></li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <header class="page-heading">
+        <div class="container heading-inner">
+          <p class="back-link"><a href="technical-reference.html#configuration">Technical reference &amp; API</a></p>
+          <h1>Configuration reference</h1>
+        </div>
+      </header>
+
+      <div class="reference-layout">
+        <nav class="contents reference-contents" aria-label="On this page">
+          <p class="contents-title" aria-hidden="true">On this page</p>
+          <ul>
+            <li><a href="#config-format">Format</a></li>
+            <li><a href="#config-retention">Data retention</a></li>
+            <li><a href="#config-freshness">Input freshness and quality</a></li>
+            <li><a href="#config-gaps">Short weather gaps</a></li>
+            <li><a href="#config-alerts">Alerts and danger levels</a></li>
+            <li><a href="#config-models">Model selection</a></li>
+            <li><a href="#config-skill">Seasons and skill</a></li>
+            <li><a href="#config-display">Display and calendar</a></li>
+            <li><a href="#config-more">Not yet documented</a></li>
+          </ul>
+        </nav>
+
+        <article class="reference-reader" aria-label="Configuration reference">
+          <section id="config-format" aria-labelledby="config-format-heading">
+            <h2 id="config-format-heading">Format</h2>
+            <p>A deployment is configured in a TOML file. Scalar settings come first, followed by tables
+              and arrays of tables. Durations are given in hours unless the name says otherwise.
+              Values are validated when the configuration loads, and an invalid combination stops
+              the load with an error. The defaults below are those of the software; a deployment sets
+              its own values.</p>
+          </section>
+
+          <section id="config-retention" aria-labelledby="config-retention-heading">
+            <h2 id="config-retention-heading">Data retention</h2>
+            <p>Data stay in the database for the hot window and are deleted after the maximum lifetime.</p>
+            <table>
+              <caption>Retention settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>weather_hot_days</code></th><td>180</td><td>Hot window for stored weather data.</td></tr>
+                <tr><th scope="row"><code>forecast_hot_days</code></th><td>548</td><td>Hot window for forecasts and hindcasts (about 1.5 years).</td></tr>
+                <tr><th scope="row"><code>max_retention_days</code></th><td>none, required</td><td>Total lifetime of all data. Must exceed <code>forecast_hot_days</code>.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-freshness" aria-labelledby="config-freshness-heading">
+            <h2 id="config-freshness-heading">Input freshness and quality</h2>
+            <p>These settings decide when inputs are reported as partial or degraded in the
+              <code>input_quality_flags</code> of a forecast. See
+              <a href="api-reference.html#api-quality">quality and missing values</a>.</p>
+            <table>
+              <caption>Freshness and input-quality settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>observation_staleness_warning_hours</code></th><td>6</td><td>Age of the latest observation beyond which a staleness warning is raised.</td></tr>
+                <tr><th scope="row"><code>nwp_max_fallback_age_hours</code></th><td>12</td><td>Oldest weather-forecast run that may be used when the newest is not yet available.</td></tr>
+                <tr><th scope="row"><code>input_quality.obs_degraded_hours</code></th><td>12</td><td>Observation age at which input quality becomes degraded. Must exceed the staleness warning.</td></tr>
+                <tr><th scope="row"><code>input_quality.nwp_age_partial_hours<br><code>input_quality.nwp_age_degraded_hours</code></code></th><td>9<br>11</td><td>Weather-forecast age at which quality becomes partial, then degraded. Partial must be below degraded, and degraded must not exceed <code>nwp_max_fallback_age_hours</code>.</td></tr>
+                <tr><th scope="row"><code>input_quality.warmup_snapshot_age_partial_hours<br><code>input_quality.warmup_snapshot_age_degraded_hours</code></code></th><td>24<br>42</td><td>Age of the stored model start-up state at which quality becomes partial, then degraded.</td></tr>
+                <tr><th scope="row"><code>warm_up_snapshot_max_age_hours</code></th><td>48</td><td>Oldest start-up state a model may use.</td></tr>
+                <tr><th scope="row"><code>input_quality.forcing_recent_steps</code></th><td>2</td><td>How many of the most recent past-weather steps must be present before a gap counts as degraded and not partial. <code>0</code> treats every gap as partial.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-gaps" aria-labelledby="config-gaps-heading">
+            <h2 id="config-gaps-heading">Short weather gaps</h2>
+            <p>Short gaps in past daily weather can be estimated before a model runs. Estimates are
+              marked in the forecast’s input-quality flags. Future horizons and hourly inputs are
+              not changed.</p>
+            <table>
+              <caption><code>[weather_gap_fill]</code> settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>mode</code></th><td>strict_models</td><td><code>strict_models</code>: estimate only for models that tolerate no missing weather input. <code>always</code>: estimate for every model. <code>disabled</code>: no estimates.</td></tr>
+                <tr><th scope="row"><code>max_gap_days</code></th><td>1</td><td>Longest run of consecutive missing days that may be estimated, from 1 to 7. Longer gaps stay missing.</td></tr>
+                <tr><th scope="row"><code>models.&lt;model_id&gt;.mode<br><code>models.&lt;model_id&gt;.max_gap_days</code></code></th><td>global value</td><td>Per-model overrides of the two settings above.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-alerts" aria-labelledby="config-alerts-heading">
+            <h2 id="config-alerts-heading">Alerts and danger levels</h2>
+            <p>Threshold checks flag possible exceedances for review. Each source of alerts is
+              switched on separately and all are off by default.</p>
+            <table>
+              <caption>Alert settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>enable_forecast_alerts<br><code>enable_observation_alerts</code><br><code>enable_pipeline_alerts</code></code></th><td>false</td><td>Enable threshold checks on forecasts, on observations, and on pipeline status.</td></tr>
+                <tr><th scope="row"><code>alert_model_strategy</code></th><td>primary</td><td>How forecasts from several models are used for alerting: <code>primary</code>, <code>pooled</code>, <code>bma</code> or <code>consensus</code>. <code>primary</code> uses the highest-priority model that succeeded.</td></tr>
+                <tr><th scope="row"><code>min_operational_ensemble_size</code></th><td>20</td><td>Smallest ensemble that may be used for alerting.</td></tr>
+                <tr><th scope="row"><code>min_operational_quantile_levels</code></th><td>7</td><td>Smallest number of quantile levels for quantile forecasts. Must be at least 7.</td></tr>
+              </tbody>
+            </table>
+            <p>Danger levels are an array of tables, one per level:</p>
+            <table>
+              <caption><code>[[danger_levels]]</code> fields</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>name, level, color</code></th><td>required</td><td>Label, order and display colour of the level.</td></tr>
+                <tr><th scope="row"><code>trigger_probability</code></th><td>0.5</td><td>Probability of exceeding the threshold at which the level is triggered. Between 0 (exclusive) and 1.</td></tr>
+                <tr><th scope="row"><code>resolve_probability</code></th><td>0.3</td><td>Probability below which the level resolves. Must be below <code>trigger_probability</code>.</td></tr>
+                <tr><th scope="row"><code>min_trigger_duration_hours<br><code>min_resolve_duration_hours</code></code></th><td>0</td><td>How long the condition must hold before the level triggers or resolves.</td></tr>
+                <tr><th scope="row"><code>direction</code></th><td>above</td><td>Whether the level is exceeded above or below its threshold.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-models" aria-labelledby="config-models-heading">
+            <h2 id="config-models-heading">Model selection</h2>
+            <p><code>[model_priorities]</code> maps a model identifier to a priority. A lower value is
+              tried first, and the first model that succeeds provides the forecast. A model that is
+              not listed gets priority 50.</p>
+          </section>
+
+          <section id="config-skill" aria-labelledby="config-skill-heading">
+            <h2 id="config-skill-heading">Seasons and skill</h2>
+            <p>Seasons stratify skill statistics and set model start-up behaviour. Each is an entry
+              with a <code>name</code> and a list of <code>months</code> (1 to 12).</p>
+            <table>
+              <caption>Skill settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>min_skill_samples</code></th><td>100</td><td>Smallest number of forecast–observation pairs before skill is evaluated.</td></tr>
+                <tr><th scope="row"><code>min_skill_seasons</code></th><td>2</td><td>Number of seasons the pairs must cover.</td></tr>
+                <tr><th scope="row"><code>skill_interpretation</code></th><td>none</td><td>A metric, a time step in hours and a list of <code>bands</code> (<code>lower</code>, <code>upper</code>, <code>label</code>) that map a skill score to a qualitative label such as “marginal” or “good”.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-display" aria-labelledby="config-display-heading">
+            <h2 id="config-display-heading">Display and calendar</h2>
+            <table>
+              <caption>Display settings</caption>
+              <thead>
+                <tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>default_display_timezone</code></th><td>UTC</td><td>Named time zone for dashboard display, for example <code>Europe/Zurich</code>. Named zones handle daylight saving. Stored and API times stay in UTC.</td></tr>
+                <tr><th scope="row"><code>calendar</code></th><td>gregorian</td><td><code>gregorian</code> or <code>bikram_sambat</code>.</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section id="config-more" aria-labelledby="config-more-heading">
+            <h2 id="config-more-heading">Not yet documented</h2>
+            <p>Quality-control rules <span class="status">Coming soon</span></p>
+            <p>Station onboarding settings <span class="status">Coming soon</span></p>
+            <p>Deployment guide <span class="status">Coming soon</span></p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <nav class="container page-links" aria-label="Documentation">
+        <a class="page-home" href="reference.html">Technical docs</a>
+      </nav>
+    </footer>
+  </body>
+</html>
