@@ -58,7 +58,7 @@ Paths that block the multi-resolution, four-per-day model (file:line on `main` a
 | 5 | `models/aquacast/_shim.py:938-992` + `configs/*.yaml` + entry point `pyproject.toml:224` | A model is a shim subclass plus a packaged yaml whose SHA-256 must match the artifact manifest. No sub-daily class or yaml exists. | A3 |
 | 6 | `services/operational_inputs.py:204, 481, 498, 906` (and `:408`, `:807-819`) | NWP-to-model aggregation, past-gap fill and the 'complete bucket' check accept `time_step == 1 day` only, on UTC-midnight buckets; the 3-hourly native-step logic exists only for IFS-to-daily. | A4 |
 | 7 | `services/training_data.py` (`aligned_lookback_bounds`, `resample_to_time_step`, `floor_to_time_step`) | Generic in `time_step`, so the 10-minute store can be binned to 3 h and to days; verify with tests, no change expected. | A4 test |
-| 8 | `flows/run_forecast_cycle.py:1117-1124, 2567-2575`, `_fetch_nwp_task` (`:1596`) | The cycle takes one `cycle_time` and is cron-scheduled once a day; the run name is hourly (`forecast-%H`), so four runs per day are nameable. The NWP fetch and grid-staleness checks key on the cycle, not on the day. Whether the daily cycle can be run with a model filter four times a day without double-writing needs T-A5. | A5 |
+| 8 | `flows/run_forecast_cycle.py:1117-1124, 2567-2575`, `_fetch_nwp_task` (`:1596`) | The cycle takes one `cycle_time` and is cron-scheduled four times a day (`0 */6 * * *`, `cli/register_deployments.py:163`); the run name is hourly (`forecast-%H`), so four runs per day are nameable. The NWP fetch and grid-staleness checks key on the cycle, not on the day. Whether the daily cycle can be run with a model filter four times a day without double-writing needs T-A5. | A5 |
 | 9 | `flows/operational_weather_prepare.py:167, 196`, `flows/operational_weather_horizon.py:169`, `types/operational_weather*.py` (`require_midnight`), `adapters/recap_operational.py:313` | The Plan 261 selected-weather machinery (Nepal/gateway route) is daily and midnight-only. **Not used for this model**; Swiss ICON runs through the older `_fetch_nwp_task` path. Do not extend it. | none |
 | 10 | `types/daily_output.py:54`, `types/daily_evaluation.py:40`, `services/daily_forecast_*`, `services/evaluation_forecasts.py`, `config/evaluation_forecasts.py` | The daily-evaluation/one-shot stack hard-codes daily and the literal `cmal_small`. **Out of scope**; the sub-daily model must not enter it. | none |
 | 11 | `config/deployment.py:172-186` (`phase if time_step == 1 day else 0`) | Time-grid phase for non-daily steps is already zero: no change. | none |
@@ -222,8 +222,8 @@ maps. These pass **unchanged** unless named: `tests/unit/adapters/test_forecast_
   model `shadow` in one place, and set its assignment priority lowest so it is never `is_primary`; build hiding before any user sees the
   host.*
 - **D4 evidence: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A5.** Evidence cannot be removed once written (finding 8), so "leave on and measure" is irreversible.
-  *Recommend: skip capture for this model by default* (a model attribute checked at `run_group_forecast.py:1281`, stores
-  `incomplete_evidence("shadow_model")`, about 10 lines); the inputs stay reproducible from the archives. If capture is
+  *Recommend: skip capture for this model by default* (a check of `config.shadow_model_ids` before the capture call at `run_group_forecast.py:1326`, stores
+  `incomplete_evidence("shadow_model")`, about 5 lines); the inputs stay reproducible from the archives. If capture is
   ever enabled, `capture_group_evidence` (`forecast_evidence.py:429-462`) must record the daily branch first.
 - **D3 checkpoint: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A1.** Copy once under the staged-incoming folder, record both SHA-256, original untouched;
   owner or modeller confirms it is the M3 file. *Recommend yes* (Track B already does it; reuse its hashes).
@@ -263,7 +263,7 @@ the default cycle with the model listed and an ACTIVE assignment never loads it 
 late after the nominal issue could read stale and write the daily deployment's `NWP_DELIVERY` record; A8a passes `daily_heartbeat_store=None` for an all-shadow run, merged in #815), `FLOW_RUN_HEALTH` (enum only, no writer found; the test pins that), a `_pooled` or combined forecast; fetch-outcome
 `NWP_DELIVERY` records inside `_fetch_nwp_task` (`:1717-1935`) are real events and stay. Every other use of an explicit `cycle_time` is
 audited and listed in the PR (`:233, 2566, 2573, 2663, 3440, 3493, 4182, 4246, 4355, 5390, 5538`). The same assertions for an all-shadow run
-without an explicit `cycle_time` (the cron case) are an A5 gate, because the entry derivation that makes them true is built in A5.
+without an explicit `cycle_time` (the cron case) are an A5b gate, because the entry derivation that makes them true is built in A5b.
 **A2b review notes that A3/A4 must honour (from PR 816 review, 2026-12-15):** (a) the assemblers must give the secondary branch schema-complete frames or omit the `BranchFrames`; (b) one station missing a daily row makes the model return `ModelFailure` for the whole batch (`max_nan` counts only rows present), so A4 adds a per-member coverage check for the secondary branch, or the owner accepts that blast radius; (c) `ensemble_fanout.py:155-230` fans members out over the primary `future_dynamic` only, so the secondary (daily) future leg is shared by all 21 members: A3 confirms that is intended and where the 21 members are split; (d) the real shim must read every `station.dynamic` step (`_shim.py:415-434`) incl. the daily unit translation (`:139-160`); (e) onboarding does not yet check secondary aggregations or feature availability at the secondary resolution. **FI issue draft (owner files it; not blocking):** "ForecastInterface validates only the primary grid: `ModelInputs.grid` is a single `TimeGrid` and `input/bundle.py:117-123` checks only `grid.step`, so a two-time-step model's secondary branch cannot be grid-validated by FI. SAP3 validates it itself with the unexported `forecast_interface.common.temporal.validate_on_grid`. Request: export that helper or validate every branch against its declared anchor."
 **A3 Shim and import (PR 4, review yes, ~200 lines + yaml + 250 tests).** `CmalGlobalSubdailyPT` beside `CmalSmall` (`_shim.py:950`),
 `alert_eligibility = NO_EVENT_INFORMATION`, entry point `pyproject.toml:224`, packaged yaml. Units per step (mm per 3 h = m3/s x 10.8 /
@@ -274,76 +274,128 @@ the vendored model cannot do that, the loop lives in the shim, not the adapter. 
 tests (`test_aquacast_shim_translation.py:825, 835`) pass; a 5-level output is refused; the artifact imports into a test DB through
 `import_model_artifact_flow` under the legacy AND the deployment-owned discovery route (yaml hash equals the manifest; if larger than the
 flow's size limit, change the limit here, not in the flow). Local venv lacks aquacast: use the CI shard.
-**A4a Pure helpers (PR 5, review yes, ~500 lines + goldens).** In `services/` (next to `resample_to_time_step`, which is
-unchanged): `complete_bucket_resample(frame, step, *, phase, rule)` (sum needs every native slot; mean the stated
-minimum; else the bucket is absent), the end-stamp to start-stamp conversion in one place, ICON hourly to 3 h bins,
-stitched past leg, CET day (+1 h phase), moved from `scripts/m3_*.py`. Gate: goldens equal the M3 bundles for 3 issues at 2
-gauges (values); a 3 h bin with one missing hour and a SUM partial day are absent.
-**A4b Assembly and failure mapping (PR 6, review yes, ~500 lines + tests).** Secondary-branch builder used only for
-two-branch models in `services/operational_inputs.py`; mixed discharge cadence: hourly means first (5-of-6), 3 h bins need
-3 of 3 hours, CET days 23 of 24; failures raised as `GroupMemberInputReason` (past discharge `MISSING_REQUIRED_TARGET`,
-weather `INPUTS_UNAVAILABLE`/`INSUFFICIENT_FUTURE`, statics `MISSING_DECLARED_STATIC`, wrong or late cycle `WEATHER_EXPIRED`), never a
-silent skip
-(`operational_inputs.py:1590-1640` returns `None` today for a gap). Gate: each rule gives its reason; leakage test (data stamped after issue
-changes nothing); daily tests unchanged.
-**A5 Deployment, stamp, failure record (PR 7, review yes, ~350 lines + 300 tests).** `register_deployments.py:163`: a second deployment,
-`model_ids=[subdaily]`, own pool, concurrency 1, cron 6 to 12 h after nominal. **Two times, separated:** the stored `issued_at` is the
-nominal issue `floor(scheduled_start_time, 6 h) - 6 h` (run-name source `:2561-2575`; a retry keeps it); the NWP "now" given to the fetch is
-`floor(scheduled_start_time, 6 h)` (07:30 gives 06:00, whose 210-minute age guard skips the 06Z slot and resolves the 00Z cycle = the issue;
-handing the fetch the nominal time itself would make 00Z "too_recent" and fall back to 18Z, `meteoswiss_nwp.py:635, 724`). Only
-`_fetch_nwp_task`'s `cycle_time` (`:4297`) takes the second value, in shadow-only runs; nothing else is added. Both are derived at flow
-entry from `scheduled_start_time` when the selection is all-shadow, and the nominal issue is assigned to the flow's own `cycle_time`, so the
-explicit-`cycle_time` heartbeat carve-out (`:1142, 1187`) holds although a cron deployment cannot pass a computed parameter. The resolved
-cycle must equal the issue, else `WEATHER_EXPIRED` (no fallback to an older cycle). The walk-back sets `fallback_used = (step > 0)`
-(`meteoswiss_nwp.py:657`), true on every shadow run, so in an all-shadow run "resolved cycle == issue" must map to `NwpCycleSource.PRIMARY`
-(`run_forecast_cycle.py:4415-4420`), not FALLBACK, with a test (else every shadow forecast is mislabelled in `forecasts.nwp_cycle_source`). One `pipeline_health` record per run, new
-`PipelineCheckType.SHADOW_ISSUE` (text column, no DB check), status OK or WARNING, detail = reasons by gauge; a missed run is caught by the
-A9 dead-man. **Concurrency:** the adapter's scratch sweep deletes every other child directory (`meteoswiss_nwp.py:740-754`) and assumes one
-fetch at a time, so the shadow cron is offset from the daily cron by more than the daily run's measured maximum duration (value written
-here), with a test over both cron strings in `register_deployments.py`; the DB insert of a cycle both runs fetch is safe
-(`on_conflict_do_nothing`, `weather_forecast_store.py:46`). A rerun of an issue hour does not replace the stored row:
-`forecast_store.py:269-283` hands it to `_resolve_retry` (`:891`), which resumes the stored forecast or refuses (the Plan 327 table was not
-read in full), so the first stored forecast stands even if inputs changed. Gate: fake clock, four issues a day; a rerun does not duplicate;
-daily deployment not blocked; an all-shadow cron run (no explicit `cycle_time`) writes none of `FORECAST_FRESHNESS`, `FORECAST_STATION_DARK`,
-the `NWP_DELIVERY` staleness record, `_pooled` or combined forecasts; **pre-activation equivalence: through the SAP3 path in a scratch DB, forecasts for the B0 issues at 2 gauges
-equal the Track B/M3 output within the B0 bounds**; the assignment is created INACTIVE and activated by hand only after that gate, with
-priority lowest (never `is_primary`; test it in Forecast Lab).
-**A1 Roster (ops, after A8a and A3).** Record hashes; import with the existing flow; 35-gauge group and 3 h group assignment
-via the existing onboarding flows (name them; if none fits, stop and say so). Check that assignment creation
-(`services/group_model_assignment.py`) accepts the model.
-**A6 Discharge history (ops, after D2).** No CLI turns the 802 parquet into the per-station CSV the loader reads
-(`cli/load_station_observations.py:766-781`: one station, time and value columns, m3/s, source MEASURED). One-time conversion by an
-AGENTS-style heredoc, shown in the PR and not kept as a script; output hashes recorded. Gates: dry run per gauge; loaded
-values equal the files in m3/s; stamps line up with the first live day (end-of-interval); load only before each gauge's first live row
-(unique key
-`db/metadata.py:690-697`, with a conflict test); rows flagged `QC_SUSPECT`/`QC_FAILED` are excluded from model input
-(`MODEL_INPUT_QC_STATUSES = QC_PASSED, QC_UNCHECKED`, `input_quality.py:46`), so a flagged flood peak becomes a `past_discharge` failure:
-count them per gauge and
-stop for the owner if more than 0.5 % of rows are flagged; 2251, 2252, 2206, 2414 excluded.
-**A9 Scoreboard and dead-man (PR 8, review yes, ~250 lines + tests).** `services/scoreboard/shadow.py` reads Track B's
-parquet and failure table; add a reader for stored forecasts plus `SHADOW_ISSUE` failures and the D7 source rule; a watchdog
-check for the age of the newest `SHADOW_ISSUE` record (pattern of `probe_forecast_freshness`). Gate: no gauge-issue counted twice; stopped
-schedule shows red.
-**Switch-over.** After A5 and A6 and 7 days of both tracks issuing, A-versus-B comparison on identical issues; then switch the scoreboard
-source (D7), stop Track B and its dead-man the same day.
+**A4a Pure helpers (PR 5, review yes, ~300 lines + goldens).** In `services/`. **Reuse first** (review round 5): the complete-bucket
+grid and rules (`operational_inputs.py:759, 831-1000`), `_freshest_control_points` (`:709`), `fetch_lookback(member_ids=control)`
+(`protocols/stores.py:565`; M3's past leg is also control-member only, `scripts/m3_extract_inputs.py:11`), and `TimeGrid(step, phase)` with
+`lookback_bounds` (the CET day = 1 h phase). New code only for: `complete_bucket_resample(frame, step, *, phase, rule)` (sum needs every
+native slot; mean the stated minimum; else the bucket is absent; `resample_to_time_step` stays untouched), the end-stamp to start-stamp
+conversion in one place, ICON hourly to 3 h bins, the stitched past leg (the 12 h lead cap and the lead-0 exclusion: `tp` is stored
+de-accumulated and its first step has no interval, `operational_inputs.py:678-682`, as `stitch_past_hourly` does,
+`scripts/m3_core.py:99-117`). **Copy, do not move**, the logic out of `scripts/m3_*.py` until switch-over: Track B's live runner imports those
+files. The scripts are retired after the exit gate (a closing cleanup line, owner rule "no custom scripts kept"). **Goldens:** the M3
+bundles exist only on the mini; the orchestrator extracts 3 issues x 2 gauges (2009, 2056) as small committed fixtures (open data) before
+this PR. Gate: goldens equal the M3 bundles (values); a 3 h bin with one missing hour and a SUM partial day are absent.
+**A4b Assembly and failure mapping (PR 6, review yes, ~600 lines + tests; after A3 and A4a).** A **separate function** for two-branch
+models, dispatched at one call site in `assemble_group_operational_inputs_outcome` (`run_group_forecast.py:~538`); the ~480-line daily
+monolith `assemble_station_operational_inputs` (`operational_inputs.py:1192-1953`) is not branched inside. Gate: daily outputs
+byte-identical. **Which source feeds which branch:** primary (3 h) past weather = the stitched ICON control leg of A4a, never reanalysis;
+secondary (daily) past weather = stored daily reanalysis, its 1 to 3 day lag tail filled from the ICON control member by the existing
+`fill_past_forcing_tail` (`operational_inputs.py:1693-1731`), exactly as Track B does; the filled-day count is recorded (it is the
+scoreboard's `icon_filled_days`). This is weather only; discharge is never filled. **Discharge:** hourly means first (5-of-6 ten-minute
+readings; an A6-imported hourly row counts as one complete hour, end-stamped), 3 h bins need 3 of 3 hours, CET days 23 of 24. **Dense
+frames:** both branches are emitted dense with NaN in every hole, because the adapter's `max_nan` check (`forecast_interface.py:1450`) counts
+only NaN values in rows that are present, so an absent row would reach the model and fail the whole batch (A2b note b); today only
+daily group models are densified (`operational_inputs.py:1307-1316`) and `_conform_past_frames` pads only wholly missing frames
+(`run_group_forecast.py:284-344`). This holds only if the checkpoint declares `max_nan` at 0 or tight: A3 states the declared value in the
+PR. **Failure mapping.** Today the group assembler maps an assembler `None` to `CADENCE_MISMATCH` (`run_group_forecast.py:538-566`) and a
+discharge hole surfaces later as `NAN_TOLERANCE_EXCEEDED`; `MISSING_REQUIRED_TARGET` fires only for an empty frame. The new function returns a
+typed result with the reason, and `GroupMemberInputIssue` (`types/group_input.py:24-27`) gets one optional field `detail: str | None =
+None` carrying the category the scoreboard needs (`past_discharge`, `past_weather`, `future_weather`, `statics`, `late_icon_cycle`); the
+counts already exist in `_InputProblem.counts` (`forecast_interface.py:1658-1662`). Reasons: weather `INPUTS_UNAVAILABLE` /
+`INSUFFICIENT_FUTURE`, statics `MISSING_DECLARED_STATIC`, a resolved weather cycle that is not the issue `WEATHER_EXPIRED` (**owned here**,
+A4b compares `cycle_time` with `issue_time`; A5 only maps the cycle source). Gate: each rule gives its reason and category; leakage test
+(data stamped after the issue changes nothing); daily tests unchanged.
+**A5a Registration (PR 7, review yes, ~200 lines + tests).** A second deployment in `cli/register_deployments.py` on the **default pool**
+(the ML stack is in the forecast-cycle worker image only, `docker-compose.yml:90`; no new pool or worker service), concurrency 1, cron from
+a new env var that **defaults to empty (no schedule)**, and the deployment name added to the Nepal skip list (`docker-compose.nepal-cloud.yml:51`):
+`register_all` registers every spec on every host, and a Nepal registration would fail four times a day with an unknown-model
+`ConfigurationError` (`_select_cycle_models`). `DeploymentSpec.parameters` is `tuple[tuple[str,str]]` (`:79`) but `model_ids` must be a
+list (`_parse_model_selection`, `run_forecast_cycle.py:3376-3380`), and the name-keyed special cases (`:356`, `:396`) need the new
+name or its parameters and overlay are dropped on re-register. `tests/unit/cli/test_register_deployments.py:141` (`len(specs) == 15`) and
+`:473-476` (pool set) are **named exceptions** to "tests pass unchanged". The offset test reads the daily cron string and the measured
+maximum duration, never assumes 00/06/12/18 (the READY schedule plan `2026-12-12-forecast-cycle-schedule.md` may move the daily cron to
+03:30/09:30/15:30/21:30). The scratch sweep (`meteoswiss_nwp.py:740-754`) deletes other child directories, so the offset must exceed the daily
+run's maximum duration (value written here); the shadow run re-fetches the same ICON cycle (double download, safe: `on_conflict_do_nothing`,
+`weather_forecast_store.py:46`). Gate: both cron strings, offset test, Nepal skip test, the cron default is empty.
+**A5b Stamp, source mapping, failure record, evidence skip (PR 8, review yes, ~350 lines + tests).** **Two times, separated:** the
+stored `issued_at` is the nominal issue `floor(scheduled_start_time, 6 h) - 6 h` (run-name source `:2561-2575`; a retry keeps it); the NWP "now" given to the fetch is
+`floor(scheduled_start_time, 6 h)` (07:30 gives 06:00; a cycle slot has age 0, under any positive `nwp_cycle_min_age_minutes`, so the
+06Z slot is skipped and the walk-back lands on the 00Z cycle = the issue; the guard is config-dependent, code default 105, `config.toml:33`
+has 210; handing the fetch the nominal time itself would make 00Z "too_recent" and fall back to 18Z, `meteoswiss_nwp.py:635, 657`). The
+derivation is needed because without an explicit `cycle_time` `resolved_cycle_time = clock()` (`run_forecast_cycle.py:1117-1123, 3741-3745`).
+Only the fetch's `cycle_time` (`:4310-4322`) takes the second value, in all-shadow runs, and the nominal issue becomes the flow's own
+`cycle_time`. The heartbeat needs no carve-out text: A8a already sets `daily_heartbeat_store=None` for any shadow run
+(`run_forecast_cycle.py:3402-3403`, tests `test_run_forecast_cycle_shadow.py:267, 294`); A5b keeps only a test that an all-shadow cron run
+without `cycle_time` writes no `NWP_DELIVERY` staleness record if A8a does not already cover it. The walk-back sets `fallback_used = (step > 0)`
+(`meteoswiss_nwp.py:657`), true on every shadow run, so in an all-shadow run "resolved cycle == issue" maps to `NwpCycleSource.PRIMARY`
+(`run_forecast_cycle.py:4437-4443`), with a test; the equality itself is checked in A4b. **Failure record:** one `pipeline_health` record per run, new
+`PipelineCheckType.SHADOW_ISSUE` (`types/enums.py:222`, text column; `status` limited to ok/warning/critical, `db/metadata.py:2647-2653`; its
+`cycle_time` is the nominal issue), status OK or WARNING, detail = reasons and `detail` categories by gauge. It must cover **every path**:
+group assembly returning no inputs (`run_forecast_cycle.py:5277-5285` `continue`), `run_group_forecast` returning early, and
+`group_outcome.unavailable_members` (`:5331`), not only the last. A missed run is caught by the A9 dead-man. **Evidence skip (D4 decided
+yes):** `if assignment.model_id in config.shadow_model_ids: evidence = incomplete_evidence("shadow_model")` before the
+`capture_group_evidence` call (`run_group_forecast.py:1326-1337`; ~5 lines; no model attribute, because the adapter forwards none and it
+would need two copies in `model_registry.py:162, 196`); the store accepts it (`forecast_store.py:287-312`). A5b's gate checks that the evidence
+backup and publication-proof code (`ops/evidence_backup_*.py`) treat the INCOMPLETE row as normal. A rerun of an issue hour does not replace the stored row
+(`forecast_store.py:269-283`, `_resolve_retry` `:891`): the first stored forecast stands. Gate (fake-model unit tests only, CI has no checkpoint): fake
+clock, four issues a day; a rerun does not duplicate; daily deployment not blocked; the failure record on all three paths; the stamp and PRIMARY
+mapping. The A5 equivalence run is **not** a PR gate: see A5c.
+**A1 Roster (ops, after A3 deployed and A8a).** Not blocked by A5. Order, because the daily cycle would otherwise load the model: (1) the image
+with A3 is deployed to the mini by the orchestrator; (2) record whether the mini uses the legacy or the deployment-owned discovery route (private
+config, unverified so far); (3) `shadow_model_ids` is set in the mini's private config and the worker restarted; (4) only then import and assign.
+Tools: `flows/import_model_artifact.py`; `scripts/create_station_group.py` (needs `--tenant` and `--network`) for the 35-gauge group;
+`python -m sapphire_flow.cli.assign_group_model --tenant T --group-name G --model M --time-step-hours 3 --priority N --apply`. The assignment is
+always created ACTIVE (`model_onboarding.py:1118-1124`; an existing INACTIVE one is refused, `group_model_assignment.py:108`), which is safe
+because A8a only loads a shadow model for an explicit `model_ids` selection. Pick `--priority` above every daily model's, so the model is never
+`is_primary` in Forecast Lab (`forecast_lab/snapshot.py:330-350`; the group-versus-station priority interplay is unverified: check in the first
+manual run). Record both checkpoint SHA-256 (D3).
+**A6 Discharge history (ops, after D2).** No CLI turns the 802 parquet into the per-station CSV the loader reads (`cli/load_station_observations.py`:
+`--csv --time-column --value-column --apply`, m3/s, source MEASURED, QC afterward). One-time conversion by an AGENTS-style heredoc, shown in the
+PR and not kept as a script; output hashes recorded. **Side effect to settle first (new in round 5):** loading hourly history before each
+gauge's first live row extends the record every consumer sees at those gauges: the Swiss daily models (daily means over hourly rows, not 144
+ten-minute rows), training and hindcast, QC baselines, thresholds, skill. Before loading, list the consumers that read rows before 2026-08-29 and
+state the effect; the orchestrator acknowledges it (a short-record daily model may start running or retraining). Gates: dry run per gauge; loaded
+values equal the files in m3/s; stamps line up with the first live day (end-of-interval); load only before each gauge's first live row (unique
+key `db/metadata.py:690-697`, with a conflict test); rows flagged `QC_SUSPECT`/`QC_FAILED` are excluded from model input
+(`MODEL_INPUT_QC_STATUSES = QC_PASSED, QC_UNCHECKED`, `input_quality.py:46`; hourly cadence may trip rate-of-change rules built for 10-minute data), so a
+flagged flood peak becomes a `past_discharge` failure: count them per gauge and stop for the owner if more than 0.5 % of rows are flagged;
+2251, 2252, 2206, 2414 excluded.
+**A5c Pre-cron equivalence (ops, after A1, A6 and A5a/A5b deployed).** Not a PR gate. Through the SAP3 path with manual `model_ids` runs (cron
+still off), forecasts for the B0 issues at gauges 2009 and 2056 equal the Track B/M3 output within the B0 bounds. Inputs differ **by design** at
+the ten gauges where stored 10-minute readings and the hourly bulk differ by 2 to 20 % (plan line 141): Track B reads 802 files, then the live
+hourly bulk, then stored readings, Track A reads 802 only before each gauge's first live row and the raw readings after. So equivalence is
+asserted only at gauges outside that list, and the 7-day live overlap A versus B at switch-over is the real comparison. Then one manual issue:
+inspect the row, the failure record, Forecast Lab (not `is_primary`). **Readers are tested before the cron is enabled**, not after switch-over:
+the API list (no model filter), Forecast Lab, the network overview (`api/network_overview.py:775-790`, every model of the last 168 h), and
+`extract sap3`. Only then is the cron env var set (this is the activation).
+**A9 Scoreboard and dead-man (PR 9, review yes, ~350 lines + tests).** `extract sap3` already reads stored forecasts
+(`cli/scoreboard.py:149-163`, `services/scoreboard/extract.py:154-181`; q25/q50/q75 are among the seven levels), so new here: a reader of the
+`SHADOW_ISSUE` failures, the D7 merge rule (one source per gauge and issue), and `icon_filled_days` for SAP3 rows (taken from the A4b tail-fill
+count; the shadow view requires the column, `extract.py:184-199`). A watchdog check for the age of the newest `SHADOW_ISSUE` record, reusing
+the freshness probe with a new URL and the existing alert-once policy (a thinner version than the full `probe_forecast_freshness` stack:
+`ops/watchdog.py:306-340, 431-520, 873-950, 1374, 1708-1751, 2362-2390`); it reads `/health/detail?check_type=...&limit=1` and ages by
+`cycle_time`. Gate: no gauge-issue counted twice; stopped schedule shows red.
+**Switch-over.** After A5c and 7 days of both tracks issuing, A-versus-B comparison on identical issues; then switch the scoreboard source
+(D7), stop Track B and its dead-man the same day; then retire `scripts/m3_*.py` and `scripts/subdaily_shadow_*.py`.
 **A7 Measure (after switch-over starts).** One day of rows (35 x 4 x 24 x 7 = 23,520 quantile rows; member rows would be 70,560, 99 dense
-levels about 332,000) and the growth per year written here; check `extract sap3` returns issue, valid time, quantiles, `model_artifact_id`.
-Readers to test with the model present: the API list, Forecast Lab (not `is_primary`; renderable), the network overview
-(`api/network_overview.py:779-786`), `compute_skills` and the `pooled` combination flows ignore or handle a 3 h model (the last two not
-verified).
+levels about 332,000) and the growth per year written here; check `extract sap3` returns issue, valid time, quantiles, `model_artifact_id`;
+**the stored valid-time convention (start or end of the 3 h interval) matches what the shadow scoreboard asserts** (`shadow_forecasts_to_long` requires
+the END stamp, `extract.py:204-211`; the SAP3 convention is unverified, so A3 or A5b states it). `compute_skills` is hindcast-driven per `model_id`
+(`flows/compute_skills.py:109-167, 381`): low risk, not a blocker; the pooled combination is covered by A8a's test
+(`test_run_forecast_cycle_shadow.py:242-265`).
 
 #### Implementation order and gates
-1. A2a, then A2b; A8a in parallel; D5 answered before A8a merges. 2. A3 (both discovery modes). 3. A4a, A4b.
-4. A5 PR with its equivalence gate; A1 import (assignment INACTIVE); D3, D4 answered before. 5. D2, then A6.
-6. Activate by hand: one manual issue, inspect the row, the failure record and Forecast Lab. 7. A9 + switch-over; A7; then the exit gate
-   below.
-8. No PR merges with a daily-path test edited (other than the named Plan-156 tests); full suite after the last PR.
+A2a, A2b and A8a are merged. 1. A3 (both discovery modes), then A4a, A4b (needs A3: the checkpoint's `max_nan`, lookbacks, units). 2. A5a, A5b.
+3. A1 as soon as A3 is deployed (not blocked by A5); D3, D4 decided. 4. D2 decided, then A6. 5. A5c, then activation (cron on). 6. A9 +
+switch-over; A7; then the exit gate below. 7. No PR merges with a daily-path test edited, except the Plan-156 tests and the two
+`test_register_deployments.py` tests named in A5a; full suite after the last PR.
 
 ```json
 {
   "B": {"B0": [], "B1": ["B0"], "B2": ["B1"], "B3": ["B1", "B2"], "B4": ["B3"]},
   "A": {"A2a": [], "A2b": ["A2a"], "A8a": [], "A3": ["A2b"], "A1": ["A3", "A8a"], "A6": [],
-        "A4a": [], "A4b": ["A2b", "A4a"], "A5": ["A3", "A4b", "A8a"], "A9": ["A5"], "A7": ["A9", "A1", "A6"]},
+        "A4a": [], "A4b": ["A2b", "A3", "A4a"], "A5a": ["A3", "A8a"], "A5b": ["A3", "A4b", "A8a"],
+        "A5c": ["A1", "A6", "A5a", "A5b"], "A9": ["A5b"], "A7": ["A9", "A5c"]},
   "after": {"exit": ["A7"], "806": ["exit"]}
 }
 ```
