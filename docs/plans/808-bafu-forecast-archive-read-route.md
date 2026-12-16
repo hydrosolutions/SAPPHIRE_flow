@@ -30,8 +30,9 @@ per station (`build_snapshot`, `read_latest_bafu_run`).
   a read route does not break that.
 - **Public exposure and the record.** Plan 111's Export extension (2026-08-21) lists as not authorised "any public Internet exposure ... and any
   commercial publication of BAFU forecast data", and `docs/spec/forecast-lab-snapshot.md` (§ Licence marker) calls the data research-only with
-  `licence_status: "unresolved"`. The owner's decision of 2026-11-14 (BAFU/Swiss public data licence is permissive) supersedes those lines for
-  this route, and the owner approved this plan and the public key on 2026-12-16. T1 amends Plan 111's Export extension and the snapshot spec's
+  `licence_status: "unresolved"`. The owner's decision of 2026-11-14 (BAFU/Swiss public data licence is permissive) supersedes only the company-LAN-only,
+  research-only and public-exposure limits, and only for this route; the commercial-publication bar, Safeguard #2 and the no-training/no-benchmark
+  limits stay in force (review round 3 of PR 827 wording). The snapshot export itself stays LAN-only and research-only. The owner approved this plan and the public key on 2026-12-16, and the owner approved this plan and the public key on 2026-12-16. T1 amends Plan 111's Export extension and the snapshot spec's
   Licence marker and Data lifecycle sections in the same PR (the public site's cache is a further copy outside the archive). The Flow Map
   labels the series "BAFU forecast" and carries the footer note that SAPPHIRE gives no warnings; that is the site's job.
 - Reader (`services/forecast_lab/bafu_archive.py`), pure functions of the base path: `list_run_issued_ats(base, station)` (one pass over the
