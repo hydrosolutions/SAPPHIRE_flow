@@ -86,8 +86,10 @@
           <section id="api-stations" aria-labelledby="stations-heading">
             <h2 id="stations-heading">Stations</h2>
             <p>The list returns <code>items</code>, <code>total</code>, <code>limit</code> and
-              <code>offset</code>, and filters on <code>kind</code> and <code>status</code>. A page
-              holds at most 200 stations; when <code>offset + items.length &lt; total</code>, request
+              <code>offset</code>, and filters on <code>kind</code> (<code>weather</code>, <code>river</code> or
+              <code>lake</code>) and <code>status</code> (<code>onboarding</code>,
+              <code>operational</code>, <code>suspended</code> or <code>decommissioned</code>); an
+              invalid value returns <code>400</code>. A page holds at most 200 stations; when <code>offset + items.length &lt; total</code>, request
               the next page with a larger <code>offset</code>.</p>
             <pre><code>{"id": "00000000-0000-4000-8000-000000000001",
  "code": "DEMO-1", "name": "Example River", "station_status": "operational"}</code></pre>
@@ -101,9 +103,9 @@
           <section id="api-forecasts" aria-labelledby="forecasts-heading">
             <h2 id="forecasts-heading">Forecasts</h2>
             <p><code>GET /stations/{station_id}/forecasts?parameter=discharge&amp;limit=20</code>
-              lists forecasts newest first, by default for the preceding seven days of issue
+              lists forecasts newest first (<code>parameter</code> is optional), by default for the preceding seven days of issue
               time. <code>model_id</code>, <code>start</code>, <code>end</code>, <code>limit</code>
-              and <code>offset</code> narrow and page the list. Times are ISO 8601 with
+              (default 50, at most 200) and <code>offset</code> narrow and page the list. Times are ISO 8601 with
               <code>Z</code> or a UTC offset; <code>start</code> is inclusive and <code>end</code>
               exclusive. An empty <code>items</code> list is a valid answer. Use
               <code>model_id</code> as the stable model key; display names are labels.</p>
@@ -154,14 +156,18 @@
             <h2 id="observations-heading">Observations</h2>
             <p><code>GET /stations/{station_id}/observations</code> requires <code>parameter</code>
               (for example <code>water_level</code> or <code>discharge</code>), <code>start</code>
-              and <code>end</code>; <code>end</code> is exclusive. It returns a JSON array at native
+              and <code>end</code>; <code>end</code> is exclusive. An optional <code>qc_status</code>
+              filter restricts the readings returned. It returns a JSON array at native
               stored timestamps, without pagination. An empty array means no visible matching
               observations, not zero flow.</p>
             <pre><code>{"timestamp": "2026-11-15T12:00:00Z", "parameter": "water_level",
  "value": 1.25, "source": "measured", "qc_status": "qc_unchecked", "qc_flags": []}</code></pre>
             <p><code>GET /observations/latest?parameter=water_level&amp;observation_hours=168</code>
               returns one nullable <code>observation</code> per station;
-              <code>observation_hours</code> accepts 1 to 720. A station without a visible record
+              <code>observation_hours</code> accepts 1 to 720 and the window ends at the
+              response’s <code>generated_at</code>. The response is paged by <code>limit</code>
+              (at most 200) and <code>offset</code> and reports <code>total</code>, so request
+              further pages when a key covers more stations than one page holds. A station without a visible record
               gives <code>null</code>; a stored missing record keeps its timestamp and QC with
               <code>value: null</code>. Latest does not mean quality-checked or recent enough for
               your use: read the timestamp and QC fields.</p>
@@ -172,8 +178,9 @@
             <dl>
               <dt><code>input_quality_flags</code></dt>
               <dd>Assessment of the inputs a forecast used, by <code>category</code>:
-                <code>observation</code> (river observations), <code>forcing</code> (past weather)
-                and <code>nwp</code> (future weather). <code>null</code> means no assessment is
+                <code>observation</code> (river observations), <code>forcing</code> (past weather),
+                <code>nwp</code> (future weather) and <code>warm_up</code> (model start-up state).
+                Clients should tolerate categories added later. <code>null</code> means no assessment is
                 recorded; an empty list means an assessment recorded no flags.</dd>
               <dt><code>qc_status</code>, <code>qc_flags</code></dt>
               <dd>Checks on stored observations or forecast outputs, not input freshness.
@@ -195,8 +202,9 @@
               <tbody>
                 <tr><th scope="row"><code>400</code> / <code>422</code></th><td>Parameter names, accepted values, UUIDs and dates for the route.</td></tr>
                 <tr><th scope="row"><code>401</code></th><td>Missing, expired, revoked or invalid key.</td></tr>
-                <tr><th scope="row"><code>403</code></th><td>Your key’s role or a feature restriction.</td></tr>
-                <tr><th scope="row"><code>404</code></th><td>Wrong identifier, outside your scope, or an unavailable feature.</td></tr>
+                <tr><th scope="row"><code>403</code></th><td>Your key is not permitted to read this resource.</td></tr>
+                <tr><th scope="row"><code>404</code></th><td>Unknown identifier, or outside your key’s scope.</td></tr>
+                <tr><th scope="row"><code>410</code></th><td>The forecast was withdrawn by its publisher. The body identifies it; do not treat it as missing.</td></tr>
                 <tr><th scope="row"><code>5xx</code></th><td>Server failure or unavailable evidence. Do not treat it as an empty result.</td></tr>
               </tbody>
             </table>
