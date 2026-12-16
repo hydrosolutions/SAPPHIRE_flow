@@ -187,3 +187,102 @@ hand with the same roles and flags), `scripts/idp_ca_bundle.sh` (needs the api i
 copied from the proxy by hand), TOTP (second factor is off in the MVP), the real browser (the login was
 scripted through the browser flow with PKCE), Keycloak upgrade (scratch-diff ran against the running
 version only), second-person approval of an MFA reset.
+
+## 8. M5 activation checklist (staging host only, owner-triggered)
+
+Plan: sign-in M5 plus R5/R6. Not production (there is none). Marks: **OWNER** = only the owner or a
+named admin can do it; **AGENT** = an agent can prepare or run it when the owner says go. Take the
+steps in order; stop at the first failure and use "Switch off" below. No secrets, names or hostnames
+go into the repo: they live in `.env` and `./secrets/` on the host.
+
+**Before you start (open items, section "Unknown" below must be answered first):** the host, the two
+admin names, the sign-in host name, and who trusts the proxy certificate on staff computers.
+
+1. **AGENT: check the host config.** The host's proxy file must contain the login block and (if the
+   board is used) the board and API HTTPS blocks. The base `Caddyfile` has all three. `Caddyfile.nepal`
+   (the Nepal cloud host) has NONE of them today: on that host a block for the login host (and for
+   the board, if used) must be added first, as its own small PR, and the keycloak overlay's proxy
+   wiring checked against it. Confirm which file the staging host actually uses before anything else.
+2. **OWNER: set `.env` on the host** (`.env.example` has the lines, copy them as written):
+   `KEYCLOAK_HOST`, `DQ_BOARD_HOST`, `DQ_API_HOST` (only if the base site is not https), and the
+   derived `SAPPHIRE_HUMAN_DASHBOARD_ORIGIN`, `DQ_SIGNIN_ISSUER`, `DQ_SIGNIN_API_BASE_URL`. Leave
+   `SAPPHIRE_HUMAN_REQUIRE_MFA` unset (second factor off, owner decision).
+3. **AGENT: back up, then rehearse migrations 0112-0114 on a COPY of the real dump.** Take a fresh
+   dump (it is slim: see cicd.md "Nightly database dump"). Restore it into a throwaway container with
+   `scripts/restore-rehearsal.sh <dump>` (it uses `--no-owner --no-acl`), then run `init` against the
+   copy. The restore-with-`--no-acl` trap: a dump taken at schema 0110-0112 and restored that way
+   leaves default PUBLIC execute on the correction functions, which 0113 refuses. Before `init` on
+   the copy, run the REVOKE/GRANT from cicd.md (database restore step 3, the paragraph starting
+   "A dump taken at schema 0110-0112"). The same applies to any real restore. This rehearsal has not
+   been done yet; record the result (pass or the error text, no data) in section 7 style. Do not
+   continue on a failure.
+4. **OWNER: deploy the code** (normal deploy procedure, `docker compose ... up -d`, base stack, the
+   host overlay already in use, NO new overlays yet). `init` applies 0112-0114. Check
+   `alembic current` shows 0114 and the forecast cycle is still healthy. Correction writer stays
+   NOLOGIN and the correction write routes answer 404: that is the expected "off" state.
+5. **AGENT (prepare) + OWNER (run): bring up sign-in** by the order in `docker-compose.keycloak.yml`'s
+   header: base stack, `scripts/idp_ca_bundle.sh`, create `keycloak_db_password`,
+   `keycloak_backup_db_password` (letters and digits only) and `keycloak_admin_password` in
+   `./secrets/`, then `up -d` with `-f docker-compose.keycloak.yml` added. Run the realm lint first
+   (section 0). Recreate `api` after the CA bundle exists.
+6. **OWNER: trust the proxy certificate** on each viewing computer (security.md "Local human sign-in":
+   macOS, Windows, Firefox steps). Someone must do this on every CHWRR computer, or those users go
+   through Tailscale from a computer that trusts it. Until done, nobody at CHWRR can sign in.
+7. **OWNER: R6 admins.** Section 1: open the SSH tunnel, create the two named administrators (each
+   types their own password), delete `bootstrap-admin`, turn on admin events, restart Keycloak and
+   confirm exactly the two names remain. This is the "first admin" and the "two named admins" in one
+   pass: the bootstrap admin is only the temporary first one.
+8. **OWNER: switch on the board** (optional, only if staff use it):
+   `docker compose -f docker-compose.yml -f <host overlay> -f docker-compose.keycloak.yml -f docker-compose.dq-board.yml --profile dq-board up -d dq-board`
+   (needs `./secrets/dq_api_token`, see cicd.md "Station status board"). Always list ALL overlays
+   in the same `-f` set on every later `up`, or the missing ones are switched off.
+9. **OWNER: enable the correction writer login (R5).** Create the secret
+   (`printf '%s' "$(openssl rand -base64 33)" > ./secrets/sapphire_correction_writer_db_password`,
+   file permissions per security.md `./secrets/` row), add `-f docker-compose.correction-writer.yml`
+   to the same `-f` set, `up -d`. `init` sets LOGIN and the password; `api` opens its writer pool.
+   Leave this step for last, after sign-in works (step 10 first if you prefer to test sign-in with
+   writes still off).
+10. **Onboard people (section 2) and assign the three bundles**, per person and station. **AGENT** can
+    run these once the owner gives the names and station list:
+    - Hydrologist = `cli grant <user> <station> review` then `... correct`.
+    - Lead = the same plus `... publish`.
+    - Administrator: manages sign-in accounts through the IdP admin tool (steps above); not a station
+      grant. How "Manage" and "Administrator" are assigned inside SAPPHIRE is NOT in the CLI today
+      (see Unknown).
+11. **Smoke test (AGENT with a test user, or OWNER).** (a) Sign in on the board over https; the board
+    shows "accepted". (b) A user with no grant gets 404 on a station route, a granted one 200.
+    (c) With the writer enabled, open the correction screen for one test station and request a
+    PREVIEW only (the preview route works without saving and shows the digest and the discharge
+    block); do NOT save or apply. (d) Sign out; a token for a disabled test user is refused
+    (section 3). Record who tested and when (names stay out of the repo; use handles).
+12. **Record**: add one dated line to section 7 (what was run, pass/fail). Keep the offboarding list
+    file current from now on.
+
+**Switch off (any time, in this order of urgency).**
+- Stop corrections only: redeploy with the same `-f` set MINUS `docker-compose.correction-writer.yml`;
+  the bootstrap sets the writer NOLOGIN again and ends its sessions; write routes answer 404. For an
+  immediate stop see cicd.md (NOLOGIN plus `pg_terminate_backend`). Delete the secret file after.
+- Stop sign-in: `docker compose -f docker-compose.yml -f docker-compose.keycloak.yml stop keycloak`, drop
+  that `-f` and the `SAPPHIRE_HUMAN_OIDC_*` values, recreate `api`: named-human routes answer 503. The
+  `keycloak` database stays and keeps being dumped.
+- Stop the board: `docker compose ... stop dq-board`.
+- Migrations 0112-0114 are NOT rolled back casually: leave them applied (writer stays NOLOGIN); a
+  downgrade of 0114/0113 is an evidence-checked step (cicd.md, database restore step 3 notes).
+  If the code deploy itself is bad, redeploy the previous version only after checking the schema it
+  expects (0111 expects none of 0112-0114 columns being required, but ask before downgrading).
+
+**Unknown (owner must answer; none block steps 1-4):**
+- Which host is "staging": the mini (base Caddyfile, has the login, board and API https blocks) or the
+  Nepal cloud host (`Caddyfile.nepal`, has none; an agent must add them first, step 1).
+- Is the host reachable only over Tailscale or also publicly (public means the "Required if exposure
+  changes" list in the plan applies, including the second factor).
+- Which sign-in host name and DNS entry (or a Tailscale name), and the board host name.
+- Who the two named administrators are, and who deletes the bootstrap admin (step 7).
+- Who installs the proxy certificate on CHWRR computers (step 6), or whether they use Tailscale.
+- The CHWRR identity provider: nothing in M5 depends on it (own sign-in), but whether CHWRR will
+  later want to sign in through theirs is unanswered; leave it out of M5.
+- How the Lead's "Manage" and the Administrator bundle are assigned in SAPPHIRE: only station grants
+  (`review`, `correct`, `publish`) exist in code today. Needs a check before step 10 or a decision
+  that M5 uses grants only.
+- How long admin events are kept beyond 90 days (plan question 9d); default is fine for MVP.
+- The dump-copy rehearsal (step 3) has never been run on real data.
