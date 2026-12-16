@@ -277,7 +277,11 @@ class TestRetainedWorkflow:
         legacy = yaml.load(
             (ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader
         )
-        assert set(verifier.CI_JOB_GATES) == set(legacy["jobs"]) - {"ci-attest"}
+        # `scope` only routes docs-site-only PRs; it is not a verification gate.
+        assert set(verifier.CI_JOB_GATES) == set(legacy["jobs"]) - {
+            "ci-attest",
+            "scope",
+        }
         assert set(legacy["jobs"]["ci-attest"]["needs"]) == set(verifier.CI_JOB_GATES)
         assert set(verifier.CI_JOB_GATES["unit"]) == {
             "unit-" + shard

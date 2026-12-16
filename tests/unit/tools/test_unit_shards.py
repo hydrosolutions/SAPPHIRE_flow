@@ -341,7 +341,7 @@ class TestCoverageIsStitchedBackIntoOneNumber:
     ) -> None:
         job = workflow["jobs"]["unit-coverage"]
 
-        assert job["needs"] == _UNIT_JOB
+        assert job["needs"] == ["scope", _UNIT_JOB]
         combine = "\n".join(_run_scripts(job))
         assert "coverage combine" in combine
         assert re.search(r"coverage report\b", combine)

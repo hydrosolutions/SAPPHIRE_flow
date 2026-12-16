@@ -598,7 +598,21 @@ it cannot modify or revert that target. Ambiguous merge bases are not exempt. A 
 PR that changes the target instead follows normal bump arithmetic (in development-phase
 mode the docs exemption is subsumed by the rule above). All commit identity,
 checkout and ordered-parent checks still run. No workflow, job, required check name or
-other validation is skipped for docs-only PRs.
+other validation is skipped for these prose-only PRs.
+
+The one other reduced path is a PR whose every changed file is a regular, non-executable
+file under `docs/site/` (the public documentation site). The `scope` job
+(`tools/ci_scope.py`, plan `docs/plans/2026-12-16-docs-site-ci-lane.md`) checks both the
+merge-base→head and the tested-base→merge diffs; anything else, any error and every push
+to `main` takes the full path. For a qualifying PR the unit, coverage, wheel-only,
+integration, image-build and AquaCast proof jobs are skipped; `lint` (including the
+release-target rule and the Trivy filesystem scan), `dependency-safety` and the
+Documentation Pages `prepare` check still run. Pushes to `main` run every job and
+`ci-attest` unchanged. A PR can edit the workflow or the scope script itself, so review
+of `.github/**` and `tools/**` changes is the guard for the lane. A matrix job skipped by
+the gate reports as one skipped check named after the job (`unit`, `integration-shard`),
+not as its legs, so branch protection must require only job-level contexts such as
+`lint` and `integration`.
 
 Before merging, the owner must verify current remote base/head and matching successful
 CI. If the base moved, rerun CI against the new pair (and, with the rule off, update the
@@ -975,7 +989,7 @@ This subsection describes the operational topology of `.github/workflows/ci.yml`
 
 Two workflow-level properties of `ci.yml` that the table below does not carry, because they are not `run:` steps:
 
-- **Every job sets `timeout-minutes`** — `lint` 20, `unit` 40 (per shard), `unit-coverage` 15, `wheel-only-guard` 15, `integration-shard` 30 (per shard), aggregate `integration` 2, `build-image-and-scan` 80, and `aquacast-release-image-proof` 35. A hung job therefore fails on its own rather than occupying a runner until GitHub's six-hour default expires.
+- **Every job sets `timeout-minutes`** — `scope` 5, `lint` 20, `unit` 40 (per shard), `unit-coverage` 15, `wheel-only-guard` 15, `integration-shard` 30 (per shard), aggregate `integration` 2, `build-image-and-scan` 80, and `aquacast-release-image-proof` 35. A hung job therefore fails on its own rather than occupying a runner until GitHub's six-hour default expires.
 - **The `unit` job is a four-leg SHARD MATRIX** with `fail-fast: false` — see § The unit-suite shard matrix below.
 - **The `integration-shard` job is a three-leg SHARD MATRIX** (`heavy`, `mid`, `rest`) with `fail-fast: false`. `heavy` first runs the selectable `performance` group in a fresh pytest process, then its sustained main group; `mid` is a curated group of mid-sized files; `rest` is the complement of all curated groups. The `integration` job is a tiny aggregate that preserves the required check context and fails unless all integration shards succeed.
 - **A workflow-level `concurrency` group** (`${{ github.workflow }}-${{ github.ref }}`) with `cancel-in-progress` enabled **on pull requests only**. Pushing again to a PR branch cancels the superseded run; pushes to `main` are never cancelled, because every commit landing there is a distinct state someone may need a verdict on.
@@ -987,6 +1001,7 @@ Two workflow-level properties of `ci.yml` that the table below does not carry, b
 | Tier | Job | `run:` step | Depends on | Local equivalent | CI only? Reason |
 |------|-----|-------------|------------|-----------------|-----------------|
 | **ci.yml** | | | | | |
+| 0 | `scope` | `python3 -I tools/ci_scope.py --event "$EVENT_NAME" --base-sha … --head-sha … --merge-sha … --output "$GITHUB_OUTPUT"` — runs on every event, never skipped; `true` only for a `docs/site/`-only PR | — | Same command with the PR's base, head and merge SHAs | Yes — needs the PR event SHAs and a full-history checkout |
 | 1 | `lint` | `Configure git auth for the private clones` (Plan 082 Task 2H; extended by Plan 159 for `aquacast`) | — | Two `git config --global url.<...>.insteadOf` rewrites: `recap-dg-client` unconditionally, and `aquacast` only when `AQUACAST_TOKEN` is non-empty (`ci.yml:47` — the guard exists so an EMPTY credential is never written, which would turn a would-be 404 into a confusing auth failure). A developer needs tokens with read access to reproduce either. | No — requires the `RECAP_DG_CLIENT_TOKEN` repo secret in CI |
 | 1 | `lint` | `uv sync --frozen` | — | `uv sync` (developers typically have a synced venv already) | No |
 | 1 | `lint` | `uv run ruff check src/ tests/` | — | `uv run ruff check src/ tests/` (also via `uv run check` and pre-commit) | No |
