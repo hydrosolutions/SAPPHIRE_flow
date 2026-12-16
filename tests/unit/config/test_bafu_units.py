@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sapphire_flow.config.bafu_units import parse_bafu_unit_registry
+from sapphire_flow.config.bafu_units import (
+    BAFU_LITRE_LABELLED_GAUGES,
+    litre_labelled_gauges,
+    parse_bafu_unit_registry,
+)
 from sapphire_flow.types.bafu_unit_registry import (
     BafuDischargeKey,
     BafuGaugeCode,
@@ -225,3 +229,21 @@ def test_ingest_config_parses_explicit_registry_and_quota(tmp_path: Path) -> Non
     parsed = load_bafu_unit_ingest_config(path)
     assert parsed.registry.rules[0].unit is DischargeSourceUnit.LITRES_PER_SECOND
     assert parsed.quota.max_batch_bytes == 1000
+
+
+class TestLitreLabelledGauges:
+    def test_the_four_known_gauges_are_listed_without_a_registry(self) -> None:
+        assert litre_labelled_gauges(None) == {"2206", "2251", "2252", "2414"}
+        assert litre_labelled_gauges(None) == BAFU_LITRE_LABELLED_GAUGES
+
+    def test_a_registry_adds_the_gauges_it_declares_in_litres(self) -> None:
+        parsed = parse_bafu_unit_registry(
+            registry(
+                rule(rule_id="a", gauge_code="2009", unit="l/s"),
+                rule(rule_id="b", gauge_code="2016", unit="m3/s"),
+            )
+        )
+        gauges = litre_labelled_gauges(parsed)
+        assert "2009" in gauges
+        assert "2016" not in gauges
+        assert gauges >= BAFU_LITRE_LABELLED_GAUGES

@@ -609,7 +609,8 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     # Plan 804 scoreboard truth: passed, suspect and unchecked measured readings
     # (failed dropped; unchecked are the newest readings, counted by the caller).
     "src/sapphire_flow/cli/scoreboard.py": ("extract.TRUTH_QC_STATUSES",),
-    "src/sapphire_flow/cli/load_station_observations.py": ("<unfiltered>", "qc_status"),
+    # (the QC-context read moved into `services/station_observation_qc.py`)
+    "src/sapphire_flow/cli/load_station_observations.py": ("qc_status",),
     # Threshold verification and the runoff return-level fit both use passed rows.
     "src/sapphire_flow/cli/preview_threshold_events.py": (
         "QcStatus.QC_PASSED",
@@ -619,7 +620,13 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
     "src/sapphire_flow/flows/compare_nepal_persistence.py": ("QcStatus.QC_PASSED",),
     "src/sapphire_flow/flows/compute_skills.py": ("QcStatus.QC_PASSED",),
     "src/sapphire_flow/flows/ingest_observations.py": ("<unfiltered>", "<unfiltered>"),
+    # Plan 805 A10c: the gap fill reads every row (all sources and QC statuses) to
+    # find the first live reading and the hours already served, and counts usable
+    # ones itself with `MODEL_INPUT_QC_STATUSES`; the QC-on-load read is the
+    # unfiltered QC-context cohort.
+    "src/sapphire_flow/services/bafu_hourly_gap_fill.py": ("<unfiltered>",),
     "src/sapphire_flow/services/calculated_station_onboarding.py": ("<unfiltered>",),
+    "src/sapphire_flow/services/station_observation_qc.py": ("<unfiltered>",),
     # Import collision detection must see all QC states, never model inputs.
     "src/sapphire_flow/services/dhm_discharge_delivery.py": ("<unfiltered>",),
     "src/sapphire_flow/services/forecast_lab/db_sources.py": ("QcStatus.QC_PASSED",),

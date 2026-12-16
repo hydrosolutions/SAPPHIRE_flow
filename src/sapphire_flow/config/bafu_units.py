@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime  # noqa: TC003 -- Pydantic schema
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,6 +20,14 @@ from sapphire_flow.types.bafu_unit_registry import (
 from sapphire_flow.types.bafu_write_result import BafuJournalQuota
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.observation_units import DischargeSourceUnit
+
+# LINDAS serves litres per second labelled as m3/s at these gauges (the open
+# bulk files and the open API are in m3/s). Anything that writes BAFU discharge
+# under another source than `measured` must leave them alone, because the unit
+# write guard (`store/bafu_unit_writer.py`) covers `measured` rows only.
+BAFU_LITRE_LABELLED_GAUGES: Final[frozenset[str]] = frozenset(
+    {"2206", "2251", "2252", "2414"}
+)
 
 
 class _RulePayload(BaseModel):
@@ -113,3 +121,17 @@ def load_bafu_unit_ingest_config(path: Path) -> BafuUnitIngestConfig:
         ),
         quota=BafuJournalQuota(**payload.quota.model_dump()),
     )
+
+
+def litre_labelled_gauges(registry: BafuUnitRegistry | None) -> frozenset[str]:
+    """The known litre-labelled gauges plus any gauge the registry declares l/s."""
+    declared = (
+        frozenset(
+            rule.key.gauge.value
+            for rule in registry.rules
+            if rule.unit is DischargeSourceUnit.LITRES_PER_SECOND
+        )
+        if registry is not None
+        else frozenset[str]()
+    )
+    return BAFU_LITRE_LABELLED_GAUGES | declared

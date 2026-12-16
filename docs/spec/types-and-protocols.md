@@ -397,6 +397,14 @@ class PipelineCheckType(Enum):
         # every expected member stored a forecast, else WARNING. A rerun of an
         # issue writes another record: readers take the latest per cycle_time.
         # Rollback: delete these rows first.
+    BAFU_HOURLY_GAP_FILL = "bafu_hourly_gap_fill"
+        # Plan 805 A10c — one record per run of the `fill-bafu-hourly-gaps`
+        # flow (dry runs too; `detail.mode` says which). `subject` = the station
+        # group name. `detail`: `mode`, `outcome`, `until`, `filled`, `flagged`,
+        # `flagged_share`, `above_flagged_threshold`, `files_sha256`,
+        # `months_unpublished`, and `gauges` keyed by station code (`status`,
+        # `holes`, `filled`, `still_missing`, `flagged`, `unjudged`). A file that
+        # could not be read writes a CRITICAL record with `error` only.
 
 class FetchOutcomeCause(Enum):
     # Per-station observation fetch failure taxonomy (Plans 175/300).

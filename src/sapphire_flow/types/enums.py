@@ -266,6 +266,10 @@ class PipelineCheckType(Enum):
     # model (subject = model id, cycle_time = nominal issue); detail keyed by
     # station code with every expected gauge's outcome, read by A9.
     SHADOW_ISSUE = "shadow_issue"
+    # Plan 805 A10c: one record per run of the `fill-bafu-hourly-gaps` flow
+    # (subject = station group name); detail keyed by station code with the
+    # hours filled, still missing and flagged by QC.
+    BAFU_HOURLY_GAP_FILL = "bafu_hourly_gap_fill"
 
 
 class NotificationChannel(Enum):

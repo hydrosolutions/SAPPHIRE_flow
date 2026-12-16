@@ -74,7 +74,9 @@ class TestSchedules:
 
 
 class TestBafuCollectorsAreNotRegistered:
-    def test_init_skips_bafu_collectors_held_era5_and_swiss_shadow(self) -> None:
+    def test_init_skips_bafu_collectors_held_era5_and_swiss_sub_daily_jobs(
+        self,
+    ) -> None:
         skip = _env(_services(OVERLAY)["init"])["SAPPHIRE_SKIP_DEPLOYMENTS"]
         assert set(skip.split(",")) == {
             "collect-bafu-forecasts",
@@ -82,6 +84,8 @@ class TestBafuCollectorsAreNotRegistered:
             "ingest-operational-era5-history",
             # Plan 805 A5a: the Swiss sub-daily model is not installed here.
             "forecast-cycle-shadow",
+            # Plan 805 A10c: Swiss data only.
+            "fill-bafu-hourly-gaps",
         }
 
     def test_only_init_carries_the_skip_list(self) -> None:

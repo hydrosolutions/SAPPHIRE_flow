@@ -39,6 +39,8 @@ FLOW_SOURCE_ROOT = "/app"
 # Plan 805 A5a: the sub-daily shadow model's own forecast-cycle deployment.
 SHADOW_FORECAST_DEPLOYMENT = "forecast-cycle-shadow"
 FORECAST_DEPLOYMENTS = frozenset({"forecast-cycle", SHADOW_FORECAST_DEPLOYMENT})
+# Plan 805 A10c: the hourly gap fill (flow `fill-bafu-hourly-gaps`).
+FILL_BAFU_HOURLY_GAPS_DEPLOYMENT = "fill-bafu-hourly-gaps"
 
 
 def forecast_job_variables(
@@ -105,6 +107,21 @@ def _era5_refresh_specs(env: Mapping[str, str]) -> list[DeploymentSpec]:
     ]
 
 
+def _optional_cron(env: Mapping[str, str], name: str) -> str | None:
+    """A cron from `name`; unset or blank means no schedule. Validated here, before
+    any deployment is registered (as the ERA5 cron), never part-way through."""
+    cron = env.get(name, "").strip()
+    if not cron:
+        return None
+    from prefect.client.schemas.schedules import CronSchedule
+
+    try:
+        CronSchedule(cron=cron, timezone="UTC")
+    except ValueError as error:
+        raise ValueError(f"{name} is not a valid cron expression") from error
+    return cron
+
+
 def _flow_source_root() -> str:
     return os.environ.get(_SOURCE_ROOT_ENV_VAR) or FLOW_SOURCE_ROOT
 
@@ -168,18 +185,9 @@ def _all_specs(environment: Mapping[str, str] | None = None) -> list[DeploymentS
     cron_forecast = env.get("SCHEDULE_FORECAST_CYCLE", "0 */6 * * *")
     # Plan 805 A5a: empty (the default) registers the shadow deployment with no
     # schedule; setting the variable is the activation (A5c).
-    cron_forecast_shadow = env.get("SCHEDULE_FORECAST_CYCLE_SHADOW", "").strip()
-    if cron_forecast_shadow:
-        # Validated before any deployment is registered (as the ERA5 cron),
-        # never part-way through the registration loop.
-        from prefect.client.schemas.schedules import CronSchedule
-
-        try:
-            CronSchedule(cron=cron_forecast_shadow, timezone="UTC")
-        except ValueError as error:
-            raise ValueError(
-                "SCHEDULE_FORECAST_CYCLE_SHADOW is not a valid cron expression"
-            ) from error
+    cron_forecast_shadow = _optional_cron(env, "SCHEDULE_FORECAST_CYCLE_SHADOW")
+    # Plan 805 A10c: the same rule for the hourly gap fill (A10e sets it).
+    cron_fill_hourly_gaps = _optional_cron(env, "SCHEDULE_FILL_BAFU_HOURLY_GAPS")
     cron_backup = env.get("SCHEDULE_BACKUP_DATABASE", "0 2 * * *")
     cron_weather_history = env.get("SCHEDULE_INGEST_WEATHER_HISTORY", "0 6 * * *")
     # Plan 146 D2: daily rolling ingest for the recap-Gateway snow-reanalysis
@@ -254,9 +262,20 @@ def _all_specs(environment: Mapping[str, str] | None = None) -> list[DeploymentS
             flow_attr="run_forecast_cycle_flow",
             deployment_name=SHADOW_FORECAST_DEPLOYMENT,
             forecast_config_overlay=forecast_overlay,
-            cron=cron_forecast_shadow or None,
+            cron=cron_forecast_shadow,
             concurrency_limit=1,
             parameters=(("model_ids", ("cmal_global_subdaily_pt",)),),
+        ),
+        # Plan 805 A10c: fill holes in the live discharge record from BAFU's open
+        # hourly files. Dry run by default; unscheduled unless the cron is set.
+        # Swiss only (the Nepal host skips it).
+        DeploymentSpec(
+            flow_module="sapphire_flow.flows.fill_bafu_hourly_gaps",
+            flow_attr="fill_bafu_hourly_gaps_flow",
+            deployment_name=FILL_BAFU_HOURLY_GAPS_DEPLOYMENT,
+            cron=cron_fill_hourly_gaps,
+            concurrency_limit=1,
+            work_pool_name=INGEST_POOL,
         ),
         DeploymentSpec(
             flow_module="sapphire_flow.flows.backup",

@@ -2,7 +2,7 @@
 
 > This document extends `docs/architecture-context.md`. It adds Prefect 3 implementation detail for the 12 data flows (plus Flow 5w) and maintenance tasks. For foundational decisions, see: flow definitions and step sequencing (architecture-context.md § Data flows), Prefect naming conventions (conventions.md § Prefect flows and tasks), retry patterns (conventions.md § Error handling at adapter boundaries), work pool topology and resource limits (cicd.md § Prefect work pool separation), and container layout (cicd.md § Docker Compose service topology). This document does not redefine the tech stack, flow step logic, or data model.
 >
-> **v0 simplifications**: See [`docs/v0-scope.md`](../v0-scope.md) § A6 (single work pool), § A4 (simplified onboarding), § A7 (simplified artifact lifecycle), § D4 (minimize Prefect overhead). v0 runs **two** pools — the general `default` pool plus a dedicated `ingest` pool served by `prefect-worker-ingest` for obs-feed isolation (Plan 098); **`ingest-observations` and `collect-bafu-observations`** (Plan 176) route to `ingest`, everything else stays on `default`. The three-pool ops/training/hindcast topology described below applies to v1.
+> **v0 simplifications**: See [`docs/v0-scope.md`](../v0-scope.md) § A6 (single work pool), § A4 (simplified onboarding), § A7 (simplified artifact lifecycle), § D4 (minimize Prefect overhead). v0 runs **two** pools — the general `default` pool plus a dedicated `ingest` pool served by `prefect-worker-ingest` for obs-feed isolation (Plan 098); **`ingest-observations`, `collect-bafu-observations`** (Plan 176) and `fill-bafu-hourly-gaps` (Plan 805 A10c) route to `ingest`, everything else stays on `default`. The three-pool ops/training/hindcast topology described below applies to v1.
 
 ## Why Prefect 3
 
@@ -552,6 +552,36 @@ after `0 */6 * * *` (measured daily maximum 85 min, staging, 89 cron runs since
 `30 3,9,15,21 * * *`. `tests/unit/cli/test_register_deployments.py`
 (`TestShadowForecastDeployment`) holds that offset against both daily crons; re-measure
 and update it before changing either cron.
+
+### BAFU hourly gap fill deployment (Plan 805 A10c)
+
+`fill-bafu-hourly-gaps` (`flows/fill_bafu_hourly_gaps.py`, logic in
+`services/bafu_hourly_gap_fill.py`) writes one END-stamped hourly discharge row
+(`MANUAL_IMPORT`, m3/s) for every hour of each gauge of the group `group_name`
+(default `bafu-subdaily-shadow`) that the stored live record cannot serve, from the
+Plan 802 / B1 BAFU hourly files (start-stamped: the hour ending `h` is the file row
+stamped `h - 1 h`; the hour ending 00:00 on the 1st is in the previous month's
+file). The window runs from the gauge's first live row (as A4b defines it) to `until`
+(default now). An hour is present with at least 5 usable live readings or any
+`MANUAL_IMPORT` row (whatever its QC verdict), so a rerun writes nothing and no
+existing row is touched. New rows get the load tool's stage 1 QC
+(`qc_loaded_observations`). The four litre-labelled gauges (2206, 2251, 2252, 2414;
+`config/bafu_units.py`, plus any gauge a unit registry declares in l/s) are refused.
+It runs on the `ingest` pool, concurrency 1. A file that fails its gzip check or parse
+after the Plan 802 retries writes nothing and fails the run (CRITICAL record).
+
+Parameters: `mode` (`dry_run` default, or `apply`); `allow_flagged_above_threshold`
+(`enforce` default): `apply` refuses, writing nothing, when more than 0.5 % of the
+rows to fill would be flagged by QC, unless set to `allow_above_threshold`; `until`;
+`tenant_code`. Each run, dry runs included, writes one `BAFU_HOURLY_GAP_FILL` health
+record with the per-gauge counts (holes, filled, still missing, flagged) and the
+sha256 of each file read. The cron comes from `SCHEDULE_FILL_BAFU_HOURLY_GAPS`,
+**empty by default** (registered, never scheduled; the recurring schedule is Plan 805
+A10e); an invalid value fails the registration naming the variable. The Nepal overlay
+skips it. Side effects: daily models and the network overview read all sources, so
+a filled hour enters daily means as one row among 10-minute rows; the Forecast Lab,
+the scoreboard and the Swiss overview ignore `MANUAL_IMPORT` rows through their own
+`MEASURED` filters; the BAFU unit write guard covers only `measured` rows.
 
 ### Nepal operational ERA5 refresh
 
