@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from sapphire_flow.types.datetime import UtcDatetime
 
 
+ADMINISTRATOR_ROLE = "org_admin"
+
+
 class HumanIdentityError(ValueError):
     pass
 
@@ -42,6 +45,7 @@ class PgHumanIdentityStore:
         issuer: str,
         subject: str,
         now: UtcDatetime,
+        administrator: bool = False,
     ) -> HumanUser:
         if not display_name.strip() or not issuer.strip() or not subject.strip():
             raise HumanIdentityError("display name, issuer and subject are required")
@@ -50,7 +54,7 @@ class PgHumanIdentityStore:
                 id=user_id,
                 tenant_id=tenant_id,
                 display_name=display_name.strip(),
-                role="forecaster",
+                role=ADMINISTRATOR_ROLE if administrator else "forecaster",
                 is_active=True,
                 created_at=now,
                 updated_at=now,
@@ -69,6 +73,7 @@ class PgHumanIdentityStore:
             tenant_id=tenant_id,
             display_name=display_name.strip(),
             status=HumanStatus.ACTIVE,
+            is_administrator=administrator,
         )
 
     def fetch_user(self, user_id: UserId) -> HumanUser | None:
@@ -79,6 +84,7 @@ class PgHumanIdentityStore:
                     users.c.tenant_id,
                     users.c.display_name,
                     users.c.is_active,
+                    users.c.role,
                 ).where(users.c.id == user_id)
             )
             .mappings()
@@ -91,6 +97,7 @@ class PgHumanIdentityStore:
             tenant_id=TenantId(row["tenant_id"]),
             display_name=row["display_name"],
             status=HumanStatus.ACTIVE if row["is_active"] else HumanStatus.DISABLED,
+            is_administrator=row["role"] == ADMINISTRATOR_ROLE,
         )
 
     def _lock_user(self, user_id: UserId) -> HumanUser:
@@ -101,6 +108,7 @@ class PgHumanIdentityStore:
                     users.c.tenant_id,
                     users.c.display_name,
                     users.c.is_active,
+                    users.c.role,
                 )
                 .where(users.c.id == user_id)
                 .with_for_update()
@@ -115,6 +123,7 @@ class PgHumanIdentityStore:
             tenant_id=TenantId(row["tenant_id"]),
             display_name=row["display_name"],
             status=HumanStatus.ACTIVE if row["is_active"] else HumanStatus.DISABLED,
+            is_administrator=row["role"] == ADMINISTRATOR_ROLE,
         )
 
     def link_identity(
@@ -131,7 +140,63 @@ class PgHumanIdentityStore:
             )
         )
 
+    def _lock_active_administrators(self, tenant_id: TenantId) -> list[UserId]:
+        rows = self._conn.execute(
+            sa.select(users.c.id)
+            .where(
+                users.c.tenant_id == tenant_id,
+                users.c.role == ADMINISTRATOR_ROLE,
+                users.c.is_active.is_(True),
+            )
+            .with_for_update()
+        ).scalars()
+        return [UserId(row) for row in rows]
+
+    def _require_not_last_administrator(self, user: HumanUser) -> None:
+        if (
+            user.is_administrator
+            and user.status is HumanStatus.ACTIVE
+            and len(self._lock_active_administrators(user.tenant_id)) <= 1
+        ):
+            raise HumanIdentityError("cannot remove the last active administrator")
+
+    def grant_administrator(self, user_id: UserId) -> bool:
+        user = self._lock_user(user_id)
+        if user.status is HumanStatus.DISABLED:
+            raise HumanIdentityError("user is unknown or disabled")
+        return self._set_role(user_id, ADMINISTRATOR_ROLE, "forecaster")
+
+    def revoke_administrator(self, user_id: UserId) -> bool:
+        user = self._lock_user(user_id)
+        self._require_not_last_administrator(user)
+        return self._set_role(user_id, "forecaster", ADMINISTRATOR_ROLE)
+
+    def _set_role(self, user_id: UserId, role: str, from_role: str) -> bool:
+        result = self._conn.execute(
+            sa.update(users)
+            .where(users.c.id == user_id, users.c.role == from_role)
+            .values(role=role)
+        )
+        return result.rowcount == 1
+
+    def authorize_administrator_action(
+        self, actor_id: UserId, target_id: UserId
+    ) -> None:
+        """In-app reduce-access guard: active tenant Administrator, not self,
+        same tenant, target not an Administrator. Raises HumanIdentityError."""
+        actor = self._lock_user(actor_id)
+        if actor.status is not HumanStatus.ACTIVE or not actor.is_administrator:
+            raise HumanIdentityError("actor is not an active administrator")
+        if actor_id == target_id:
+            raise HumanIdentityError("an administrator cannot act on themselves")
+        target = self._lock_user(target_id)
+        if target.tenant_id != actor.tenant_id:
+            raise HumanIdentityError("user is unknown")
+        if target.is_administrator:
+            raise HumanIdentityError("administrators are managed on the host only")
+
     def disable_user(self, user_id: UserId, *, now: UtcDatetime) -> None:
+        self._require_not_last_administrator(self._lock_user(user_id))
         result = self._conn.execute(
             sa.update(users)
             .where(users.c.id == user_id, users.c.is_active.is_(True))
@@ -216,7 +281,7 @@ class PgHumanIdentityStore:
     def resolve_principal(self, *, issuer: str, subject: str) -> HumanPrincipal | None:
         user_row = (
             self._conn.execute(
-                sa.select(users.c.id, users.c.tenant_id)
+                sa.select(users.c.id, users.c.tenant_id, users.c.role)
                 .join(
                     user_external_identities,
                     user_external_identities.c.user_id == users.c.id,
@@ -245,6 +310,7 @@ class PgHumanIdentityStore:
         return HumanPrincipal(
             user_id=user_id,
             tenant_id=TenantId(user_row["tenant_id"]),
+            is_administrator=user_row["role"] == ADMINISTRATOR_ROLE,
             grants=frozenset(
                 StationGrant(
                     station_id=StationId(station_id),

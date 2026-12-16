@@ -26,9 +26,11 @@ from sapphire_flow.db.metadata import (
     protected_backup_forecast_proofs,
     protected_backup_health,
     stations,
+    users,
 )
 from sapphire_flow.store.audit_log_store import PgAuditLogStore
 from sapphire_flow.store.forecast_values_integrity import forecast_values_integrity
+from sapphire_flow.store.human_identity_store import ADMINISTRATOR_ROLE
 from sapphire_flow.types.auth import AuditEntry
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
@@ -313,7 +315,9 @@ class PgForecastPublicationStore:
         with self._begin() as txn:
             header = self._forecast_header(txn, request.forecast_id)
             key = _key_from_header(header)
-            self._authorize(txn, principal, key.station_id, key.tenant_id)
+            self._authorize(
+                txn, principal, key.station_id, key.tenant_id, allow_administrator=True
+            )
             self._lock_idempotency(
                 txn,
                 principal.user_id,
@@ -669,6 +673,8 @@ class PgForecastPublicationStore:
         principal: HumanPrincipal,
         station_id: StationId,
         tenant_id: TenantId,
+        *,
+        allow_administrator: bool = False,
     ) -> None:
         if principal.tenant_id != tenant_id:
             raise PublicationForbiddenError("human has no station publication grant")
@@ -679,6 +685,20 @@ class PgForecastPublicationStore:
                 )
             )
         ).scalar_one()
+        if not allowed and allow_administrator and principal.is_administrator:
+            allowed = (
+                txn.execute(
+                    sa.select(users.c.id)
+                    .where(
+                        users.c.id == principal.user_id,
+                        users.c.tenant_id == tenant_id,
+                        users.c.role == ADMINISTRATOR_ROLE,
+                        users.c.is_active.is_(True),
+                    )
+                    .with_for_update(read=True, of=users)
+                ).first()
+                is not None
+            )
         if not allowed:
             raise PublicationForbiddenError("human has no station publication grant")
 

@@ -1621,6 +1621,7 @@ class HumanPrincipal:
     user_id: UserId
     tenant_id: TenantId
     grants: frozenset[StationGrant]
+    is_administrator: bool = False  # users.role == 'org_admin'; no station powers
 
     def allows(self, station_id: StationId, permission: HumanPermission) -> bool: ...
 ```
