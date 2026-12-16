@@ -77,7 +77,7 @@ class TestPrepareSite:
             "index.html": "<p>no links</p>",
             "lonely.html": "<a href='index.html'>h</a>",
         }
-        with pytest.raises(ValueError, match="not linked from any other page"):
+        with pytest.raises(ValueError, match="not reachable"):
             _prepare(tmp_path, monkeypatch, pages)
 
     def test_rejects_unclosed_tag(
@@ -100,4 +100,15 @@ class TestPrepareSite:
             ),
         }
         with pytest.raises(ValueError, match="unexpected"):
+            _prepare(tmp_path, monkeypatch, pages)
+
+    def test_rejects_pages_that_only_link_to_each_other(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pages = {
+            "index.html": "<p>no links</p>",
+            "a.html": "<a href='b.html'>b</a>",
+            "b.html": "<a href='a.html'>a</a>",
+        }
+        with pytest.raises(ValueError, match="not reachable"):
             _prepare(tmp_path, monkeypatch, pages)
