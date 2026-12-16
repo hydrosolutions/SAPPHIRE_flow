@@ -545,7 +545,9 @@ whole daily cycle). The Nepal overlay skips it.
 
 Concurrency 1 is per deployment, so the daily and shadow runs can overlap, and the
 NWP scratch sweep (`adapters/meteoswiss_nwp.py`, `fetch_forecasts`) deletes other
-cycles' directories. The shadow cron must therefore start after the preceding daily
+cycles' directories, and the active cycle's too when `cleanup_scratch_on_fetch` is on
+(the default; it is re-downloaded anyway, so the disk tripwire measures the space that
+will really be free, Plan 805 A5d). The shadow cron must therefore start after the preceding daily
 run has finished: the reviewed activation value `30 1,7,13,19 * * *` starts 90 min
 after `0 */6 * * *` (measured daily maximum 85 min, staging, 89 cron runs since
 2026-11-24; earlier runs took up to 2 h 37 min) and 4 h after the schedule plan's

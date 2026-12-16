@@ -746,11 +746,17 @@ class MeteoSwissNwpAdapter:
         # Safe because forecast-cycle is concurrency_limit=1 — only one fetch
         # touches scratch at a time. If v0b ever parallelises the forecast-cycle,
         # revisit this assumption.
+        # Plan 805 A5d — when cleanup_scratch_on_fetch is on, _fetch_grib_files
+        # deletes the active scratch_dir right after the tripwire, so the sweep
+        # removes it too: otherwise a same-cycle re-run (daily run, then shadow
+        # run) is measured with its own soon-to-be-deleted GRIBs counted as used
+        # and the soft limit skips a fetch that would have had the space.
         if self._disk_guard_enabled:
             # Ensure scratch_path exists before iterdir().
             self._scratch_path.mkdir(parents=True, exist_ok=True)
+            sweep_active = self._cleanup_scratch_on_fetch
             for child in self._scratch_path.iterdir():
-                if child.is_dir() and child != scratch_dir:
+                if child.is_dir() and (sweep_active or child != scratch_dir):
                     shutil.rmtree(child, ignore_errors=True)
 
         # Plan 105 D2 — pre-fetch disk tripwire. Runs AFTER the stale sweep
