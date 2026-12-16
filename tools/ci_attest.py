@@ -153,7 +153,7 @@ def qualified_jobs(
             raise AttestationError("unknown_job_attempt")
         if job["run_attempt"] != attempt:
             return None
-        if name == "ci-attest":
+        if name in ("ci-attest", "scope"):
             continue
         if name not in MANDATORY_STEPS or name in selected:
             raise AttestationError("unexpected_job_inventory")

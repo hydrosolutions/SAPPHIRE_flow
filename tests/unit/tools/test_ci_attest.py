@@ -58,6 +58,43 @@ class TestMandatoryPredicates:
         ]
         assert attest.qualified_jobs(full_jobs, run_id=1, attempt=2) is None
 
+    def test_scope_job_is_ignored_and_never_counts_as_a_leg(
+        self, full_jobs: list[dict]
+    ) -> None:
+        scope = {
+            "id": 99,
+            "run_id": 1,
+            "run_attempt": 2,
+            "name": "scope",
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [],
+        }
+        assert (
+            len(attest.qualified_jobs([scope, *full_jobs], run_id=1, attempt=2)) == 13
+        )
+        assert attest.qualified_jobs([scope], run_id=1, attempt=2) is None
+
+    def test_skipped_heavy_job_still_refuses_with_scope_present(
+        self, full_jobs: list[dict]
+    ) -> None:
+        scope = {
+            "id": 99,
+            "run_id": 1,
+            "run_attempt": 2,
+            "name": "scope",
+            "status": "completed",
+            "conclusion": "success",
+            "steps": [],
+        }
+        full_jobs[0]["conclusion"] = "skipped"
+        assert attest.qualified_jobs([scope, *full_jobs], run_id=1, attempt=2) is None
+
+    def test_unknown_job_name_still_refuses(self, full_jobs: list[dict]) -> None:
+        full_jobs.append({**full_jobs[0], "id": 98, "name": "surprise"})
+        with pytest.raises(attest.AttestationError, match="unexpected_job_inventory"):
+            attest.qualified_jobs(full_jobs, run_id=1, attempt=2)
+
     def test_carried_over_job_refuses(self, full_jobs: list[dict]) -> None:
         full_jobs[0]["run_attempt"] = 1
         assert attest.qualified_jobs(full_jobs, run_id=1, attempt=2) is None
