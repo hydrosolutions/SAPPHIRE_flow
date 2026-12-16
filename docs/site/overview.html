@@ -34,7 +34,7 @@
     <main class="topic" id="main-content" tabindex="-1">
       <header class="page-heading">
         <div class="container heading-inner topic">
-          <p class="back-link"><a href="index.html#demo">Demo &amp; overview</a></p>
+          <p class="back-link"><a href="index.html#demo">SAPPHIRE Flow home</a></p>
           <h1>Overview</h1>
         </div>
       </header>
@@ -48,8 +48,9 @@
             is and helps forecasters decide which stations need closer attention first.</p>
           <p>To make a forecast, the system combines three kinds of information: weather
             forecasts, recent readings from the gauge, and properties of the land that drains
-            to it. Machine-learning models trained across many catchments turn these into a
-            forecast for each gauge. Forecasters can also check how current the input data are.</p>
+            to it. Machine-learning models, pretrained on many catchments and then adapted to
+            local ones, turn these into a forecast for each gauge. The API reports how recent
+            the inputs were. SAPPHIRE Flow is currently in testing.</p>
         </section>
 
         <section id="how-it-works" aria-labelledby="how-heading">
@@ -58,8 +59,8 @@
             <li><strong>Inputs.</strong> Weather forecasts, gauge observations and catchment
               descriptions are brought in through configurable data adapters.
               <a href="forecast-inputs.html">Forecast inputs and catchments</a>.</li>
-            <li><strong>Models.</strong> Forecast models produce a probabilistic forecast for each
-              lead time. Models connect through a published interface, so different model
+            <li><strong>Models.</strong> Forecast models produce a probabilistic forecast (a range of
+              possible flows) for each lead time, that is, each day ahead. Models connect through a published interface, so different model
               architectures can be used.
               <a href="forecast-models.html">Machine learning and forecast models</a>.</li>
             <li><strong>Outputs.</strong> Forecasts, with information on input quality and
@@ -70,10 +71,10 @@
 
         <section id="own-infrastructure" aria-labelledby="infrastructure-heading">
           <h2 id="infrastructure-heading">Running it on your own infrastructure</h2>
-          <p>A hydrological service can run SAPPHIRE Flow and its forecast models on its own
+          <p>A hydrological service is meant to run SAPPHIRE Flow and its forecast models on its own
             infrastructure, with its own gauge data, weather source and catchment descriptions.
-            Settings select the data adapters and the models; forecasts connect to existing
-            tools through the API. Models follow the
+            Settings select the data adapters and the models; existing tools can read the forecasts
+            through the API. Models follow the
             <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface</a>
             contract, which keeps the system independent of any one model.</p>
           <p>Configuration reference and deployment guide <span class="status">Coming soon</span></p>
@@ -81,12 +82,13 @@
 
         <section id="forecast-status" aria-labelledby="status-heading">
           <h2 id="status-heading">What is being tested</h2>
-          <p>We are testing daily streamflow forecasts from two models, compared with a
-            persistence baseline at each lead time. Measured results are
-            <span class="status">Coming soon</span>. Configured threshold checks can flag possible
-            exceedances for review.
+          <p>We are testing daily streamflow forecasts from two machine-learning models. We
+            compare each with a simple reference forecast that carries the latest observed flow
+            forward (a persistence baseline), at every day ahead. Measured results are
+            <span class="status">Coming soon</span>. Configured flow thresholds can flag possible
+            exceedances for a forecaster to review.
             <a href="forecast-evaluation.html">How forecasts are evaluated</a>.</p>
-          <p>We plan to test sub-daily forecasts for shorter lead times. A finer time step
+          <p>We plan to test sub-daily forecasts (several times a day) for shorter lead times. A finer time step
             can show when flow is expected to rise within a day. How much time a forecaster
             has to act also depends on when gauge and weather data arrive, when the forecast
             is issued, and how long review takes.
@@ -129,7 +131,7 @@
 
     <footer class="site-footer">
       <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-home" href="index.html#demo">Demo &amp; overview</a>
+        <a class="page-home" href="index.html#demo">SAPPHIRE Flow home</a>
       </nav>
     </footer>
   </body>
