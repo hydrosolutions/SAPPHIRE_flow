@@ -41,15 +41,66 @@
 
       <article class="reference-reader" aria-label="Overview">
         <section aria-labelledby="workflow-heading">
-          <h2 id="workflow-heading">What SAPPHIRE Flow helps teams do</h2>
-          <p>SAPPHIRE Flow estimates how much water may pass a river gauge over the coming
-            days. It combines weather forecasts, recent gauge readings, and information
-            about the land that drains to the gauge.</p>
-          <p>Forecasters can see a range of possible flows, check how current the input data
-            are, and decide which stations need closer attention.</p>
-          <p>Hydrological services can run SAPPHIRE Flow and its forecast models on their own
-            infrastructure and connect the forecasts to their tools through the API.
-            <a href="science-models.html">How the forecasts are made</a>.</p>
+          <h2 id="workflow-heading">What SAPPHIRE Flow does</h2>
+          <p>Hydrological services need to know, days ahead, how much water a river may carry.
+            SAPPHIRE Flow produces these forecasts for river gauges. Each forecast is a range
+            of possible flows, not a single number. The range shows how uncertain the outlook
+            is and helps forecasters decide which stations need closer attention first.</p>
+          <p>To make a forecast, the system combines three kinds of information: weather
+            forecasts, recent readings from the gauge, and properties of the land that drains
+            to it. Machine-learning models trained across many catchments turn these into a
+            forecast for each gauge. Forecasters can also check how current the input data are.</p>
+        </section>
+
+        <section id="how-it-works" aria-labelledby="how-heading">
+          <h2 id="how-heading">How it fits together</h2>
+          <ol>
+            <li><strong>Inputs.</strong> Weather forecasts, gauge observations and catchment
+              descriptions are brought in through configurable data adapters.
+              <a href="forecast-inputs.html">Forecast inputs and catchments</a>.</li>
+            <li><strong>Models.</strong> Forecast models produce a probabilistic forecast for each
+              lead time. Models connect through a published interface, so different model
+              architectures can be used.
+              <a href="forecast-models.html">Machine learning and forecast models</a>.</li>
+            <li><strong>Outputs.</strong> Forecasts, with information on input quality and
+              timing, are read through a documented REST API.
+              <a href="api-reference.html">REST API reference</a>.</li>
+          </ol>
+        </section>
+
+        <section id="own-infrastructure" aria-labelledby="infrastructure-heading">
+          <h2 id="infrastructure-heading">Running it on your own infrastructure</h2>
+          <p>A hydrological service can run SAPPHIRE Flow and its forecast models on its own
+            infrastructure, with its own gauge data, weather source and catchment descriptions.
+            Settings select the data adapters and the models; forecasts connect to existing
+            tools through the API. Models follow the
+            <a href="https://github.com/hydrosolutions/ForecastInterface">ForecastInterface</a>
+            contract, which keeps the system independent of any one model.</p>
+          <p>Configuration reference and deployment guide <span class="status">Coming soon</span></p>
+        </section>
+
+        <section id="forecast-status" aria-labelledby="status-heading">
+          <h2 id="status-heading">What is being tested</h2>
+          <p>We are testing daily streamflow forecasts from two models, compared with a
+            persistence baseline at each lead time. Measured results are
+            <span class="status">Coming soon</span>. Configured threshold checks can flag possible
+            exceedances for review.
+            <a href="forecast-evaluation.html">How forecasts are evaluated</a>.</p>
+          <p>We plan to test sub-daily forecasts for shorter lead times. A finer time step
+            can show when flow is expected to rise within a day. How much time a forecaster
+            has to act also depends on when gauge and weather data arrive, when the forecast
+            is issued, and how long review takes.
+            <a href="science-models.html#limitations">Forecast limitations</a>.</p>
+        </section>
+
+        <section id="warning-review" aria-labelledby="warning-heading">
+          <h2 id="warning-heading">Forecasts support the decision, they do not make it</h2>
+          <p>A hydrologist always reviews the forecast and recent model performance before
+            deciding whether a warning is warranted. The responsible agency issues warnings
+            under its own procedures. No warnings are handed off from SAPPHIRE Flow during
+            testing.</p>
+          <p>A future handoff could send an agency-approved warning to the agency’s existing
+            warning system. The receiving system and handoff depend on the deployment.</p>
         </section>
 
         <section id="project-origins" aria-labelledby="origins-heading">
@@ -64,27 +115,14 @@
             hydrological services at CHWRR.</p>
         </section>
 
-        <section id="forecast-status" aria-labelledby="status-heading">
-          <h2 id="status-heading">Current testing and planned forecasts</h2>
-          <p>We are testing daily streamflow forecasts. Configured threshold checks can
-            flag possible exceedances for review. No warnings are handed off from
-            SAPPHIRE Flow during testing.</p>
-          <p>We plan to test sub-daily forecasts for shorter lead times. A finer time step
-            can show when flow is expected to rise within a day. How much time a forecaster
-            has to act also depends on when gauge and weather data arrive, when the forecast
-            is issued, and how long review takes.
-            <a href="science-models.html#limitations">Forecast limitations</a>.</p>
-        </section>
-
-        <section id="warning-review" aria-labelledby="warning-heading">
-          <h2 id="warning-heading">Forecast review and warning handoff</h2>
-          <p>A hydrologist always reviews the forecast and recent model performance before
-            deciding whether a warning is warranted. The responsible agency issues warnings
-            under its own procedures.</p>
-          <p>A future handoff could send an agency-approved warning to the agency's
-            existing warning system. The receiving system and handoff depend on the
-            deployment.</p>
-          <p><a href="forecast-evaluation.html">How forecasts are evaluated</a></p>
+        <section id="learn-more" aria-labelledby="more-heading">
+          <h2 id="more-heading">Learn more</h2>
+          <ul class="references">
+            <li><a href="science-models.html">How the forecasts are made</a></li>
+            <li><a href="forecast-evaluation.html">How forecasts are evaluated</a></li>
+            <li><a href="api-reference.html">REST API reference</a></li>
+            <li><a href="reference.html">All technical docs</a></li>
+          </ul>
         </section>
       </article>
     </main>
