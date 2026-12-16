@@ -299,8 +299,7 @@ readings; an A6-imported hourly row counts as one complete hour, end-stamped), 3
 frames:** both branches are emitted dense with NaN in every hole, because the adapter's `max_nan` check (`forecast_interface.py:1450`) counts
 only NaN values in rows that are present, so an absent row would reach the model and fail the whole batch (A2b note b); today only
 daily group models are densified (`operational_inputs.py:1307-1316`) and `_conform_past_frames` pads only wholly missing frames
-(`run_group_forecast.py:284-344`). This holds only if the checkpoint declares `max_nan` at 0 or tight: A3 states the declared value in the
-PR. **Failure mapping.** Today the group assembler maps an assembler `None` to `CADENCE_MISMATCH` (`run_group_forecast.py:602`) and a
+(`run_group_forecast.py:284-344`). **A3 result (PR 817 review): the checkpoint declares `max_nan` for past discharge equal to its lookback (210 daily, 56 at 3 h), i.e. the adapter's NaN gate is effectively off for discharge** (precipitation and temperature declare 0, so their gate works). So A4b does NOT rely on the adapter for discharge: it fails a gauge with `past_discharge` when any required discharge bucket in either branch's lookback is absent (the Track B no-fill rule: 5-of-6 hourly, 3 of 3 for a 3 h bin, 23 of 24 for a CET day), and it enforces the expected 21 members per gauge in the weather columns (the shim accepts a single member as a valid ensemble). **Failure mapping.** Today the group assembler maps an assembler `None` to `CADENCE_MISMATCH` (`run_group_forecast.py:602`) and a
 discharge hole surfaces later as `NAN_TOLERANCE_EXCEEDED`; `MISSING_REQUIRED_TARGET` fires only for an empty frame (`:610`). The new function returns a
 small frozen result type (inputs or a `(reason, detail)` failure), mapped where `:564` and `:602` map today, and `GroupMemberInputIssue` (`types/group_input.py:24-27`) gets one optional field `detail: str | None =
 None` carrying the category the scoreboard needs (`past_discharge`, `past_weather`, `future_weather`, `statics`, `late_icon_cycle`); the
@@ -356,7 +355,7 @@ Tools: `flows/import_model_artifact.py`; `scripts/create_station_group.py` (need
 always created ACTIVE (`model_onboarding.py:1118-1124`; an existing INACTIVE one is refused, `group_model_assignment.py:108`), which is safe
 because A8a only loads a shadow model for an explicit `model_ids` selection. Pick `--priority` numerically larger than every daily model's (lower number is higher priority, ascending sort), so the model is never
 `is_primary` in Forecast Lab (`forecast_lab/snapshot.py:330-350`; the group-versus-station priority interplay is unverified: check in the first
-manual run). Never assign on a host whose config lacks the `shadow_model_ids` entry. Record both checkpoint SHA-256 (D3).
+manual run). Never assign on a host whose config lacks the `shadow_model_ids` entry. Record both checkpoint SHA-256 (D3): `best.pt` 46519609d0c0223ab38669fe997984235e92b2167fb31f575a73ea7649ad376d (Track B manifest) and `config.yaml` 1c5a5ff27670d7262669719e2cd1674c8ce408164866fb006bf679ead324dc25 (packaged byte for byte in A3, PR 817).
 **A6 Discharge history (ops, after D2).** No CLI turns the 802 parquet into the per-station CSV the loader reads (`cli/load_station_observations.py`:
 `--csv --time-column --value-column --apply`, m3/s, source MEASURED, QC afterward). One-time conversion by an AGENTS-style heredoc, shown in the
 PR and not kept as a script; output hashes recorded. **Side effect to settle first (new in round 5):** loading hourly history before each
