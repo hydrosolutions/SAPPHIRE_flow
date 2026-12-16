@@ -161,15 +161,16 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
      cli revoke "$u" "$s" "$p" </dev/null
    done
    ```
-   (Without `</dev/null` and `-T` the `cli` call would eat the loop's input.)
-   (The ids are collected first and `</dev/null` keeps the command from reading the list; if `cli` is
-   `docker compose exec`, add `-T`.)
+   (`</dev/null` keeps the `cli` call from eating the loop's input; if `cli` is `docker compose exec`,
+   also add `-T`.)
    Then check: `SELECT display_name, is_active FROM users` shows every listed person inactive.
-6b. Replay the audit export (it covers in-app actions and also CLI ones made after the last export) (newest `admin_audit_*.jsonl`, copied back from the off-host destination).
+6b. Replay the audit export. It covers the in-app actions the offboarding list cannot hold. Use the newest `admin_audit_*.jsonl`, copied back from the off-host destination.
    Order: disables first, then revokes. Take `user_deactivated` rows (`target_id` = local user UUID):
    `cli disable <target_id>`. Then `human_grant_changed` rows with `detail.action` = `revoke` and
    `detail.permission` other than `administrator`: `cli revoke <target_id> <detail.station_id> <detail.permission>`
-   (the cascade of review to correct and publish happens by itself). Rows with `detail.permission` =
+   (the cascade of review to correct and publish happens by itself). A revoke for a user who is not in the
+   restored database fails once with "not found": expected, skip it (that person was created after the
+   dump, see step 9). Rows with `detail.permission` =
    `administrator` or `detail.action` = `grant` are host-operator events: re-check them by hand against the
    people you intend to hold access (a `grant` after the dump is NOT replayed here; repeat it deliberately,
    section 2). Both commands are repeatable (an already-disabled person or absent grant is a no-op).
@@ -181,7 +182,9 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
    the app and therefore also not recoverable by this replay: data already published or read while a
    correction was active, and forecasts already fetched by consumers.
 7. Replay the IdP side too (the restored IdP database also forgot the disable): `idp disable-user <username>` for
-   each listed person, and for each person disabled in the audit export.
+   each listed person, and for each person disabled in the audit export. The export holds only local user
+   UUIDs: look up the sign-in name with `SELECT id, display_name FROM users WHERE id = '<target_id>'` in the
+   restored database (or the earlier dump), then disable that name in the IdP.
 8. Only now reopen: restore the `SAPPHIRE_HUMAN_OIDC_*` settings and recreate `api`. Check one active
    person signs in (200/404) and one listed person is refused (401, and the IdP refuses the login).
 9. Anyone created after the dump exists in neither database: create them again (section 2). Anyone whose
