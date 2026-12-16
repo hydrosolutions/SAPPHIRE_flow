@@ -58,7 +58,10 @@ Then, signed in as `<name1>`:
 1. `idp create-user <username>` (sapphire realm). Prints the user id: this is the OIDC `sub`.
 2. `cli create --tenant <tenant code> --display-name "<Name>" --issuer ISSUER --subject <sub>`. Prints the
    LOCAL user UUID. Write it next to the person's name.
-3. `cli grant <local uuid> <station uuid> review` (and `publish` where agreed; publish needs review).
+3. `cli grant <local uuid> <station uuid> review` (and `correct`, `publish` where agreed; publish needs
+   review). An Administrator is a tenant capability, not a station grant: `cli grant-admin <local uuid>`
+   (host CLI only; plan 2026-12-16). IdP administrators (section 1) are separate people with separate
+   rights; the same two persons may hold both.
 4. When `SAPPHIRE_HUMAN_REQUIRE_MFA` is true: the person must register TOTP at the first login (the
    realm flow forces it). While it is false the realm asks for a password only.
 5. Check: the person signs in on the dashboard, or from the command line request a token for
@@ -76,8 +79,8 @@ in the IdP (admin console or admin API) so the next login registers a new one.
 1. **CLI first, it is the cut-off:** `cli disable <local uuid>`. Takes effect on the next request.
 2. Verify: the person's still-unexpired access token now gets 401 on a named-human route.
 3. Then the IdP: `idp disable-user <username>` (also ends their sessions). Check the login is refused.
-4. Append one line to `docs/runbooks/sign-in-offboarding-list.txt` IN THE SAME STEP (format in that file:
-   UTC time | person | local UUID | IdP id | operator). Commit and back it up outside the database host.
+4. Append one line to `docs/runbooks/sign-in-offboarding-list.txt` IN THE SAME STEP (a CLI `revoke` gets
+   a `REVOKE` line; format in that file, disables: UTC time | person | local UUID | IdP id | operator). Commit and back it up outside the database host.
    A restored database would otherwise bring the person back (section 6).
 
 Never delete the IdP user instead of disabling: the audit trail and the `(issuer, sub)` link must remain.
@@ -118,6 +121,18 @@ What is backed up: the nightly job writes `sapphire_*.dump` and `keycloak_*.dump
 password hashes, TOTP seeds and the signing key) to the encrypted backups volume. The `sapphire` dump
 alone brings back every user as it was at dump time, including people disabled since.
 
+Hourly audit export (plan 2026-12-16, A3): `scripts/export-admin-audit.sh` (cron, hourly) writes
+`admin_audit_<UTC stamp>.jsonl` (one JSON object per line) and copies it with `rsync` to
+`AUDIT_EXPORT_DEST`, a location on ANOTHER machine kept in the host environment, not in the repo. It runs
+`python -m sapphire_flow.cli.export_admin_audit` inside `prefect-worker-backup` (the only container whose
+login can read `audit_log`). Each file is the FULL history of: `human_grant_changed`, `user_deactivated`,
+`level_correction_ended` (with its `paired_added` half when the end was a "change") and
+`forecast_publication_decided` where `detail.action` is `withdraw`. The newest file is the one to replay.
+**Recovery point: up to ONE HOUR of in-app changes can be lost** (the dump itself is nightly). Files hold user
+and station ids and reason text: keep the destination access-restricted and encrypted. Check it is running:
+the newest file on the destination is under 2 hours old (a cron failure mails the host).
+**Before activation (section 8): the first export must have run and the replay below been tested once.**
+
 Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; standard recovery in
 `docs/standards/cicd.md` for the general steps):
 
@@ -135,15 +150,38 @@ Restore procedure (both databases, stack stopped, fresh PostgreSQL volume; stand
 6. Replay the offboarding list through the CLI. For every non-comment line, the third column is the local
    UUID:
    ```
-   for id in $(grep -v '^#' docs/runbooks/sign-in-offboarding-list.txt | awk -F' [|] ' 'NF>=5 {print $3}'); do
+   for id in $(grep -v '^#' docs/runbooks/sign-in-offboarding-list.txt | grep -v '^REVOKE' | awk -F' [|] ' 'NF>=5 {print $3}'); do
      cli disable "$id" </dev/null
    done
    ```
+   Then the REVOKE lines of the same file, AFTER all disables (a disable needs no station; the order keeps
+   a revoked person from being briefly active):
+   ```
+   grep '^REVOKE' docs/runbooks/sign-in-offboarding-list.txt | awk -F' [|] ' '{split($4,a," "); print $3, a[1], a[2]}' | while read -r u s p; do
+     cli revoke "$u" "$s" "$p" </dev/null
+   done
+   ```
+   (Without `</dev/null` and `-T` the `cli` call would eat the loop's input.)
    (The ids are collected first and `</dev/null` keeps the command from reading the list; if `cli` is
    `docker compose exec`, add `-T`.)
    Then check: `SELECT display_name, is_active FROM users` shows every listed person inactive.
+6b. Replay the audit export (it covers in-app actions and also CLI ones made after the last export) (newest `admin_audit_*.jsonl`, copied back from the off-host destination).
+   Order: disables first, then revokes. Take `user_deactivated` rows (`target_id` = local user UUID):
+   `cli disable <target_id>`. Then `human_grant_changed` rows with `detail.action` = `revoke` and
+   `detail.permission` other than `administrator`: `cli revoke <target_id> <detail.station_id> <detail.permission>`
+   (the cascade of review to correct and publish happens by itself). Rows with `detail.permission` =
+   `administrator` or `detail.action` = `grant` are host-operator events: re-check them by hand against the
+   people you intend to hold access (a `grant` after the dump is NOT replayed here; repeat it deliberately,
+   section 2). Both commands are repeatable (an already-disabled person or absent grant is a no-op).
+   Then list for manual follow-up and give the list to an Administrator, to act after sign-in reopens:
+   every `level_correction_ended` row (a correction to end again; for a "change" the `paired_added`
+   half shows the replacement that was lost too) and every `forecast_publication_decided` withdraw row
+   (forecast ids to withdraw again). These CANNOT be replayed by a host command: the end route refuses a
+   past end time, and a withdrawn forecast can only be withdrawn, not republished. Not undoable in
+   the app and therefore also not recoverable by this replay: data already published or read while a
+   correction was active, and forecasts already fetched by consumers.
 7. Replay the IdP side too (the restored IdP database also forgot the disable): `idp disable-user <username>` for
-   each listed person.
+   each listed person, and for each person disabled in the audit export.
 8. Only now reopen: restore the `SAPPHIRE_HUMAN_OIDC_*` settings and recreate `api`. Check one active
    person signs in (200/404) and one listed person is refused (401, and the IdP refuses the login).
 9. Anyone created after the dump exists in neither database: create them again (section 2). Anyone whose
@@ -241,13 +279,17 @@ admin names, the sign-in host name, and who trusts the proxy certificate on staf
    to the same `-f` set, `up -d`. `init` sets LOGIN and the password; `api` opens its writer pool.
    Leave this step for last, after sign-in works (step 10 first if you prefer to test sign-in with
    writes still off).
-10. **Onboard people (section 2) and assign the three bundles**, per person and station. **AGENT** can
+10. **Onboard people (section 2) and assign the two grant bundles**, per person and station. **AGENT** can
     run these once the owner gives the names and station list:
     - Hydrologist = `cli grant <user> <station> review` then `... correct`.
-    - Lead = the same plus `... publish`.
-    - Administrator: manages sign-in accounts through the IdP admin tool (steps above); not a station
-      grant. How "Manage" and "Administrator" are assigned inside SAPPHIRE is NOT in the CLI today
-      (see Unknown).
+    - Lead = Hydrologist plus `... publish`. There is no "Manage" bundle.
+    - Administrator (tenant capability, plan 2026-12-16): `cli grant-admin <user>`, host CLI only; not a
+      station grant. In the app it may revoke, disable, end a correction and withdraw a forecast. It is
+      separate from the IdP administrators (step 7), who manage sign-in accounts in the IdP; the same two
+      people may be both, but neither role implies the other. Two named Administrators before real use;
+      they should hold no correct or publish grant.
+    - Before step 9 / real use: the hourly audit export (section 6) must be running and its replay tested
+      once.
 11. **Smoke test (AGENT with a test user, or OWNER).** (a) Sign in on the board over https; the board
     shows "accepted". (b) A user with no grant gets 404 on a station route, a granted one 200.
     (c) With the writer enabled, open the correction screen for one test station and request a
@@ -280,9 +322,9 @@ admin names, the sign-in host name, and who trusts the proxy certificate on staf
 - Who installs the proxy certificate on CHWRR computers (step 6), or whether they use Tailscale.
 - The CHWRR identity provider: nothing in M5 depends on it (own sign-in), but whether CHWRR will
   later want to sign in through theirs is unanswered; leave it out of M5.
-- How the Lead's "Manage" and the Administrator bundle are assigned in SAPPHIRE: only station grants
-  (`review`, `correct`, `publish`) exist in code today. Needs a check before step 10 or a decision
-  that M5 uses grants only.
+- Resolved (plan 2026-12-16): "Manage" is dropped as a bundle; the Lead is Hydrologist plus `publish`.
+  The Administrator is a tenant capability assigned with `cli grant-admin` (step 10), separate from the
+  IdP administrators.
 - How long admin events are kept beyond 90 days (plan question 9d); default is fine for MVP.
 - The dump-copy rehearsal (step 3) has never been run on real data.
 

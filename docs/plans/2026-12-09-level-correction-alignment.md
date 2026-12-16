@@ -106,8 +106,8 @@ Checked against `origin/main` (worktree `docs/545-level-correction`), 9 December
 13. Roles (owner decision). Code checks capabilities, never role names; roles
     are named capability bundles held in config or the database. MVP: Hydrologist
     (consultants included) = View + Review + Correct data (owner decision
-    2026-12-15). Lead hydrologist = Hydrologist + Publish + Manage (approve models and onboarding, end any
-    correction, choose the discharge source). Administrator = Administer (users,
+    2026-12-15). Lead hydrologist = Hydrologist + Publish ("Manage" dropped as a bundle 2026-12-16; ending any
+    correction belongs to the Administrator). Administrator = Administer (users,
     tokens, stations, imports, deployment), no forecast decisions. Grants are per
     station; logins are per person. PUBLISH does not imply Correct data.
 14. A correction is effective when the lead accepts the preview; no second

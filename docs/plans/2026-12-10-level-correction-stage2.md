@@ -25,8 +25,8 @@ things. This plan uses the owner's new labels; mapping:
 ## Decisions carried in (not reopened)
 
 - Three capability bundles only: Hydrologist (hydrologist + consultant) = View +
-  Review + Correct data; Lead (shift lead + head) = Hydrologist + Publish +
-  Manage; Administrator. Code checks capabilities, never role names. Owner
+  Review + Correct data; Lead (shift lead + head) = Hydrologist + Publish
+  ("Manage" dropped as a bundle 2026-12-16); Administrator. Code checks capabilities, never role names. Owner
   decision 2026-12-15: hydrologists may apply corrections (supersedes the earlier
   "Leads may correct during testing").
 - Own sign-in; nothing depends on the CHWRR identity provider.
