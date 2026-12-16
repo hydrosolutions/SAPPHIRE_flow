@@ -15,7 +15,7 @@ from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.auth import AuditEntry
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import AuditEventType
-from sapphire_flow.types.human_auth import HumanPermission
+from sapphire_flow.types.human_auth import HumanPermission, HumanPrincipal
 from sapphire_flow.types.ids import StationId, TenantId, UserId
 
 if TYPE_CHECKING:
@@ -27,12 +27,14 @@ def _audit(
     *,
     event: AuditEventType,
     user_id: UserId,
-    operator: str,
+    operator: str | None,
     detail: dict[str, str],
     now: UtcDatetime,
+    actor: HumanPrincipal | None = None,
+    reason: str | None = None,
 ) -> None:
-    PgAuditLogStore(conn).append_entry(
-        AuditEntry.system(
+    if actor is None:
+        entry = AuditEntry.system(
             event_type=event,
             target_type="user",
             target_id=str(user_id),
@@ -40,12 +42,42 @@ def _audit(
             ip_address=None,
             created_at=now,
         )
-    )
+    else:
+        entry = AuditEntry.user(
+            actor_id=actor.user_id,
+            event_type=event,
+            target_type="user",
+            target_id=str(user_id),
+            detail={"reason": reason, **detail},
+            ip_address=None,
+            created_at=now,
+        )
+    PgAuditLogStore(conn).append_entry(entry)
 
 
 def _require_operator(operator: str) -> None:
     if not operator.strip():
         raise ValueError("non-empty operator handle is required")
+
+
+def _require_caller(
+    conn: sa.Connection,
+    *,
+    user_id: UserId,
+    operator: str | None,
+    actor: HumanPrincipal | None,
+    reason: str | None,
+) -> None:
+    """Host path: operator handle. In-app path: a verified Administrator
+    actor plus a mandatory reason, checked against the database."""
+    if (operator is None) == (actor is None):
+        raise ValueError("exactly one of operator or actor is required")
+    if actor is None:
+        _require_operator(operator or "")
+        return
+    if not (reason or "").strip():
+        raise ValueError("a reason is required")
+    PgHumanIdentityStore(conn).authorize_administrator_action(actor.user_id, user_id)
 
 
 def create_hydrologist(
@@ -89,10 +121,16 @@ def change_hydrologist_grant(
     station_id: StationId,
     permission: HumanPermission,
     action: Literal["grant", "revoke"],
-    operator: str,
     now: UtcDatetime,
+    operator: str | None = None,
+    actor: HumanPrincipal | None = None,
+    reason: str | None = None,
 ) -> bool:
-    _require_operator(operator)
+    _require_caller(
+        conn, user_id=user_id, operator=operator, actor=actor, reason=reason
+    )
+    if actor is not None and action != "revoke":
+        raise ValueError("in-app changes may only revoke")
     store = PgHumanIdentityStore(conn)
     if action == "grant":
         changed = store.grant(user_id, station_id, permission, now=now)
@@ -106,6 +144,8 @@ def change_hydrologist_grant(
             event=AuditEventType.HUMAN_GRANT_CHANGED,
             user_id=user_id,
             operator=operator,
+            actor=actor,
+            reason=reason,
             detail={
                 "action": action,
                 "station_id": str(station_id),
@@ -123,18 +163,55 @@ def change_hydrologist_grant(
 
 
 def disable_hydrologist(
-    conn: sa.Connection, *, user_id: UserId, operator: str, now: UtcDatetime
+    conn: sa.Connection,
+    *,
+    user_id: UserId,
+    now: UtcDatetime,
+    operator: str | None = None,
+    actor: HumanPrincipal | None = None,
+    reason: str | None = None,
 ) -> None:
-    _require_operator(operator)
+    _require_caller(
+        conn, user_id=user_id, operator=operator, actor=actor, reason=reason
+    )
     PgHumanIdentityStore(conn).disable_user(user_id, now=now)
     _audit(
         conn,
         event=AuditEventType.USER_DEACTIVATED,
         user_id=user_id,
         operator=operator,
+        actor=actor,
+        reason=reason,
         detail={},
         now=now,
     )
+
+
+def change_administrator(
+    conn: sa.Connection,
+    *,
+    user_id: UserId,
+    action: Literal["grant", "revoke"],
+    operator: str,
+    now: UtcDatetime,
+) -> bool:
+    _require_operator(operator)
+    store = PgHumanIdentityStore(conn)
+    changed = (
+        store.grant_administrator(user_id)
+        if action == "grant"
+        else store.revoke_administrator(user_id)
+    )
+    if changed:
+        _audit(
+            conn,
+            event=AuditEventType.HUMAN_GRANT_CHANGED,
+            user_id=user_id,
+            operator=operator,
+            detail={"action": action, "permission": "administrator"},
+            now=now,
+        )
+    return changed
 
 
 def link_hydrologist_identity(
@@ -177,6 +254,8 @@ def main() -> None:
     link.add_argument("--subject", required=True)
     disable = commands.add_parser("disable")
     disable.add_argument("user_id", type=UUID)
+    for admin_command in ("grant-admin", "revoke-admin"):
+        commands.add_parser(admin_command).add_argument("user_id", type=UUID)
     for action in ("grant", "revoke"):
         change = commands.add_parser(action)
         change.add_argument("user_id", type=UUID)
@@ -211,6 +290,14 @@ def main() -> None:
             elif args.command == "disable":
                 disable_hydrologist(
                     conn, user_id=UserId(args.user_id), operator=args.operator, now=now
+                )
+            elif args.command in ("grant-admin", "revoke-admin"):
+                change_administrator(
+                    conn,
+                    user_id=UserId(args.user_id),
+                    action="grant" if args.command == "grant-admin" else "revoke",
+                    operator=args.operator,
+                    now=now,
                 )
             else:
                 change_hydrologist_grant(

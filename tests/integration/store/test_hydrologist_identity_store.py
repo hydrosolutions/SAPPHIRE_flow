@@ -19,6 +19,7 @@ from sapphire_flow.api.human_auth import (
 )
 from sapphire_flow.cli import hydrologists
 from sapphire_flow.cli.hydrologists import (
+    change_administrator,
     change_hydrologist_grant,
     create_hydrologist,
     disable_hydrologist,
@@ -37,7 +38,7 @@ from sapphire_flow.store.human_identity_store import (
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.store.tenant_store import PgTenantStore
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.human_auth import HumanPermission
+from sapphire_flow.types.human_auth import HumanPermission, HumanPrincipal
 from sapphire_flow.types.ids import StationId, TenantId, UserId
 from sapphire_flow.types.tenant import DEFAULT_TENANT_ID, Tenant
 from tests.conftest import make_station_config
@@ -460,4 +461,252 @@ class TestOperatorAudit:
         with pytest.raises(HumanIdentityError, match="correct requires a review"):
             PgHumanIdentityStore(db_connection).grant(
                 user_id, station_id, HumanPermission.CORRECT, now=_NOW
+            )
+
+
+def _admin(conn: sa.Connection, *, tenant_id: TenantId = DEFAULT_TENANT_ID) -> UserId:
+    user_id = _user(conn, tenant_id=tenant_id)
+    PgHumanIdentityStore(conn).grant_administrator(user_id)
+    return user_id
+
+
+def _actor(conn: sa.Connection, user_id: UserId) -> HumanPrincipal:
+    user = PgHumanIdentityStore(conn).fetch_user(user_id)
+    assert user is not None
+    return HumanPrincipal(
+        user_id=user_id,
+        tenant_id=user.tenant_id,
+        grants=frozenset(),
+        is_administrator=True,
+    )
+
+
+def _audit_rows(conn: sa.Connection, target: UserId) -> list[sa.RowMapping]:
+    return list(
+        conn.execute(
+            sa.select(audit_log).where(audit_log.c.target_id == str(target))
+        ).mappings()
+    )
+
+
+class TestAdministratorMarker:
+    def test_resolve_principal_reports_the_marker_and_no_station_powers(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin_id = _admin(db_connection)
+        plain_id = _user(db_connection)
+        store = PgHumanIdentityStore(db_connection)
+
+        admin = store.resolve_principal(issuer=_ISSUER, subject=f"hydro-{admin_id}")
+        plain = store.resolve_principal(issuer=_ISSUER, subject=f"hydro-{plain_id}")
+
+        assert admin is not None
+        assert plain is not None
+        assert admin.is_administrator
+        assert admin.grants == frozenset()
+        assert not plain.is_administrator
+
+    def test_host_grant_and_revoke_admin_are_audited_with_operator(
+        self, db_connection: sa.Connection
+    ) -> None:
+        first = _admin(db_connection)
+        second = _user(db_connection)
+
+        assert change_administrator(
+            db_connection,
+            user_id=second,
+            action="grant",
+            operator="owner",
+            now=_NOW,
+        )
+        assert change_administrator(
+            db_connection,
+            user_id=first,
+            action="revoke",
+            operator="owner",
+            now=_NOW,
+        )
+
+        detail = _audit_rows(db_connection, second)[-1]["detail"]
+        assert detail["operator"] == "owner"
+        assert detail["permission"] == "administrator"
+
+    def test_last_active_administrator_cannot_be_revoked_or_disabled(
+        self, db_connection: sa.Connection
+    ) -> None:
+        only = _admin(db_connection)
+
+        with pytest.raises(HumanIdentityError, match="last active administrator"):
+            change_administrator(
+                db_connection,
+                user_id=only,
+                action="revoke",
+                operator="owner",
+                now=_NOW,
+            )
+        with pytest.raises(HumanIdentityError, match="last active administrator"):
+            disable_hydrologist(db_connection, user_id=only, operator="owner", now=_NOW)
+
+    def test_an_administrator_can_be_disabled_by_host_when_another_remains(
+        self, db_connection: sa.Connection
+    ) -> None:
+        first = _admin(db_connection)
+        _admin(db_connection)
+
+        disable_hydrologist(db_connection, user_id=first, operator="owner", now=_NOW)
+
+        user = PgHumanIdentityStore(db_connection).fetch_user(first)
+        assert user is not None
+        assert user.status.value == "disabled"
+
+
+class TestAdministratorInApp:
+    def _setup(self, conn: sa.Connection) -> tuple[HumanPrincipal, UserId, StationId]:
+        admin = _actor(conn, _admin(conn))
+        target = _user(conn)
+        station = _station(conn)
+        store = PgHumanIdentityStore(conn)
+        store.grant(target, station, HumanPermission.REVIEW, now=_NOW)
+        store.grant(target, station, HumanPermission.PUBLISH, now=_NOW)
+        return admin, target, station
+
+    def test_revoke_cascades_and_audit_carries_verified_person_and_reason(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin, target, station = self._setup(db_connection)
+
+        changed = change_hydrologist_grant(
+            db_connection,
+            user_id=target,
+            station_id=station,
+            permission=HumanPermission.REVIEW,
+            action="revoke",
+            actor=admin,
+            reason="left the team",
+            now=_NOW,
+        )
+
+        assert changed
+        remaining = db_connection.execute(
+            sa.select(human_station_grants).where(
+                human_station_grants.c.user_id == target
+            )
+        ).all()
+        assert remaining == []
+        row = _audit_rows(db_connection, target)[-1]
+        assert row["actor_id"] == admin.user_id
+        assert row["actor_type"] == "user"
+        assert row["detail"]["reason"] == "left the team"
+
+    def test_disable_is_audited_with_actor_and_reason(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin, target, _ = self._setup(db_connection)
+
+        disable_hydrologist(
+            db_connection,
+            user_id=target,
+            actor=admin,
+            reason="account compromised",
+            now=_NOW,
+        )
+
+        row = _audit_rows(db_connection, target)[-1]
+        assert row["actor_id"] == admin.user_id
+        assert row["detail"]["reason"] == "account compromised"
+
+    def test_reason_is_mandatory(self, db_connection: sa.Connection) -> None:
+        admin, target, _ = self._setup(db_connection)
+
+        with pytest.raises(ValueError, match="reason"):
+            disable_hydrologist(
+                db_connection, user_id=target, actor=admin, reason=" ", now=_NOW
+            )
+
+    def test_cannot_act_on_self_or_another_administrator(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin, _, _ = self._setup(db_connection)
+        other = _admin(db_connection)
+
+        with pytest.raises(HumanIdentityError, match="themselves"):
+            disable_hydrologist(
+                db_connection,
+                user_id=admin.user_id,
+                actor=admin,
+                reason="x",
+                now=_NOW,
+            )
+        with pytest.raises(HumanIdentityError, match="host only"):
+            disable_hydrologist(
+                db_connection, user_id=other, actor=admin, reason="x", now=_NOW
+            )
+
+    def test_cross_tenant_target_is_refused(self, db_connection: sa.Connection) -> None:
+        admin, _, _ = self._setup(db_connection)
+        other_tenant = TenantId(uuid4())
+        PgTenantStore(db_connection).store_tenant(
+            Tenant(id=other_tenant, code="other-a1", name="Other", created_at=_NOW)
+        )
+        outsider = _user(db_connection, tenant_id=other_tenant)
+
+        with pytest.raises(HumanIdentityError, match="unknown"):
+            disable_hydrologist(
+                db_connection, user_id=outsider, actor=admin, reason="x", now=_NOW
+            )
+
+    def test_non_admin_or_disabled_admin_cannot_use_the_path(
+        self, db_connection: sa.Connection
+    ) -> None:
+        _, target, station = self._setup(db_connection)
+        plain = _actor(db_connection, _user(db_connection))
+        plain = HumanPrincipal(
+            user_id=plain.user_id, tenant_id=plain.tenant_id, grants=frozenset()
+        )
+        gone_id = _admin(db_connection)
+        _admin(db_connection)
+        disable_hydrologist(db_connection, user_id=gone_id, operator="o", now=_NOW)
+        gone = _actor(db_connection, gone_id)
+
+        for caller in (plain, gone):
+            with pytest.raises(HumanIdentityError, match="not an active admin"):
+                change_hydrologist_grant(
+                    db_connection,
+                    user_id=target,
+                    station_id=station,
+                    permission=HumanPermission.REVIEW,
+                    action="revoke",
+                    actor=caller,
+                    reason="x",
+                    now=_NOW,
+                )
+
+    def test_in_app_path_cannot_grant(self, db_connection: sa.Connection) -> None:
+        admin, target, station = self._setup(db_connection)
+
+        with pytest.raises(ValueError, match="only revoke"):
+            change_hydrologist_grant(
+                db_connection,
+                user_id=target,
+                station_id=station,
+                permission=HumanPermission.CORRECT,
+                action="grant",
+                actor=admin,
+                reason="x",
+                now=_NOW,
+            )
+
+    def test_operator_and_actor_together_are_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin, target, _ = self._setup(db_connection)
+
+        with pytest.raises(ValueError, match="exactly one"):
+            disable_hydrologist(
+                db_connection,
+                user_id=target,
+                operator="owner",
+                actor=admin,
+                reason="x",
+                now=_NOW,
             )
