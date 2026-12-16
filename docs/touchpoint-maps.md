@@ -329,9 +329,10 @@ member the model did not answer, or a bad area gets a `FAILURE` entry
 returned `ModelFailure`. ⚠️ The adapter does NOT yet deliver member-suffixed columns
 for a GROUP model (`_frame_with_column` wants the bare name) and FI does not define the
 `ensemble_mode = ENSEMBLE` data layout: the delivery side belongs to A4/A5. ⚠️ The
-packaged `cmal_global_subdaily_pt.yaml` is a reconstruction until Plan 805 A1 replaces it
-with the checkpoint's own `config.yaml` (its SHA-256 is the import's
-`expected_config_hash`). Run `tests/unit/models/test_aquacast_{subdaily_shim,shim,shim_translation,units}.py`
+packaged `cmal_global_subdaily_pt.yaml` is the checkpoint's own `config.yaml`, byte for byte
+(SHA-256 `1c5a5ff2...dc25`, copied from the frozen M3 model dir); the import's
+`expected_config_hash` is that digest. Never edit it (the hash would change).
+Run `tests/unit/models/test_aquacast_{subdaily_shim,shim,shim_translation,units}.py`
 (the `TestCmalGlobalSubdailyPT` class needs the `aquacast` extra).
 
 FI time-grid declarations survive shim conversion: preserve each requirement's

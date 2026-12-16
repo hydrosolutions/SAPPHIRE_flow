@@ -683,10 +683,9 @@ class TestCmalGlobalSubdailyPT:
     """Plan 805 A3 — the sub-daily shim against the REAL aquacast package. The pure
     behaviour (units, member split, pooling) is in `test_aquacast_subdaily_shim.py`.
 
-    The packaged yaml is a placeholder until Plan 805 A1 drops in the checkpoint's own
-    `config.yaml`; every assertion here is about the file as packaged, so they keep
-    holding when it is replaced. No real checkpoint is available to this suite: the
-    import tests stub only `deserialize_artifact`.
+    The packaged yaml is the checkpoint's own `config.yaml`, byte for byte; every
+    assertion derives the hash from the packaged file. No real checkpoint (weights)
+    is available to this suite: the import tests stub only `deserialize_artifact`.
     """
 
     _MODEL_ID = "cmal_global_subdaily_pt"
@@ -707,6 +706,10 @@ class TestCmalGlobalSubdailyPT:
         model = CmalGlobalSubdailyPT()
 
         assert model.config_hash == hashlib.sha256(self._packaged_yaml()).hexdigest()
+        # the checkpoint's own config.yaml (frozen M3 model dir), not a reconstruction
+        assert model.config_hash == (
+            "1c5a5ff27670d7262669719e2cd1674c8ce408164866fb006bf679ead324dc25"
+        )
         assert model.alert_eligibility is AlertEligibility.NO_EVENT_INFORMATION
         assert len(model.input_requirement.static) == 50
 
