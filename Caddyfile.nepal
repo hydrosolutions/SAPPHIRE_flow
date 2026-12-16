@@ -11,6 +11,8 @@
 #     Every other path answers 404 here: legacy HTML routers, .json exports, correction
 #     and publication write routes, human-auth routes, admin routes. A NEW API route is
 #     therefore private until it is added to @public_read (and to the test list).
+#     Unused by the dashboard and reviewers, hence private: /alerts, forecasts/latest-published,
+#     /forecast-publications and stations/{id}/forecast-publications.
 #     The private routes are served ONLY on the Tailscale-only host blocks at the bottom
 #     (API, board, sign-in); Caddy sees the real visitor address, the API does not.
 #   * Request logging is on for the public domain; headers and the whole query string
@@ -44,7 +46,7 @@
     # public routes in tests/unit/deploy/test_compose_nepal_cloud.py.
     @public_read {
         method GET
-        path_regexp ^/api/v1/(health|stations|alerts|forecast-publications|observations/latest|qc/rules|forecast-lab/snapshot|forecasts/[^/]+|forecasts/[^/]+/rating-input-history|networks/[^/]+/overview|stations/[^/]+|stations/[^/]+/(observations|observation-history|forecasts|forecasts/latest-published|evaluation-forecasts|skill|skill-options|review-options|review-series|skill-diagrams|forecast-publications|skill-generations/[^/]+/threshold-context))$
+        path_regexp ^/api/v1/(health|stations|observations/latest|qc/rules|forecast-lab/snapshot|forecasts/[^/]+|forecasts/[^/]+/rating-input-history|networks/[^/]+/overview|stations/[^/]+|stations/[^/]+/(observations|observation-history|forecasts|evaluation-forecasts|skill|skill-options|review-options|review-series|skill-diagrams|skill-generations/[^/]+/threshold-context))$
     }
     handle @public_read {
         reverse_proxy api:8000
