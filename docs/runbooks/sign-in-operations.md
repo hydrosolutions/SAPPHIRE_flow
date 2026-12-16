@@ -324,6 +324,11 @@ From OUTSIDE the tailnet (any normal network, Tailscale off):
 - [ ] 404 on the public domain: `/api/v1/stations/<id>/level-correction/records` (GET), the same
       with `POST .../records/preview`, `/api/v1/review/forecasts`, `/api/v1/health/detail`,
       `/api/v1/stations/<id>/observations.json`, `/`, `/stations/`.
+- [ ] BEFORE activation, IPv6: the sign-in host admits the Docker range 172.16.0.0/12, so check from
+      outside that the public address cannot reach it by an unexpected path: `curl -6 -k --resolve
+      <sign-in host>:443:[<host public IPv6>] https://<sign-in host>/realms/sapphire/.well-known/openid-configuration`
+      must NOT return 200. If the host has no public IPv6, record that; otherwise publish the
+      Caddy ports on IPv4 only or confirm the source address Caddy logs is the real visitor's.
 - [ ] The sign-in host, board host and private-API host names do not answer (404 or no connection)
       even with the correct Host name sent to the public address.
 - [ ] After a read request with a bearer key and a query value, the Caddy log
