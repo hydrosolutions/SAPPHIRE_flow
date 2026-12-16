@@ -3590,6 +3590,15 @@ restricted evidence the API role cannot read: the preview uses the stored stage 
 says so in `gaps`. Verify `tests/unit/services/test_level_correction_diagnosis.py` and
 `tests/integration/api/test_level_correction_diagnosis.py`.
 
+Administrator (A1, plan 2026-12-16): `users.role = 'org_admin'` marker, `HumanPrincipal.is_administrator`,
+`PgHumanIdentityStore.authorize_administrator_action` / `grant_administrator` / `revoke_administrator` (last-admin
+check under `FOR UPDATE`), the `actor` + `reason` path of `cli/hydrologists.py` (`change_hydrologist_grant`,
+`disable_hydrologist`; revoke only) and the withdraw-only administrator path in
+`PgForecastPublicationStore._authorize`. Must-not-change: no in-app grant, create or admin-marker change; publish never
+accepts the marker; withdraw keeps the tenant check and the `FOR SHARE` lock on the actor's `users` row; the audit
+actor is the verified person. Verify `tests/integration/store/test_hydrologist_identity_store.py` and
+`test_forecast_publication_store.py`.
+
 Stage 2 M2-write adds the write routes `POST .../level-correction/records/preview`, `.../records` (add),
 `.../records/{record_id}/end` and `.../records/{record_id}/change` (end plus add, one writer transaction), in
 `api/routes/api_level_correction_write.py` (matrix class HUMAN: `require_human_principal`, then the station

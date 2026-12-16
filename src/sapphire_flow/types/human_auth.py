@@ -26,6 +26,7 @@ class HumanPrincipal:
     user_id: UserId
     tenant_id: TenantId
     grants: frozenset[StationGrant]
+    is_administrator: bool = False
 
     def allows(self, station_id: StationId, permission: HumanPermission) -> bool:
         review = StationGrant(station_id=station_id, permission=HumanPermission.REVIEW)
@@ -42,3 +43,4 @@ class HumanUser:
     tenant_id: TenantId
     display_name: str
     status: HumanStatus
+    is_administrator: bool = False
