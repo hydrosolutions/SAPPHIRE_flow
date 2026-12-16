@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -7,7 +8,11 @@ import pytest
 
 from sapphire_flow.cli import scoreboard
 from sapphire_flow.services.scoreboard.report import render_markdown
+from sapphire_flow.services.scoreboard.schema import parse_forecast_table
 from sapphire_flow.services.scoreboard.score import LevelLeakageError
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.enums import PipelineCheckType, PipelineHealthStatus
+from sapphire_flow.types.pipeline import PipelineHealthRecord
 from tests.unit.services.scoreboard.frames import at, forecast, shadow_table, truth
 
 if TYPE_CHECKING:
@@ -385,6 +390,203 @@ class TestShadowCommands:
         assert not (out / "shadow_report.md").exists()
         scores = pl.read_parquet(out / "scores.parquet")
         assert (out / "scores.md").read_text() == render_markdown(scores)
+
+
+class TestShadowSap3Merge:
+    """Plan 805 A9 / D7: `extract shadow --sap3-model-id` (the DB read faked)."""
+
+    MODEL_ID = "cmal_global_subdaily_pt"
+
+    def _fake_db(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        detail: dict[str, dict[str, object]] | None = None,
+    ) -> None:
+        issue = at(9)
+        sap3_long = parse_forecast_table(
+            pl.DataFrame(
+                {
+                    "source": "sap3",
+                    "model": self.MODEL_ID,
+                    "station_code": "A",
+                    "issue_time_utc": [issue] * 3,
+                    # START-stamped, as the A5b finding expects
+                    "valid_time_utc": [
+                        issue + timedelta(hours=3 * i) for i in range(3)
+                    ],
+                    "q25": 1.0,
+                    "q50": 1.0,
+                    "q75": 1.0,
+                }
+            )
+        )
+        record = PipelineHealthRecord(
+            check_type=PipelineCheckType.SHADOW_ISSUE,
+            checked_at=ensure_utc(at(17)),
+            status=PipelineHealthStatus.WARNING,
+            subject=self.MODEL_ID,
+            detail=detail
+            or {
+                "A": {"reason": "ok", "detail": None, "icon_filled_days": 3},
+                "E": {
+                    "reason": "inputs_unavailable",
+                    "detail": "past_discharge",
+                    "icon_filled_days": None,
+                },
+            },
+            cycle_time=ensure_utc(issue),
+            created_at=ensure_utc(at(17)),
+        )
+        monkeypatch.setattr(
+            scoreboard, "_read_sap3_shadow", lambda *_a: (sap3_long, [record])
+        )
+
+    def test_merged_table_and_failures_one_source_per_issue(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._fake_db(monkeypatch)
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        out, failures = tmp_path / "shadow.parquet", tmp_path / "failures.parquet"
+        code = scoreboard.main(
+            [
+                "extract", "shadow", "--shadow-dir", str(d), "--output", str(out),
+                "--sap3-model-id", self.MODEL_ID,
+                "--switch-at", "2026-08-01T06:00:00",
+                "--end", "2026-08-02T00:00:00",
+                "--failures-output", str(failures),
+            ]
+        )  # fmt: skip
+        assert code == 0
+        got = pl.read_parquet(out)
+        per_issue = sorted(
+            got.group_by("station_code", "issue_time_utc")
+            .agg(pl.col("icon_filled_days").first(), pl.col("lead_hours").min())
+            .rows()
+        )
+        assert per_issue == [
+            ("A", at(3), 1, 3.0),
+            ("A", at(9), 3, 3.0),  # SAP3, shifted +3 h to the END stamp
+            ("B", at(3), 2, 3.0),
+        ]
+        assert got["model"].unique().to_list() == [self.MODEL_ID]
+        assert sorted(
+            pl.read_parquet(failures).select("station_code", "reason").rows()
+        ) == [("C", "past_weather"), ("D", "past_discharge"), ("E", "past_discharge")]
+
+    @pytest.mark.parametrize(
+        "option",
+        [
+            ["--switch-at", "2026-08-01T06:00:00"],
+            ["--end", "2026-08-02T00:00:00"],
+            ["--sap3-valid-shift-hours", "0"],
+            ["--failures-output", "f.parquet"],
+        ],
+    )
+    def test_sap3_options_without_a_model_are_refused(
+        self, tmp_path: Path, option: list[str]
+    ) -> None:
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        with pytest.raises(SystemExit, match="need --sap3-model-id"):
+            scoreboard.main(
+                [
+                    "extract", "shadow", "--shadow-dir", str(d),
+                    "--output", str(tmp_path / "x.parquet"), *option,
+                ]
+            )  # fmt: skip
+
+    def test_stored_forecast_without_ok_entry_is_excluded_not_a_failure(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A's forecast is stored (an earlier run) but the only record of the
+        issue says A failed (a rerun): no icon, so excluded and counted; and
+        stored, so not a failure."""
+        self._fake_db(
+            monkeypatch,
+            detail={
+                "A": {"reason": "model_failure", "detail": None},
+                "E": {"reason": "model_failure", "detail": None},
+            },
+        )
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        out, failures = tmp_path / "shadow.parquet", tmp_path / "failures.parquet"
+        scoreboard.main(
+            [
+                "extract", "shadow", "--shadow-dir", str(d), "--output", str(out),
+                "--sap3-model-id", self.MODEL_ID,
+                "--switch-at", "2026-08-01T06:00:00",
+                "--end", "2026-08-01T12:00:00",
+                "--failures-output", str(failures),
+            ]
+        )  # fmt: skip
+        printed = capsys.readouterr().out
+        assert "without icon_filled_days, excluded: 1" in printed
+        assert pl.read_parquet(out).filter(pl.col("issue_time_utc") == at(9)).is_empty()
+        sap3_failed = pl.read_parquet(failures).filter(
+            pl.col("issue_time_utc") == at(9)
+        )
+        assert sap3_failed["station_code"].to_list() == ["E"]
+
+    def test_issues_without_a_record_are_printed(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        self._fake_db(monkeypatch)  # one record, issue 09Z (off the 6 h grid)
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        scoreboard.main(
+            [
+                "extract", "shadow", "--shadow-dir", str(d),
+                "--output", str(tmp_path / "shadow.parquet"),
+                "--sap3-model-id", self.MODEL_ID,
+                "--switch-at", "2026-08-01T06:00:00",
+                "--end", "2026-08-01T18:00:00",
+                "--failures-output", str(tmp_path / "failures.parquet"),
+            ]
+        )  # fmt: skip
+        assert (
+            "6 h issues without a SHADOW_ISSUE record: 2 2026-08-01 06Z 2026-08-01 12Z"
+            in capsys.readouterr().out
+        )
+
+    def test_a_full_page_of_records_is_refused(self) -> None:
+        class _Store:
+            def append_health_record(self, record: PipelineHealthRecord) -> None:
+                raise NotImplementedError
+
+            def fetch_recent(
+                self, check_type: PipelineCheckType | None = None, limit: int = 100
+            ) -> list[PipelineHealthRecord]:
+                record = PipelineHealthRecord(
+                    check_type=PipelineCheckType.SHADOW_ISSUE,
+                    checked_at=ensure_utc(at(9)),
+                    status=PipelineHealthStatus.OK,
+                    subject=self.__class__.__name__,
+                    detail={},
+                    cycle_time=ensure_utc(at(6)),
+                    created_at=ensure_utc(at(9)),
+                )
+                return [record] * limit
+
+        with pytest.raises(SystemExit, match="3 SHADOW_ISSUE records read"):
+            scoreboard._fetch_shadow_issue_records(_Store(), limit=3)  # pyright: ignore[reportPrivateUsage]
+
+    def test_model_without_switch_at_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._fake_db(monkeypatch)
+        d = TestShadowCommands._shadow_dir(tmp_path)
+        with pytest.raises(SystemExit, match="needs --switch-at"):
+            scoreboard.main(
+                [
+                    "extract", "shadow", "--shadow-dir", str(d),
+                    "--output", str(tmp_path / "x.parquet"),
+                    "--sap3-model-id", self.MODEL_ID,
+                ]
+            )  # fmt: skip
 
 
 class TestHourlyFilesCommand:

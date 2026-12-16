@@ -85,6 +85,12 @@ Same transition-latched shape as the backup-device check (Plan 194 D6): a
 distinct persisted counter and pending-notification kind, alerting only on
 transition, never every tick.
 
+Plan 805 A9 adds an OPTIONAL dead-man for the sub-daily shadow model's
+`SHADOW_ISSUE` records (off unless ``--shadow-issue-health-detail-url`` is
+given): the newest record's `cycle_time` (newest of a page, not the newest
+write) must be at most 14 h plus grace old; same "alert once" policy as
+forecast freshness (`_check_shadow_issue`).
+
 Plan 163 also hardens every outbound HTTP call (health probe, BAFU-detail
 probe, Slack POST, dead-man POST) against more than ``httpx.HTTPError`` —
 malformed hand-pasted URLs (``httpx.InvalidURL``, not an ``HTTPError``
@@ -224,6 +230,19 @@ BAFU_OBS_STALE_THRESHOLD = timedelta(minutes=15)
 # matching the "3x the run interval" ratio used for the two BAFU checks
 # above.
 FORECAST_FRESHNESS_STALE_THRESHOLD = timedelta(hours=18)
+# Plan 805 A9: dead-man for the sub-daily shadow model's SHADOW_ISSUE records,
+# OFF unless `--shadow-issue-health-detail-url` is given (before A5c and the
+# cron activation there are no records, and `no_records` reads as stale). The
+# record of issue I is written about 7.5 to 8 h after I, every 6 h, so the
+# newest `cycle_time` is at most ~14 h old while the schedule runs; the grace
+# covers a slow run. limit=100 because the store orders by `checked_at` DESC: a
+# manual rerun of an old issue can be the first item, so the probe takes the
+# newest `cycle_time` of the page (`pick="newest_cycle_time"`).
+SHADOW_ISSUE_HEALTH_DETAIL_EXAMPLE_URL = (
+    DEFAULT_HEALTH_URL + "/detail?check_type=shadow_issue&limit=100"
+)
+SHADOW_ISSUE_GRACE = timedelta(hours=1)
+SHADOW_ISSUE_STALE_THRESHOLD = timedelta(hours=14) + SHADOW_ISSUE_GRACE
 HEALTH_CHECK_TIMEOUT_S = 5.0
 SLACK_POST_TIMEOUT_S = 5.0
 # Plan 163: dead-man ping timeout. Worst-case sequential tick budget is
@@ -294,6 +313,8 @@ LaunchdProbeNotificationKind = Literal["unreadable", "readable"]
 # monitoring" can never present as "no agents failing".
 
 ForecastFreshnessNotificationKind = Literal["stale", "critical", "recovered"]
+# Plan 805 A9: which `/health/detail` item `probe_forecast_freshness` reads.
+FreshnessPick = Literal["first", "newest_cycle_time"]
 # Plan 237 T3: forecast-production freshness switches from
 # `should_alert_health`'s 6th-consecutive-failure hysteresis to the SAME
 # "alert once, then only on recovery" shape as `BackupNotificationKind`
@@ -336,6 +357,10 @@ class WatchdogState:
     forecast_freshness_notification_pending: (
         ForecastFreshnessNotificationKind | None
     ) = None
+    # Plan 805 A9: the SHADOW_ISSUE dead-man, same alert-once roles as the two
+    # forecast-freshness fields above (only "stale"/"recovered" occur).
+    consecutive_shadow_issue_failures: int = 0
+    shadow_issue_notification_pending: ForecastFreshnessNotificationKind | None = None
     # Plan 162 T4: backup-staleness hysteresis, mirroring
     # consecutive_health_failures — the pre-Plan-162 backup block alerted on
     # EVERY stale tick (~288/day at 5 min intervals), absorbing Plan 161 T3.
@@ -438,6 +463,10 @@ class WatchdogState:
             if forecast_freshness_pending_raw in ("stale", "critical", "recovered")
             else None
         )
+        shadow_pending_raw = raw.get("shadow_issue_notification_pending")
+        shadow_issue_notification_pending: ForecastFreshnessNotificationKind | None = (
+            shadow_pending_raw if shadow_pending_raw in ("stale", "recovered") else None
+        )
         legacy_alert_iso = raw.get("last_backup_alert_iso")
         stale_failures_raw = raw.get("consecutive_backup_stale_failures")
         if stale_failures_raw is None:
@@ -481,6 +510,11 @@ class WatchdogState:
             forecast_freshness_notification_pending=(
                 forecast_freshness_notification_pending
             ),
+            # Plan 805 A9: absent key (older state file) defaults to 0/None.
+            consecutive_shadow_issue_failures=int(
+                raw.get("consecutive_shadow_issue_failures", 0)
+            ),
+            shadow_issue_notification_pending=shadow_issue_notification_pending,
             # Backward compatible with state files written before Plan 194's
             # wrong-device check: absent key defaults to 0/None.
             consecutive_backup_device_unverified_ticks=int(
@@ -518,6 +552,8 @@ class WatchdogState:
             "forecast_freshness_notification_pending": (
                 self.forecast_freshness_notification_pending
             ),
+            "consecutive_shadow_issue_failures": self.consecutive_shadow_issue_failures,
+            "shadow_issue_notification_pending": self.shadow_issue_notification_pending,
             "consecutive_backup_device_unverified_ticks": (
                 self.consecutive_backup_device_unverified_ticks
             ),
@@ -870,8 +906,25 @@ class ForecastFreshnessResult:
     reason: str | None = None
 
 
+def _newest_cycle_item(items: list[Any]) -> dict[str, Any]:
+    """The item with the latest parseable `cycle_time`; the first if none."""
+    dated: list[tuple[datetime, dict[str, Any]]] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        item = cast("dict[str, Any]", raw)
+        cycle_time = _parse_probe_timestamp(item.get("cycle_time"))
+        if cycle_time is not None:
+            dated.append((cycle_time, item))
+    return max(dated, key=lambda pair: pair[0])[1] if dated else items[0]
+
+
 def probe_forecast_freshness(
-    url: str, *, client: httpx.Client | None = None, token: str | None = None
+    url: str,
+    *,
+    client: httpx.Client | None = None,
+    token: str | None = None,
+    pick: FreshnessPick = "first",
 ) -> ForecastFreshnessResult:
     """Synchronous probe of `/health/detail?check_type=forecast_freshness`.
 
@@ -879,7 +932,9 @@ def probe_forecast_freshness(
     parses the record's `cycle_time` (`api/schemas.py:PipelineHealthRecordResponse
     .cycle_time`) — the field `run_once` must compare against, not
     `checked_at`. Returns found=False (never raises) on any HTTP error,
-    non-2xx, invalid JSON, or an empty `items` list.
+    non-2xx, invalid JSON, or an empty `items` list. `pick="newest_cycle_time"`
+    (Plan 805 A9, SHADOW_ISSUE) reads the item with the latest `cycle_time`
+    instead of the newest write.
     """
     owns_client = client is None
     c: httpx.Client | None = client
@@ -916,7 +971,9 @@ def probe_forecast_freshness(
                 status=None,
                 error="no_records",
             )
-        item: dict[str, Any] = items[0]
+        item: dict[str, Any] = (
+            items[0] if pick == "first" else _newest_cycle_item(items)
+        )
         checked_at = _parse_probe_timestamp(item.get("checked_at"))
         cycle_time = _parse_probe_timestamp(item.get("cycle_time"))
         status: str | None = item.get("status")
@@ -970,6 +1027,12 @@ def probe_forecast_freshness(
                     "watchdog.probe_forecast_freshness_client_close_unexpected_error",
                     error=str(exc),
                 )
+
+
+# Plan 805 A9: the SHADOW_ISSUE dead-man's default probe (newest cycle_time).
+_probe_shadow_issue = functools.partial(
+    probe_forecast_freshness, pick="newest_cycle_time"
+)
 
 
 def _device_id(path: Path) -> int | None:
@@ -1755,6 +1818,24 @@ def _format_forecast_freshness_recovery_alert(*, hostname: str, now: datetime) -
     )
 
 
+def _format_shadow_issue_stale_alert(
+    *, hostname: str, now: datetime, result: ForecastFreshnessResult
+) -> str:
+    newest = result.cycle_time.isoformat() if result.cycle_time else "no record found"
+    hours = int(SHADOW_ISSUE_STALE_THRESHOLD.total_seconds() // 3600)
+    return (
+        f"[SAPPHIRE staging] sub-daily shadow issues STALE — host: {hostname}, "
+        f"time: {now.isoformat()}, newest_issue: {newest}, threshold: {hours}h"
+    )
+
+
+def _format_shadow_issue_recovery_alert(*, hostname: str, now: datetime) -> str:
+    return (
+        f"[SAPPHIRE staging] sub-daily shadow issues RECOVERED — "
+        f"host: {hostname}, time: {now.isoformat()}"
+    )
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class WatchdogConfig:
     health_url: str = DEFAULT_HEALTH_URL
@@ -1772,6 +1853,9 @@ class WatchdogConfig:
     # Plan 318 T2: same semantics as the URLs above, for the zero-rule QC
     # PRESENCE check. ⛔ Not a freshness check — see `probe_qc_unchecked`.
     qc_unchecked_health_detail_url: str | None = None
+    # Plan 805 A9: UNLIKE the URLs above, None means the SHADOW_ISSUE dead-man
+    # is OFF (never derived from health_url).
+    shadow_issue_health_detail_url: str | None = None
     # Plan 147 Slice C: admin-scoped probe token for the now-authenticated
     # `/health/detail`.
     probe_token_path: Path = DEFAULT_PROBE_TOKEN_PATH
@@ -1806,6 +1890,70 @@ def _safe_deadman_post(poster: DeadmanPoster, url: str) -> bool:
         return False
 
 
+def _check_shadow_issue(
+    *,
+    state: WatchdogState,
+    url: str,
+    probe: Callable[[str], ForecastFreshnessResult],
+    now: datetime,
+    host: str,
+    webhook: str | None,
+    slack_poster: SlackPoster,
+) -> WatchdogState:
+    """Plan 805 A9: the SHADOW_ISSUE dead-man. Ages the newest record's
+    `cycle_time` (the nominal issue); a WARNING record (gauge failures) is not
+    an alarm, only age is. Alert once and on recovery, with the same
+    pending-retry delivery as the forecast-freshness block."""
+    result = probe(url)
+    stale = (
+        not result.found
+        or result.cycle_time is None
+        or (now - result.cycle_time) > SHADOW_ISSUE_STALE_THRESHOLD
+    )
+    log.info(
+        "watchdog.shadow_issue_check_completed",
+        found=result.found,
+        cycle_time=result.cycle_time.isoformat() if result.cycle_time else None,
+        error=result.error,
+        stale=stale,
+        prev_failures=state.consecutive_shadow_issue_failures,
+    )
+    pending = state.shadow_issue_notification_pending
+    kind = _forecast_freshness_notification_kind(
+        was_fail=state.consecutive_shadow_issue_failures > 0,
+        is_stale=stale,
+        is_critical=False,
+        pending=pending,
+    )
+    if kind is not None:
+        if kind == "recovered":
+            message = _format_shadow_issue_recovery_alert(hostname=host, now=now)
+            log.info("watchdog.shadow_issue_recovery_alert", message=message)
+        else:
+            message = _format_shadow_issue_stale_alert(
+                hostname=host, now=now, result=result
+            )
+            log.warning("watchdog.shadow_issue_stale_alert", message=message)
+        if webhook:
+            posted = _safe_slack_post(slack_poster, webhook, message)
+            log.info("watchdog.slack_post_attempted", posted=posted)
+            state = replace(
+                state, shadow_issue_notification_pending=None if posted else kind
+            )
+        elif pending is not None:
+            log.info("watchdog.slack_skipped_pending_retry_deferred")
+            state = replace(state, shadow_issue_notification_pending=kind)
+        else:
+            log.info("watchdog.slack_skipped_log_only")
+            state = replace(state, shadow_issue_notification_pending=None)
+    return replace(
+        state,
+        consecutive_shadow_issue_failures=(
+            state.consecutive_shadow_issue_failures + 1 if stale else 0
+        ),
+    )
+
+
 def run_once(
     *,
     config: WatchdogConfig,
@@ -1820,6 +1968,8 @@ def run_once(
     ] = probe_forecast_freshness,
     # Plan 318 T2: the zero-rule QC PRESENCE probe, injected like every other.
     qc_unchecked_probe: Callable[[str], QcUncheckedResult] = probe_qc_unchecked,
+    # Plan 805 A9: the SHADOW_ISSUE dead-man probe (used only with a URL).
+    shadow_issue_probe: Callable[[str], ForecastFreshnessResult] = _probe_shadow_issue,
     deadman_poster: DeadmanPoster = default_deadman_poster,
     # Plan 194: the backup-target device predicate, injected like every
     # other probe above so tests can stub the OS-level device/mount checks
@@ -2461,6 +2611,17 @@ def run_once(
     else:
         state = replace(state, consecutive_forecast_freshness_failures=0)
 
+    if config.shadow_issue_health_detail_url is not None:
+        state = _check_shadow_issue(
+            state=state,
+            url=config.shadow_issue_health_detail_url,
+            probe=shadow_issue_probe,
+            now=now,
+            host=host,
+            webhook=webhook,
+            slack_poster=slack_poster,
+        )
+
     # --- Free disk space (Plan 199 T1, salvaged from Plan 158 D14) ----------
     # A condition independent of every check above: 5% of the volume's OWN
     # total capacity (Plan 199 D1), not an absolute byte count, so the rule
@@ -2604,6 +2765,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--shadow-issue-health-detail-url",
+        default=None,
+        help=(
+            "Plan 805 A9: SHADOW_ISSUE dead-man endpoint; the check is OFF "
+            f"unless given (e.g. {SHADOW_ISSUE_HEALTH_DETAIL_EXAMPLE_URL})"
+        ),
+    )
+    parser.add_argument(
         "--probe-token-path",
         default=str(DEFAULT_PROBE_TOKEN_PATH),
         help=(
@@ -2642,6 +2811,7 @@ def main(argv: list[str] | None = None) -> int:
         bafu_health_detail_url=args.bafu_health_detail_url,
         bafu_obs_health_detail_url=args.bafu_obs_health_detail_url,
         forecast_freshness_health_detail_url=args.forecast_freshness_health_detail_url,
+        shadow_issue_health_detail_url=args.shadow_issue_health_detail_url,
         probe_token_path=Path(args.probe_token_path),
         deadman_url_path=Path(args.deadman_url_path),
         disk_path=Path(args.disk_path),
@@ -2658,6 +2828,9 @@ def main(argv: list[str] | None = None) -> int:
     # flapping probe is exactly what hides this, so it cannot be caught by
     # watching for false alarms.
     qc_unchecked_probe_bound = functools.partial(probe_qc_unchecked, token=probe_token)
+    shadow_issue_probe_bound = functools.partial(
+        probe_forecast_freshness, token=probe_token, pick="newest_cycle_time"
+    )
 
     try:
         run_once(
@@ -2669,6 +2842,7 @@ def main(argv: list[str] | None = None) -> int:
             bafu_obs_probe=bafu_probe_bound,
             forecast_freshness_probe=forecast_freshness_probe_bound,
             qc_unchecked_probe=qc_unchecked_probe_bound,
+            shadow_issue_probe=shadow_issue_probe_bound,
         )
     except Exception as exc:  # unrecoverable: let launchd see the non-zero
         log.error("watchdog.unrecoverable_error", error=str(exc))

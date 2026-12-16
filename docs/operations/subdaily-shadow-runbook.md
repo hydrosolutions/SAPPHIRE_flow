@@ -196,3 +196,36 @@ gauge-issues) cover only that window and leave out replay issues. A window with 
 running worker image (`docker ps` on the mini). `extract shadow` refuses a table whose valid time is not the interval END or
 whose step is not 3 h. A control-only model, if the table carries one, appears as its own row; the group counts use the
 model with the most gauge-issues.
+
+## After the switch-over: SAP3 issues on the scoreboard (Plan 805 A9)
+
+D7: one source per gauge and issue. Issues before the switch time come from the Track B files, issues from it on
+from SAP3 (stored forecasts of the registered model plus its `SHADOW_ISSUE` records). This step reads the database, so
+it runs on the mini in the worker container (the same compose run as the replay command above, which has the database
+settings), with the shadow files mounted read-only; copy both outputs to `$W` afterwards. Run it as `sapphire` on the
+mini with `RECAP_DG_CLIENT_TOKEN` exported, as for any compose run there; `SWITCH` and `END` are UTC times set in this
+shell on the mini (the variables of the laptop block above do not reach it):
+
+```bash
+export PATH=/usr/local/bin:$PATH DOCKER_HOST=unix:///var/run/docker.sock
+SWITCH=<switch time, e.g. 2027-01-10T00:00:00>; END=<same END as the laptop run>
+cd ~/SAPPHIRE_flow && docker compose -f docker-compose.yml -f docker-compose.macmini.yml run --rm --no-deps -T \
+  -v ~/subdaily_shadow:/shadow:ro -v ~/scoreboard_out/b3:/out \
+  prefect-worker python -m sapphire_flow.cli.scoreboard extract shadow --shadow-dir /shadow \
+  --output /out/shadow.parquet --sap3-model-id cmal_global_subdaily_pt --switch-at $SWITCH --end $END \
+  --failures-output /out/failures_merged.parquet
+```
+
+Then score as above with `--shadow-failures $W/failures_merged.parquet` (the merged file, not Track B's). After the switch the
+Track B heartbeat covers only issues before it: leave `--shadow-heartbeat` out for windows past the switch. SAP3 rows
+are moved +3 h to the END stamp (`--sap3-valid-shift-hours`, default 3; A5c checks the stored stamp on the first manual
+issue and sets 0 if it is END already; a wrong value is refused). `SAP3 gauge-issues without icon_filled_days,
+excluded: N` counts stored forecasts with no `ok` entry in any `SHADOW_ISSUE` record of their issue (they are neither scored nor failures); `6 h issues without a SHADOW_ISSUE record: N <issues>` lists nominal issues after the switch with no record at all (a missed run); failures with
+reason `not_stored` are gauges a record calls `ok` without a current stored forecast. For the 7-day A-versus-B
+comparison run once with `--switch-at` before the window (all SAP3) and once without the SAP3 options (all Track B).
+
+**Dead-man (A9).** The host watchdog checks the newest `SHADOW_ISSUE` issue only when started with
+`--shadow-issue-health-detail-url http://localhost:8000/api/v1/health/detail?check_type=shadow_issue&limit=100`
+(add the two strings to the watchdog plist's `ProgramArguments` after the cron is enabled; before that there are no
+records and the check would be red). It alerts once in Slack when the newest issue is more than 15 h old (14 h plus 1 h
+grace) and once on recovery.
