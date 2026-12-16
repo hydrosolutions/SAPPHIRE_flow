@@ -52,6 +52,7 @@ from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 if TYPE_CHECKING:
     import sqlalchemy as sa
 
+    from sapphire_flow.protocols.stores import PipelineHealthStore
     from sapphire_flow.services.forecast_lab.db_sources import ForecastLabStores
     from sapphire_flow.types.pipeline import PipelineHealthRecord
 
@@ -99,9 +100,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sh.add_argument(
         "--sap3-valid-shift-hours",
         type=float,
-        default=sap3_shadow.SAP3_VALID_TIME_SHIFT.total_seconds() / 3600,
-        help="added to SAP3 valid times (START to END stamp; 0 if A5c finds "
-        "the store END-stamped)",
+        default=None,
+        help="added to SAP3 valid times (default "
+        f"{sap3_shadow.SAP3_VALID_TIME_SHIFT.total_seconds() / 3600:g}: START to "
+        "END stamp; 0 if A5c finds the store END-stamped)",
     )
     sh.add_argument("--failures-output", type=Path, default=None)
     hf = ex.add_parser("hourly-files")
@@ -224,9 +226,13 @@ def _run_extract_shadow(args: argparse.Namespace) -> None:
     )
     if args.sap3_model_id is not None:
         table = _merge_sap3(args, table, replays)
-    elif args.switch_at is not None or args.failures_output is not None:
+    elif any(
+        getattr(args, name) is not None
+        for name in ("switch_at", "end", "failures_output", "sap3_valid_shift_hours")
+    ):
         raise SystemExit(
-            "scoreboard: --switch-at/--failures-output need --sap3-model-id"
+            "scoreboard: --switch-at/--end/--failures-output/"
+            "--sap3-valid-shift-hours need --sap3-model-id"
         )
     table.write_parquet(args.output)
     n_excluded = excluded["issue_time_utc"].n_unique()
@@ -240,6 +246,22 @@ def _run_extract_shadow(args: argparse.Namespace) -> None:
     )
 
 
+def _fetch_shadow_issue_records(
+    store: PipelineHealthStore, limit: int = sap3_shadow.SHADOW_ISSUE_FETCH_LIMIT
+) -> list[PipelineHealthRecord]:
+    """The newest `limit` SHADOW_ISSUE records; refuses a full page (older
+    records may be cut off: the store has no time-window read)."""
+    from sapphire_flow.types.enums import PipelineCheckType
+
+    records = store.fetch_recent(PipelineCheckType.SHADOW_ISSUE, limit=limit)
+    if len(records) >= limit:
+        raise SystemExit(
+            f"scoreboard: {limit} SHADOW_ISSUE records read, older ones may be "
+            "cut off; raise SHADOW_ISSUE_FETCH_LIMIT"
+        )
+    return records
+
+
 def _read_sap3_shadow(
     model_id: str, start: UtcDatetime, end: UtcDatetime
 ) -> tuple[pl.DataFrame, list[PipelineHealthRecord]]:
@@ -248,20 +270,11 @@ def _read_sap3_shadow(
     from sapphire_flow.db.engine import create_engine_from_env
     from sapphire_flow.services.forecast_lab.db_sources import fetch_eligible_stations
     from sapphire_flow.store.pipeline_health_store import PgPipelineHealthStore
-    from sapphire_flow.types.enums import PipelineCheckType
     from sapphire_flow.types.ids import ModelId
 
-    limit = sap3_shadow.SHADOW_ISSUE_FETCH_LIMIT
     engine = create_engine_from_env()
     with engine.connect() as conn:
-        records = PgPipelineHealthStore(conn).fetch_recent(
-            PipelineCheckType.SHADOW_ISSUE, limit=limit
-        )
-        if len(records) >= limit:
-            raise SystemExit(
-                f"scoreboard: {limit} SHADOW_ISSUE records read, older ones may be "
-                "cut off; raise SHADOW_ISSUE_FETCH_LIMIT"
-            )
+        records = _fetch_shadow_issue_records(PgPipelineHealthStore(conn))
         stores = _db_stores(conn)
         stations = fetch_eligible_stations(stores)
         forecasts = [
@@ -300,11 +313,19 @@ def _merge_sap3(
     selected = sap3_shadow.select_shadow_issues(
         records, model_id=model_id, start=args.switch_at, end=args.end
     )
+    shift = (
+        sap3_shadow.SAP3_VALID_TIME_SHIFT
+        if args.sap3_valid_shift_hours is None
+        else timedelta(hours=args.sap3_valid_shift_hours)
+    )
     sap3_table, unclassified = sap3_shadow.sap3_shadow_forecasts(
         sap3_long,
         sap3_shadow.icon_days(sap3_shadow.issue_entries(selected)),
         model=model_id,
-        shift=timedelta(hours=args.sap3_valid_shift_hours),
+        shift=shift,
+    )
+    missing = sap3_shadow.issues_without_record(
+        selected, start=args.switch_at, end=args.end
     )
     forecasts, failures = sap3_shadow.merge_tracks(
         track_b=track_b,
@@ -319,6 +340,10 @@ def _merge_sap3(
     failures.write_parquet(args.failures_output)
     sys.stdout.write(
         f"SAP3 gauge-issues without icon_filled_days, excluded: {unclassified}\n"
+        f"SAP3 6 h issues without a SHADOW_ISSUE record: {len(missing)}"
+        + "".join(f" {t:%Y-%m-%d %H}Z" for t in missing[:10])
+        + (" ..." if len(missing) > 10 else "")
+        + "\n"
     )
     log.info(
         "scoreboard.extract_shadow_merged",
@@ -327,7 +352,8 @@ def _merge_sap3(
         sap3_rows=sap3_table.height,
         sap3_unclassified=unclassified,
         failures=failures.height,
-        valid_shift_hours=args.sap3_valid_shift_hours,
+        sap3_issues_without_record=len(missing),
+        valid_shift_hours=shift.total_seconds() / 3600,
     )
     return forecasts
 

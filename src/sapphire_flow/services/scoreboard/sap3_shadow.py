@@ -35,6 +35,7 @@ SAP3_VALID_TIME_SHIFT = timedelta(hours=3)
 # `pipeline_health` has no time-window read: fetch this many, filter on cycle_time.
 SHADOW_ISSUE_FETCH_LIMIT = 50_000
 SHADOW_SOURCE = "shadow"
+SHADOW_CYCLE = timedelta(hours=6)
 OK_REASON = "ok"
 # The latest record says `ok` but no current forecast was found for the gauge-issue.
 NOT_STORED_REASON = "not_stored"
@@ -108,6 +109,24 @@ def _entry(
 
 def _detail(record: PipelineHealthRecord) -> dict[object, object]:
     return cast("dict[object, object]", record.detail)  # pyright: ignore[reportUnknownMemberType]
+
+
+def issues_without_record(
+    records: Iterable[PipelineHealthRecord], *, start: datetime, end: datetime
+) -> list[datetime]:
+    """Nominal 6 h issues (00/06/12/18Z) in [start, end) with no record in
+    `records` (a missed or unrecorded run after the switch)."""
+    seen = {r.cycle_time for r in records}
+    t = start.replace(minute=0, second=0, microsecond=0)
+    t -= timedelta(hours=t.hour % 6)
+    if t < start:
+        t += SHADOW_CYCLE
+    missing: list[datetime] = []
+    while t < end:
+        if t not in seen:
+            missing.append(t)
+        t += SHADOW_CYCLE
+    return missing
 
 
 def issue_entries(records: Iterable[PipelineHealthRecord]) -> pl.DataFrame:

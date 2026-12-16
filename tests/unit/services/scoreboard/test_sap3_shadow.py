@@ -122,6 +122,20 @@ class TestIconDays:
         got = {r["station_code"]: r[ICON_COLUMN] for r in icons.iter_rows(named=True)}
         assert got == {"A": 2, "B": 3}
 
+    def test_two_ok_entries_the_newer_rerun_wins(self) -> None:
+        older = _record(6, {"A": _ok(2)}, checked_h=14)
+        newer = _record(6, {"A": _ok(3)}, checked_h=20)
+        selected = sap3_shadow.select_shadow_issues(
+            [older, newer], model_id=MODEL_ID, **_window()
+        )
+        table, _ = sap3_shadow.sap3_shadow_forecasts(
+            _sap3("A", 6),
+            sap3_shadow.icon_days(sap3_shadow.issue_entries(selected)),
+            model=MODEL_ID,
+            shift=sap3_shadow.SAP3_VALID_TIME_SHIFT,
+        )
+        assert table[ICON_COLUMN].unique().to_list() == [3]
+
     def test_malformed_detail_is_refused(self) -> None:
         bad = _record(6, {"A": "ok"})  # type: ignore[dict-item]
         with pytest.raises(ValueError, match="SHADOW_ISSUE detail"):
@@ -191,6 +205,22 @@ class TestSap3ShadowForecasts:
         assert table.select("station_code", "issue_time_utc").unique().rows() == [
             ("A", at(6))
         ]
+
+
+class TestIssuesWithoutRecord:
+    def test_every_6h_issue_in_the_window_without_a_record(self) -> None:
+        records = [_record(6, {"A": _ok()}), _record(18, {"A": _ok()})]
+        # start 01:00 rounds up to 06Z; end 24 is exclusive
+        got = sap3_shadow.issues_without_record(
+            records, start=ensure_utc(at(1)), end=ensure_utc(at(24))
+        )
+        assert got == [at(12)]
+
+    def test_start_on_a_boundary_is_included(self) -> None:
+        got = sap3_shadow.issues_without_record(
+            [], start=ensure_utc(at(6)), end=ensure_utc(at(12))
+        )
+        assert got == [at(6)]
 
 
 class TestSap3Failures:
