@@ -6,8 +6,15 @@
 #     docker-compose.nepal-cloud.yml passes it into the container.
 #   * HSTS is sent explicitly. Caddy's automatic HTTPS redirects and obtains the
 #     certificate but does NOT add a Strict-Transport-Security header.
-#   * Only /api/v1/ is forwarded. The legacy HTML routers, .json exports and any
-#     other path answer 404 here, before the API sees them.
+#   * PUBLIC/PRIVATE SPLIT (owner 2026-12-16), deny by default. The public domain forwards
+#     ONLY the GET read routes in @public_read below (bearer keys still apply behind it).
+#     Every other path answers 404 here: legacy HTML routers, .json exports, correction
+#     and publication write routes, human-auth routes, admin routes. A NEW API route is
+#     therefore private until it is added to @public_read (and to the test list).
+#     The private routes are served ONLY on the Tailscale-only host blocks at the bottom
+#     (API, board, sign-in); Caddy sees the real visitor address, the API does not.
+#   * Request logging is on for the public domain; headers and the whole query string
+#     are removed from the log lines (keys can travel in either).
 #   * A loopback-only :80 site serves the container healthcheck. With a domain
 #     configured, plain-HTTP requests for any other Host are redirected to HTTPS,
 #     which would fail the base healthcheck (`wget http://localhost:80/...`).
@@ -24,9 +31,22 @@
         -Server
     }
 
-    # path_regexp is case-sensitive; the `path` matcher is not.
-    @api path_regexp ^/api/v1/
-    handle @api {
+    log {
+        output stdout
+        format filter {
+            wrap json
+            request>headers delete
+            request>uri regexp \?.* ""
+        }
+    }
+
+    # path_regexp is case-sensitive; the `path` matcher is not. Keep this list equal to the
+    # public routes in tests/unit/deploy/test_compose_nepal_cloud.py.
+    @public_read {
+        method GET
+        path_regexp ^/api/v1/(health|stations|alerts|forecast-publications|observations/latest|qc/rules|forecast-lab/snapshot|forecasts/[^/]+|forecasts/[^/]+/rating-input-history|networks/[^/]+/overview|stations/[^/]+|stations/[^/]+/(observations|observation-history|forecasts|forecasts/latest-published|evaluation-forecasts|skill|skill-options|review-options|review-series|skill-diagrams|forecast-publications|skill-generations/[^/]+/threshold-context))$
+    }
+    handle @public_read {
         reverse_proxy api:8000
     }
 
@@ -50,5 +70,73 @@ http://localhost:80 {
 
     handle {
         respond "Not Found" 404
+    }
+}
+
+# ---- Tailscale-only hosts (private routes). Names come from .env (docker-compose.yml passes
+# them to Caddy); the `.invalid` defaults are unreachable, so each block is inert until set.
+# Certificates come from Caddy's local CA (`tls internal`), as on the base Caddyfile.
+# Tailscale: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+
+# The full API, for signed-in staff (correction preview/add/end/change, review, admin).
+{$DQ_API_HOST:api.internal.invalid}:{$DQ_API_PORT:443} {
+    tls internal
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    @api {
+        remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
+        path /api/v1/*
+    }
+    handle @api {
+        reverse_proxy api:8000
+    }
+    handle {
+        respond 404
+    }
+}
+
+# Station status board (docker-compose.dq-board.yml): its two routes only.
+{$DQ_BOARD_HOST:dq-board.internal.invalid}:{$DQ_BOARD_PORT:443} {
+    tls internal
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    @allowed {
+        remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
+        path / /board
+        method GET
+    }
+    handle @allowed {
+        reverse_proxy dq-board:8001
+    }
+    handle {
+        respond 404
+    }
+}
+
+# Sign-in (docker-compose.keycloak.yml): realm paths a login needs, nothing else. The API
+# container fetches the signing keys through this host from a Docker address (172.16.0.0/12),
+# so that range is admitted too; a visitor on the internet never has such a source address.
+{$KEYCLOAK_HOST:keycloak.internal.invalid}:{$KEYCLOAK_PORT:443} {
+    tls internal
+    encode gzip zstd
+    header {
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    @login_paths {
+        remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48 172.16.0.0/12
+        path /realms/sapphire/protocol/openid-connect/* /realms/sapphire/login-actions/* /realms/sapphire/.well-known/* /resources/*
+    }
+    handle @login_paths {
+        reverse_proxy keycloak:8080 {
+            header_up X-Forwarded-Port {http.request.port}
+        }
+    }
+    handle {
+        respond 404
     }
 }

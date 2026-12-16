@@ -133,16 +133,119 @@ class TestNepalCaddyfile:
     def test_sends_hsts(self) -> None:
         assert "Strict-Transport-Security" in self._directives()
 
-    def test_forwards_only_the_api_prefix_and_404s_the_rest(self) -> None:
-        directives = self._directives()
-        domain_site = directives.split("http://localhost:80")[0]
-        assert re.search(r"@api path_regexp \^/api/v1/", domain_site)
-        assert re.search(r"handle @api\s*\{\s*reverse_proxy api:8000", domain_site)
-        assert domain_site.count("reverse_proxy") == 1
-        assert re.search(r"handle\s*\{\s*respond \"Not Found\" 404", domain_site)
+    @staticmethod
+    def _public_site() -> str:
+        return (
+            TestNepalCaddyfile._directives()
+            .split("http://localhost:80")[0]
+            .split("{$SAPPHIRE_DOMAIN} {")[1]
+            .split("# ---- Tailscale-only")[0]
+        )
+
+    @staticmethod
+    def _public_regex() -> re.Pattern[str]:
+        match = re.search(r"path_regexp (\^/api/v1/\S+\$)", TestNepalCaddyfile._text())
+        assert match is not None
+        return re.compile(match.group(1))
+
+    def test_public_domain_forwards_only_the_get_read_list_and_404s_the_rest(
+        self,
+    ) -> None:
+        site = self._public_site()
+        assert re.search(r"@public_read\s*\{\s*method GET\s+path_regexp", site)
+        assert re.search(r"handle @public_read\s*\{\s*reverse_proxy api:8000", site)
+        assert site.count("reverse_proxy") == 1
+        assert re.search(r"handle\s*\{\s*respond \"Not Found\" 404", site)
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/health",
+            "/api/v1/stations",
+            "/api/v1/stations/S1",
+            "/api/v1/stations/S1/observations",
+            "/api/v1/stations/S1/observation-history",
+            "/api/v1/stations/S1/forecasts",
+            "/api/v1/stations/S1/forecasts/latest-published",
+            "/api/v1/stations/S1/evaluation-forecasts",
+            "/api/v1/stations/S1/skill",
+            "/api/v1/stations/S1/skill-options",
+            "/api/v1/stations/S1/review-options",
+            "/api/v1/stations/S1/review-series",
+            "/api/v1/stations/S1/skill-diagrams",
+            "/api/v1/stations/S1/forecast-publications",
+            "/api/v1/stations/S1/skill-generations/7/threshold-context",
+            "/api/v1/forecasts/F1",
+            "/api/v1/forecasts/F1/rating-input-history",
+            "/api/v1/qc/rules",
+            "/api/v1/forecast-lab/snapshot",
+            "/api/v1/networks/nepal/overview",
+            "/api/v1/observations/latest",
+            "/api/v1/alerts",
+            "/api/v1/forecast-publications",
+        ],
+    )
+    def test_public_list_admits_read_route(self, path: str) -> None:
+        assert self._public_regex().match(path)
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/",
+            "/stations/",
+            "/api/v1/stations/",
+            "/api/v1/health/detail",
+            "/api/v1/forecasts/F1/data.json",
+            "/api/v1/stations/S1/observations.json",
+            "/api/v1/stations/S1/level-correction/records",
+            "/api/v1/stations/S1/level-correction/records/preview",
+            "/api/v1/stations/S1/level-correction/records/R1/end",
+            "/api/v1/stations/S1/level-correction/diagnosis",
+            "/api/v1/stations/S1/rejected-forecasts",
+            "/api/v1/review/forecasts",
+            "/api/v1/review/forecasts/F1/publish",
+            "/api/v1/alerts/A1/acknowledge",
+            "/api/v1/swiss/overview",
+            "/api/v1/stations/S1/../level-correction/records",
+            "/API/v1/stations",
+        ],
+    )
+    def test_public_list_refuses_everything_else(self, path: str) -> None:
+        assert not self._public_regex().match(path)
+
+    def test_list_admits_only_get_routes_the_app_serves(self) -> None:
+        from fastapi.routing import APIRoute
+
+        from sapphire_flow.api import app
+
+        regex = self._public_regex()
+        admitted = [
+            (r, sorted(r.methods))
+            for r in app.routes
+            if isinstance(r, APIRoute)
+            and regex.match(re.sub(r"\{[^}]+\}", "x", r.path))
+        ]
+        assert admitted, "public list matches no real route"
+        assert all(methods == ["GET"] for _, methods in admitted)
+
+    def test_access_log_drops_headers_and_query(self) -> None:
+        site = self._public_site()
+        assert "log {" in site
+        assert "request>headers delete" in site
+        assert re.search(r'request>uri regexp \\\?\.\* ""', site)
+
+    def test_private_hosts_admit_only_tailscale_addresses(self) -> None:
+        blocks = "{$DQ_API_HOST" + self._directives().split("{$DQ_API_HOST")[1]
+        assert "{$KEYCLOAK_HOST" in blocks and "{$DQ_BOARD_HOST" in blocks
+        remote_ips = re.findall(r"remote_ip ([^\n]+)", blocks)
+        assert len(remote_ips) == 3
+        assert all("100.64.0.0/10 fd7a:115c:a1e0::/48" in r for r in remote_ips)
+        assert "private_ranges" not in blocks
 
     def test_healthcheck_site_serves_only_the_health_route(self) -> None:
-        health_site = self._directives().split("http://localhost:80")[1]
+        health_site = (
+            self._directives().split("http://localhost:80")[1].split("{$DQ_API_HOST")[0]
+        )
         assert re.search(
             r"path /api/v1/health\s+remote_ip 127\.0\.0\.1 ::1", health_site
         )

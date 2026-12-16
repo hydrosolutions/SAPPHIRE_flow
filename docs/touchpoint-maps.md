@@ -2336,8 +2336,7 @@ cover local preservation/publication-health proof, not off-box recovery.
 ### Local human sign-in (Keycloak overlay)
 
 Touches `docker-compose.keycloak.yml`, the `KEYCLOAK_*` Caddy env in `docker-compose.yml`,
-the `{$KEYCLOAK_HOST...}` block in `Caddyfile` (the Nepal cloud `Caddyfile.nepal` has none
-yet), `config/keycloak/sapphire-realm.json`, `scripts/idp_ca_bundle.sh`, the Keycloak
+the `{$KEYCLOAK_HOST...}` block in `Caddyfile` (and the Tailscale-only copy in `Caddyfile.nepal`), `config/keycloak/sapphire-realm.json`, `scripts/idp_ca_bundle.sh`, the Keycloak
 section of `docker/bootstrap-roles.sql`/`.sh` plus the unconditional
 `REVOKE CONNECT ON DATABASE sapphire FROM PUBLIC`, and the Keycloak dump in
 `flows/backup.py`, `scripts/idp_admin.py`, `scripts/idp_realm_lint.py` and `docs/runbooks/sign-in-operations.md` (restore order). Must not change: the base stack needs no Keycloak secret and `init`
