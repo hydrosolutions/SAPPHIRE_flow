@@ -567,7 +567,8 @@ least 5 usable live readings (finite, one per timestamp, as A4b counts them) or 
 `MANUAL_IMPORT` row (whatever its QC verdict). Not writing an existing row rests on
 reading before writing plus a guard after each write: the store's upsert would
 overwrite a differing value and reset QC, so if it reports an UPDATE the gauge is
-rolled back and the run fails (CRITICAL record naming the gauge and hours). Rows get
+rolled back and the run fails (CRITICAL record naming the gauge and hours, and
+listing `committed_gauges`, the gauges already committed earlier in the run). Rows get
 the load tool's stage 1 QC (`qc_loaded_observations`), and each gauge's write and QC run in
 one transaction, as the load tool does: QC verdicts still stale after 3 attempts, or
 filled rows no QC rule applies to (`unchecked`), roll that gauge back and fail the run

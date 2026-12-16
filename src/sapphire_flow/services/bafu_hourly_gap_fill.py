@@ -189,7 +189,11 @@ def _above_limit(flagged: int, filled: int) -> bool:
 
 class GapFillError(Exception):
     """The run could not finish. A file that cannot be read writes nothing; a
-    gauge whose write or QC fails is rolled back."""
+    gauge whose write or QC fails is rolled back.
+
+    `committed` lists the gauges whose rows were already committed when it failed."""
+
+    committed: tuple[str, ...] = ()
 
 
 class QcNotSettledError(GapFillError):
@@ -598,13 +602,15 @@ def fill_hourly_gaps(
         and unchecked is UncheckedPolicy.REFUSE
     )
     if mode is WriteMode.APPLY and not (refuse_flagged or refuse_unchecked):
-        judged = {
-            w.station.code: _write_and_judge(
-                w, planned[w.station.code], deps, unchecked
-            )
-            for w in works
-            if planned.get(w.station.code)
-        }
+        judged = dict[str, _QcCounts]()
+        for w in (w for w in works if planned.get(w.station.code)):
+            try:
+                judged[w.station.code] = _write_and_judge(
+                    w, planned[w.station.code], deps, unchecked
+                )
+            except GapFillError as exc:
+                exc.committed = tuple(judged)
+                raise
 
     for w in works:
         raws = planned.get(w.station.code, [])

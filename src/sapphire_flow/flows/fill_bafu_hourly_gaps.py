@@ -190,7 +190,11 @@ def fill_bafu_hourly_gaps_flow(
                 health,
                 group_name=group_name,
                 status=PipelineHealthStatus.CRITICAL,
-                detail={"mode": mode.value, "error": str(exc)},
+                detail={
+                    "mode": mode.value,
+                    "error": str(exc),
+                    "committed_gauges": list(exc.committed),
+                },
                 now=clock_fn(),
             )
             raise

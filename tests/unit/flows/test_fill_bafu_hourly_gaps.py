@@ -138,6 +138,7 @@ class TestFlow:
         (record,) = harness.records()
         assert record.status is PipelineHealthStatus.CRITICAL
         assert rig.stored(ObservationSource.MANUAL_IMPORT) == []
+        assert record.detail["committed_gauges"] == []
 
     def test_deployment_parameters_are_parsed_to_enums_not_truthy_strings(self) -> None:
         from prefect.exceptions import ParameterTypeError
