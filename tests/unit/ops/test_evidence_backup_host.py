@@ -222,6 +222,47 @@ def test_assess_command_reports_missing_capture(
     assert result["remaining_reasons"] == ["capture_not_available"]
 
 
+def test_assess_treats_a_shadow_model_capture_as_ordinary_incomplete(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Plan 805 A5b (D4): a shadow forecast stores `incomplete_evidence(
+    "shadow_model")` (the store appends the threshold gap); assessment reports
+    it like any other incomplete capture, without raising."""
+    payload = {
+        "evidence": {
+            "status": "evidence_incomplete",
+            "manifest_json": json.dumps({"forecast_id": str(uuid4())}),
+            "snapshot_sha256": None,
+            "artifact_sha256": None,
+            "thresholds_json": None,
+            "reason": "shadow_model;thresholds_unavailable",
+        },
+        "attestations": [],
+    }
+    monkeypatch.setattr(
+        host.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps(payload).encode()
+        ),
+    )
+
+    result = host.assess_forecast_preservation(
+        forecast_id=ForecastId(uuid4()),
+        target=tmp_path,
+        database_volume=tmp_path,
+        compose_file=Path("docker-compose.yml"),
+        now=datetime(2026, 12, 16, tzinfo=UTC),
+    )
+
+    assert result == {
+        "capture_status": "evidence_incomplete",
+        "effective_preservation_status": "evidence_incomplete",
+        "attestation_id": None,
+        "remaining_reasons": ["shadow_model", "thresholds_unavailable"],
+    }
+
+
 def test_assess_uses_older_verified_attestation_when_latest_is_damaged(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:

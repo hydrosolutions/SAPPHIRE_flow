@@ -844,6 +844,33 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   `ALERT_SUPPRESSED_FALLBACK` WARNING records (A5/A8c). An empty field leaves the
   cycle unchanged. Tests: `tests/unit/flows/test_run_forecast_cycle_shadow.py`.
   Scheduling (A5a): the `forecast-cycle-shadow` deployment (see the deployment map).
+- shadow issue (Plan 805 A5b, `services/shadow_issue.py`), all-shadow runs only.
+  ONE flow variable, `shadow_ledger` (`ShadowIssueLedger`; inactive, `issue=None`,
+  on every other run, so daily runs are unchanged). `issued_at` (= the flow's
+  `resolved_cycle_time`, `ledger.stamp`) is the nominal issue
+  `floor(scheduled_start, 6 h) - 6 h`, the scheduled start read ONCE from
+  `prefect_runtime.flow_run.scheduled_start_time` in `_shadow_ledger` (never the
+  clock; a retry keeps it), or an explicit `cycle_time`, which must be on a 6 h
+  boundary (`ConfigurationError` otherwise). Only `_fetch_nwp_task` gets issue +
+  6 h (`ledger.fetch_time`), so the ICON walk-back skips that too-recent slot and
+  resolves the issue cycle; resolved == issue maps to `NwpCycleSource.PRIMARY`
+  although `fallback_used` is set (`ledger.cycle_source`). One `SHADOW_ISSUE`
+  record per run and shadow GROUP model via `pipeline_health_store` (subject =
+  model id, cycle_time = issue, detail by station code): expected members
+  (`_expect_shadow_members`: operational members of the model's ACTIVE groups)
+  minus stored members, with the member reason/category or
+  `model_failure`/`model_dropped`/`qc_rejected`, and `icon_filled_days`. The group
+  loop records twice (`record_assembly` after assembly, `record_run` after the
+  store loop); a member never recorded (assembly exception, skipped group) and
+  every later exception path stay `model_failure`. Written after the group loop
+  and, with `nwp_fetch_failed`, before the NWP-abort raise. Not written: a fatal
+  group store failure (re-raised), no operational station, the operator-duplicate
+  return (the A9 dead-man covers missed records). ⚠️ `run_forecast_cycle_flow` sits
+  just under pyright's code-complexity limit (every call inside its nested `try`
+  blocks counts): keep shadow logic in ledger methods, one call per site. Evidence
+  (D4): `run_group_forecast` stores `incomplete_evidence("shadow_model")` for a
+  model in `shadow_model_ids` and never calls `capture_group_evidence` (so
+  `evidence_inputs` is never reached).
 - GROUP dispatch: `discover_group_runs` / `run_group_forecast`, dedup via
   `group_produced_pairs`. `assemble_group_operational_inputs_outcome` retains the
   expected execution roster and typed per-member input exclusions; the legacy
@@ -2169,6 +2196,12 @@ prove the change.
   exists and then skips all image pruning once it does; an unreadable inventory
   fails closed. Build-cache pruning remains enabled. This protects the Mac mini's
   captured image bytes until a separate backup target exists.
+- Plan 805 A5b: shadow-model forecasts carry `evidence_incomplete` rows with
+  reason `shadow_model` (plus the store's `thresholds_unavailable` when unbound).
+  Assessment treats them as an ordinary incomplete capture; the worker's backup
+  sample needs a snapshot and its pending set needs a publication decision, so
+  neither ever selects one (tests: `test_evidence_backup_host.py`,
+  `test_forecast_evidence_store.py`).
 
 ## Plan 340 T3 — evidence handoff touchpoints
 
