@@ -274,6 +274,7 @@ the vendored model cannot do that, the loop lives in the shim, not the adapter. 
 tests (`test_aquacast_shim_translation.py:825, 835`) pass; a 5-level output is refused; the artifact imports into a test DB through
 `import_model_artifact_flow` under the legacy AND the deployment-owned discovery route (yaml hash equals the manifest; if larger than the
 flow's size limit, change the limit here, not in the flow). Local venv lacks aquacast: use the CI shard.
+**A2c Member-column delivery (PR, review yes, ~60 lines + tests; DRAFT, found by the A3 implementer 2026-12-16; needs an independent plan review before READY).** The adapter cannot deliver member-suffixed future columns to a GROUP model: `_frame_with_column` (`adapters/forecast_interface.py:2404`) requires the bare variable name; its callers are `_future_known_inputs` (`:2298`), the NaN gate `_variables_over_nan_tolerance` (`:1406`, `_missing_value_count` `:1450`) and `_secondary_spatial_inputs` (`:2371`); `_slice_to_future_steps` (`:2324`) filters on the bare name and `_input_series_from_frame` (`:2384`) selects only `[timestamp, name]`. Minimal change: for a future-known variable whose `ensemble_mode` is `ENSEMBLE`, resolve the member columns `^name_(\d+)$` (a bare column is also accepted and shared by all members, as the shim does); `_input_series_from_frame` selects `[timestamp, *member_columns]`; the NaN gate uses the worst member; the past leg and SINGLE variables are untouched. Gate: a fake FI model that records the delivered columns; a frame without member columns for an ENSEMBLE variable gives `INPUTS_UNAVAILABLE`, not a raise; the daily path byte-identical. Must merge before A4b (A4b produces the `name_k` columns, for both branches: M3 gave each member its own daily future). **FI issue draft #2 (owner files it; not blocking):** "FI does not define the data layout of an `ensemble_mode=ENSEMBLE` future-known `InputSeries` (how members are carried). SAP3 uses `name_<k>` columns; please define it."
 **A4a Pure helpers (PR 5, review yes, ~300 lines + goldens).** In `services/`. **Reuse first** (review round 5): the complete-bucket
 grid and rules (`operational_inputs.py:759, 831-1000`), `_freshest_control_points` (`:709`), `fetch_lookback(member_ids=control)`
 (`protocols/stores.py:565`; M3's past leg is also control-member only, `scripts/m3_extract_inputs.py:11`), and `TimeGrid(step, phase)` with
@@ -391,7 +392,7 @@ the stored valid-time convention was stated by A5b and checked in A5c (`shadow_f
 (`test_run_forecast_cycle_shadow.py:242-265`).
 
 #### Implementation order and gates
-A2a, A2b and A8a are merged. 1. A3 (both discovery modes), then A4a, A4b (needs A3: the checkpoint's `max_nan`, lookbacks, units). 2. A5a, A5b.
+A2a, A2b and A8a are merged. 1. A3 (both discovery modes), A2c, then A4a, A4b (needs A3: the checkpoint's `max_nan`, lookbacks, units). 2. A5a, A5b.
 3. A1 as soon as A3 is deployed (not blocked by A5); D3, D4 decided. 4. D2 decided, then A6. 5. A5c, then activation (cron on). 6. A9 +
 switch-over; A7; then the exit gate below. 7. No PR merges with a daily-path test edited, except the Plan-156 tests and the two
 `test_register_deployments.py` tests named in A5a; full suite after the last PR.
@@ -400,7 +401,7 @@ switch-over; A7; then the exit gate below. 7. No PR merges with a daily-path tes
 {
   "B": {"B0": [], "B1": ["B0"], "B2": ["B1"], "B3": ["B1", "B2"], "B4": ["B3"]},
   "A": {"A2a": [], "A2b": ["A2a"], "A8a": [], "A3": ["A2b"], "A1": ["A3", "A8a"], "A6": [],
-        "A4a": [], "A4b": ["A2b", "A3", "A4a"], "A5a": ["A3", "A8a"], "A5b": ["A3", "A4b", "A8a"],
+        "A2c": ["A3"], "A4a": [], "A4b": ["A2b", "A2c", "A3", "A4a"], "A5a": ["A3", "A8a"], "A5b": ["A3", "A4b", "A8a"],
         "A5c": ["A1", "A6", "A5a", "A5b"], "A9": ["A5b"], "A7": ["A9", "A5c"]},
   "after": {"exit": ["A7"], "806": ["exit"]}
 }
