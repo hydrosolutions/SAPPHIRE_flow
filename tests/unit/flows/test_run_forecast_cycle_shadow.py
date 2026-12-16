@@ -696,7 +696,13 @@ class TestShadowIssueRecordCoversEveryPath:
             return replace(
                 out,
                 metadata_by_station={
-                    sid: replace(m, icon_filled_days=2)
+                    sid: replace(
+                        m,
+                        icon_filled_days=2,
+                        discharge_missing_days=1,
+                        discharge_missing_bins=2,
+                        discharge_imported_hours=3,
+                    )
                     for sid, m in out.metadata_by_station.items()
                 },
             )
@@ -710,7 +716,14 @@ class TestShadowIssueRecordCoversEveryPath:
         record = self._one_record(health)
         assert record.status is PipelineHealthStatus.OK
         assert record.detail == {
-            code: {"reason": "ok", "detail": None, "icon_filled_days": 2}
+            code: {
+                "reason": "ok",
+                "detail": None,
+                "icon_filled_days": 2,
+                "discharge_missing_days": 1,
+                "discharge_missing_bins": 2,
+                "discharge_imported_hours": 3,
+            }
             for code in _CODES.values()
         }
 
@@ -773,6 +786,9 @@ class TestShadowIssueRecordCoversEveryPath:
             "reason": "weather_expired",
             "detail": "late_icon_cycle",
             "icon_filled_days": None,
+            "discharge_missing_days": None,
+            "discharge_missing_bins": None,
+            "discharge_imported_hours": None,
         }
         assert record.detail[self._code_of(stores, sid_b)]["detail"] == (
             "past_discharge"

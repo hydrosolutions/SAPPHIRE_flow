@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 
 from sapphire_flow.services.scoreboard import sap3_shadow
-from sapphire_flow.services.scoreboard.extract import ICON_COLUMN
+from sapphire_flow.services.scoreboard.extract import GAP_COLUMNS, ICON_COLUMN
 from sapphire_flow.services.scoreboard.schema import parse_forecast_table
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import PipelineCheckType, PipelineHealthStatus
@@ -44,6 +44,15 @@ def _record(
 
 def _ok(icon: int | None = 1) -> dict[str, object]:
     return {"reason": "ok", "detail": None, "icon_filled_days": icon}
+
+
+def _ok_gaps(days: int, bins: int, imported: int, icon: int = 1) -> dict[str, object]:
+    return {
+        **_ok(icon),
+        "discharge_missing_days": days,
+        "discharge_missing_bins": bins,
+        "discharge_imported_hours": imported,
+    }
 
 
 def _fail(reason: str, detail: str | None = None) -> dict[str, object]:
@@ -205,6 +214,86 @@ class TestSap3ShadowForecasts:
         assert table.select("station_code", "issue_time_utc").unique().rows() == [
             ("A", at(6))
         ]
+
+
+class TestDischargeGaps:
+    """Plan 805 A10b: issues with and without discharge gaps are reported apart."""
+
+    def _table(self, gauges: dict[str, dict[str, object]]) -> pl.DataFrame:
+        entries = sap3_shadow.issue_entries([_record(6, gauges)])
+        table, _ = sap3_shadow.sap3_shadow_forecasts(
+            pl.concat([_sap3(code, 6) for code in gauges]),
+            sap3_shadow.icon_days(entries),
+            gaps=sap3_shadow.gap_counts(entries),
+            model=MODEL_ID,
+            shift=sap3_shadow.SAP3_VALID_TIME_SHIFT,
+        )
+        return table
+
+    def test_the_counts_of_the_newest_ok_entry_reach_the_forecast_rows(self) -> None:
+        table = self._table({"A": _ok_gaps(1, 2, 30)})
+
+        assert table.select(*GAP_COLUMNS).unique().rows() == [(1, 2, 30)]
+
+    def test_a_record_without_the_counts_still_reads_as_unknown(self) -> None:
+        table = self._table({"A": _ok(2)})  # written before A10b
+
+        assert table[ICON_COLUMN].to_list() == [2] * 4
+        assert table.select(*GAP_COLUMNS).unique().rows() == [(None, None, None)]
+
+    def test_issues_split_into_with_without_and_unknown(self) -> None:
+        table = self._table(
+            {
+                "A": _ok_gaps(0, 0, 0),
+                "B": _ok_gaps(0, 0, 12),
+                "C": _ok_gaps(0, 1, 0),
+                "D": _ok_gaps(2, 0, 5),
+                "E": _ok(1),
+            }
+        )
+
+        split = sap3_shadow.discharge_gap_split(table)
+
+        assert split.rows() == [
+            ("without_discharge_gaps", 2, 1),
+            ("with_discharge_gaps", 2, 1),
+            ("gaps_unknown", 1, 0),
+        ]
+
+    def test_every_group_is_listed_when_empty(self) -> None:
+        split = sap3_shadow.discharge_gap_split(self._table({"A": _ok_gaps(0, 0, 0)}))
+
+        assert split["gauge_issues"].to_list() == [1, 0, 0]
+
+    def test_merging_with_track_b_leaves_its_counts_null(self) -> None:
+        records = [_record(12, {"A": _ok_gaps(1, 0, 4)})]
+        entries = sap3_shadow.issue_entries(records)
+        sap3_long = _sap3("A", 12)
+        sap3_table, _ = sap3_shadow.sap3_shadow_forecasts(
+            sap3_long,
+            sap3_shadow.icon_days(entries),
+            gaps=sap3_shadow.gap_counts(entries),
+            model=MODEL_ID,
+            shift=sap3_shadow.SAP3_VALID_TIME_SHIFT,
+        )
+
+        forecasts, _ = sap3_shadow.merge_tracks(
+            track_b=shadow_table(issue_h=6, n=4, station="A"),
+            track_b_failures=pl.DataFrame(schema=sap3_shadow.FAILURE_COLUMNS),
+            sap3=sap3_table,
+            sap3_failures=sap3_shadow.sap3_failures(
+                sap3_shadow.latest_per_issue(records), sap3_long
+            ),
+            switch_at=ensure_utc(at(12)),
+            model=MODEL_ID,
+        )
+
+        got = dict(
+            forecasts.group_by("issue_time_utc")
+            .agg(pl.col("discharge_missing_days").first())
+            .rows()
+        )
+        assert got == {at(6): None, at(12): 1}
 
 
 class TestIssuesWithoutRecord:

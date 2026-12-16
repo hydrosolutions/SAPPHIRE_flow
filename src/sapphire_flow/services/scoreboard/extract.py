@@ -183,6 +183,12 @@ def sap3_forecasts_to_long(
 
 SHADOW_STEP_HOURS = 3.0
 ICON_COLUMN = "icon_filled_days"
+# Plan 805 A10b counts of the SAP3 route; absent on Track B rows (null).
+GAP_COLUMNS = (
+    "discharge_missing_days",
+    "discharge_missing_bins",
+    "discharge_imported_hours",
+)
 
 
 def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
@@ -190,13 +196,16 @@ def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
 
     The runner already writes the contract columns with `valid_time_utc` as the
     interval END. This only asserts that (3 h step, first valid time = issue + one
-    step) and keeps `icon_filled_days` next to the contract columns. Nothing is
-    restamped or filled."""
+    step) and keeps `icon_filled_days` (and the A10b discharge counts, when
+    present) next to the contract columns. Nothing is restamped or filled."""
     if ICON_COLUMN not in frame.columns:
         raise ValueError(f"shadow table has no {ICON_COLUMN} column")
     table = parse_forecast_table(frame)
+    gaps = [c for c in GAP_COLUMNS if c in frame.columns]
     if table.is_empty():
-        return table.with_columns(frame[ICON_COLUMN].cast(pl.Int64))
+        return table.with_columns(
+            frame[ICON_COLUMN].cast(pl.Int64), *(frame[c].cast(pl.Int64) for c in gaps)
+        )
     for (model,), part in table.partition_by("model", as_dict=True).items():
         step = native_step_hours(part)
         if step != SHADOW_STEP_HOURS:
@@ -210,7 +219,8 @@ def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
             "first step); found a run whose first valid time is not"
         )
     return parse_forecast_table(frame).with_columns(
-        frame[ICON_COLUMN].cast(pl.Int64).alias(ICON_COLUMN)
+        frame[ICON_COLUMN].cast(pl.Int64).alias(ICON_COLUMN),
+        *(frame[c].cast(pl.Int64).alias(c) for c in gaps),
     )
 
 
