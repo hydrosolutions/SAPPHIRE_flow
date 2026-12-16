@@ -169,6 +169,17 @@ def _all_specs(environment: Mapping[str, str] | None = None) -> list[DeploymentS
     # Plan 805 A5a: empty (the default) registers the shadow deployment with no
     # schedule; setting the variable is the activation (A5c).
     cron_forecast_shadow = env.get("SCHEDULE_FORECAST_CYCLE_SHADOW", "").strip()
+    if cron_forecast_shadow:
+        # Validated before any deployment is registered (as the ERA5 cron),
+        # never part-way through the registration loop.
+        from prefect.client.schemas.schedules import CronSchedule
+
+        try:
+            CronSchedule(cron=cron_forecast_shadow, timezone="UTC")
+        except ValueError as error:
+            raise ValueError(
+                "SCHEDULE_FORECAST_CYCLE_SHADOW is not a valid cron expression"
+            ) from error
     cron_backup = env.get("SCHEDULE_BACKUP_DATABASE", "0 2 * * *")
     cron_weather_history = env.get("SCHEDULE_INGEST_WEATHER_HISTORY", "0 6 * * *")
     # Plan 146 D2: daily rolling ingest for the recap-Gateway snow-reanalysis

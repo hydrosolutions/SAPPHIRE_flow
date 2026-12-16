@@ -535,7 +535,10 @@ assignments keep every existing refusal.
 `default` pool (only the forecast-cycle worker image has the ML stack), concurrency 1.
 Its cron comes from `SCHEDULE_FORECAST_CYCLE_SHADOW`, **empty by default**: empty
 registers the deployment with no schedule, so nothing runs; setting the variable and
-re-registering is the activation (Plan 805 A5c). Re-registration keeps operator
+re-registering is the activation (Plan 805 A5c). An invalid value fails the whole
+registration before any deployment is touched, naming the variable (as the ERA5
+cron); `init` then exits non-zero, so workers stay down until it is fixed.
+Re-registration keeps operator
 parameters and job variables like `forecast-cycle` and carries the same forecast
 overlay, but always restores `model_ids` (without it the deployment would run the
 whole daily cycle). The Nepal overlay skips it.

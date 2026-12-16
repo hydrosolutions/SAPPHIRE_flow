@@ -1239,6 +1239,63 @@ class TestShadowForecastDeployment:
         }
         assert by_name["forecast-cycle-shadow"].cron is None
 
+    @pytest.mark.parametrize("raw", ["not a cron", "61 * * * *"])
+    def test_invalid_cron_fails_before_registration(self, raw: str) -> None:
+        with pytest.raises(ValueError, match="SCHEDULE_FORECAST_CYCLE_SHADOW"):
+            _build_specs({"SCHEDULE_FORECAST_CYCLE_SHADOW": raw})
+
+    @pytest.mark.asyncio
+    async def test_invalid_cron_registers_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("SAPPHIRE_SKIP_DEPLOYMENTS", raising=False)
+        monkeypatch.delenv("SAPPHIRE_ONLY_DEPLOYMENTS", raising=False)
+        monkeypatch.setenv("SCHEDULE_FORECAST_CYCLE_SHADOW", "61 * * * *")
+        with (
+            patch("prefect.client.orchestration.get_client") as get_client,
+            patch(
+                "sapphire_flow.cli.register_deployments._register_one", AsyncMock()
+            ) as register,
+            pytest.raises(ValueError, match="SCHEDULE_FORECAST_CYCLE_SHADOW"),
+        ):
+            await register_all()
+        get_client.assert_not_called()
+        register.assert_not_called()
+
+    def test_valid_cron_is_accepted(self) -> None:
+        by_name = {
+            s.deployment_name: s
+            for s in _build_specs(
+                {"SCHEDULE_FORECAST_CYCLE_SHADOW": f" {SHADOW_ACTIVATION_CRON} "}
+            )
+        }
+        assert by_name["forecast-cycle-shadow"].cron == SHADOW_ACTIVATION_CRON
+
+    def test_overlay_unused_is_logged_only_when_both_forecast_deployments_skip(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import Mock
+
+        from sapphire_flow.cli import register_deployments as registrar
+
+        monkeypatch.setenv(
+            "SAPPHIRE_FORECAST_CONFIG_OVERLAY",
+            "/app/base.toml,/app/config/overlays/nhs-provider.toml",
+        )
+        monkeypatch.delenv("SAPPHIRE_ONLY_DEPLOYMENTS", raising=False)
+        log = Mock()
+        monkeypatch.setattr(registrar, "log", log)
+        monkeypatch.setenv("SAPPHIRE_SKIP_DEPLOYMENTS", "forecast-cycle")
+        registrar._build_specs()
+        log.info.assert_not_called()
+        monkeypatch.setenv(
+            "SAPPHIRE_SKIP_DEPLOYMENTS", "forecast-cycle,forecast-cycle-shadow"
+        )
+        registrar._build_specs()
+        log.info.assert_called_once_with(
+            "deployment.forecast_config_unused", reason="deployment_skipped"
+        )
+
     def test_both_cron_strings_are_independent(self) -> None:
         by_name = {
             s.deployment_name: s
