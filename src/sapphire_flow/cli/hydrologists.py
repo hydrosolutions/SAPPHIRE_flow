@@ -131,7 +131,10 @@ def change_hydrologist_grant(
     )
     if actor is not None and action != "revoke":
         raise ValueError("in-app changes may only revoke")
+    reason = reason.strip() if reason is not None else None
     store = PgHumanIdentityStore(conn)
+    held = store.held_permissions(user_id, station_id)
+    cascade = action == "revoke" and permission is HumanPermission.REVIEW
     if action == "grant":
         changed = store.grant(user_id, station_id, permission, now=now)
     elif action == "revoke":
@@ -151,10 +154,10 @@ def change_hydrologist_grant(
                 "station_id": str(station_id),
                 "permission": permission.value,
                 "also_revoked_publish": str(
-                    action == "revoke" and permission is HumanPermission.REVIEW
+                    cascade and HumanPermission.PUBLISH in held
                 ).lower(),
                 "also_revoked_correct": str(
-                    action == "revoke" and permission is HumanPermission.REVIEW
+                    cascade and HumanPermission.CORRECT in held
                 ).lower(),
             },
             now=now,
@@ -171,6 +174,7 @@ def disable_hydrologist(
     actor: HumanPrincipal | None = None,
     reason: str | None = None,
 ) -> None:
+    reason = reason.strip() if reason is not None else None
     _require_caller(
         conn, user_id=user_id, operator=operator, actor=actor, reason=reason
     )
