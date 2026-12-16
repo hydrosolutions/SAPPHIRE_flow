@@ -39,6 +39,7 @@ from sapphire_flow.types.forecast_evidence import (
     EvidenceStatus,
     ForecastEvidence,
     StationSourceEvidence,
+    incomplete_evidence,
 )
 from sapphire_flow.types.forecast_preservation import (
     BackupProof,
@@ -46,6 +47,7 @@ from sapphire_flow.types.forecast_preservation import (
     PreservationAttestation,
     PreservationStatus,
 )
+from sapphire_flow.types.ids import ForecastId
 from tests.conftest import make_observation
 from tests.integration.store.test_forecast_store import (
     _ISSUED_B,
@@ -307,6 +309,44 @@ class TestForecastEvidenceStore:
         assert saved is not None
         assert saved.status is EvidenceStatus.INCOMPLETE
         assert "prediction_capture_unavailable" in (saved.reason or "")
+
+    def test_shadow_model_evidence_is_accepted_and_a_rerun_resumes(
+        self, db_connection: sa.Connection
+    ) -> None:
+        """Plan 805 A5b (D4): the shadow skip's INCOMPLETE row is stored, an
+        identical rerun returns the stored id (no duplicate), and preservation
+        assesses it as an ordinary incomplete capture."""
+        sid = _seed_station(db_connection)
+        mid = _seed_model(db_connection)
+        aid = _seed_artifact(db_connection, sid, mid)
+        forecast = replace(
+            _make_forecast(sid, mid, aid), evidence=incomplete_evidence("shadow_model")
+        )
+        store = PgForecastStore(
+            db_connection, transaction_factory=savepoint_factory(db_connection)
+        )
+
+        first = store.store_forecast(forecast)
+        again = store.store_forecast(replace(forecast, id=ForecastId(uuid4())))
+
+        assert again == first
+        assert (
+            db_connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(forecasts)
+                .where(forecasts.c.station_id == sid)
+            )
+            == 1
+        )
+        saved = store.fetch_evidence(first)
+        assert saved is not None
+        assert saved.status is EvidenceStatus.INCOMPLETE
+        assert (saved.reason or "").split(";")[0] == "shadow_model"
+        assessment = assess_effective_preservation(
+            first, saved, None, BackupProof(status=BackupProofStatus.MISSING)
+        )
+        assert assessment.effective_status is PreservationStatus.INCOMPLETE
+        assert "shadow_model" in assessment.remaining_reasons
 
     def test_pre_capture_forecast_is_marked_incomplete(
         self, db_connection: sa.Connection

@@ -262,6 +262,10 @@ class PipelineCheckType(Enum):
     # OBSERVATION_QC_UNCHECKED record — neither alarms on it nor lets it mask a
     # real zero-rule alarm.
     OBSERVATION_QC_UNJUDGED = "observation_qc_unjudged"
+    # Plan 805 A5b: one record per all-shadow forecast run and shadow GROUP
+    # model (subject = model id, cycle_time = nominal issue); detail keyed by
+    # station code with every expected gauge's outcome, read by A9.
+    SHADOW_ISSUE = "shadow_issue"
 
 
 class NotificationChannel(Enum):
