@@ -282,9 +282,7 @@ native slot; mean the stated minimum; else the bucket is absent; `resample_to_ti
 conversion in one place, ICON hourly to 3 h bins, the stitched past leg (the 12 h lead cap and the lead-0 exclusion: `tp` is stored
 de-accumulated and its first step has no interval, `operational_inputs.py:678-682`, as `stitch_past_hourly` does,
 `scripts/m3_core.py:99-117`). **Copy, do not move**, the logic out of `scripts/m3_*.py` until switch-over: Track B's live runner imports those
-files. The scripts are retired after the exit gate (a closing cleanup line, owner rule "no custom scripts kept"). **Goldens:** the M3
-bundles exist only on the mini; the orchestrator extracts 3 issues x 2 gauges (2009, 2056) as small committed fixtures (open data) before
-this PR. Gate: goldens equal the M3 bundles (values); a 3 h bin with one missing hour and a SUM partial day are absent.
+files. The scripts are retired after the exit gate (a closing cleanup line, owner rule "no custom scripts kept"). **Goldens (changed 2026-12-16):** the mini holds only the B0 outputs, not the M3 input bundles, so the oracle is the scripts' own pure functions (`scripts/m3_core.py`) run on small synthetic hourly frames in the test, with the expected values committed; end-to-end equality with Track B/M3 is the A5c check. Gate: the helpers equal the script functions on the synthetic frames (values); a 3 h bin with one missing hour and a SUM partial day are absent.
 **A4b Assembly and failure mapping (PR 6, review yes, ~600 lines + tests; after A3 and A4a).** A **separate function** for two-branch
 models, dispatched at one call site in `assemble_group_operational_inputs_outcome` (def `run_group_forecast.py:513`, the `assemble_station_operational_inputs` call `:564`); the ~480-line daily
 monolith `assemble_station_operational_inputs` (`operational_inputs.py:1192-1953`) is not branched inside. Gate: daily outputs
