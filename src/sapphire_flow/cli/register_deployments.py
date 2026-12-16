@@ -36,6 +36,9 @@ BACKUP_POOL = "backup"
 # section; re-registration drops any stored copy (see `_register_one`).
 BACKUP_CONFIG_PARAMETERS = frozenset({"keep_count", "exclude_table_data"})
 FLOW_SOURCE_ROOT = "/app"
+# Plan 805 A5a: the sub-daily shadow model's own forecast-cycle deployment.
+SHADOW_FORECAST_DEPLOYMENT = "forecast-cycle-shadow"
+FORECAST_DEPLOYMENTS = frozenset({"forecast-cycle", SHADOW_FORECAST_DEPLOYMENT})
 
 
 def forecast_job_variables(
@@ -70,7 +73,8 @@ class DeploymentSpec:
     concurrency_limit: int | None = None
     work_pool_name: str = WORK_POOL
     forecast_config_overlay: ForecastConfigOverlay | None = None
-    parameters: tuple[tuple[str, str], ...] = ()
+    # A tuple value is registered as a list (e.g. `model_ids`).
+    parameters: tuple[tuple[str, str | tuple[str, ...]], ...] = ()
 
 
 _SKIP_ENV_VAR = "SAPPHIRE_SKIP_DEPLOYMENTS"
@@ -137,11 +141,12 @@ def _build_specs(environment: Mapping[str, str] | None = None) -> list[Deploymen
         if environment is None:
             log.info("deployments.subset", only=sorted(only))
         return [spec for spec in specs if spec.deployment_name in only]
-    if (
-        environment is None
-        and "forecast-cycle" in skipped
-        and any(spec.forecast_config_overlay is not None for spec in specs)
-    ):
+    overlay_users = {
+        spec.deployment_name
+        for spec in specs
+        if spec.forecast_config_overlay is not None
+    }
+    if environment is None and overlay_users and overlay_users <= skipped:
         log.info("deployment.forecast_config_unused", reason="deployment_skipped")
     return [spec for spec in specs if spec.deployment_name not in skipped]
 
@@ -161,6 +166,9 @@ def _all_specs(environment: Mapping[str, str] | None = None) -> list[DeploymentS
     )
     cron_ingest = env.get("SCHEDULE_INGEST_OBSERVATIONS", "*/5 * * * *")
     cron_forecast = env.get("SCHEDULE_FORECAST_CYCLE", "0 */6 * * *")
+    # Plan 805 A5a: empty (the default) registers the shadow deployment with no
+    # schedule; setting the variable is the activation (A5c).
+    cron_forecast_shadow = env.get("SCHEDULE_FORECAST_CYCLE_SHADOW", "").strip()
     cron_backup = env.get("SCHEDULE_BACKUP_DATABASE", "0 2 * * *")
     cron_weather_history = env.get("SCHEDULE_INGEST_WEATHER_HISTORY", "0 6 * * *")
     # Plan 146 D2: daily rolling ingest for the recap-Gateway snow-reanalysis
@@ -226,6 +234,18 @@ def _all_specs(environment: Mapping[str, str] | None = None) -> list[DeploymentS
             forecast_config_overlay=forecast_overlay,
             cron=cron_forecast,
             concurrency_limit=1,
+        ),
+        # Plan 805 A5a: the sub-daily shadow model on its own schedule. Default
+        # pool: only the forecast-cycle worker image carries the ML stack.
+        # Hosts without the model skip it (docker-compose.nepal-cloud.yml).
+        DeploymentSpec(
+            flow_module="sapphire_flow.flows.run_forecast_cycle",
+            flow_attr="run_forecast_cycle_flow",
+            deployment_name=SHADOW_FORECAST_DEPLOYMENT,
+            forecast_config_overlay=forecast_overlay,
+            cron=cron_forecast_shadow or None,
+            concurrency_limit=1,
+            parameters=(("model_ids", ("cmal_global_subdaily_pt",)),),
         ),
         DeploymentSpec(
             flow_module="sapphire_flow.flows.backup",
@@ -353,13 +373,17 @@ async def _register_one(spec: DeploymentSpec) -> None:
         deploy_kwargs["concurrency_limit"] = spec.concurrency_limit
 
     if spec.deployment_name in {
-        "forecast-cycle",
+        *FORECAST_DEPLOYMENTS,
         "backup-database",
         "refresh-operational-era5-history",
     }:
         from prefect.client.orchestration import get_client
         from prefect.exceptions import ObjectNotFound
 
+        spec_parameters: dict[str, object] = {
+            key: list(value) if isinstance(value, tuple) else value
+            for key, value in spec.parameters
+        }
         async with get_client() as client:
             try:
                 existing = await client.read_deployment_by_name(
@@ -367,7 +391,7 @@ async def _register_one(spec: DeploymentSpec) -> None:
                 )
             except ObjectNotFound:
                 variables: object = {}
-                parameters: dict[str, object] = dict(spec.parameters)
+                parameters: dict[str, object] = spec_parameters
             else:
                 variables = existing.job_variables
                 parameters = dict(existing.parameters)
@@ -387,13 +411,16 @@ async def _register_one(spec: DeploymentSpec) -> None:
                 if (
                     spec.deployment_name == "refresh-operational-era5-history"
                     and parameters.get("weather_scope")
-                    != dict(spec.parameters)["weather_scope"]
+                    != spec_parameters["weather_scope"]
                 ):
                     raise ValueError(
                         "Existing ERA5 refresh scope differs from requested scope"
                     )
+                # Operator parameters survive; the spec's own (the shadow
+                # deployment's `model_ids`) are restored on every registration.
+                parameters = {**parameters, **spec_parameters}
         deploy_kwargs["parameters"] = parameters
-        if spec.deployment_name == "forecast-cycle":
+        if spec.deployment_name in FORECAST_DEPLOYMENTS:
             deploy_kwargs["job_variables"] = forecast_job_variables(
                 variables, spec.forecast_config_overlay
             )

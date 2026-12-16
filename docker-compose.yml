@@ -449,6 +449,8 @@ services:
       PREFECT_HOME: /tmp/prefect
       SCHEDULE_INGEST_OBSERVATIONS: ${SCHEDULE_INGEST_OBSERVATIONS:-*/5 * * * *}
       SCHEDULE_FORECAST_CYCLE: ${SCHEDULE_FORECAST_CYCLE:-0 */6 * * *}
+      # Plan 805 A5a: empty = the sub-daily shadow deployment has no schedule.
+      SCHEDULE_FORECAST_CYCLE_SHADOW: ${SCHEDULE_FORECAST_CYCLE_SHADOW:-}
       SCHEDULE_BACKUP_DATABASE: ${SCHEDULE_BACKUP_DATABASE:-0 2 * * *}
       SCHEDULE_INGEST_WEATHER_HISTORY: ${SCHEDULE_INGEST_WEATHER_HISTORY:-0 6 * * *}
       # Opt-in only: the registrar requires both inputs or neither.
