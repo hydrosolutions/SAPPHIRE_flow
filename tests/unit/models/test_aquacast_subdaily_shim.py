@@ -24,7 +24,11 @@ import polars as pl
 import pytest
 
 from sapphire_flow.adapters.forecast_interface import _ensemble_from_variable_output
-from sapphire_flow.exceptions import ConfigurationError, ModelOutputError
+from sapphire_flow.exceptions import (
+    ConfigurationError,
+    ModelOutputError,
+    UnsupportedModelRequirementError,
+)
 from sapphire_flow.models.aquacast import AquacastShim, CmalGlobalSubdailyPT
 from sapphire_flow.models.aquacast._shim import (
     _DENSE_LEVELS,
@@ -154,7 +158,13 @@ class _SubdailyInner:
     """mm per 3 h, dense levels: `seed + 0.1 * step + 10 * level`, where `seed` is the
     first 3-hourly future precipitation the pseudo-station was handed."""
 
-    def __init__(self, *, drop: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        *,
+        drop: frozenset[str] = frozenset(),
+        non_finite: frozenset[str] = frozenset(),
+    ) -> None:
+        self._non_finite = non_finite
         self.input_requirement = _native_requirement()
         self.artifact_scope = fi.ArtifactScope.GROUP
         self.calls: list[fi.ModelInputs] = []
@@ -178,7 +188,10 @@ class _SubdailyInner:
                     "datetime": _utc(stamps),
                     **{
                         str(level): [
-                            _mm_curve(seed, t, level) for t in range(_N_FUTURE)
+                            float("nan")
+                            if key in self._non_finite and t == 3
+                            else _mm_curve(seed, t, level)
+                            for t in range(_N_FUTURE)
                         ]
                         for level in levels
                     },
@@ -407,6 +420,40 @@ class TestPerStepUnits:
                 rng=Random(0),
             )
 
+    def test_a_daily_only_shim_refuses_a_three_hour_discharge_alone(self) -> None:
+        # Discharge-only station: the precipitation arm cannot be what refuses.
+        # Removing the discharge refusal would silently apply a daily factor at 3 h.
+        shim = object.__new__(_DailyOnly)
+        shim._model_name = "daily"  # noqa: SLF001
+        shim._inner = _SubdailyInner()  # noqa: SLF001
+        leg = _leg(_STEP, _N_FUTURE, None)
+        discharge_only = fi.StationInputs(
+            static={"area": _AREA},
+            dynamic={
+                _STEP: fi.SpatialInputs(
+                    data={
+                        _BASIN: fi.DynamicInputs(
+                            past_known={
+                                "aquacast": {
+                                    "discharge": leg.data[_BASIN].past_known[
+                                        "aquacast"
+                                    ]["discharge"]
+                                }
+                            }
+                        )
+                    }
+                )
+            },
+        )
+
+        with pytest.raises(ConfigurationError, match="daily"):
+            shim.predict(
+                object(),
+                inputs=fi.ModelInputs(stations={"g1": discharge_only}),
+                issue_datetime=_ISSUE,
+                rng=Random(0),
+            )
+
 
 class _DailyOnly(AquacastShim):
     pass
@@ -552,6 +599,17 @@ class TestMemberSplitAndPooling:
             )
 
 
+class TestTrainingIsRefused:
+    def test_train_and_retrain_refuse_explicitly(self) -> None:
+        shim = _shim()
+        inputs = fi.ModelInputs(stations={"g1": _station()})
+
+        with pytest.raises(UnsupportedModelRequirementError, match="Plan 806"):
+            shim.train(inputs, config={}, rng=Random(0))
+        with pytest.raises(UnsupportedModelRequirementError, match="Plan 806"):
+            shim.retrain(object(), inputs, config={}, rng=Random(0))  # type: ignore[arg-type]
+
+
 class TestAnticipatedFailuresAreReturned:
     """FI adherence: a gap in one station's inputs is returned, never raised."""
 
@@ -581,6 +639,16 @@ class TestAnticipatedFailuresAreReturned:
 
         assert _discharge(result, "short").status is fi.VariableStatus.FAILURE
         assert _discharge(result, "full").status is fi.VariableStatus.SUCCESS
+
+    def test_a_non_finite_pooled_quantile_fails_the_station_never_rows(self) -> None:
+        shim = _shim(_SubdailyInner(non_finite=frozenset({"nan|5"})))
+
+        result = _predict(shim, {"nan": _station(), "ok": _station()})
+
+        failed = _discharge(result, "nan")
+        assert failed.status is fi.VariableStatus.FAILURE
+        assert failed.quantiles is None
+        assert _discharge(result, "ok").status is fi.VariableStatus.SUCCESS
 
     def test_a_missing_area_fails_the_station_not_the_batch(self) -> None:
         result = _predict(_shim(), {"noarea": _station(area=None), "ok": _station()})

@@ -325,8 +325,8 @@ equal-weight (`np.quantile` over the member x level points, the same computation
 `scripts/m3_core.pool_member_quantiles`) into the seven levels
 `{0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95}` in m3/s. A station with ragged member sets, a
 member the model did not answer, or a bad area gets a `FAILURE` entry
-(`DATA_AVAILABILITY`), never a pooling over fewer members; no usable station is a
-returned `ModelFailure`. ⚠️ The adapter does NOT yet deliver member-suffixed columns
+(`DATA_AVAILABILITY`), never a pooling over fewer members; a non-finite pooled quantile (any member) likewise; no usable station is a
+returned `ModelFailure`. `train`/`retrain` raise `UnsupportedModelRequirementError` (Plan 806). ⚠️ The adapter does NOT yet deliver member-suffixed columns
 for a GROUP model (`_frame_with_column` wants the bare name) and FI does not define the
 `ensemble_mode = ENSEMBLE` data layout: the delivery side belongs to A4/A5. ⚠️ The
 packaged `cmal_global_subdaily_pt.yaml` is the checkpoint's own `config.yaml`, byte for byte

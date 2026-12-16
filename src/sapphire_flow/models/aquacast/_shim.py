@@ -77,7 +77,11 @@ from forecast_interface import (
     VariableStatus,
 )
 
-from sapphire_flow.exceptions import ConfigurationError, ModelOutputError
+from sapphire_flow.exceptions import (
+    ConfigurationError,
+    ModelOutputError,
+    UnsupportedModelRequirementError,
+)
 from sapphire_flow.models.aquacast._units import (
     AreaConversionError,
     m3_per_s_to_mm_per_step,
@@ -836,6 +840,8 @@ def _pool_variable(parts: Sequence[VariableOutput | None]) -> VariableOutput | N
         _POOLED_LEVELS,
         axis=1,
     ).T
+    if not np.isfinite(pooled).all():
+        return None
     data = first.select("issue_datetime", "datetime").with_columns(
         pl.Series(str(level), pooled[:, i]) for i, level in enumerate(_POOLED_LEVELS)
     )
@@ -1324,6 +1330,12 @@ class EngressionNepal(AquacastShim):
     alert_eligibility = AlertEligibility.NO_EVENT_INFORMATION
 
 
+_NO_TRAINING: Final[str] = (
+    "training and retraining of the multi-branch sub-daily model are not "
+    "supported: only predict delivers its branches (Plan 806 scope)"
+)
+
+
 class CmalGlobalSubdailyPT(AquacastShim):
     """`cmal_global_subdaily_PT` — the multi-resolution sub-daily CMAL checkpoint
     (Plan 805 A3): a 3-hourly branch (56 past steps, 24 future steps) and a daily
@@ -1344,6 +1356,23 @@ class CmalGlobalSubdailyPT(AquacastShim):
     @property
     def input_requirement(self) -> InputRequirement:
         return _pooled_requirement(super().input_requirement)
+
+    # Same refusal as the adapter's for any multi-branch model (Plan 806 owns
+    # training); raised, since FI's `train` has no failure return.
+    def train(
+        self, inputs: ModelInputs, *, config: Mapping[str, Any], rng: Random
+    ) -> TrainedArtifact:
+        raise UnsupportedModelRequirementError(_NO_TRAINING)
+
+    def retrain(
+        self,
+        base_artifact: TrainedArtifact,
+        inputs: ModelInputs,
+        *,
+        config: Mapping[str, Any],
+        rng: Random,
+    ) -> TrainedArtifact:
+        raise UnsupportedModelRequirementError(_NO_TRAINING)
 
     def predict(
         self,
