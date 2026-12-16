@@ -31,6 +31,21 @@ in audit detail, not presented as a verified human UUID. T2's publication
 store records the verified hydrologist UUID in its decision and audit row;
 T3 will expose the human write route.
 
+Administrator (plan 2026-12-16, A1): a tenant-level marker, `users.role =
+'org_admin'`, given or removed only by the host CLI (`grant-admin` /
+`revoke-admin`, audited with the operator handle; the last active
+Administrator cannot be removed or disabled, checked under `SELECT ... FOR
+UPDATE`). It carries no station grants. Enforced by code, not by the database
+(`sapphire_api` already holds the needed rights). In-app, an Administrator may
+only reduce access: `change_hydrologist_grant` (revoke only) and
+`disable_hydrologist` take a verified `actor` plus a mandatory reason, re-check
+the actor's marker and active status in the database, refuse self, another
+Administrator and another tenant, and write an audit row whose actor is the
+verified person. Withdrawing a forecast has a second authorization path in
+`PgForecastPublicationStore._authorize` (withdraw only): an active
+Administrator of the forecast's tenant, with the actor's `users` row locked
+`FOR SHARE`; publish still needs the station grants. The routes arrive in A2.
+
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,
 `AUDIENCE`, `JWKS_URL`, `ALGORITHM`, and, while `SAPPHIRE_HUMAN_REQUIRE_MFA` is
@@ -542,7 +557,7 @@ Role-to-endpoint mapping. Enforced via FastAPI dependency injection (`Depends(re
 | `GET /api/v1/stations/{id}/forecasts` (all statuses) | ✓ | ✓ | ✓ | ✓ | — | — |
 | `GET /api/v1/stations/{id}/observations` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `GET /api/v1/alerts` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
+| REVIEW routes (Plan 402: `GET /api/v1/qc/rules`, `GET /api/v1/stations/{id}/skill`; Plan 545 M3: `GET /api/v1/stations/{id}/level-correction/diagnosis`; Plan 808: `GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest`) | v1.x | v1.x | v1.x | v1.x | — | ✓ |
 | `POST /api/v1/forecasts/{id}/adjust` | — | — | — | ✓ | — | — |
 | `PATCH /api/v1/forecasts/{id}/status` | — | — | — | ✓ | — | — |
 | `POST /api/v1/alerts/{id}/acknowledge` | — | — | ✓ | ✓ | — | — |

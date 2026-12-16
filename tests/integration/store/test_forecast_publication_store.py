@@ -49,7 +49,13 @@ from sapphire_flow.types.forecast_publication import (
     WithdrawRequest,
 )
 from sapphire_flow.types.human_auth import HumanPrincipal
-from sapphire_flow.types.ids import ForecastId, PublicationDecisionId, StationId, UserId
+from sapphire_flow.types.ids import (
+    ForecastId,
+    PublicationDecisionId,
+    StationId,
+    TenantId,
+    UserId,
+)
 from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 from tests.conftest import make_station_config
 from tests.integration.store.test_forecast_evidence_store import _evidence
@@ -990,3 +996,122 @@ class TestPgForecastPublicationStore:
                 db_connection.execute(
                     sa.insert(forecast_publication_decisions).values(**values)
                 )
+
+
+class TestAdministratorWithdraw:
+    def _published(
+        self, connection: sa.Connection
+    ) -> tuple[PgForecastPublicationStore, ForecastId]:
+        store, principal, forecast_id, _ = _seed(connection)
+        _publish(store, principal, forecast_id)
+        return store, forecast_id
+
+    def _admin(
+        self,
+        connection: sa.Connection,
+        *,
+        role: str = "org_admin",
+        active: bool = True,
+        tenant_id: TenantId = DEFAULT_TENANT_ID,
+        flag: bool = True,
+    ) -> HumanPrincipal:
+        user_id = UserId(uuid4())
+        connection.execute(
+            sa.insert(users).values(
+                id=user_id,
+                tenant_id=DEFAULT_TENANT_ID,
+                display_name="Admin",
+                role=role,
+                is_active=active,
+            )
+        )
+        return HumanPrincipal(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            grants=frozenset(),
+            is_administrator=flag,
+        )
+
+    def _withdraw(
+        self,
+        store: PgForecastPublicationStore,
+        principal: HumanPrincipal,
+        forecast_id: ForecastId,
+    ) -> PublicationDecision:
+        return store.withdraw(
+            WithdrawRequest(
+                forecast_id=forecast_id,
+                expected_selection_version=1,
+                reason_code=WithdrawalReasonCode.DATA_ERROR,
+                reason_text="Incorrect input",
+                idempotency_key="admin-withdraw",
+            ),
+            principal,
+            decision_id=PublicationDecisionId(uuid4()),
+            now=_NOW,
+        )
+
+    def test_active_tenant_administrator_withdraws_without_publish_grant(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store, forecast_id = self._published(db_connection)
+        admin = self._admin(db_connection)
+
+        decision = self._withdraw(store, admin, forecast_id)
+
+        assert decision.action.value == "withdraw"
+        assert decision.actor_user_id == admin.user_id
+        audit = (
+            db_connection.execute(
+                sa.select(audit_log).where(
+                    audit_log.c.target_id == str(decision.id),
+                )
+            )
+            .mappings()
+            .one()
+        )
+        assert audit["actor_id"] == admin.user_id
+        assert audit["detail"]["reason_text"] == "Incorrect input"
+
+    def test_disabled_administrator_is_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store, forecast_id = self._published(db_connection)
+        admin = self._admin(db_connection, active=False)
+
+        with pytest.raises(PublicationForbiddenError):
+            self._withdraw(store, admin, forecast_id)
+
+    def test_stale_claim_without_the_database_marker_is_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store, forecast_id = self._published(db_connection)
+        admin = self._admin(db_connection, role="forecaster", flag=True)
+
+        with pytest.raises(PublicationForbiddenError):
+            self._withdraw(store, admin, forecast_id)
+
+    def test_hydrologist_without_admin_cannot_withdraw_without_publish_grant(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store, forecast_id = self._published(db_connection)
+        plain = self._admin(db_connection, role="forecaster", flag=False)
+
+        with pytest.raises(PublicationForbiddenError):
+            self._withdraw(store, plain, forecast_id)
+
+    def test_administrator_of_another_tenant_is_refused(
+        self, db_connection: sa.Connection
+    ) -> None:
+        store, forecast_id = self._published(db_connection)
+        admin = self._admin(db_connection, tenant_id=TenantId(uuid4()))
+
+        with pytest.raises(PublicationForbiddenError):
+            self._withdraw(store, admin, forecast_id)
+
+    def test_administrator_cannot_publish(self, db_connection: sa.Connection) -> None:
+        store, _, forecast_id, _ = _seed(db_connection)
+        admin = self._admin(db_connection)
+
+        with pytest.raises(PublicationForbiddenError):
+            _publish(store, admin, forecast_id)

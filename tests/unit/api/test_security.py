@@ -433,6 +433,8 @@ class TestRouteAuthMatrixExhaustive:
         ): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/review-options"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/review-series"): "REVIEW",
+        ("GET", "/api/v1/stations/{station_id}/bafu-forecast-runs"): "REVIEW",
+        ("GET", "/api/v1/stations/{station_id}/bafu-forecast-runs/closest"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/level-correction/diagnosis"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/level-correction/records"): "REVIEW",
         ("GET", "/api/v1/stations/{station_id}/level-correction/suggestion"): "REVIEW",

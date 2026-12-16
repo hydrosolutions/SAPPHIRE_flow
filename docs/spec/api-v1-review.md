@@ -598,6 +598,45 @@ concurrent history plus overview traffic. Fixture-process peak RSS includes setu
 and process lifetime; it is not request memory and must not be extrapolated
 linearly to fleet caps. Single SQL timings are diagnostics, not p95 evidence.
 
+## Archived BAFU forecast runs (contract 3.25, Plan 808)
+
+`GET /api/v1/stations/{station_id}/bafu-forecast-runs?start=&end=` and
+`GET /api/v1/stations/{station_id}/bafu-forecast-runs/closest?valid_at=&hours_before=&max_offset_hours=`
+are REVIEW-gated, GET-only and no-store. The path carries the station UUID; the
+archive file stem is the station's database `code`. Gating order: malformed UUID
+400; out-of-scope 404 (never 403); unknown or other-tenant 404; outside the
+Forecast Lab set (`network=bafu`, `kind=river`, `status=operational`) 404; a
+publication-gated tenant 403. Discharge (`q_forecast`) only.
+
+Both read the archive through the snapshot's envelope parser (same F3 percentile
+correction, same points for the same run) but under the Swiss overview's
+`EXPLICIT_DISCHARGE` rules above: explicit `m³/s`/`m3/s` units, matching station,
+issue time and metric, and the same-stem raw JSON evidence. `unit` is the
+constant `m3/s`. `issued_at` is BAFU's "Forecast as of" time in UTC, not the
+publication or collection time.
+
+The list bounds the ISSUE time, closed on both ends (unlike the half-open review
+windows), at most 7 days and 60 runs (`422` with the error envelope; a naive or
+missing timestamp is FastAPI's `422`). Runs are ascending. Every run in the period
+is parsed: one that fails a check, cannot be read or raises a parse exception
+(`ValueError`, `TypeError`, `KeyError`, Polars errors: reason
+`unparseable_archive_file`) is listed in `unavailable[]` with `issued_at` and the
+reader's `reason`; it is never dropped and never a 500. No archive path configured:
+200 with `runs: []` and `reason: "archive_not_mounted"`; an empty period: `runs: []`,
+`reason: null`.
+
+`/closest` is an as-of rule with no look-ahead: target = `valid_at - hours_before`
+(`hours_before` 0–120, required); the answer is the newest run with
+`target - max_offset_hours <= issued_at <= target` (`max_offset_hours` default 6,
+1–24). The response carries `target_issued_at`, `selected_issued_at`,
+`offset_seconds` (selected minus target, zero or negative), `run` and `reason`.
+Absence is 200 with `run: null`: `archive_not_mounted`, `no_matching_run` (none
+within tolerance), or the selected run's own reason together with its
+`selected_issued_at` — never another run. A run may end before `valid_at`; the page
+compares `horizon_end`. The directory scan is one pass per request; no cache.
+Licence: the owner's 2026-11-14 decision applies (Plan 111 Export extension,
+amended 2026-12-16).
+
 ## Selected operational weather facts (map contract 2.8)
 
 See [weather facts in the guide](../api/README.md#get-forecasts).

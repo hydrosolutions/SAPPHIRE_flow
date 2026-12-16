@@ -1,12 +1,12 @@
 ---
-status: DRAFT
+status: COMPLETE
 created: 2026-12-16
 title: Reduced CI for pull requests that change only the public docs site
 ---
 
 # Reduced CI for pull requests that change only the public docs site
 
-**Status:** DRAFT rev 2, 2026-12-16 (round 1 NEEDS CHANGES: one blocker and six findings, all folded). Owner instructed implementation and approved keeping the Trivy filesystem
+**Status:** COMPLETE 2026-12-16: implemented in #826 (scope job and gating), with the page checks in #824. Verified with throwaway PRs (site-only: heavy jobs skipped, all checks in about 1m16s; mixed: full path). The run on `main` after merge (`ci-attest`) was still pending when this was recorded. Plan history: DRAFT rev 2 (round 1 NEEDS CHANGES: one blocker and six findings, all folded). Owner instructed implementation and approved keeping the Trivy filesystem
 scan on 2026-12-16; the status stays DRAFT until the orchestrator sets READY. No plan ID yet (owner grants IDs). HIGH RISK under
 `AGENTS.md` (CI integrity and release identity). Owner approved the policy change on
 2026-12-16; this plan still needs one independent review before READY. Narrow slice of the

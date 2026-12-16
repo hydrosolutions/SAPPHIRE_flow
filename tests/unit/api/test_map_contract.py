@@ -79,6 +79,9 @@ _EXPECTED_PATHS = {
     # Plan 404 T3 — additive (MAP_CONTRACT_VERSION 1.0 -> 1.1, D14).
     "/api/v1/stations/{station_id}/rejected-forecasts",
     "/api/v1/stations/{station_id}/evaluation-forecasts",
+    # Plan 808 — additive (MAP_CONTRACT_VERSION 3.24 -> 3.25, D14).
+    "/api/v1/stations/{station_id}/bafu-forecast-runs",
+    "/api/v1/stations/{station_id}/bafu-forecast-runs/closest",
     "/api/v1/forecast-lab/snapshot",
     "/api/v1/observations/latest",
     "/api/v1/swiss/overview",

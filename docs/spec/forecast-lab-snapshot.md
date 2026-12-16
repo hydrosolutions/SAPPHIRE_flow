@@ -317,23 +317,34 @@ rows in those tables, could reach this document.
 ## Licence marker
 
 `bafu_forecast.licence_status` is always `"unresolved"` — this export is
-**research-only** and must not be used for commercial publication of BAFU
-forecast data (Plan 111's G1 gate). The marker travels with every exported
-copy of the data, because once a snapshot leaves the quarantined archive
-(served over HTTP, written to a file, cached by a consumer) it is no longer
-reachable by a single `rm -rf` of the archive volume — see **Data lifecycle**
-below.
+**research-only**, served on the company LAN only, and must not be used for
+commercial publication of BAFU forecast data (Plan 111's G1 gate). The marker
+travels with every exported copy of the data, because once a snapshot leaves the
+quarantined archive (served over HTTP, written to a file, cached by a consumer)
+it is no longer reachable by a single `rm -rf` of the archive volume — see
+**Data lifecycle** below.
 
-## Data lifecycle — the quarantine's discard property now has three steps
+**Exception for the archived-runs route (Plan 808, 2026-12-16).** For
+`GET /api/v1/stations/{id}/bafu-forecast-runs` and `/closest` only (see
+[the maintainer reference](api-v1-review.md#archived-bafu-forecast-runs-contract-325-plan-808)),
+the owner's decision of 2026-11-14 (the BAFU/Swiss public data licence is
+permissive) supersedes the LAN-only, research-only and no-public-exposure limits:
+that route serves the public Flow Map, approved by the owner with its public key on
+2026-12-16. Commercial publication stays excluded. This snapshot and its marker
+are unchanged.
+
+## Data lifecycle — the quarantine's discard property now has four steps
 
 Before this plan, discarding the BAFU forecast archive was one step: `rm -rf`
 the archive volume. **That is no longer true.** A REST response and a CLI
 export are copies that live outside the archive, and the map is expected to
-cache the last good snapshot it received. A full discard of BAFU forecast
-data now requires three steps: (1) the archive volume, (2) any exported
-snapshot files, (3) the consuming map's own cache. This is a deliberate,
-accepted trade-off of serving the archive at all (Plan 111 § Non-goals,
-Export extension) — not a defect to fix here.
+cache the last good snapshot it received. Since Plan 808 (2026-12-16) the public
+Flow Map site also caches responses of the archived-runs route, a further copy
+outside the archive. A full discard of BAFU forecast data now requires four steps:
+(1) the archive volume, (2) any exported snapshot files, (3) the consuming map's
+own snapshot cache, (4) the public site's cache of archived runs. This is a
+deliberate, accepted trade-off of serving the archive at all (Plan 111 § Non-goals,
+Export extension and its 2026-12-16 amendment) — not a defect to fix here.
 
 ## Offline use and caching — there is no server-side dedup signal
 
