@@ -53,6 +53,8 @@ preview refuse it, and the writer login is not widened. The withdraw route passe
 `_human_forecast`; the store's second path still decides. Two host commands that remove two different
 Administrators at the same moment may deadlock; Postgres aborts one, and the
 last-Administrator invariant still holds (rerun the aborted command).
+The admin publications list and its cursor use the global publication sequence (as the existing
+publication routes do; single tenant at MVP), filtered to the Administrator's tenant.
 
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,

@@ -10,6 +10,8 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
+from sapphire_flow.api import app
+from sapphire_flow.api.human_auth import OidcIdentity
 from sapphire_flow.store.human_identity_store import PgHumanIdentityStore
 from sapphire_flow.types.human_auth import HumanPermission, HumanPrincipal
 from sapphire_flow.types.ids import StationId, TenantId, UserId
@@ -132,6 +134,47 @@ class TestAdministratorGate:
         finally:
             session.close()
         assert statuses == [404] * 5
+
+
+class _Verifier:
+    def __init__(self, principal: HumanPrincipal) -> None:
+        self.subject = str(principal.user_id)
+
+    def verify(self, token: str) -> OidcIdentity:
+        return OidcIdentity(issuer=ISSUER, subject=self.subject)
+
+
+class TestRealPrincipalResolution:
+    def _get(self, env: Env, admin: HumanPrincipal) -> int:
+        session = Session(env).as_person(None)
+        app.state.human_oidc_verifier = _Verifier(admin)
+        try:
+            return session.client.get(
+                "/api/v1/admin/users", headers={"Authorization": "Bearer a.b.c"}
+            ).status_code
+        finally:
+            app.state.human_oidc_verifier = None
+            session.close()
+
+    def test_an_active_administrator_reads(
+        self, env: Env, people: dict[str, HumanPrincipal]
+    ) -> None:
+        assert self._get(env, people["admin"]) == 200
+
+    def test_a_disabled_administrator_is_401(
+        self, env: Env, people: dict[str, HumanPrincipal]
+    ) -> None:
+        with env.harness.owner_engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET is_active = false WHERE id = :u"),
+                {"u": people["admin"].user_id},
+            )
+        assert self._get(env, people["admin"]) == 401
+
+    def test_a_signed_in_non_administrator_is_404(
+        self, env: Env, people: dict[str, HumanPrincipal]
+    ) -> None:
+        assert self._get(env, people["hydro"]) == 404
 
 
 class TestListUsers:
@@ -355,6 +398,38 @@ class TestEndByAdministrator:
         assert row.actor_id == people["admin"].user_id
         assert row.detail["reason"] == END["reason"]
         assert row.detail["as_administrator"] == "true"
+
+    @pytest.mark.parametrize("who", ["admin", "hydro"])
+    def test_a_blank_reason_is_422_leaves_the_record_open_and_audits_nothing(
+        self, env: Env, people: dict[str, HumanPrincipal], who: str
+    ) -> None:
+        rid = self._open(env)
+        actor = people["admin"] if who == "admin" else env.correct
+        session = _as(env, actor)
+        try:
+            response = session.client.post(
+                BASE.format(sid=env.s447) + f"/{rid}/end",
+                json=END | {"reason": "   "},
+            )
+        finally:
+            session.close()
+        assert response.status_code == 422
+        assert env.rows("SELECT valid_to FROM level_corrections")[0].valid_to is None
+        assert _audit(env, "level_correction_ended", rid) == []
+
+    def test_the_stored_end_reason_is_stripped(
+        self, env: Env, people: dict[str, HumanPrincipal]
+    ) -> None:
+        rid = self._open(env)
+        session = _as(env, people["admin"])
+        try:
+            response = session.client.post(
+                BASE.format(sid=env.s447) + f"/{rid}/end",
+                json=END | {"reason": "  re-surveyed  "},
+            )
+        finally:
+            session.close()
+        assert response.json()["end_reason"] == "re-surveyed"
 
     def test_an_ordinary_end_is_not_marked_as_administrator(
         self, env: Env, people: dict[str, HumanPrincipal]

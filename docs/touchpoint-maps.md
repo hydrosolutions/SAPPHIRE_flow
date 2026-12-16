@@ -3600,8 +3600,8 @@ actor is the verified person. Verify `tests/integration/store/test_hydrologist_i
 `test_forecast_publication_store.py`.
 
 Administrator routes (A2): `api/routes/api_administrator.py` (`/api/v1/admin/users`, `.../users/{id}/disable`,
-`.../users/{id}/grants/revoke`, `.../level-corrections`, `.../publications`; matrix class HUMAN, 404 unless an
-active Administrator), `PgLevelCorrectionStore.fetch_open_for_tenant`, `_correcting_station(allow_administrator=)`
+`.../users/{id}/grants/revoke`, `.../level-corrections`, `.../publications`; matrix class HUMAN; a signed-in non-Administrator
+gets 404, a disabled or unauthenticated caller 401), `PgLevelCorrectionStore.fetch_open_for_tenant`, `_correcting_station(allow_administrator=)`
 (only the end route sets it) and `_human_forecast(allow_administrator=)` (only withdraw). Must-not-change: add, change,
 preview and publish refuse the Administrator; the writer login, grants and guards are unchanged; no `/admin/` path on
 `@public_read` in `Caddyfile.nepal` (refused list in `tests/unit/deploy/test_compose_nepal_cloud.py`); revoke and

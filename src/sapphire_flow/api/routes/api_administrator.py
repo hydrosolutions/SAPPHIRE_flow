@@ -101,6 +101,9 @@ class AdminPublicationEvent(BaseModel):
     sequence: int
     event_type: Literal["published", "replaced", "withdrawn"]
     withdrawn: bool
+    current_selection_version: int | None
+    """The key's selection version now: what a withdrawal must send as
+    `expected_selection_version` (the decision's own version can be stale)."""
     decision: PublicationDecisionResponse
 
 
@@ -230,12 +233,17 @@ def publications(
         limit=limit,
         tenant_ids=frozenset({principal.tenant_id}),
     )
+    versions = {
+        key: None if (sel := pub.fetch_selection(key)) is None else sel.version
+        for key in {e.decision.key for e in events}
+    }
     return AdminPublicationPage(
         items=[
             AdminPublicationEvent(
                 sequence=e.sequence,
                 event_type=e.event_type.value,
                 withdrawn=e.withdrawal_state is WithdrawalState.WITHDRAWN,
+                current_selection_version=versions[e.decision.key],
                 decision=decision_response(e.decision),
             )
             for e in events

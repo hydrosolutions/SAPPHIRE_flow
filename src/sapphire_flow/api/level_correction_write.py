@@ -9,7 +9,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from sapphire_flow.api.level_correction_records import LevelCorrectionRecord
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
@@ -93,6 +93,13 @@ class EndCorrectionRequest(BaseModel):
 
     valid_to: AwareDatetime
     reason: str = Field(min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def _nonblank_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("an end reason is required")
+        return value.strip()
 
 
 class ChangeResult(BaseModel):

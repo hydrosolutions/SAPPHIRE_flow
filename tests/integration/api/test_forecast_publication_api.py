@@ -404,3 +404,43 @@ class TestAdministratorPublicationRoutes:
             app.dependency_overrides.clear()
         assert withdrawn.status_code == 404
         assert listed.status_code == 503
+
+    def test_a_replaced_forecast_is_withdrawn_with_the_current_selection_version(
+        self, db_connection: sa.Connection
+    ) -> None:
+        pub, human, forecast_a, station_id = _seed(db_connection)
+        forecast_b = _add_candidate(db_connection, station_id)
+        _publish(pub, human, forecast_a)
+        _publish(
+            pub,
+            human,
+            forecast_b,
+            expected_selection_version=1,
+            idempotency_key="second",
+        )
+        admin = self._admin(db_connection)
+        body = {
+            "reason_code": "data_error",
+            "reason_text": "wrong input",
+            "idempotency_key": "old",
+        }
+        url = f"/api/v1/review/forecasts/{forecast_a}/withdraw"
+        try:
+            with self._client(db_connection, pub, admin) as client:
+                rows = {
+                    r["decision"]["forecast_id"]: r
+                    for r in client.get("/api/v1/admin/publications").json()["items"]
+                }
+                row = rows[str(forecast_a)]
+                assert row["decision"]["selection_version"] == 1
+                assert row["current_selection_version"] == 2
+                stale = client.post(url, json=body | {"expected_selection_version": 1})
+                assert stale.status_code == 409
+                ok = client.post(
+                    url,
+                    json=body
+                    | {"expected_selection_version": row["current_selection_version"]},
+                )
+                assert ok.status_code == 200, ok.text
+        finally:
+            app.dependency_overrides.clear()
