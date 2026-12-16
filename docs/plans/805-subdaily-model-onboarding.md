@@ -1,5 +1,5 @@
 ---
-status: READY   # Track B (B0-B4) READY since 2026-12-12. Track A: READY for PRs A2a, A2b, A3, A8a (set by the orchestrator 2026-12-15) and, since 2026-12-16, A4a, A4b, A5a, A5c, A1, A6, A7 (see below) after the independent Track A review (final text commit 4dad7ec4a; D5 must be answered by the owner before A8a merges). A2a, A2b, A8a merged. D2/D3/D4/D5/D7 all decided yes 2026-12-15/16. After two further independent reviews (final reviewed text bdd18d482, 2026-12-16) set READY by the orchestrator 2026-12-16: A4a, A4b, A5a, A5c, A1, A6, A7, and, after the A2c/A5b/A9 review plus its diff-only re-read (final text after commit 3ceb3e3f9 plus three verbatim wording fixes), A2c, A5b, A9. A3 and A4a are merged
+status: READY   # A10 and A5d (added 2026-12-16 after the first manual Track A run) are DRAFT and NOT READY-scoped until independently reviewed; A5c and A7 are re-gated on them. Track B (B0-B4) READY since 2026-12-12. Track A: READY for PRs A2a, A2b, A3, A8a (set by the orchestrator 2026-12-15) and, since 2026-12-16, A4a, A4b, A5a, A5c, A1, A6, A7 (see below) after the independent Track A review (final text commit 4dad7ec4a; D5 must be answered by the owner before A8a merges). A2a, A2b, A8a merged. D2/D3/D4/D5/D7 all decided yes 2026-12-15/16. After two further independent reviews (final reviewed text bdd18d482, 2026-12-16) set READY by the orchestrator 2026-12-16: A4a, A4b, A5a, A5c, A1, A6, A7, and, after the A2c/A5b/A9 review plus its diff-only re-read (final text after commit 3ceb3e3f9 plus three verbatim wording fixes), A2c, A5b, A9. A3 and A4a are merged
 created: 2026-12-12
 plan: 805
 title: Run the sub-daily model `cmal_global_subdaily_PT` as an evaluation-only shadow model on the Swiss gauges
@@ -85,6 +85,15 @@ Each failure is stored as a failed attempt with a reason code (`past_discharge`,
 `statics`, `late_icon_cycle`) and counted on the scoreboard (A8). A late or missing ICON cycle is a recorded
 failure, not a silent skip (Plan 800 M5). `max_nan` is a SAP3 pre-predict gate only; shape/length shortfalls
 are the model's responsibility.
+
+**Amendment, owner decision 2026-12-16 (DRAFT until reviewed; see A10).** The first manual Track A run failed every gauge on `past_discharge`:
+the stored live record has holes (our own ingest downtime plus single hours with 4 of 6 readings), and the hard rule above (any absent bucket fails the
+gauge) turns each hole into a failure. The owner decided: (1) the model route must tolerate gaps in one discharge series, up to a bound measured in A10a, with
+NaN passed to the model and no interpolation; (2) holes in the live record are filled from the BAFU open hourly files where those have the hour (real
+measurements, not estimates); (3) a gauge with missing data fails alone, never the other members of its group (already how `run_group_forecast` works:
+each gauge is recorded as unavailable and the loop continues; A10b pins it with a test); (4) Track A is the route to build, Track B stays the evaluation
+source until the D7 switch-over. The ICON-day rule (at most 3 days, flagged `icon_filled_days`) is unchanged, and the M3 comparison rows are still reported
+split by the new `discharge_missing` counts, because filled or NaN-bearing issues are not strictly M3-comparable.
 
 ## Gauges [A+B]
 
@@ -230,6 +239,7 @@ maps. These pass **unchanged** unless named (two `test_register_deployments.py` 
 - **D2 history: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A6.** Load the Plan 802 hourly history into the observation store. *Recommend yes*, with the A6 gates.
 - **D7 switch-over: DECIDED yes by the owner 2026-12-16 (recommendation accepted); was: before A9.** One source per (gauge, issue) on the scoreboard: Track B until the switch date, Track A after;
   the overlap window (7 days) is only an A-versus-B comparison, never counted twice. *Recommend yes.*
+- **D8 gaps: DECIDED by the owner 2026-12-16 (after the first manual Track A run, see A10); DRAFT amendment until reviewed.** Track A is the route to build. The model route tolerates gaps in one discharge series up to a bound measured in A10a (NaN, no interpolation); holes in the live record are filled from BAFU's open hourly files where those have the hour; one gauge's missing data never fails the others of its group. Supersedes the 'never fills' sentence of the gap policy for discharge only; ICON-day rules are unchanged.
 
 #### Tasks (PR order)
 **A2a Types and projection (PR 1, review yes, high risk, ~350 lines + 350 tests).** `adapters/forecast_interface.py`
@@ -362,7 +372,7 @@ key `db/metadata.py:690-697`, with a conflict test); rows flagged `QC_SUSPECT`/`
 (`MODEL_INPUT_QC_STATUSES = QC_PASSED, QC_UNCHECKED`, `input_quality.py:46`; hourly cadence may trip rate-of-change rules built for 10-minute data), so a
 flagged flood peak becomes a `past_discharge` failure: count them per gauge and stop for the owner if more than 0.5 % of rows are flagged;
 2251, 2252, 2206, 2414 excluded.
-**A5c Pre-cron equivalence (ops, after A1, A6 and A5a/A5b deployed).** Not a PR gate. Through the SAP3 path with manual `model_ids` runs (cron
+**A5c Pre-cron equivalence (ops, after A1, A6, A10 and A5a/A5b deployed; first manual run 2026-12-16 19:05 UTC failed every gauge, see A10).** Not a PR gate. Through the SAP3 path with manual `model_ids` runs (cron
 still off), forecasts for the B0 issues at gauges 2009 and 2056 equal the Track B/M3 output within the B0 bounds. Inputs differ **by design** at
 the ten gauges where stored 10-minute readings and the hourly bulk differ by 2 to 20 % (plan line 141): Track B reads 802 files, then the live
 hourly bulk, then stored readings, Track A reads 802 only before each gauge's first live row and the raw readings after. So equivalence is
@@ -370,6 +380,36 @@ asserted only at gauges outside that list, and the 7-day live overlap A versus B
 inspect the row, the failure record, the valid-time convention, Forecast Lab (not `is_primary`). **Readers are tested before the cron is enabled**, not after switch-over:
 the API list (no model filter), Forecast Lab, the network overview (`api/network_overview.py:775-790`, every model of the last 168 h), and
 `extract sap3`. Only then is the cron env var set (this is the activation).
+**A10 Gap tolerance and hourly gap fill (DRAFT, added 2026-12-16 after the first manual run; owner decision in "Policy for gaps"; needs an independent review before READY).**
+Evidence (first manual run, 2026-12-16 19:05 UTC, flow run ddd23ca5, 36 s, 0 forecasts): all gauges failed `past_discharge`. Reproduced read-only with the
+A4b code at gauges 2009, 2056, 2210: 37, 10 and 10 CET days of the 210 had fewer than 23 usable hours (live ingest outages), and one 3 h bin failed at
+all three because one hour (2026-12-16 08:00) had 4 of 6 readings (`MIN_READINGS_PER_HOUR` 5, `_DISCHARGE_3H` min_slots 3, `_DISCHARGE_DAY` min_slots 23).
+Track B passes because it reads the 802 hourly files first (the plan line 137 rule "the 802 value wins in the overlap"); A4b only treats on-the-hour rows
+*before the gauge's first live row* as imported hourly means (`_hourly_discharge`), and A6 loaded only before it.
+- **A10a Sensitivity (ops, no PR, after A3).** Blank parts of the past discharge in the B0/M3 replay inputs and measure what the checkpoint does: (i) scattered single
+  hours (1, 2, 5, 10 % of the 210 days), (ii) one whole missing day, (iii) a 3-day block, (iv) the newest 3 h and 6 h missing. First show the pinned aquacast and the A3
+  shim accept NaN in the discharge columns and return forecasts or a `ModelFailure`, never raise (FI contract; a raise is an A3 fix). Report per scenario the median per-gauge MAE
+  ratio against the unblanked run and the Plan 800 grade. Output: a tolerance proposal (number of missing days, longest run, whether the newest bins must be present) for the owner to
+  accept; proposed acceptance bar: median ratio rises by at most 0.02 and the grade stays A. Reuse `scripts/m3_*.py`; no new kept script.
+- **A10b Tolerant assembly (PR, review yes, ~250 lines + tests; after A10a and A4b).** In `services/subdaily_operational_inputs.py`: replace "any absent discharge bucket
+  fails the gauge" by the A10a bound; absent buckets stay NaN (no interpolation) and the counts (`discharge_missing_days`, `discharge_missing_bins`) travel in
+  `OperationalInputMetadata` and the `SHADOW_ISSUE` detail beside `icon_filled_days`; beyond the bound the gauge fails with `past_discharge` and a message that names the counts.
+  Recognise imported hourly rows by source: an on-the-hour `MANUAL_IMPORT` discharge row is one complete END-stamped hour and wins over a live-derived mean for the same hour
+  (the existing rule for rows before the first live row stays, so the 147,527 A6 rows need no relabelling). Tests: one gauge beyond the bound fails while two others in the
+  same group forecast and the flow completes; scattered gaps within the bound reach the model as NaN, not as values; a gap beyond it fails with the right reason;
+  imported hours are used and win over a live-derived hour; the leakage test and the 12 h cutoff are unchanged; the failure label order stays as in A4b.
+- **A10c Hourly gap fill (PR, review yes, ~350 lines + tests; after A10a).** One new flow `fill-bafu-hourly-gaps` and its deployment (daily cron, the A5a registration pattern), **reusing** the
+  Plan 802 / B1 download, checksum and parse code in `services/bafu_hourly.py` (no new script). For each gauge of the shadow group (member list from the group, not hard-coded) and each hour of the
+  last 210 days plus margin for which the store has fewer than 5 of 6 live readings and no imported row, write one END-stamped hourly row from the file (m3/s), source `MANUAL_IMPORT`,
+  then the existing hourly QC (with the per-station limits already set on the mini). Idempotent through the unique key; dry run by default and a summary record per gauge (hours filled, hours still
+  missing) in the pipeline health record. Gauges 2251, 2252, 2206, 2414 (l/s labelling) are never filled. Tests: stamp convention (the file hour ending at h equals the mean of the readings in (h-1 h, h]) on a fixture;
+  no overwrite of any live row; a rerun writes nothing; a file that fails its checksum writes nothing. Side effects to list in the PR: daily models and QC baselines see these rows in the gap hours
+  (they are measured values on the same stamps; the effect is a fuller daily mean, not a different one), and Forecast Lab, the scoreboard and the Swiss overview ignore `MANUAL_IMPORT` rows by their own source filters.
+  Open for the reviewer: the BAFU current-month file lags the clock (lag not yet measured; Track B's `bafu_hourly_live_refresh.py` already downloads it daily), so the newest hours may be missing for a while and the A10a bound has to cover that.
+- **A10d Backfill and re-run (ops, after A10b and A10c deployed).** Run the flow once for 2026-05-01 onward (dry run first, counts per gauge, orchestrator checks them against the A10a bound), then repeat the manual shadow run (A5c).
+- **A5d Weather scratch space (ops, before A5c; may become a small PR).** The first manual run could not fetch the ICON cycle: the daily run leaves 2.7 GB in the 4 GiB scratch tmpfs, free space 1.3 GB is below
+  `disk_guard_scratch_soft_gb` 1.5 and the fetch is skipped (`nwp_unavailable_runoff_only`), even though the resolved cycle (12Z) is already in the scratch. A scheduled shadow run right after a daily run would hit the same.
+  First measure whether the fetch reuses an existing cycle directory; if the guard fires before the reuse check, fix it there (small PR, review yes); otherwise lower the soft limit in the host overlay (hard limit 0.5 stays) and record the value.
 **A9 Scoreboard and dead-man (PR 9, review yes, ~350 lines + tests).** `extract sap3` already reads stored forecasts
 (`cli/scoreboard.py:149-163`, `services/scoreboard/extract.py:154-181`; q25/q50/q75 are among the seven levels), so new here: a reader of the
 `SHADOW_ISSUE` failures, the D7 merge rule (one source per gauge and issue), and `icon_filled_days` for SAP3 rows (read from the `SHADOW_ISSUE` per-gauge detail,
@@ -395,7 +435,8 @@ switch-over; A7; then the exit gate below. 7. No PR merges with a daily-path tes
   "B": {"B0": [], "B1": ["B0"], "B2": ["B1"], "B3": ["B1", "B2"], "B4": ["B3"]},
   "A": {"A2a": [], "A2b": ["A2a"], "A8a": [], "A3": ["A2b"], "A1": ["A3", "A8a"], "A6": [],
         "A2c": ["A3"], "A4a": [], "A4b": ["A2b", "A2c", "A3", "A4a"], "A5a": ["A3", "A8a"], "A5b": ["A3", "A4b", "A8a"],
-        "A5c": ["A1", "A6", "A5a", "A5b"], "A9": ["A5b"], "A7": ["A9", "A5c"]},
+        "A10a": ["A3"], "A10b": ["A10a", "A4b"], "A10c": ["A10a"], "A10d": ["A10b", "A10c"], "A5d": [],
+        "A5c": ["A1", "A6", "A10d", "A5a", "A5b", "A5d"], "A9": ["A5b"], "A7": ["A9", "A5c"]},
   "after": {"exit": ["A7"], "806": ["exit"]}
 }
 ```
@@ -408,7 +449,7 @@ On the mini, with the model issuing live: at least one stored forecast per issue
 gauge that has complete inputs, for 7 consecutive days, **a forecast row, not a green cycle**; the Plan 804
 scoreboard prints one row for the model against BAFU and persistence on those issues, with sample sizes; the
 failure path is exercised by a real or injected gap (a deleted day of discharge and a withheld ICON cycle),
-showing a failure with its reason and category (the stored `SHADOW_ISSUE` record) and no forecast, never an exception; the A5c reader tests passed before the cron was enabled; the shadow-only tests (A8) pass in CI.
+showing a failure with its reason and category (the stored `SHADOW_ISSUE` record) and no forecast, never an exception; the A5c reader tests passed before the cron was enabled; the shadow-only tests (A8) pass in CI; a gauge whose gaps exceed the A10a bound fails alone with `past_discharge` while the other gauges of the group forecast in the same run.
 
 ## Risks and open decisions (plain language, with recommendation)
 
