@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="SAPPHIRE Flow exercises, tutorials, and a draft readiness checklist for partner agencies.">
+    <meta name="description" content="SAPPHIRE Flow tutorials and worked examples for reading forecasts, from the SAPPHIRE Flow documentation.">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Resources · SAPPHIRE Flow</title>
     <link rel="stylesheet" href="styles.css?v=2">
@@ -59,7 +59,7 @@
           <h2 id="resources-heading">Forecast review and integration examples</h2>
           <ul class="references">
             <li><a href="#issue-time-timeline">Review a forecast when gauge readings arrive late</a></li>
-            <li><a href="#swiss-test-example">Compare daily forecasts and Swiss observations</a></li>
+            <li><a href="#swiss-test-example">Compare a daily forecast with public Swiss observations</a></li>
             <li><a href="forecast-inputs.html#worked-inputs">Inspect the synthetic forecast inputs</a></li>
             <li><a href="technical-reference.html#api-example">Read a forecast detail response</a></li>
           </ul>
@@ -99,42 +99,12 @@
             <a href="forecaster-manual.html">Synthetic forecast chart</a>.</p>
         </section>
 
-        <section id="partner-readiness" aria-labelledby="readiness-heading">
-          <h2 id="readiness-heading">Partner readiness checklist</h2>
-          <p><span class="status">Draft</span> Use this checklist to prepare a trial with
-            forecasting staff, data providers, and the agency responsible for warnings.</p>
-          <dl>
-            <dt>Define the decision and required lead time</dt>
-            <dd>Choose what the forecast should inform, such as increased monitoring.
-              Agree on the quantity, time step, and how early the information must reach
-              the reviewer.</dd>
-            <dt>Confirm data access and ownership</dt>
-            <dd>Identify who supplies and maintains gauge observations, weather forecasts,
-              and catchment attributes. Check coverage, data quality and delivery times.
-              Assign who checks station and collection status and who follows up with the
-              data provider when readings are overdue.
-              <a href="science-models.html#stale-observations">Station status and observation freshness</a>.</dd>
-            <dt>Assign review and support responsibilities</dt>
-            <dd>Identify who monitors forecast delivery, who reviews forecasts and recent
-              model performance, and who maintains staffing and technical support.
-              Confirm that hydrologists can see recent performance at relevant lead times.
-              Agree on what reviewers do when that evidence is sparse, gauge data are
-              stale, or a forecast is missing.
-              <a href="forecaster-manual.html#reviewing-issue">Reviewing a forecast issue</a>.</dd>
-            <dt>Agree on a future warning handoff</dt>
-            <dd>Identify the warning authority and the system that would receive an
-              approved handoff. During testing, practise the review and record the
-              decision within the exercise.
-              <a href="overview.html#warning-review">Forecast review and warning handoff</a>.</dd>
-          </dl>
-        </section>
 
         <section id="swiss-test-example" aria-labelledby="swiss-test-heading">
-          <h2 id="swiss-test-heading">Swiss test example</h2>
-          <p>Our Swiss test deployment uses public observations from the Federal Office
-            for the Environment (FOEN, also known as BAFU). Evaluation of the test
-            forecasts is pending. This walkthrough uses historical FOEN observations
-            and a synthetic forecast made for the exercise.</p>
+          <h2 id="swiss-test-heading">Worked example with public Swiss gauge data</h2>
+          <p>This walkthrough compares a synthetic forecast made for the exercise with
+            historical public observations from the Swiss Federal Office for the
+            Environment (FOEN, also known as BAFU).</p>
           <p>The synthetic forecast is issued at 23:00 UTC on 27 April 2020. Each row
             covers a 24-hour mean. FOEN timestamps mark the start of each window,
             and the example forecasts are valid at the end of that same window.</p>
