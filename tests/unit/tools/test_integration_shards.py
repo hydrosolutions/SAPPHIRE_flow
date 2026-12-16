@@ -737,8 +737,11 @@ class TestCiWorkflowIntegrationMatrix:
         job = _workflow()["jobs"][_AGGREGATE_JOB]
 
         assert "name" not in job
-        assert job["needs"] == [_SHARD_JOB]
-        assert job["if"] == "${{ always() }}"
+        assert job["needs"] == ["scope", _SHARD_JOB]
+        assert (
+            job["if"]
+            == "${{ always() && needs.scope.outputs.docs_site_only != 'true' }}"
+        )
 
     @pytest.mark.parametrize(
         ("result", "expected"),
