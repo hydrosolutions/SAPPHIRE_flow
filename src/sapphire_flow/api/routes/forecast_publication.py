@@ -89,13 +89,17 @@ def _human_forecast(
     stores: dict[str, Any],
     principal: HumanPrincipal,
     permission: HumanPermission,
+    *,
+    allow_administrator: bool = False,
 ) -> Any:
     require_standard_store(stores["forecast_store"])
     forecast = stores["forecast_store"].fetch_forecast(forecast_id)
     if forecast is None:
         raise HTTPException(status_code=404, detail="Forecast not found")
     require_standard_detail(forecast)
-    if not principal.allows(forecast.station_id, permission):
+    if not principal.allows(forecast.station_id, permission) and not (
+        allow_administrator and principal.is_administrator
+    ):
         raise HTTPException(status_code=404, detail="Forecast not found")
     tenant_id = station_tenant_id(stores, forecast.station_id)
     if tenant_id != principal.tenant_id:
@@ -249,7 +253,11 @@ def withdraw_forecast(
     decision_id: PublicationDecisionId = Depends(new_publication_decision_id),
 ) -> PublicationDecisionResponse:
     forecast = _human_forecast(
-        ForecastId(forecast_id), stores, principal, HumanPermission.PUBLISH
+        ForecastId(forecast_id),
+        stores,
+        principal,
+        HumanPermission.PUBLISH,
+        allow_administrator=True,
     )
     require_active_publication(station_tenant_id(stores, forecast.station_id), gate)
     request = WithdrawRequest(

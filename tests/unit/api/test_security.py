@@ -464,6 +464,11 @@ class TestRouteAuthMatrixExhaustive:
         ("GET", "/api/v1/review/forecasts/{forecast_id}"): "HUMAN",
         ("POST", "/api/v1/review/forecasts/{forecast_id}/publish"): "HUMAN",
         ("POST", "/api/v1/review/forecasts/{forecast_id}/withdraw"): "HUMAN",
+        ("GET", "/api/v1/admin/users"): "HUMAN",
+        ("POST", "/api/v1/admin/users/{user_id}/disable"): "HUMAN",
+        ("POST", "/api/v1/admin/users/{user_id}/grants/revoke"): "HUMAN",
+        ("GET", "/api/v1/admin/level-corrections"): "HUMAN",
+        ("GET", "/api/v1/admin/publications"): "HUMAN",
     }
 
     def test_every_mounted_route_matches_the_expected_classification(self) -> None:

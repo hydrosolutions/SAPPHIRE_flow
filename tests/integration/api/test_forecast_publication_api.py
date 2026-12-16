@@ -9,13 +9,14 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from sapphire_flow.api import app
-from sapphire_flow.api.deps import get_stores
+from sapphire_flow.api.deps import get_connection, get_stores
 from sapphire_flow.api.human_auth import require_human_principal
 from sapphire_flow.api.publication_gate import PublicationGate, get_publication_gate
 from sapphire_flow.api.routes.forecast_publication import publication_clock
 from sapphire_flow.api.security import Principal, require_principal
 from sapphire_flow.config.deployment import load_config
 from sapphire_flow.db.metadata import (
+    audit_log,
     forecasts,
     protected_backup_health,
     rejected_forecasts,
@@ -24,12 +25,18 @@ from sapphire_flow.store.forecast_store import PgForecastStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.types.enums import AccessTokenRole
 from sapphire_flow.types.forecast_publication import PublishRequest
-from sapphire_flow.types.human_auth import HumanPermission, StationGrant
-from sapphire_flow.types.ids import AccessTokenId, PublicationDecisionId
+from sapphire_flow.types.human_auth import HumanPermission, HumanPrincipal, StationGrant
+from sapphire_flow.types.ids import (
+    AccessTokenId,
+    PublicationDecisionId,
+    TenantId,
+    UserId,
+)
 from sapphire_flow.types.tenant import DEFAULT_TENANT_ID
 from tests.integration.store.test_forecast_publication_store import (
     _NOW,
     _add_candidate,
+    _publish,
     _seed,
 )
 
@@ -254,3 +261,146 @@ class TestPublicationApiPostgres:
                 assert history.json()["items"][1]["forecast"]["id"] == str(forecast_b)
         finally:
             app.dependency_overrides.clear()
+
+
+class TestAdministratorPublicationRoutes:
+    def _admin(
+        self, connection: sa.Connection, *, tenant_id: TenantId = DEFAULT_TENANT_ID
+    ) -> HumanPrincipal:
+        from uuid import uuid4
+
+        user_id = UserId(uuid4())
+        connection.execute(
+            sa.text(
+                "INSERT INTO users (id, tenant_id, display_name, role) "
+                "VALUES (:i, :t, 'Admin', 'org_admin')"
+            ),
+            {"i": user_id, "t": DEFAULT_TENANT_ID},
+        )
+        return HumanPrincipal(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            grants=frozenset(),
+            is_administrator=True,
+        )
+
+    def _client(
+        self, connection: sa.Connection, pub: object, who: HumanPrincipal
+    ) -> TestClient:
+        stores = {
+            "forecast_store": PgForecastStore(connection),
+            "station_store": PgStationStore(connection),
+            "publication_store": pub,
+        }
+        app.dependency_overrides[get_stores] = lambda: stores
+        app.dependency_overrides[get_connection] = lambda: connection
+        app.dependency_overrides[require_human_principal] = lambda: who
+        app.dependency_overrides[get_publication_gate] = lambda: PublicationGate(
+            active_tenant_ids=frozenset({DEFAULT_TENANT_ID})
+        )
+        app.dependency_overrides[publication_clock] = lambda: lambda: _NOW
+        return TestClient(app)
+
+    def test_administrator_withdraws_without_grant_and_lists_publications(
+        self, db_connection: sa.Connection
+    ) -> None:
+        pub, human, forecast_id, _ = _seed(db_connection)
+        _publish(pub, human, forecast_id)
+        admin = self._admin(db_connection)
+        try:
+            with self._client(db_connection, pub, admin) as client:
+                listed = client.get("/api/v1/admin/publications")
+                assert listed.status_code == 200, listed.text
+                item = listed.json()["items"][0]
+                assert item["decision"]["forecast_id"] == str(forecast_id)
+                assert item["withdrawn"] is False
+                published = client.post(
+                    f"/api/v1/review/forecasts/{forecast_id}/publish",
+                    json={
+                        "expected_forecast_version": 1,
+                        "expected_selection_version": None,
+                        "idempotency_key": "admin-publish",
+                    },
+                )
+                assert published.status_code == 404
+                withdrawn = client.post(
+                    f"/api/v1/review/forecasts/{forecast_id}/withdraw",
+                    json={
+                        "expected_selection_version": item["decision"][
+                            "selection_version"
+                        ],
+                        "reason_code": "data_error",
+                        "reason_text": "wrong input",
+                        "idempotency_key": "admin-withdraw",
+                    },
+                )
+                assert withdrawn.status_code == 200, withdrawn.text
+                after = client.get("/api/v1/admin/publications").json()["items"]
+            assert [e["event_type"] for e in after] == ["published", "withdrawn"]
+            assert after[0]["withdrawn"] is True
+            audit = (
+                db_connection.execute(
+                    sa.select(audit_log).where(
+                        audit_log.c.target_id == withdrawn.json()["id"]
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert audit["actor_id"] == admin.user_id
+            assert audit["detail"]["reason_text"] == "wrong input"
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_non_administrator_without_publish_grant_cannot_withdraw_or_list(
+        self, db_connection: sa.Connection
+    ) -> None:
+        pub, human, forecast_id, station_id = _seed(db_connection)
+        _publish(pub, human, forecast_id)
+        reviewer = HumanPrincipal(
+            user_id=human.user_id,
+            tenant_id=DEFAULT_TENANT_ID,
+            grants=frozenset(
+                {StationGrant(station_id=station_id, permission=HumanPermission.REVIEW)}
+            ),
+        )
+        try:
+            with self._client(db_connection, pub, reviewer) as client:
+                withdrawn = client.post(
+                    f"/api/v1/review/forecasts/{forecast_id}/withdraw",
+                    json={
+                        "expected_selection_version": 1,
+                        "reason_code": "other",
+                        "reason_text": "x",
+                        "idempotency_key": "nope",
+                    },
+                )
+                listed = client.get("/api/v1/admin/publications")
+        finally:
+            app.dependency_overrides.clear()
+        assert (withdrawn.status_code, listed.status_code) == (404, 404)
+
+    def test_administrator_of_another_tenant_cannot_withdraw_or_see_the_list(
+        self, db_connection: sa.Connection
+    ) -> None:
+        from uuid import uuid4
+
+        pub, human, forecast_id, _ = _seed(db_connection)
+        _publish(pub, human, forecast_id)
+        foreign = self._admin(db_connection, tenant_id=TenantId(uuid4()))
+        try:
+            with self._client(db_connection, pub, foreign) as client:
+                withdrawn = client.post(
+                    f"/api/v1/review/forecasts/{forecast_id}/withdraw",
+                    json={
+                        "expected_selection_version": 1,
+                        "reason_code": "other",
+                        "reason_text": "x",
+                        "idempotency_key": "foreign",
+                    },
+                )
+                listed = client.get("/api/v1/admin/publications")
+        finally:
+            app.dependency_overrides.clear()
+        assert withdrawn.status_code == 404
+        assert listed.status_code == 503
