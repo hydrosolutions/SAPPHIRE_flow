@@ -1,8 +1,9 @@
 ---
-status: DRAFT
+status: READY
 created: 2026-12-16
 related: docs/plans/2026-12-09-local-human-sign-in.md, docs/plans/2026-12-10-level-correction-stage2.md, docs/runbooks/sign-in-operations.md, docs/standards/security.md, docs/standards/cicd.md
 scope: An Administrator permission for people who are not the owner (in-app revoke and undo, host runbook for backup recovery). Needed before sign-in M5 activation on the Nepal cloud host (Infomaniak). Plan only; nothing here is implemented.
+ready_scope: A1-A4 as written, with in-app revoke, disable, end-correction and withdraw (owner decision 2026-12-16). READY set by the orchestrator after independent review of commit 00abf8a62 (READY-WORTHY). Owner decisions 2-6 below still carry the stated recommendations until answered; A1 changes grant authorization and needs one Claude review plus owner approval.
 ---
 
 # Administrator permission (undo, revoke, recover)
