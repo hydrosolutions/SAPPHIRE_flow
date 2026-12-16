@@ -24,12 +24,16 @@ without discarding healthy stations. Only total inbound failure becomes
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from typing import Final
 
 from sapphire_flow.exceptions import ConfigurationError
 
 # km² * mm/day -> m³/s. Exact: (1e6 m²/km²) * (1e-3 m/mm) / (86400 s/day) == 1/86.4.
 _MM_DAY_KM2_TO_M3_S: Final[float] = 1e6 * 1e-3 / 86400.0
+# km² * mm -> m³ (the numerator of the same conversion, for any step length).
+_MM_KM2_TO_M3: Final[float] = 1e6 * 1e-3
+_DAY: Final[timedelta] = timedelta(days=1)
 
 
 class AreaConversionError(ConfigurationError):
@@ -57,11 +61,33 @@ def _require_area(area_km2: object, *, station: str) -> float:
     return float(area_km2)
 
 
+def _m3_s_per_mm_km2(step: timedelta) -> float:
+    """m³/s per (mm per ``step`` x km²). Exact; a day gives ``1/86.4`` bit-for-bit
+    (Plan 805 A3: a 3 h step gives ``1/10.8``)."""
+    if step.total_seconds() <= 0:
+        raise ConfigurationError(f"step must be positive, got {step}")
+    return _MM_DAY_KM2_TO_M3_S if step == _DAY else _MM_KM2_TO_M3 / step.total_seconds()
+
+
+def mm_per_step_to_m3_per_s(
+    value: float, *, area_km2: float, station: str, step: timedelta
+) -> float:
+    """A depth per model step (mm per ``step``) -> SAP3's canonical `m³/s`."""
+    return value * _require_area(area_km2, station=station) * _m3_s_per_mm_km2(step)
+
+
+def m3_per_s_to_mm_per_step(
+    value: float, *, area_km2: float, station: str, step: timedelta
+) -> float:
+    """SAP3's canonical `m³/s` -> a depth per model step (mm per ``step``)."""
+    return value / (_require_area(area_km2, station=station) * _m3_s_per_mm_km2(step))
+
+
 def mm_per_day_to_m3_per_s(value: float, *, area_km2: float, station: str) -> float:
     """aquacast's declared discharge unit -> SAP3's canonical `m³/s`."""
-    return value * _require_area(area_km2, station=station) * _MM_DAY_KM2_TO_M3_S
+    return mm_per_step_to_m3_per_s(value, area_km2=area_km2, station=station, step=_DAY)
 
 
 def m3_per_s_to_mm_per_day(value: float, *, area_km2: float, station: str) -> float:
     """SAP3's canonical `m³/s` -> aquacast's declared discharge unit."""
-    return value / (_require_area(area_km2, station=station) * _MM_DAY_KM2_TO_M3_S)
+    return m3_per_s_to_mm_per_step(value, area_km2=area_km2, station=station, step=_DAY)

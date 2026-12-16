@@ -305,6 +305,36 @@ once, retain inner total failures, and add explicit no-data `FAILURE` entries wi
 variable requiring conversion. Training/retraining remain strict and never silently
 train on a reduced station set. Other configuration/programming errors propagate.
 
+**Sub-daily shim (Plan 805 A3, `cmal_global_subdaily_pt`, evaluation only).**
+`CmalGlobalSubdailyPT` (`NO_EVENT_INFORMATION`, `SUB_DAILY = True`) is the only shim
+that lifts the Plan 181 D1 non-daily refusal; every other class still refuses a
+non-daily step. Units are per branch step: aquacast declares discharge/precipitation
+as `mm` per model step on the 3-hourly branch and `mm/day` on the daily one, so
+discharge converts with `step` (`_units.mm_per_step_to_m3_per_s`; 3 h is
+`area / 10.8`, a day stays bit-identical to the daily functions) and the shim reads
+EVERY `station.dynamic` step. The shim declares `ensemble_mode = ENSEMBLE` on the
+future legs of BOTH branches and quantiles as the only representation. **Where the
+21 members are split:** in the shim, not in `services/ensemble_fanout.py` (the fan-out
+runs only on the station path and only over the primary `future_dynamic`; this model is
+GROUP-scoped). Future series arrive member-suffixed (`precipitation_0..20`, the daily
+leg too, as M3 fed each member its own daily future); a bare column is shared by every
+member. Each member becomes a pseudo-station `<gauge>|<member>` of ONE inner call, the
+inner is asked for M3's 99 dense levels (`INFERENCE_QUANTILE_LEVELS`, held in code so
+the yaml bytes and `config_hash` stay the checkpoint's), and the members are pooled
+equal-weight (`np.quantile` over the member x level points, the same computation as
+`scripts/m3_core.pool_member_quantiles`) into the seven levels
+`{0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95}` in m3/s. A station with ragged member sets, a
+member the model did not answer, or a bad area gets a `FAILURE` entry
+(`DATA_AVAILABILITY`), never a pooling over fewer members; a non-finite pooled quantile (any member) likewise; no usable station is a
+returned `ModelFailure`. `train`/`retrain` raise `UnsupportedModelRequirementError` (Plan 806). ⚠️ The adapter does NOT yet deliver member-suffixed columns
+for a GROUP model (`_frame_with_column` wants the bare name) and FI does not define the
+`ensemble_mode = ENSEMBLE` data layout: the delivery side belongs to A4/A5. ⚠️ The
+packaged `cmal_global_subdaily_pt.yaml` is the checkpoint's own `config.yaml`, byte for byte
+(SHA-256 `1c5a5ff2...dc25`, copied from the frozen M3 model dir); the import's
+`expected_config_hash` is that digest. Never edit it (the hash would change).
+Run `tests/unit/models/test_aquacast_{subdaily_shim,shim,shim_translation,units}.py`
+(the `TestCmalGlobalSubdailyPT` class needs the `aquacast` extra).
+
 FI time-grid declarations survive shim conversion: preserve each requirement's
 anchor and the delivered ModelInputs grid, including when invalid-area members
 are removed. Unit conversion must not change period starts or lose their meaning.

@@ -1,0 +1,295 @@
+name: global_subdaily_cmal_PT
+output_dir: experiments/global/subdaily/cmal_global_subdaily_PT
+seed: 42
+resolutions:
+- daily
+- hourly
+supervised:
+- hourly
+window:
+  lookback_days: 210
+  forecast_days: 4
+  lookback_hours: 168
+  forecast_hours: 72
+  issue_hours:
+  - 0
+  - 6
+  - 12
+  - 18
+aggregation:
+  hourly: 3h
+daily:
+  targets:
+  - discharge
+  is_target_in_past: true
+  past_dynamic:
+  - discharge
+  future_dynamic:
+  - precipitation
+  - mean_temperature
+hourly:
+  targets:
+  - discharge
+  is_target_in_past: true
+  past_dynamic:
+  - discharge
+  future_dynamic:
+  - precipitation
+  - mean_temperature
+static_features:
+- area
+- slope
+- stream_gradient
+- lake_fraction
+- air_temperature
+- precip_annual
+- pet_annual
+- aet_annual
+- aridity_index
+- climate_moisture_index
+- snow_cover
+- snow_cover_max
+- glacier_fraction
+- cropland_fraction
+- pasture_fraction
+- clay_fraction
+- silt_fraction
+- sand_fraction
+- soil_organic_carbon
+- soil_water_content
+- karst_fraction
+- irrigated_fraction
+- p_mean
+- frac_snow
+- high_prec_freq
+- high_prec_dur
+- low_prec_freq
+- low_prec_dur
+- glc_pc_s01
+- glc_pc_s02
+- glc_pc_s03
+- glc_pc_s04
+- glc_pc_s05
+- glc_pc_s06
+- glc_pc_s07
+- glc_pc_s08
+- glc_pc_s09
+- glc_pc_s10
+- glc_pc_s11
+- glc_pc_s12
+- glc_pc_s13
+- glc_pc_s14
+- glc_pc_s15
+- glc_pc_s16
+- glc_pc_s17
+- glc_pc_s18
+- glc_pc_s19
+- glc_pc_s20
+- glc_pc_s21
+- glc_pc_s22
+model:
+  type: mtslstm
+  hidden_size: 512
+  dropout_token: 0.0
+  dropout_backbone: 0.4
+  backbone:
+    type: lstm
+    num_layers: 1
+    dropout: 0.0
+  hidden_size_daily: 512
+  hidden_size_subdaily: 256
+  tokenizer:
+    type: factored
+    static:
+      network: mlp
+      hidden_dims:
+      - 64
+      - 64
+      - 20
+      activation:
+      - tanh
+      - tanh
+      - linear
+      dropout: 0.3
+    dynamic:
+      network: identity
+  daily_encoder:
+    checkpoint: experiments/global_train/daily/cmal_pool_PT/checkpoints/last.pt
+    embed_dim: 16
+    static_from_encoder: true
+  transfer:
+    hidden:
+      hidden_dims:
+      - 256
+      activation:
+      - linear
+    cell:
+      hidden_dims:
+      - 256
+      activation:
+      - linear
+    static:
+      hidden_dims:
+      - 32
+      - 16
+      activation:
+      - tanh
+      - linear
+      dropout: 0.2
+    daily_embed:
+      hidden_dims:
+      - 128
+      - 32
+      activation:
+      - tanh
+      - linear
+      dropout: 0.2
+  head:
+    type: cmal
+    num_components: 3
+data:
+  data_root: ../workspace/data
+  regions:
+  - camelsh
+  - lamah
+  region_configs:
+    camelsh: configs/regions/camelsh.yaml
+    lamah: configs/regions/lamah.yaml
+  basins_files:
+    train: configs/basins/global_subdaily/global_subdaily_train.txt
+    val: configs/basins/global_subdaily/global_subdaily_val.txt
+    test: configs/basins/global_subdaily/global_subdaily_test.txt
+  splits:
+    val:
+    - '2005-01-01'
+    - '2009-12-31'
+    train:
+    - '2010-01-01'
+    - '2019-12-31'
+    test:
+    - '2020-01-01'
+    - '2024-12-31'
+    regions:
+      camelsh:
+        val:
+        - '2005-01-01'
+        - '2009-12-31'
+        train:
+        - '2010-01-01'
+        - '2019-12-31'
+        test:
+        - '2020-01-01'
+        - '2024-12-31'
+      lamah:
+        val:
+        - '1998-01-01'
+        - '2002-12-31'
+        train:
+        - '2003-01-01'
+        - '2012-12-31'
+        test:
+        - '2013-01-01'
+        - '2017-12-31'
+  batch_size: 1024
+  num_workers: 2
+  stride: 1
+  validator_daily:
+    validation_mode: drop_input_nan_target_forecast
+  validator_hourly:
+    validation_mode: drop_input_nan_target_forecast
+  coherent_masking: true
+  augmentations:
+  - feature: discharge
+    resolution: daily
+    p_channel: 0.3
+    p_random: 0.2
+    element_probability: 0.3
+  - feature: discharge
+    resolution: hourly
+    p_channel: 0.3
+    p_random: 0.2
+    element_probability: 0.3
+training:
+  max_epochs: 45
+  check_val_every_n_epoch: 2
+  precision: bf16-mixed
+  optimizer:
+    optimizer:
+      type: adamw
+      lr: 0.0005
+      weight_decay: 1e-4
+      scheduler:
+        type: reduce_on_plateau
+        patience: 2
+        factor: 0.5
+        monitor: val_loss
+  loss:
+    function: cmal_nll
+    weights:
+      hourly: 1.0
+  early_stopping:
+    enabled: true
+    monitor:
+    - val_loss
+    - val_nse_median
+    mode:
+    - min
+    - max
+    min_delta:
+    - 0.05
+    - 0.003
+    patience: 4
+  progress_bar: true
+  verbose_validation_every_n: 1
+  augmentations:
+    target_noise:
+      enabled: true
+      sigma: 0.01
+      sigma_abs: 0.0001
+  max_grad_steps_per_epoch: 2048
+inference:
+  strategy:
+    kind: point
+  n_aleatoric: 200          # matches the donor; 1000 is pure compute at 24 steps x 2 issue hours
+  # The writer's default of 2 is sized for daily mm/DAY. Sub-daily discharge is mm/HOUR -- ~24x
+  # smaller -- so 0.01 steps quantize a 0.01 mm/h basin to 11 distinct values (90% of consecutive
+  # steps identical: visibly square hydrographs, and NSE/CRPS scored on the staircase).
+  round_decimals: 5
+  # Every issue cycle of every day: at h=1 that is a point every 6h, so the hydrographs are
+  # continuous rather than sampled every 3rd day. ~3x the prediction cost.
+  stride: 1
+  quantile_levels:
+  - 0.05
+  - 0.1
+  - 0.25
+  - 0.5
+  - 0.75
+  - 0.9
+  - 0.95
+evaluation:
+  forecast_type: probabilistic
+  metrics:
+  - nse
+  - kge
+  - persistence_index
+  - coverage_50
+  - coverage_80
+  - coverage_90
+  - crps
+  # per-timestep flood classification + matched-peak event metrics (two different event bases --
+  # never cross-check their n_samples)
+  - precision
+  - recall
+  - f1
+  - mae_flood
+  - pod
+  - far
+  - csi
+  - peak_timing_error
+  - peak_magnitude_error
+  # defaults are in *steps* and assume 1h steps; this branch is 3-hourly, so 24h separation is
+  # 8 steps and a 6h matching tolerance is 2 steps.
+  event_min_sep:
+    hourly: 8
+  event_tolerance:
+    hourly: 2

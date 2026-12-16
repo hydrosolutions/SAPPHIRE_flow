@@ -42,11 +42,13 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import importlib
+import re
 from datetime import timedelta
 from importlib import resources
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, ClassVar, Final, TypeVar
 
+import numpy as np
 import polars as pl
 import structlog
 from forecast_interface import (
@@ -54,6 +56,7 @@ from forecast_interface import (
     DeterministicData,
     DynamicInputs,
     DynamicInputSpec,
+    EnsembleMode,
     EpistemicUncertaintyData,
     FailureCause,
     ForecastFlag,
@@ -63,6 +66,7 @@ from forecast_interface import (
     ModelInputs,
     ModelOutput,
     ModelSuccess,
+    OutputRepresentation,
     QuantileData,
     SpatialInputs,
     SpatialInputSpec,
@@ -73,11 +77,15 @@ from forecast_interface import (
     VariableStatus,
 )
 
-from sapphire_flow.exceptions import ConfigurationError, ModelOutputError
+from sapphire_flow.exceptions import (
+    ConfigurationError,
+    ModelOutputError,
+    UnsupportedModelRequirementError,
+)
 from sapphire_flow.models.aquacast._units import (
     AreaConversionError,
-    m3_per_s_to_mm_per_day,
-    mm_per_day_to_m3_per_s,
+    m3_per_s_to_mm_per_step,
+    mm_per_step_to_m3_per_s,
 )
 from sapphire_flow.types.enums import AlertEligibility, ModelTier, StaticNaming
 
@@ -113,6 +121,10 @@ CANONICAL_TO_AQUACAST_NAME: Final[dict[str, str]] = {
 _DISCHARGE: Final[str] = "discharge"
 _PRECIPITATION: Final[str] = "precipitation"
 _DAILY_STEP: Final[timedelta] = timedelta(days=1)
+# aquacast declares a discharge depth either per day (`mm/day`, a daily branch) or per
+# model step (`mm`, a sub-daily branch). Both are a depth over the branch's own step, so
+# the conversion to `m³/s` is the same formula with that step (Plan 805 A3).
+_DEPTH_PER_STEP_UNITS: Final[frozenset[Unit]] = frozenset({Unit.MM_PER_DAY, Unit.MM})
 
 
 def _config_path(filename: str) -> Path:
@@ -131,7 +143,7 @@ def _config_path(filename: str) -> Path:
 
 
 def _translate_target_unit(name: str, unit: Unit) -> Unit:
-    if name == _DISCHARGE and unit is Unit.MM_PER_DAY:
+    if name == _DISCHARGE and unit in _DEPTH_PER_STEP_UNITS:
         return Unit.M3_PER_S
     return unit
 
@@ -151,7 +163,7 @@ def _translate_declared_unit(name: str, unit: Unit, *, time_step: timedelta) -> 
     out of step with. *(Independent review 2026-09-22 corrected an earlier note
     that named this function as "kept for the target path".)*
     """
-    if name == _DISCHARGE and unit is Unit.MM_PER_DAY:
+    if name == _DISCHARGE and unit in _DEPTH_PER_STEP_UNITS:
         return Unit.M3_PER_S
     if name == _PRECIPITATION and unit is Unit.MM_PER_DAY:
         if time_step != _DAILY_STEP:
@@ -208,7 +220,7 @@ def _translate_declared_aggregation(
         return aggregation
     if (
         name == _DISCHARGE
-        and unit is Unit.MM_PER_DAY
+        and unit in _DEPTH_PER_STEP_UNITS
         and translated_unit is Unit.M3_PER_S
     ):
         return AggregationMethod.MEAN
@@ -314,18 +326,31 @@ def _scale_columns(
     return frame.with_columns((pl.col(c) * factor).alias(c) for c in columns)
 
 
-def _discharge_scale(*, area_km2: object, station: str, to_aquacast: bool) -> float:
+def _discharge_scale(
+    *, area_km2: object, station: str, to_aquacast: bool, step: timedelta
+) -> float:
     """Multiplicative factor for ONE discharge value, in the requested direction.
 
     Delegates entirely to `_units.py`'s validated, tested conversion — computed
     against 1.0 so the returned number IS the scale factor. `area_km2` is `object`
     because it comes straight off `StationInputs.static` (`int | float | str`); the
     narrowing to a real `float` (or the D3 "raise, naming the station" failure) is
-    `_units.py`'s job, not this call site's.
+    `_units.py`'s job, not this call site's. `step` is the branch's own step (a day, or
+    3 h for the sub-daily branch: mm per 3 h = m³/s x 10.8 / area_km2).
     """
     if to_aquacast:
-        return m3_per_s_to_mm_per_day(1.0, area_km2=area_km2, station=station)  # type: ignore[arg-type]
-    return mm_per_day_to_m3_per_s(1.0, area_km2=area_km2, station=station)  # type: ignore[arg-type]
+        return m3_per_s_to_mm_per_step(
+            1.0,
+            area_km2=area_km2,  # type: ignore[arg-type]
+            station=station,
+            step=step,
+        )
+    return mm_per_step_to_m3_per_s(
+        1.0,
+        area_km2=area_km2,  # type: ignore[arg-type]
+        station=station,
+        step=step,
+    )
 
 
 def _aquacast_value_and_unit(
@@ -337,27 +362,43 @@ def _aquacast_value_and_unit(
     area_km2: object,
     station: str,
     time_step: timedelta,
+    sub_daily: bool,
 ) -> tuple[Unit, pl.DataFrame]:
     """canonical -> aquacast, for ONE declared (name, unit, data) triple.
 
     Mirrors `_translate_declared_unit`'s D1 daily-step guard: the precipitation
     `mm` -> `mm/day` relabel is numerically identical to the aquacast unit ONLY at a
-    daily step, so this data path must refuse a non-daily step exactly like the
-    declaration path does, rather than silently mislabeling by up to 8x.
+    daily step, so a model that declares daily units only (``sub_daily`` false) must
+    refuse a non-daily step exactly like the declaration path does, rather than
+    silently mislabeling by up to 8x. A sub-daily model (Plan 805 A3) declares `mm`
+    per step on its sub-daily branch, so there precipitation needs no relabel and
+    discharge is converted over that branch's own step.
     """
-    if name == _DISCHARGE and unit is Unit.M3_PER_S:
-        factor = _discharge_scale(area_km2=area_km2, station=station, to_aquacast=True)
-        return Unit.MM_PER_DAY, _scale_columns(
-            data, columns=value_columns, factor=factor
-        )
-    if name == _PRECIPITATION and unit is Unit.MM:
-        if time_step != _DAILY_STEP:
-            raise ConfigurationError(
-                f"cannot relabel {_PRECIPITATION!r} {unit.value!r} as "
-                f"{Unit.MM_PER_DAY.value!r} at time_step {time_step}: mm over a "
-                "non-daily step is not mm/day (Plan 181 D1)"
+    if time_step == _DAILY_STEP:
+        if name == _DISCHARGE and unit is Unit.M3_PER_S:
+            factor = _discharge_scale(
+                area_km2=area_km2, station=station, to_aquacast=True, step=time_step
             )
-        return Unit.MM_PER_DAY, data
+            return Unit.MM_PER_DAY, _scale_columns(
+                data, columns=value_columns, factor=factor
+            )
+        if name == _PRECIPITATION and unit is Unit.MM:
+            return Unit.MM_PER_DAY, data
+        return unit, data
+    if not sub_daily and (
+        (name == _DISCHARGE and unit is Unit.M3_PER_S)
+        or (name == _PRECIPITATION and unit is Unit.MM)
+    ):
+        raise ConfigurationError(
+            f"cannot translate {name!r} {unit.value!r} at time_step {time_step}: "
+            "this model declares daily units only, and mm over a non-daily step "
+            "is not mm/day (Plan 181 D1)"
+        )
+    if name == _DISCHARGE and unit is Unit.M3_PER_S:
+        factor = _discharge_scale(
+            area_km2=area_km2, station=station, to_aquacast=True, step=time_step
+        )
+        return Unit.MM, _scale_columns(data, columns=value_columns, factor=factor)
     return unit, data
 
 
@@ -368,6 +409,7 @@ def _series_inbound(
     area_km2: object,
     station: str,
     time_step: timedelta,
+    sub_daily: bool,
 ) -> tuple[str, InputSeries]:
     aquacast_name = CANONICAL_TO_AQUACAST_NAME.get(name, name)
     value_columns = [
@@ -381,6 +423,7 @@ def _series_inbound(
         area_km2=area_km2,
         station=station,
         time_step=time_step,
+        sub_daily=sub_daily,
     )
     if len(value_columns) == 1 and value_columns[0] != aquacast_name:
         data = data.rename({value_columns[0]: aquacast_name})
@@ -393,11 +436,17 @@ def _translate_data_group(
     area_km2: object,
     station: str,
     time_step: timedelta,
+    sub_daily: bool,
 ) -> dict[str, dict[str, InputSeries]]:
     return {
         product: dict(
             _series_inbound(
-                name, series, area_km2=area_km2, station=station, time_step=time_step
+                name,
+                series,
+                area_km2=area_km2,
+                station=station,
+                time_step=time_step,
+                sub_daily=sub_daily,
             )
             for name, series in variables.items()
         )
@@ -406,7 +455,7 @@ def _translate_data_group(
 
 
 def _to_aquacast_station_inputs(
-    station_key: str, station: StationInputs
+    station_key: str, station: StationInputs, *, sub_daily: bool
 ) -> StationInputs:
     area_km2 = station.static.get("area")
     return StationInputs(
@@ -420,12 +469,14 @@ def _to_aquacast_station_inputs(
                             area_km2=area_km2,
                             station=station_key,
                             time_step=time_step,
+                            sub_daily=sub_daily,
                         ),
                         future_known=_translate_data_group(
                             dyn.future_known,
                             area_km2=area_km2,
                             station=station_key,
                             time_step=time_step,
+                            sub_daily=sub_daily,
                         ),
                     )
                     for rep, dyn in spatial.data.items()
@@ -436,11 +487,13 @@ def _to_aquacast_station_inputs(
     )
 
 
-def _to_aquacast_inputs(inputs: ModelInputs) -> ModelInputs:
+def _to_aquacast_inputs(inputs: ModelInputs, *, sub_daily: bool = False) -> ModelInputs:
     return ModelInputs(
         grid=inputs.grid,
         stations={
-            station_key: _to_aquacast_station_inputs(station_key, station)
+            station_key: _to_aquacast_station_inputs(
+                station_key, station, sub_daily=sub_daily
+            )
             for station_key, station in inputs.stations.items()
         },
     )
@@ -450,12 +503,15 @@ def _inference_inputs(
     inputs: ModelInputs,
     *,
     model_name: str,
+    sub_daily: bool = False,
 ) -> tuple[ModelInputs | None, dict[str, AreaConversionError]]:
     stations: dict[str, StationInputs] = {}
     failures: dict[str, AreaConversionError] = {}
     for key, station in inputs.stations.items():
         try:
-            stations[key] = _to_aquacast_station_inputs(key, station)
+            stations[key] = _to_aquacast_station_inputs(
+                key, station, sub_daily=sub_daily
+            )
         except AreaConversionError as exc:
             failures[key] = exc
             log.warning(
@@ -511,15 +567,20 @@ def _area_for_output_station(inputs: ModelInputs, station_key: str) -> object:
 def _variable_output_outbound(
     name: str, var: VariableOutput, *, area_km2: object, station: str
 ) -> VariableOutput:
-    if name != _DISCHARGE or var.metadata.unit is not Unit.MM_PER_DAY:
+    if name != _DISCHARGE or var.metadata.unit not in _DEPTH_PER_STEP_UNITS:
         return var
+    step = (
+        _DAILY_STEP if var.metadata.unit is Unit.MM_PER_DAY else var.metadata.timedelta
+    )
     metadata = var.metadata.model_copy(update={"unit": Unit.M3_PER_S})
     if var.status is VariableStatus.FAILURE and not any(
         (var.deterministic, var.quantiles, var.trajectories, var.epistemic_uncertainty)
     ):
         return var.model_copy(update={"metadata": metadata})
     try:
-        factor = _discharge_scale(area_km2=area_km2, station=station, to_aquacast=False)
+        factor = _discharge_scale(
+            area_km2=area_km2, station=station, to_aquacast=False, step=step
+        )
     except AreaConversionError:
         return _area_variable_failure(var, name=name)
     return var.model_copy(
@@ -630,6 +691,258 @@ def _area_failure(
     )
 
 
+# ---------------------------------------------------------------------------------
+# Plan 805 A3 — ensemble members: split inbound, pool outbound.
+# ---------------------------------------------------------------------------------
+#
+# The sub-daily checkpoint is a single-trajectory model; SAP3 feeds it 21 ICON members.
+# `services/ensemble_fanout.py` is not on this model's path (it is GROUP-scoped, and the
+# fan-out only runs on the station path), so the split lives here, as in the M3
+# evaluation (`scripts/m3_run_model.py`): every member of every gauge is one
+# pseudo-station `<gauge>|<member>` of ONE inner call, and the dense member quantiles
+# are pooled afterwards with the equal-weight mixture of `scripts/m3_core.py`
+# (`pool_member_quantiles`). Future-known series are member-suffixed
+# (`precipitation_0`, `precipitation_1`, ...) in EVERY branch, the daily one included;
+# a bare column is shared by all members.
+
+# The seven levels SAP3 can store (`ForecastEnsemble.from_quantiles` needs >= 7 spanning
+# 0.05 .. 0.95), a subset of M3's dense grid, so values equal Track B's five levels.
+_POOLED_LEVELS: Final[tuple[float, ...]] = (0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95)
+# What the inner model is asked for: M3's equal-spaced grid (`m3_core.dense_levels`).
+_DENSE_LEVELS: Final[tuple[float, ...]] = tuple(
+    round(float(level), 6) for level in np.linspace(0.01, 0.99, 99)
+)
+_MEMBER_SEPARATOR: Final[str] = "|"
+
+
+class MemberSplitError(ConfigurationError):
+    """A station's ensemble members cannot be told apart (ragged member sets across
+    its future series) — an anticipated per-station INPUT_DATA failure."""
+
+
+def _member_columns(name: str, series: InputSeries) -> dict[int, str]:
+    pattern = re.compile(rf"^{re.escape(name)}_(\d+)$")
+    return {
+        int(match.group(1)): column
+        for column in series.data.columns
+        if (match := pattern.match(column))
+    }
+
+
+def _station_members(station_key: str, station: StationInputs) -> tuple[int, ...]:
+    """The member ids every member-suffixed future series agrees on; ``(0,)`` for a
+    station with no member-suffixed series (one shared trajectory)."""
+    found = {
+        frozenset(ids)
+        for spatial in station.dynamic.values()
+        for dyn in spatial.data.values()
+        for variables in dyn.future_known.values()
+        for name, series in variables.items()
+        if (ids := _member_columns(name, series))
+    }
+    if len(found) > 1:
+        raise MemberSplitError(
+            f"station {station_key!r}: future series carry different ensemble "
+            "member sets"
+        )
+    return tuple(sorted(next(iter(found)))) if found else (0,)
+
+
+def _member_series(name: str, series: InputSeries, member: int) -> InputSeries:
+    columns = _member_columns(name, series)
+    if not columns:
+        return series
+    keep = [c for c in series.data.columns if c in {"datetime", "available_at_us"}]
+    return InputSeries(
+        unit=series.unit, data=series.data.select(*keep, columns[member])
+    )
+
+
+def _member_station(station: StationInputs, member: int) -> StationInputs:
+    return StationInputs(
+        static=station.static,
+        dynamic={
+            step: SpatialInputs(
+                data={
+                    rep: DynamicInputs(
+                        past_known=dyn.past_known,
+                        future_known={
+                            product: {
+                                name: _member_series(name, series, member)
+                                for name, series in variables.items()
+                            }
+                            for product, variables in dyn.future_known.items()
+                        },
+                    )
+                    for rep, dyn in spatial.data.items()
+                }
+            )
+            for step, spatial in station.dynamic.items()
+        },
+    )
+
+
+def _split_members(
+    inputs: ModelInputs,
+) -> tuple[ModelInputs | None, dict[str, tuple[int, ...]], dict[str, str]]:
+    """(pseudo-station inputs, members per station, rejection message per station)."""
+    members: dict[str, tuple[int, ...]] = {}
+    rejected: dict[str, str] = {}
+    for key, station in inputs.stations.items():
+        try:
+            members[key] = _station_members(key, station)
+        except MemberSplitError as exc:
+            rejected[key] = str(exc)
+            log.warning("aquacast.station_excluded", station_key=key, reason="members")
+    stations = {
+        f"{key}{_MEMBER_SEPARATOR}{member}": _member_station(
+            inputs.stations[key], member
+        )
+        for key, ids in members.items()
+        for member in ids
+    }
+    return (
+        ModelInputs(stations=stations, grid=inputs.grid) if stations else None,
+        members,
+        rejected,
+    )
+
+
+def _pool_variable(parts: Sequence[VariableOutput | None]) -> VariableOutput | None:
+    """Equal-weight mixture of the members' dense quantile curves, read at the seven
+    pooled levels. ``None`` unless EVERY member delivered one (no pooling over fewer
+    members than the station had, as `require_all_members` in Track B)."""
+    usable = [
+        part
+        for part in parts
+        if part is not None
+        and part.quantiles is not None
+        and part.status is not VariableStatus.FAILURE
+    ]
+    if not usable or len(usable) != len(parts):
+        return None
+    frames = [part.quantiles.data for part in usable if part.quantiles is not None]
+    first = frames[0]
+    columns = sorted(
+        (c for c in first.columns if c not in _TEMPORAL_COLUMNS), key=float
+    )
+    if any(
+        sorted((c for c in f.columns if c not in _TEMPORAL_COLUMNS), key=float)
+        != columns
+        or not f["datetime"].equals(first["datetime"])
+        for f in frames
+    ):
+        return None
+    stack = np.stack([f.select(columns).to_numpy() for f in frames])
+    members, steps, dense = stack.shape
+    pooled = np.quantile(
+        np.moveaxis(stack, 0, 1).reshape(steps, members * dense),
+        _POOLED_LEVELS,
+        axis=1,
+    ).T
+    if not np.isfinite(pooled).all():
+        return None
+    data = first.select("issue_datetime", "datetime").with_columns(
+        pl.Series(str(level), pooled[:, i]) for i, level in enumerate(_POOLED_LEVELS)
+    )
+    statuses = {part.status for part in usable}
+    return VariableOutput(
+        metadata=usable[0].metadata,
+        quantiles=QuantileData(quantile_levels=list(_POOLED_LEVELS), data=data),
+        flags=frozenset(flag for part in usable for flag in part.flags),
+        status=statuses.pop() if len(statuses) == 1 else VariableStatus.PARTIAL,
+    )
+
+
+def _pool_members(
+    result: ModelSuccess,
+    members: Mapping[str, tuple[int, ...]],
+    rejected: Mapping[str, str],
+    *,
+    model_name: str,
+    issue_datetime: datetime,
+) -> ModelResult:
+    variables = result.output.variables
+    pooled: dict[str, dict[str, VariableOutput]] = {}
+    failed = list(rejected)
+    for key, ids in members.items():
+        per_member = [variables.get(f"{key}{_MEMBER_SEPARATOR}{m}", {}) for m in ids]
+        names = {name for part in per_member for name in part}
+        station_vars = {
+            name: _pool_variable([vars_.get(name) for vars_ in per_member])
+            for name in names
+        }
+        if station_vars and all(v is not None for v in station_vars.values()):
+            pooled[key] = {n: v for n, v in station_vars.items() if v is not None}
+        else:
+            failed.append(key)
+    if not pooled:
+        return ModelFailure(
+            model_name=model_name,
+            issue_datetime=issue_datetime,
+            cause=FailureCause.INPUT_DATA,
+            message=next(
+                iter(rejected.values()), "no station produced a pooled forecast"
+            ),
+        )
+    template = next(iter(pooled.values()))
+    for key in failed:
+        pooled[key] = {
+            name: VariableOutput(
+                metadata=var.metadata.model_copy(),
+                status=VariableStatus.FAILURE,
+                flags=frozenset({ForecastFlag.DATA_AVAILABILITY}),
+            )
+            for name, var in template.items()
+        }
+    return ModelSuccess(
+        output=ModelOutput(
+            model_name=result.output.model_name,
+            issue_datetime=result.output.issue_datetime,
+            variables=pooled,
+        )
+    )
+
+
+def _pooled_requirement(req: InputRequirement) -> InputRequirement:
+    """What the shim declares to SAP3 for the pooled model: ensemble forcing in every
+    branch, and quantiles as the only representation (no single deterministic path)."""
+
+    def ensemble(group: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        return {
+            product: {
+                name: variable.model_copy(
+                    update={"ensemble_mode": EnsembleMode.ENSEMBLE}
+                )
+                for name, variable in variables.items()
+            }
+            for product, variables in group.items()
+        }
+
+    return InputRequirement(
+        targets={
+            name: spec.model_copy(
+                update={"representations": frozenset({OutputRepresentation.QUANTILES})}
+            )
+            for name, spec in req.targets.items()
+        },
+        dynamic={
+            step: SpatialInputSpec(
+                anchor=spatial_spec.anchor,
+                data={
+                    rep: DynamicInputSpec(
+                        past_known=spec.past_known,
+                        future_known=ensemble(spec.future_known),
+                    )
+                    for rep, spec in spatial_spec.data.items()
+                },
+            )
+            for step, spatial_spec in req.dynamic.items()
+        },
+        static=set(req.static),
+    )
+
+
 class AquacastShim:
     """Base for one trained aquacast config.
 
@@ -663,6 +976,15 @@ class AquacastShim:
     # in the vendored yaml, for the same reason as `FINETUNE_STRATEGIES`: the yaml's
     # bytes are `config_hash`. Remove once aquacast makes its collate picklable.
     DATA_NUM_WORKERS: ClassVar[int | None] = 0
+
+    # Plan 805 A3: a model whose requirement has a sub-daily branch (aquacast declares
+    # `mm` per model step there). Daily-only models keep refusing any non-daily step.
+    SUB_DAILY: ClassVar[bool] = False
+
+    # Quantile levels the wrapped model is asked for, held here and not in the vendored
+    # yaml for the same reason as `FINETUNE_STRATEGIES` (the yaml's bytes are
+    # `config_hash`). `None` keeps the yaml's own levels.
+    INFERENCE_QUANTILE_LEVELS: ClassVar[tuple[float, ...] | None] = None
 
     def __init__(
         self,
@@ -731,6 +1053,15 @@ class AquacastShim:
             )
             template = dataclasses.replace(
                 template, config=dataclasses.replace(template.config, data=data)
+            )
+        if cls.INFERENCE_QUANTILE_LEVELS is not None:
+            inference = dataclasses.replace(
+                template.config.inference,
+                quantile_levels=cls.INFERENCE_QUANTILE_LEVELS,
+            )
+            template = dataclasses.replace(
+                template,
+                config=dataclasses.replace(template.config, inference=inference),
             )
         self.deployment_runtime: dict[str, str | int] | None = None
         if deployment is None:
@@ -828,7 +1159,11 @@ class AquacastShim:
                 "promote the result; name the donor artifact or remove the "
                 "`finetune` block"
             )
-        return self._inner.train(_to_aquacast_inputs(inputs), config=config, rng=rng)
+        return self._inner.train(
+            _to_aquacast_inputs(inputs, sub_daily=self.SUB_DAILY),
+            config=config,
+            rng=rng,
+        )
 
     @property
     def supports_warm_start(self) -> bool:
@@ -849,7 +1184,10 @@ class AquacastShim:
         rng: Random,
     ) -> TrainedArtifact:
         return self._inner.retrain(
-            base_artifact, _to_aquacast_inputs(inputs), config=config, rng=rng
+            base_artifact,
+            _to_aquacast_inputs(inputs, sub_daily=self.SUB_DAILY),
+            config=config,
+            rng=rng,
         )
 
     def predict(
@@ -861,7 +1199,7 @@ class AquacastShim:
         rng: Random,
     ) -> ModelResult:
         aquacast_inputs, failures = _inference_inputs(
-            inputs, model_name=self._model_name
+            inputs, model_name=self._model_name, sub_daily=self.SUB_DAILY
         )
         if aquacast_inputs is None:
             return _area_failure(
@@ -912,7 +1250,7 @@ class AquacastShim:
         if not issue_datetimes:
             raise ValueError("hindcast requires at least one issue datetime")
         aquacast_inputs, failures = _inference_inputs(
-            inputs, model_name=self._model_name
+            inputs, model_name=self._model_name, sub_daily=self.SUB_DAILY
         )
         if aquacast_inputs is None:
             return _area_failure(
@@ -990,3 +1328,77 @@ class EngressionNepal(AquacastShim):
     display_name_short = "Engression SE"
     model_tier = ModelTier.SKILL
     alert_eligibility = AlertEligibility.NO_EVENT_INFORMATION
+
+
+_NO_TRAINING: Final[str] = (
+    "training and retraining of the multi-branch sub-daily model are not "
+    "supported: only predict delivers its branches (Plan 806 scope)"
+)
+
+
+class CmalGlobalSubdailyPT(AquacastShim):
+    """`cmal_global_subdaily_PT` — the multi-resolution sub-daily CMAL checkpoint
+    (Plan 805 A3): a 3-hourly branch (56 past steps, 24 future steps) and a daily
+    branch (210 past days, 4 future days), precipitation + temperature, 50 statics,
+    `ArtifactScope.GROUP`.
+
+    Evaluation only: `NO_EVENT_INFORMATION`, like `cmal_small`. The shim splits the
+    ICON members, runs them as pseudo-stations and returns the equal-weight pooled
+    quantiles at seven levels, in m³/s (see the member helpers above).
+    """
+
+    CONFIG_FILENAME = "cmal_global_subdaily_pt.yaml"
+    SUB_DAILY = True
+    INFERENCE_QUANTILE_LEVELS = _DENSE_LEVELS
+    model_tier = ModelTier.SKILL
+    alert_eligibility = AlertEligibility.NO_EVENT_INFORMATION
+
+    @property
+    def input_requirement(self) -> InputRequirement:
+        return _pooled_requirement(super().input_requirement)
+
+    # Same refusal as the adapter's for any multi-branch model (Plan 806 owns
+    # training); raised, since FI's `train` has no failure return.
+    def train(
+        self, inputs: ModelInputs, *, config: Mapping[str, Any], rng: Random
+    ) -> TrainedArtifact:
+        raise UnsupportedModelRequirementError(_NO_TRAINING)
+
+    def retrain(
+        self,
+        base_artifact: TrainedArtifact,
+        inputs: ModelInputs,
+        *,
+        config: Mapping[str, Any],
+        rng: Random,
+    ) -> TrainedArtifact:
+        raise UnsupportedModelRequirementError(_NO_TRAINING)
+
+    def predict(
+        self,
+        artifact: TrainedArtifact,
+        *,
+        inputs: ModelInputs,
+        issue_datetime: datetime,
+        rng: Random,
+    ) -> ModelResult:
+        split, members, rejected = _split_members(inputs)
+        if split is None:
+            return ModelFailure(
+                model_name=self._model_name,
+                issue_datetime=issue_datetime,
+                cause=FailureCause.INPUT_DATA,
+                message=next(iter(rejected.values())),
+            )
+        result = super().predict(
+            artifact, inputs=split, issue_datetime=issue_datetime, rng=rng
+        )
+        if isinstance(result, ModelFailure):
+            return result
+        return _pool_members(
+            result,
+            members,
+            rejected,
+            model_name=self._model_name,
+            issue_datetime=issue_datetime,
+        )

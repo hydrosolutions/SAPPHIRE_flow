@@ -677,3 +677,211 @@ class TestCmalNepalStaticEncoder20261123:
         assert all(
             value.max_nan == 0 for name, value in past.items() if name != "discharge"
         )
+
+
+class TestCmalGlobalSubdailyPT:
+    """Plan 805 A3 — the sub-daily shim against the REAL aquacast package. The pure
+    behaviour (units, member split, pooling) is in `test_aquacast_subdaily_shim.py`.
+
+    The packaged yaml is the checkpoint's own `config.yaml`, byte for byte; every
+    assertion derives the hash from the packaged file. No real checkpoint (weights)
+    is available to this suite: the import tests stub only `deserialize_artifact`.
+    """
+
+    _MODEL_ID = "cmal_global_subdaily_pt"
+
+    @staticmethod
+    def _packaged_yaml() -> bytes:
+        from importlib import resources
+
+        return (
+            resources.files("sapphire_flow.models.aquacast.configs")
+            .joinpath("cmal_global_subdaily_pt.yaml")
+            .read_bytes()
+        )
+
+    def test_constructs_and_hashes_the_packaged_yaml(self) -> None:
+        from sapphire_flow.models.aquacast import CmalGlobalSubdailyPT
+
+        model = CmalGlobalSubdailyPT()
+
+        assert model.config_hash == hashlib.sha256(self._packaged_yaml()).hexdigest()
+        # the checkpoint's own config.yaml (frozen M3 model dir), not a reconstruction
+        assert model.config_hash == (
+            "1c5a5ff27670d7262669719e2cd1674c8ce408164866fb006bf679ead324dc25"
+        )
+        assert model.alert_eligibility is AlertEligibility.NO_EVENT_INFORMATION
+        assert len(model.input_requirement.static) == 50
+
+    def test_asks_the_inner_model_for_the_dense_grid(self) -> None:
+        from sapphire_flow.models.aquacast import CmalGlobalSubdailyPT
+
+        inner = CmalGlobalSubdailyPT()._inner  # noqa: SLF001
+
+        assert len(inner._template.inference.quantile_levels) == 99  # noqa: SLF001
+
+    def test_declares_both_branches_and_projects_the_three_hour_one_as_primary(
+        self,
+    ) -> None:
+        from sapphire_flow.adapters.forecast_interface import ForecastInterfaceAdapter
+        from sapphire_flow.models.aquacast import CmalGlobalSubdailyPT
+        from sapphire_flow.types.enums import EnsembleMode
+
+        adapter = ForecastInterfaceAdapter(CmalGlobalSubdailyPT())
+
+        requirements = adapter.data_requirements
+        assert requirements.supported_time_steps == frozenset({timedelta(hours=3)})
+        assert requirements.ensemble_mode is EnsembleMode.ENSEMBLE
+        assert [b.time_step for b in adapter.secondary_branches] == [timedelta(days=1)]
+
+    def test_is_discovered_under_the_legacy_route(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from sapphire_flow.services.model_registry import discover_models
+
+        monkeypatch.delenv("SAPPHIRE_CONFIG", raising=False)
+
+        assert self._MODEL_ID in discover_models()
+
+    def test_is_discovered_under_the_deployment_owned_route(
+        self, tmp_path: Path
+    ) -> None:
+        from sapphire_flow.config.deployment import parse_deployment_config
+        from sapphire_flow.services.model_registry import (
+            discover_models,
+            installed_aquacast_model_ids,
+        )
+        from sapphire_flow.types.enums import EnsembleMode
+        from sapphire_flow.types.ids import ModelId
+
+        source = self._packaged_yaml()
+        path = tmp_path / "model.yaml"
+        path.write_bytes(source)
+        config = parse_deployment_config(
+            {
+                "max_retention_days": 600,
+                "aquacast_models": {
+                    self._MODEL_ID: {
+                        "config_path": str(path),
+                        "config_sha256": hashlib.sha256(source).hexdigest(),
+                        "runtime": {"device": "cpu", "num_workers": 0},
+                    }
+                },
+            }
+        )
+
+        models = discover_models(config=config)
+
+        aquacast_ids = installed_aquacast_model_ids() & set(models)
+        assert aquacast_ids == {ModelId(self._MODEL_ID)}
+        assert (
+            models[ModelId(self._MODEL_ID)].data_requirements.ensemble_mode
+            is EnsembleMode.ENSEMBLE
+        )
+
+    @pytest.mark.parametrize("route", ["legacy", "deployment"])
+    def test_artifact_imports_through_the_flow_under_both_discovery_routes(
+        self, route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import base64
+        from datetime import UTC, datetime
+        from uuid import UUID, uuid4
+
+        from aquacast.operational.model import AquacastModel
+
+        from sapphire_flow.flows.import_model_artifact import (
+            import_model_artifact_flow,
+        )
+        from sapphire_flow.services.model_import import _InMemoryAuditedWriter
+        from sapphire_flow.types.datetime import ensure_utc
+        from sapphire_flow.types.enums import ArtifactScope, ModelArtifactStatus
+        from sapphire_flow.types.ids import ArtifactId, ModelId, StationGroupId
+        from sapphire_flow.types.station import StationGroup
+        from tests.fakes.fake_stores import (
+            FakeArtifactProvenanceStore,
+            FakeAuditLogStore,
+            FakeModelArtifactStore,
+            FakeModelStore,
+            FakeStationGroupStore,
+            FakeStationStore,
+        )
+
+        source = self._packaged_yaml()
+        digest = hashlib.sha256(source).hexdigest()
+        if route == "deployment":
+            yaml_path = tmp_path / "model.yaml"
+            yaml_path.write_bytes(source)
+            base = tmp_path / "base.toml"
+            base.write_text(
+                "max_retention_days = 600\n"
+                f"[aquacast_models.{self._MODEL_ID}]\n"
+                f'config_path = "{yaml_path}"\nconfig_sha256 = "{digest}"\n'
+                'runtime.device = "cpu"\nruntime.num_workers = 0\n'
+            )
+            monkeypatch.setenv("SAPPHIRE_CONFIG", str(base))
+            monkeypatch.delenv("SAPPHIRE_CONFIG_OVERLAY", raising=False)
+        else:
+            monkeypatch.delenv("SAPPHIRE_CONFIG", raising=False)
+        # The real checkpoint is not available here: only the weights loader is stubbed.
+        monkeypatch.setattr(
+            AquacastModel, "deserialize_artifact", lambda self, raw: {"weights": raw}
+        )
+
+        group_store = FakeStationGroupStore()
+        group = StationGroup(
+            id=StationGroupId(uuid4()),
+            name="subdaily-import-group",
+            station_ids=frozenset(),
+            created_at=ensure_utc(datetime(2026, 12, 1, tzinfo=UTC)),
+        )
+        group_store.store_group(group)
+        artifact_store = FakeModelArtifactStore()
+        provenance_store = FakeArtifactProvenanceStore()
+        model_store = FakeModelStore()
+        audit_log_store = FakeAuditLogStore()
+        flow_stores: dict[str, object] = {
+            "artifact_store": artifact_store,
+            "station_store": FakeStationStore(),
+            "group_store": group_store,
+            "audit_log_store": audit_log_store,
+        }
+        monkeypatch.setenv("DATABASE_URL", "sqlite://")
+        monkeypatch.setattr(
+            "sapphire_flow.flows._db.setup_production_stores",
+            lambda url: (None, flow_stores),  # noqa: ARG005
+        )
+        writer = _InMemoryAuditedWriter(
+            artifact_store=artifact_store,
+            provenance_store=provenance_store,
+            audit_log_store=audit_log_store,
+            model_store=model_store,
+        )
+        monkeypatch.setattr(
+            "sapphire_flow.store.audited_writer.make_audited_writer",
+            lambda conn: writer,  # noqa: ARG005
+        )
+
+        result = import_model_artifact_flow.fn(
+            model_id=self._MODEL_ID,
+            artifact_base64=base64.b64encode(b"checkpoint-bytes").decode(),
+            training_provenance="unknown",
+            trained_at=None,
+            training_period_start=None,
+            training_period_end=None,
+            expected_config_hash=digest,
+            group_id=str(group.id),
+            source_repository="hydrosolutions/aquacast",
+            source_commit="deadbeef",
+        )
+
+        artifact_id = ArtifactId(UUID(result))
+        record = artifact_store.fetch_artifact_record(artifact_id)
+        assert record is not None
+        assert record.status == ModelArtifactStatus.ACTIVE
+        assert record.group_id == group.id
+        provenance = provenance_store.fetch(artifact_id)
+        assert provenance is not None
+        assert provenance.config_hash == digest
+        registered = model_store.fetch_model(ModelId(self._MODEL_ID))
+        assert registered is not None
+        assert registered.artifact_scope == ArtifactScope.GROUP
