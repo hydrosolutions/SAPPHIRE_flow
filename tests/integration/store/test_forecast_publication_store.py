@@ -25,6 +25,7 @@ from sapphire_flow.db.metadata import (
     pipeline_health,
     protected_backup_forecast_proofs,
     protected_backup_health,
+    tenants,
     users,
 )
 from sapphire_flow.store.forecast_publication_store import (
@@ -1104,10 +1105,90 @@ class TestAdministratorWithdraw:
         self, db_connection: sa.Connection
     ) -> None:
         store, forecast_id = self._published(db_connection)
-        admin = self._admin(db_connection, tenant_id=TenantId(uuid4()))
+        other = TenantId(uuid4())
+        db_connection.execute(
+            sa.insert(tenants).values(id=other, code="other-a1", name="Other")
+        )
+        user_id = UserId(uuid4())
+        db_connection.execute(
+            sa.insert(users).values(
+                id=user_id,
+                tenant_id=other,
+                display_name="Other admin",
+                role="org_admin",
+            )
+        )
+        claimed = HumanPrincipal(
+            user_id=user_id,
+            tenant_id=DEFAULT_TENANT_ID,
+            grants=frozenset(),
+            is_administrator=True,
+        )
 
         with pytest.raises(PublicationForbiddenError):
-            self._withdraw(store, admin, forecast_id)
+            self._withdraw(store, claimed, forecast_id)
+
+    def test_override_holds_a_share_lock_on_the_actor_row(
+        self, db_engine: sa.Engine
+    ) -> None:
+        user_id = UserId(uuid4())
+        with db_engine.begin() as setup:
+            setup.execute(
+                sa.insert(users).values(
+                    id=user_id,
+                    tenant_id=DEFAULT_TENANT_ID,
+                    display_name="Lock admin",
+                    role="org_admin",
+                )
+            )
+        principal = HumanPrincipal(
+            user_id=user_id,
+            tenant_id=DEFAULT_TENANT_ID,
+            grants=frozenset(),
+            is_administrator=True,
+        )
+        try:
+            statements: list[str] = []
+            with (
+                db_engine.connect() as holder,
+                db_engine.connect() as other,
+                holder.begin(),
+            ):
+                sa.event.listen(
+                    holder,
+                    "before_cursor_execute",
+                    lambda _c, _cur, stmt, *_a: statements.append(stmt),
+                )
+                PgForecastPublicationStore._authorize(
+                    holder,
+                    principal,
+                    StationId(uuid4()),
+                    DEFAULT_TENANT_ID,
+                    allow_administrator=True,
+                )
+                assert any(
+                    "FOR SHARE" in stmt and "role" in stmt for stmt in statements
+                )
+                with other.begin():
+                    other.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
+                    other.execute(
+                        sa.select(users.c.id)
+                        .where(users.c.id == user_id)
+                        .with_for_update(read=True)
+                    ).all()
+                with (
+                    pytest.raises(DBAPIError, match="lock timeout"),
+                    other.begin(),
+                ):
+                    other.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
+                    other.execute(
+                        sa.update(users)
+                        .where(users.c.id == user_id)
+                        .values(is_active=False)
+                    )
+        finally:
+            with db_engine.begin() as cleanup:
+                cleanup.execute(sa.delete(users).where(users.c.id == user_id))
 
     def test_administrator_cannot_publish(self, db_connection: sa.Connection) -> None:
         store, _, forecast_id, _ = _seed(db_connection)

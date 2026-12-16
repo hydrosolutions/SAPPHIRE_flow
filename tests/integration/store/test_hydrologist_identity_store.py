@@ -527,9 +527,22 @@ class TestAdministratorMarker:
             now=_NOW,
         )
 
-        detail = _audit_rows(db_connection, second)[-1]["detail"]
-        assert detail["operator"] == "owner"
-        assert detail["permission"] == "administrator"
+        granted = _audit_rows(db_connection, second)[-1]
+        revoked = _audit_rows(db_connection, first)[-1]
+        assert granted["event_type"] == "human_grant_changed"
+        assert granted["actor_type"] == "system"
+        assert granted["target_id"] == str(second)
+        assert granted["detail"] == {
+            "operator": "owner",
+            "action": "grant",
+            "permission": "administrator",
+        }
+        assert revoked["target_id"] == str(first)
+        assert revoked["detail"] == {
+            "operator": "owner",
+            "action": "revoke",
+            "permission": "administrator",
+        }
 
     def test_last_active_administrator_cannot_be_revoked_or_disabled(
         self, db_connection: sa.Connection
@@ -660,9 +673,6 @@ class TestAdministratorInApp:
     ) -> None:
         _, target, station = self._setup(db_connection)
         plain = _actor(db_connection, _user(db_connection))
-        plain = HumanPrincipal(
-            user_id=plain.user_id, tenant_id=plain.tenant_id, grants=frozenset()
-        )
         gone_id = _admin(db_connection)
         _admin(db_connection)
         disable_hydrologist(db_connection, user_id=gone_id, operator="o", now=_NOW)
@@ -710,3 +720,111 @@ class TestAdministratorInApp:
                 reason="x",
                 now=_NOW,
             )
+
+    def test_audit_stores_the_stripped_reason(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin, target, _ = self._setup(db_connection)
+
+        disable_hydrologist(
+            db_connection, user_id=target, actor=admin, reason="  left  ", now=_NOW
+        )
+
+        assert _audit_rows(db_connection, target)[-1]["detail"]["reason"] == "left"
+
+    def test_cascade_detail_records_only_what_was_removed(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin = _actor(db_connection, _admin(db_connection))
+        target = _user(db_connection)
+        station = _station(db_connection)
+        store = PgHumanIdentityStore(db_connection)
+        store.grant(target, station, HumanPermission.REVIEW, now=_NOW)
+        store.grant(target, station, HumanPermission.PUBLISH, now=_NOW)
+
+        change_hydrologist_grant(
+            db_connection,
+            user_id=target,
+            station_id=station,
+            permission=HumanPermission.REVIEW,
+            action="revoke",
+            actor=admin,
+            reason="x",
+            now=_NOW,
+        )
+
+        detail = _audit_rows(db_connection, target)[-1]["detail"]
+        assert detail["also_revoked_publish"] == "true"
+        assert detail["also_revoked_correct"] == "false"
+
+    def test_review_only_revoke_claims_no_cascade_and_strips_reason(
+        self, db_connection: sa.Connection
+    ) -> None:
+        admin = _actor(db_connection, _admin(db_connection))
+        target = _user(db_connection)
+        station = _station(db_connection)
+        PgHumanIdentityStore(db_connection).grant(
+            target, station, HumanPermission.REVIEW, now=_NOW
+        )
+
+        change_hydrologist_grant(
+            db_connection,
+            user_id=target,
+            station_id=station,
+            permission=HumanPermission.REVIEW,
+            action="revoke",
+            actor=admin,
+            reason="  done ",
+            now=_NOW,
+        )
+
+        detail = _audit_rows(db_connection, target)[-1]["detail"]
+        assert detail["also_revoked_publish"] == "false"
+        assert detail["also_revoked_correct"] == "false"
+        assert detail["reason"] == "done"
+
+
+class TestAdministratorLocking:
+    def test_actor_share_lock_from_resolution_does_not_block_another_request(
+        self, db_engine: sa.Engine
+    ) -> None:
+        with db_engine.begin() as setup:
+            admin_id = _admin(setup)
+            target_id = _user(setup)
+            other_target_id = _user(setup)
+        try:
+            with (
+                db_engine.connect() as first,
+                db_engine.connect() as second,
+                first.begin(),
+                second.begin(),
+            ):
+                store_a = PgHumanIdentityStore(first)
+                principal = store_a.resolve_principal(
+                    issuer=_ISSUER, subject=f"hydro-{admin_id}"
+                )
+                assert principal is not None
+                second.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+                # same request: resolution then the in-app action
+                store_a.authorize_administrator_action(admin_id, target_id)
+                # a second request by the same actor must not wait on the first
+                PgHumanIdentityStore(second).resolve_principal(
+                    issuer=_ISSUER, subject=f"hydro-{admin_id}"
+                )
+                PgHumanIdentityStore(second).authorize_administrator_action(
+                    admin_id, other_target_id
+                )
+        finally:
+            with db_engine.begin() as cleanup:
+                cleanup.execute(
+                    sa.delete(user_external_identities).where(
+                        user_external_identities.c.user_id.in_(
+                            [admin_id, target_id, other_target_id]
+                        )
+                    )
+                )
+                cleanup.execute(
+                    sa.delete(users).where(
+                        users.c.id.in_([admin_id, target_id, other_target_id])
+                    )
+                )
