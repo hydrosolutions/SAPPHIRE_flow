@@ -5469,7 +5469,9 @@ every daily path keeps `None`. `OperationalInputMetadata.icon_filled_days: int |
 None` carries the number (0 to 3) of newest daily-past days taken from ICON on that
 path only. Plan 805 A10b adds `discharge_missing_days`, `discharge_missing_bins` and
 `discharge_imported_hours` (`int | None = None`, same path only): past discharge
-CET days and 3 h bins left NaN (never filled), and imported hourly means used in the past windows.
+CET days and 3 h bins left NaN (never filled), and the imported hourly end-stamps in
+(earliest past-window start, issue], counted whether or not their bucket then passed
+(this includes the first live hour when a gauge's first live row sits exactly on the hour).
 
 ### Forecast combination service
 

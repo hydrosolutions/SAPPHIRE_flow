@@ -950,7 +950,11 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   `MAX_MISSING_DISCHARGE_DAYS` days (module constants, placeholder 0 and 0 until A10a
   sets them), more is `past_discharge` with the counts in the message; the counts
   travel as `discharge_missing_days`, `discharge_missing_bins`,
-  `discharge_imported_hours` on `OperationalInputMetadata`. Exactly 21 issuing-cycle
+  `discharge_imported_hours` on `OperationalInputMetadata`.
+  `discharge_imported_hours` = the imported hourly end-stamps in (earliest start of
+  the past windows, issue], counted whether or not their bucket then passed; it
+  includes the first live hour when a gauge's first live row sits exactly on the
+  hour, so most early gauge-issues of the A6 era show "with imported". Exactly 21 issuing-cycle
   members as `name_<k>` columns (numeric order) on
   both branches; both past-target
   frames carry Int64 `available_at_us:discharge` = bucket stamp + step (epoch us), on

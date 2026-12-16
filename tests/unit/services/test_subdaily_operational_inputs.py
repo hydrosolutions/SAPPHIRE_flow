@@ -245,6 +245,8 @@ class _World:
     drop_control_cycles: frozenset[UtcDatetime] = frozenset()
     area: float | None = 100.0
     extra_observations: tuple[Observation, ...] = ()
+    # The store orders by timestamp only; rows of one timestamp come in any order.
+    manual_row_last: bool = False
 
     def observations(self) -> list[Observation]:
         imported = [
@@ -259,10 +261,12 @@ class _World:
             )
             if t not in self.drop_discharge
         ]
-        # the real store returns rows ordered by (timestamp, source)
         return sorted(
             [*imported, *readings, *self.extra_observations],
-            key=lambda o: (o.timestamp, o.source.value),
+            key=lambda o: (
+                o.timestamp,
+                (o.source is ObservationSource.MANUAL_IMPORT) == self.manual_row_last,
+            ),
         )
 
     def control(self) -> list[WeatherForecastRecord]:
@@ -722,18 +726,21 @@ def _hour_readings(
 
 
 class TestImportedHoursBeatLiveRows:
-    """Plan 805 A10b: `fetch_observations` orders by (timestamp, source), so the
-    live `measured` row at HH:00 sorts after an imported `manual_import` row."""
+    """Plan 805 A10b: a live `measured` row and an imported `manual_import` row
+    can share an HH:00 stamp in either order; the imported row must win."""
 
     _HOUR_END = _utc(_ISSUE - _HOUR)  # 11:00, the hour (10:00, 11:00]
 
-    def _world(self, *, keep_live: tuple[int, ...]) -> _World:
+    def _world(
+        self, *, keep_live: tuple[int, ...], manual_row_last: bool = False
+    ) -> _World:
         """Live readings of the 11:00 hour kept at `keep_live` minutes before
         the end, plus an imported hourly mean of 12.0 for that hour."""
         sid = StationId(uuid4())
         return _World(
             sid=sid,
             drop_discharge=_hour_readings(self._HOUR_END, keep=keep_live),
+            manual_row_last=manual_row_last,
             extra_observations=(
                 _observation(
                     sid, self._HOUR_END, 12.0, ObservationSource.MANUAL_IMPORT
@@ -745,9 +752,14 @@ class TestImportedHoursBeatLiveRows:
         inputs, _ = _ok(_assemble(world))
         return float(inputs.data.past_targets["discharge"][-1])
 
-    def test_imported_hour_replaces_a_live_mean_with_five_readings(self) -> None:
+    @pytest.mark.parametrize("manual_row_last", [False, True])
+    def test_imported_hour_replaces_a_live_mean_with_five_readings(
+        self, manual_row_last: bool
+    ) -> None:
         # live readings at HH:10..HH:40 and HH:00 (the 11:00 reading): 5 of 6
-        world = self._world(keep_live=(0, 20, 30, 40, 50))
+        world = self._world(
+            keep_live=(0, 20, 30, 40, 50), manual_row_last=manual_row_last
+        )
 
         # bin 09:00-12:00 = hours ending 10, 11, 12 = 6, imported 12, 6
         assert self._last_bin(world) == pytest.approx((6.0 + 12.0 + 6.0) / 3)
@@ -764,6 +776,30 @@ class TestImportedHoursBeatLiveRows:
 
         assert inputs.data.past_targets["discharge"][-1] == pytest.approx(8.0)
         assert metadata.discharge_missing_bins == 0
+
+    @pytest.mark.parametrize("manual_row_last", [False, True])
+    def test_manual_import_beats_a_measured_row_at_the_same_imported_stamp(
+        self, manual_row_last: bool
+    ) -> None:
+        # before the first live reading the default world holds a MEASURED
+        # hourly row (5.0); a MANUAL_IMPORT row (20.0) shares its stamp
+        stamp = _utc(_DAY0 - 3 * _DAY + 5 * _HOUR)
+        sid = StationId(uuid4())
+        world = _World(
+            sid=sid,
+            manual_row_last=manual_row_last,
+            extra_observations=(
+                _observation(sid, stamp, 20.0, ObservationSource.MANUAL_IMPORT),
+            ),
+        )
+
+        inputs, _ = _ok(_assemble(world))
+
+        (branch,) = inputs.data.secondary_dynamic
+        # CET day 11-10: 23 hours of 5.0 and the imported 20.0
+        assert branch.past_targets["discharge"][3] == pytest.approx(
+            (23 * 5.0 + 20.0) / 24
+        )
 
     def test_live_wins_where_no_imported_row_exists(self) -> None:
         assert self._last_bin(_World()) == pytest.approx(6.0)
