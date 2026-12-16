@@ -1,5 +1,5 @@
 ---
-status: READY   # Track B (B0-B4) READY since 2026-12-12. Track A: READY only for PRs A2a, A2b, A3, A8a, set by the orchestrator 2026-12-15 after the independent Track A review (final text commit 4dad7ec4a; D5 must be answered by the owner before A8a merges). A2a, A2b, A8a merged. D2/D3/D4/D5/D7 all decided yes 2026-12-15/16. Track A tasks A4a through A9 were re-reviewed twice on 2026-12-16 (text fixes applied); they stay DRAFT until the orchestrator sets them READY after the review of this exact text
+status: READY   # Track B (B0-B4) READY since 2026-12-12. Track A: READY only for PRs A2a, A2b, A3, A8a, set by the orchestrator 2026-12-15 after the independent Track A review (final text commit 4dad7ec4a; D5 must be answered by the owner before A8a merges). A2a, A2b, A8a merged. D2/D3/D4/D5/D7 all decided yes 2026-12-15/16. After two further independent reviews (final reviewed text bdd18d482, 2026-12-16) set READY by the orchestrator 2026-12-16: A4a, A4b, A5a, A5c, A1, A6, A7 (their text is unchanged since that review). A5b and A9 stay DRAFT: the reviewer's last three small text fixes are applied but no reviewer has re-read the exact text; a diff-only check is due before either is implemented
 created: 2026-12-12
 plan: 805
 title: Run the sub-daily model `cmal_global_subdaily_PT` as an evaluation-only shadow model on the Swiss gauges
@@ -327,8 +327,8 @@ the next cycle publishes (about nominal + 8 h 40, from the 160 to 173 min item l
 not the issue; the shadow run re-fetches the same ICON cycle (double download, safe: `on_conflict_do_nothing`,
 `weather_forecast_store.py:46`). Gate: both cron strings, offset test, Nepal skip test, the cron default is empty.
 **A5b Stamp, source mapping, failure record, evidence skip (PR 8, review yes, ~350 lines + tests).** **Two times, separated:** the
-stored `issued_at` is the nominal issue `floor(scheduled_start_time, 6 h) - 6 h` (run-name source `:2561-2575`; a retry keeps it); the NWP "now" given to the fetch is
-`issue + 6 h`, derived from the issue itself for every all-shadow run (equal to `floor(scheduled_start_time, 6 h)` for a cron run, and defined for a manual run with an explicit `cycle_time`, A5c); an explicit `cycle_time` with a slot that is no longer published makes the walk-back resolve a different cycle, which A4b then refuses (`WEATHER_EXPIRED`). Whether the fetch short-circuits for a cycle already stored is unverified (the insert is `on_conflict_do_nothing`, so a redundant fetch is safe). Example: `floor(scheduled_start_time, 6 h)` (07:30 gives 06:00; a cycle slot has age 0, under any positive `nwp_cycle_min_age_minutes`, so the
+stored `issued_at` is the nominal issue `floor(scheduled_start_time, 6 h) - 6 h` (run-name source `:2561-2575`; a retry keeps it; with an explicit `cycle_time`, a manual run in A5c, `issued_at` is that value); the NWP "now" given to the fetch is
+`issue + 6 h`, derived from the issue itself for every all-shadow run (equal to `floor(scheduled_start_time, 6 h)` for a cron run, and defined for a manual run with an explicit `cycle_time`, A5c); an explicit `cycle_time` with a slot that is no longer published makes the walk-back resolve a different cycle, which A4b then refuses (`WEATHER_EXPIRED`). Whether the fetch short-circuits for a cycle already stored is unverified (the insert is `on_conflict_do_nothing`, so a redundant fetch is safe). For a cron run: `floor(scheduled_start_time, 6 h)` (07:30 gives 06:00; a cycle slot has age 0, under any positive `nwp_cycle_min_age_minutes`, so the
 06Z slot is skipped and the walk-back lands on the 00Z cycle = the issue; the guard is config-dependent, code default 105, `config.toml:33`
 has 210; handing the fetch the nominal time itself would make 00Z "too_recent" and fall back to 18Z, `meteoswiss_nwp.py:635, 657`). The
 derivation is needed because without an explicit `cycle_time` `resolved_cycle_time = clock()` (`run_forecast_cycle.py:1117-1123, 3741-3745`).
@@ -339,7 +339,7 @@ without `cycle_time` writes no `NWP_DELIVERY` staleness record if A8a does not a
 (`meteoswiss_nwp.py:657`), true on every shadow run, so in an all-shadow run "resolved cycle == issue" maps to `NwpCycleSource.PRIMARY`
 (`run_forecast_cycle.py:4437-4443`), with a test; the equality itself is checked in A4b. **Failure record:** one `pipeline_health` record per run, new
 `PipelineCheckType.SHADOW_ISSUE` (`types/enums.py:222`, text column; `status` limited to ok/warning/critical, `db/metadata.py:2647-2653`; its
-`cycle_time` is the nominal issue), status OK or WARNING, detail = reasons and `detail` categories by gauge. It must cover **every path**:
+`cycle_time` is the nominal issue), status OK or WARNING, detail = reasons and `detail` categories by gauge, and `icon_filled_days` per gauge, for successful issues too. It must cover **every path**:
 group assembly returning no inputs (`run_forecast_cycle.py:5277-5285` `continue`), `run_group_forecast` returning early, and
 `group_outcome.unavailable_members` (`:5331`), not only the last. A missed run is caught by the A9 dead-man. **Valid-time convention:** A5b states in the PR whether a stored 3 h forecast's valid time is start- or end-stamped; the shadow scoreboard asserts END (`extract.py:204-211`); A5c checks it on the first manual issue. **Evidence skip (D4 decided
 yes):** `if assignment.model_id in config.shadow_model_ids: evidence = incomplete_evidence("shadow_model")` before the
@@ -348,7 +348,7 @@ would need two copies in `model_registry.py:162, 196`); the store accepts it (`f
 backup and publication-proof code (`ops/evidence_backup_*.py`) treat the INCOMPLETE row as normal. A rerun of an issue hour does not replace the stored row
 (`forecast_store.py:269-283`, `_resolve_retry` `:891`): the first stored forecast stands. Gate (fake-model unit tests only, CI has no checkpoint): fake
 clock, four issues a day; a rerun does not duplicate; daily deployment not blocked; the failure record on all three paths; the stamp and PRIMARY
-mapping. The A5 equivalence run is **not** a PR gate: see A5c.
+mapping; the evidence backup and publication-proof code treat the INCOMPLETE row as normal. The A5c equivalence run is **not** a PR gate: see A5c.
 **A1 Roster (ops, after A3 deployed and A8a).** Not blocked by A5. Order, because the daily cycle would otherwise load the model: (1) the image
 with A3 is deployed to the mini by the orchestrator; (2) record whether the mini uses the legacy or the deployment-owned discovery route (private
 config, unverified so far); (3) `shadow_model_ids` is set in the mini's private config and the worker restarted; (4) only then import and assign.
@@ -379,8 +379,8 @@ the API list (no model filter), Forecast Lab, the network overview (`api/network
 `extract sap3`. Only then is the cron env var set (this is the activation).
 **A9 Scoreboard and dead-man (PR 9, review yes, ~350 lines + tests).** `extract sap3` already reads stored forecasts
 (`cli/scoreboard.py:149-163`, `services/scoreboard/extract.py:154-181`; q25/q50/q75 are among the seven levels), so new here: a reader of the
-`SHADOW_ISSUE` failures, the D7 merge rule (one source per gauge and issue), and `icon_filled_days` for SAP3 rows (taken from the A4b tail-fill
-count; the shadow view requires the column, `extract.py:184-199`). A watchdog check for the age of the newest `SHADOW_ISSUE` record, reusing
+`SHADOW_ISSUE` failures, the D7 merge rule (one source per gauge and issue), and `icon_filled_days` for SAP3 rows (read from the `SHADOW_ISSUE` per-gauge detail,
+A5b; the shadow view requires the column, `extract.py:184-199`). A watchdog check for the age of the newest `SHADOW_ISSUE` record, reusing
 the freshness probe with a new URL and the existing alert-once policy (a thinner version than the full `probe_forecast_freshness` stack:
 `ops/watchdog.py:306-340, 431-520, 873-950, 1374, 1708-1751, 2362-2390`); it reads `/health/detail?check_type=...&limit=1` and ages by
 `cycle_time`. Gate: no gauge-issue counted twice; stopped schedule shows red.
