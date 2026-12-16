@@ -60,6 +60,12 @@ class TestDocsSiteLane:
     ) -> None:
         assert "scope" not in needs(jobs["ci-attest"])
 
+    def test_scope_receives_the_event_name(
+        self, jobs: dict[str, dict[str, Any]]
+    ) -> None:
+        run = "".join(str(step.get("run", "")) for step in jobs["scope"]["steps"])
+        assert '--event "$EVENT_NAME"' in run
+
     def test_lint_is_never_gated(self, jobs: dict[str, dict[str, Any]]) -> None:
         assert "if" not in jobs["lint"]
         assert "scope" not in needs(jobs["lint"])

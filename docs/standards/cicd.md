@@ -609,7 +609,10 @@ integration, image-build and AquaCast proof jobs are skipped; `lint` (including 
 release-target rule and the Trivy filesystem scan), `dependency-safety` and the
 Documentation Pages `prepare` check still run. Pushes to `main` run every job and
 `ci-attest` unchanged. A PR can edit the workflow or the scope script itself, so review
-of `.github/**` and `tools/**` changes is the guard for the lane.
+of `.github/**` and `tools/**` changes is the guard for the lane. A matrix job skipped by
+the gate reports as one skipped check named after the job (`unit`, `integration-shard`),
+not as its legs, so branch protection must require only job-level contexts such as
+`lint` and `integration`.
 
 Before merging, the owner must verify current remote base/head and matching successful
 CI. If the base moved, rerun CI against the new pair (and, with the rule off, update the

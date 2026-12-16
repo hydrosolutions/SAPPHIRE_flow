@@ -8,6 +8,7 @@ given, else stdout). Anything unexpected yields ``false`` so the full CI path ru
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 
@@ -96,7 +97,12 @@ def main() -> int:
     if args.event == "pull_request":
         try:
             result = docs_site_only(root, args.base_sha, args.head_sha, args.merge_sha)
-        except (ReleaseIdentityError, OSError) as exc:
+        except (
+            ReleaseIdentityError,
+            OSError,
+            ValueError,
+            subprocess.SubprocessError,
+        ) as exc:
             print(f"ci scope: full CI (cannot classify: {exc})", file=sys.stderr)
     line = f"docs_site_only={'true' if result else 'false'}\n"
     if args.output is None:
