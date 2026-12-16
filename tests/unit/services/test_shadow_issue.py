@@ -41,6 +41,9 @@ class TestShadowIssueTime:
             (_utc(17, 13, 30), _utc(17, 6)),
             (_utc(17, 19, 30), _utc(17, 12)),
             (_utc(17, 6), _utc(17, 0)),
+            # mid-window: a 3 h grid would give 21:00 here
+            (_utc(17, 4, 30), _utc(16, 18)),
+            (datetime(2026, 12, 17, 5, 59, 59, tzinfo=UTC), _utc(16, 18)),
         ],
     )
     def test_cron_run_is_the_floored_slot_minus_6h(
@@ -63,7 +66,8 @@ class TestShadowIssueTime:
         )
 
     @pytest.mark.parametrize(
-        "cycle_time", ["2026-12-17T07:00:00", "2026-12-17T06:30:00"]
+        "cycle_time",
+        ["2026-12-17T07:00:00", "2026-12-17T06:30:00", "2026-12-17T03:00:00"],
     )
     def test_explicit_cycle_time_off_the_grid_is_refused(self, cycle_time: str) -> None:
         with pytest.raises(ConfigurationError, match="6 h boundary"):

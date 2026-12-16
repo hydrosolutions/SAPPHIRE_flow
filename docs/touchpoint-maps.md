@@ -870,7 +870,24 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   blocks counts): keep shadow logic in ledger methods, one call per site. Evidence
   (D4): `run_group_forecast` stores `incomplete_evidence("shadow_model")` for a
   model in `shadow_model_ids` and never calls `capture_group_evidence` (so
-  `evidence_inputs` is never reached).
+  `evidence_inputs` is never reached). A run mixing a shadow model with a daily
+  model is NOT a shadow run: the shadow model is stamped with `clock()`, A4b gives
+  it `WEATHER_EXPIRED`, nothing is stored for it and no `SHADOW_ISSUE` is written.
+  A manual (A5c) run with an explicit `cycle_time` must start at least 3.5 h after
+  that ICON cycle: issue + 6 h as the fetch time bypasses the 210-minute
+  minimum-age guard. Valid-time label (expected, to confirm in A5c): SAP3 stores
+  the model's output time unchanged; aquacast converts END to START only when the
+  FI it runs against has no `PeriodLabel`; SAP3 pins FI c1faa2e (0.2.10), which
+  has it, so the label follows the checkpoint's `model.time_convention.hourly`;
+  the vendored `cmal_global_subdaily_pt.yaml` sets none, default `start`
+  (aquacast `models/config.py`). Expected stored convention: START (first
+  `valid_time` == `issued_at`). The scoreboard's `sap3_forecasts_to_long` passes
+  `valid_time` through, `shadow_forecasts_to_long` asserts END (Track B adds +3 h
+  in `m3_core.long_rows`), so A9/D7 must shift SAP3 3 h rows by +3 h before
+  merging them. A5c checks on the first manual issue: first stored `valid_time`
+  == `issued_at`; the stored `period_definition` label; the checkpoint's pickled
+  `time_convention` has no `hourly: end` (check in a venv synced to FI 0.2.10,
+  not a stale one on FI 0.1.x).
 - GROUP dispatch: `discover_group_runs` / `run_group_forecast`, dedup via
   `group_produced_pairs`. `assemble_group_operational_inputs_outcome` retains the
   expected execution roster and typed per-member input exclusions; the legacy
