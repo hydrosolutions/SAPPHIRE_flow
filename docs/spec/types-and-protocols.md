@@ -1817,6 +1817,18 @@ class StationInputData:
     past_dynamic: pl.DataFrame       # timestamp + dynamic forcing columns (lookback window)
     future_dynamic: pl.DataFrame     # timestamp + dynamic forcing columns (forecast horizon)
     static: pl.DataFrame | None      # single-row scalar catchment attributes; None if not needed
+    secondary_dynamic: tuple[BranchFrames, ...] = ()   # Plan 805 A2b; () for a single-branch model
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class BranchFrames:
+    """One secondary dynamic branch's frames (Plan 805 A2b): the same wide
+    past_targets / past_dynamic / future_dynamic shape at the branch's own
+    `time_step`, on its own grid. Stacked with a leading `station_id` column
+    on `GroupModelInputs`, without one on `StationInputData`."""
+    time_step: timedelta
+    past_targets: pl.DataFrame
+    past_dynamic: pl.DataFrame
+    future_dynamic: pl.DataFrame
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class StationModelInputs:
@@ -1862,11 +1874,18 @@ class GroupModelInputs:
     time_step: timedelta
     forcing_route: ForcingRoute = ForcingRoute.LEGACY_SUPERSET
     time_grid: ModelTimeGrid | None = None
+    secondary_dynamic: tuple[BranchFrames, ...] = ()   # Plan 805 A2b; stacked like the primary frames
 
     def for_station(self, station_id: StationId) -> StationInputData:
-        """Slice stacked DataFrames for one station."""
+        """Slice stacked DataFrames for one station (secondary branches too)."""
         ...
 ```
+
+`secondary_dynamic` (Plan 805 A2b) carries one `BranchFrames` per entry of the model's
+`secondary_branches` (empty for every single-branch and native model). `GroupModelInputs` and
+`StationInputData` carry it; training data does not (Plan 806). A group member dropped from the
+primary frames is dropped from every secondary frame too (`_select_group_members`), and
+`assemble_group_operational_inputs` stacks the per-station secondary frames per step.
 
 **Column contracts:**
 
@@ -2007,7 +2026,7 @@ the primary: it is the only member of `supported_time_steps`, the only `time_gri
 of every other `ModelDataRequirements` field. Each other branch is a frozen `BranchRequirement`
 (`types/model.py`: `time_step`, `time_grid`, `lookback_steps`, `forecast_horizon_steps` (None for a
 past-only branch), past/future feature names, `required_past_targets`, `declared_lookbacks`,
-`declared_aggregations`, `declared_units`, `max_nan`) on the adapter's `secondary_branches`
+`declared_aggregations`, `declared_units`, `unsupported_units`, `max_nan`) on the adapter's `secondary_branches`
 (`secondary_branches_of(model)` returns `()` for native and single-branch models); unit,
 aggregation and `max_nan` conflicts are checked per branch, never across. A past-only second
 branch next to ONE future-forced branch stays constructible, is flattened into the single
@@ -2033,10 +2052,24 @@ plus a past-only branch at *construction* (needed for Plan 151's per-branch acce
 second branch's variables (e.g. a daily `soil_moisture`) are fetched into `past_dynamic` and
 NaN-checked (both flatten across all branches), but were being silently OMITTED from what the
 model actually received. `_assert_single_deliverable_dynamic_branch()` now raises
-`UnsupportedModelRequirementError` the moment `predict()`/`train()`/`predict_batch()` is
-called on such a model, instead of silently dropping the non-active branch. The same guard
-refuses a multi-future-forced model (constructible since Plan 805 A2a). Real multi-resolution
-delivery (populating every declared branch) is Plan 805 A2b (formerly Plan 153).
+`UnsupportedModelRequirementError` the moment `predict()`/`predict_batch()` is called on such a
+model (and `train()`/`retrain()`/batch hindcast for every multi-branch model, Plan 806),
+instead of silently dropping the non-active branch.
+
+**Multi-branch delivery (Plan 805 A2b):** for a model with several future-forced branches
+`predict`/`predict_batch` deliver EVERY declared branch: `StationInputs.dynamic` carries the
+primary step (from the primary frames) and one entry per `secondary_branches` step (from
+`secondary_dynamic`), each with its own variables, lookback and future leg (a secondary
+future leg is always cut to each variable's own declared `future_steps`). The FI `ModelInputs.grid`
+stays the primary grid; a secondary branch's own anchor (`BranchRequirement.time_grid`) is checked
+on delivery (timestamps on its grid, `max_nan` counted over its own declared window). An incomplete
+secondary branch is an anticipated input failure: `predict()` returns FI `ModelFailure`
+(`INPUT_DATA`, or `GRID_MISMATCH`) through the same translation as the model's own failure
+(`ModelPredictionFailure`) without calling the model; `assess_group_inputs` excludes only that
+station (`INPUTS_UNAVAILABLE` for absent frames, `NAN_TOLERANCE_EXCEEDED`, `CADENCE_MISMATCH`).
+A series that is merely too short is the model's own `ModelFailure`. Onboarding compatibility
+(`validate_compatibility_for_unit`) checks every secondary branch's units
+(`BranchRequirement.declared_units` / `unsupported_units`) and past/future features.
 
 Module: `types/model.py`
 
@@ -3408,8 +3441,8 @@ class ConfigurationError(SapphireError):
 class UnsupportedModelRequirementError(SapphireError):
     """A ForecastInterface model's InputRequirement is valid FI but SAP3
     cannot represent it (e.g. multi-spatial input; Plan 156 — several
-    future-forced branches are projected since Plan 805 A2a, but still not
-    delivered). Deliberately NOT a ConfigurationError
+    future-forced branches are projected since Plan 805 A2a and delivered
+    since A2b). Deliberately NOT a ConfigurationError
     subclass: discover_models() re-raises ConfigurationError for every entry
     point (a registry-wide blackout); this is instead skipped per entry
     point so one unsupported model does not darken discovery for the rest."""

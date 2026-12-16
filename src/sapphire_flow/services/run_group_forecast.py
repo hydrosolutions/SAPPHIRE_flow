@@ -62,7 +62,7 @@ from sapphire_flow.types.group_input import (
     GroupMemberInputReason,
 )
 from sapphire_flow.types.ids import ForecastId
-from sapphire_flow.types.model import GroupModelInputs
+from sapphire_flow.types.model import BranchFrames, GroupModelInputs
 from sapphire_flow.types.rejected_forecast import (
     RejectedAssignmentPayload,
     RejectedParameterPayload,
@@ -180,6 +180,41 @@ def _stack_station_frames(
     frames: list[tuple[StationId, pl.DataFrame]],
 ) -> pl.DataFrame:
     return pl.concat([_with_station_id(df, sid) for sid, df in frames])
+
+
+def _stack_branch_frames(frames: list[tuple[StationId, pl.DataFrame]]) -> pl.DataFrame:
+    # A station with no rows (or no columns) in this frame contributes none; a
+    # zero-column frame cannot be concatenated with a full one.
+    present = [(sid, df) for sid, df in frames if not df.is_empty()]
+    if not present:
+        return pl.DataFrame({_STATION_ID_COLUMN: pl.Series([], dtype=pl.Utf8)})
+    return _stack_station_frames(present)
+
+
+def _stack_secondary_frames(
+    station_inputs: list[StationModelInputs],
+) -> tuple[BranchFrames, ...]:
+    # One stacked frame set per secondary step. A station without that step
+    # simply contributes no rows; the model adapter reports it as unavailable.
+    by_step: dict[timedelta, list[tuple[StationId, BranchFrames]]] = {}
+    for inp in station_inputs:
+        for branch in inp.data.secondary_dynamic:
+            by_step.setdefault(branch.time_step, []).append((inp.station_id, branch))
+    return tuple(
+        BranchFrames(
+            time_step=step,
+            past_targets=_stack_branch_frames(
+                [(sid, b.past_targets) for sid, b in members]
+            ),
+            past_dynamic=_stack_branch_frames(
+                [(sid, b.past_dynamic) for sid, b in members]
+            ),
+            future_dynamic=_stack_branch_frames(
+                [(sid, b.future_dynamic) for sid, b in members]
+            ),
+        )
+        for step, members in sorted(by_step.items())
+    )
 
 
 def _assert_consistent_station_inputs(
@@ -408,6 +443,15 @@ def _select_group_members(
         past_dynamic=select(inputs.past_dynamic),
         future_dynamic=select(inputs.future_dynamic),
         static=select(inputs.static) if inputs.static is not None else None,
+        secondary_dynamic=tuple(
+            BranchFrames(
+                time_step=branch.time_step,
+                past_targets=select(branch.past_targets),
+                past_dynamic=select(branch.past_dynamic),
+                future_dynamic=select(branch.future_dynamic),
+            )
+            for branch in inputs.secondary_dynamic
+        ),
         source_evidence=tuple(
             (sid, evidence)
             for sid, evidence in inputs.source_evidence
@@ -670,6 +714,7 @@ def assemble_group_operational_inputs_outcome(
             ]
         ),
         static=_stack_station_frames(static_parts) if static_parts else None,
+        secondary_dynamic=_stack_secondary_frames(station_inputs),
         issue_time=first.issue_time,
         forecast_horizon_steps=first.forecast_horizon_steps,
         time_step=first.time_step,

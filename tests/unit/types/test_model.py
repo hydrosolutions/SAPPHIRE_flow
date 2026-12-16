@@ -11,6 +11,7 @@ from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import SpatialRepresentation
 from sapphire_flow.types.ids import StationGroupId, StationId
 from sapphire_flow.types.model import (
+    BranchFrames,
     BranchRequirement,
     ModelDataRequirements,
     ModelInputs,
@@ -111,6 +112,68 @@ class TestGroupModelInputs:
         assert "station_id" not in sliced.future_dynamic.columns
         assert sliced.past_targets.height == inputs[_SID_A].observations.height
         assert sliced.future_dynamic.height == 5  # 5 horizon steps
+
+    def test_for_station_slices_secondary_branch_frames_too(self) -> None:
+        inputs = {
+            _SID_A: _make_model_inputs(_SID_A),
+            _SID_B: _make_model_inputs(_SID_B),
+        }
+        group = stack_model_inputs(group_id=_GROUP_ID, inputs=inputs, issue_time=_ISSUE)
+        stamp = _ISSUE - timedelta(days=1)
+
+        def frame(**values: list[float]) -> pl.DataFrame:
+            return pl.DataFrame(
+                {"station_id": ["station-a", "station-b"], "timestamp": [stamp] * 2}
+                | values
+            )
+
+        group = replace(
+            group,
+            secondary_dynamic=(
+                BranchFrames(
+                    time_step=timedelta(days=1),
+                    past_targets=frame(discharge=[1.0, 2.0]),
+                    past_dynamic=frame(precip=[3.0, 4.0]),
+                    future_dynamic=frame(precip_forecast=[5.0, 6.0]),
+                ),
+            ),
+        )
+
+        (branch,) = group.for_station(_SID_B).secondary_dynamic
+
+        assert branch.time_step == timedelta(days=1)
+        assert branch.past_targets.columns == ["timestamp", "discharge"]
+        assert branch.past_targets["discharge"].to_list() == [2.0]
+        assert branch.future_dynamic["precip_forecast"].to_list() == [6.0]
+
+    def test_duplicate_secondary_time_steps_are_rejected(self) -> None:
+        inputs = {_SID_A: _make_model_inputs(_SID_A)}
+        group = stack_model_inputs(group_id=_GROUP_ID, inputs=inputs, issue_time=_ISSUE)
+        empty = pl.DataFrame({"station_id": [], "timestamp": []})
+        branch = BranchFrames(
+            time_step=timedelta(days=1),
+            past_targets=empty,
+            past_dynamic=empty,
+            future_dynamic=empty,
+        )
+
+        with pytest.raises(ValueError, match="duplicate"):
+            replace(group, secondary_dynamic=(branch, branch))
+        with pytest.raises(ValueError, match="duplicate"):
+            StationInputData(
+                past_targets=empty,
+                past_dynamic=empty,
+                future_dynamic=empty,
+                static=None,
+                secondary_dynamic=(branch, branch),
+            )
+
+    def test_single_branch_inputs_have_no_secondary_frames(self) -> None:
+        inputs = {_SID_A: _make_model_inputs(_SID_A)}
+        group = stack_model_inputs(group_id=_GROUP_ID, inputs=inputs, issue_time=_ISSUE)
+
+        assert group.secondary_dynamic == ()
+        assert group.for_station(_SID_A).secondary_dynamic == ()
 
     def test_for_station_static_none(self) -> None:
         inputs = {_SID_A: _make_model_inputs(_SID_A, static=None)}

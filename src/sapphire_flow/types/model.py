@@ -59,11 +59,38 @@ def validate_forcing_provenance(forcing: pl.DataFrame) -> None:
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
+class BranchFrames:
+    """One secondary dynamic branch's input frames (Plan 805 A2b).
+
+    Same wide shape as the primary frames, at this branch's own `time_step`
+    and on its own grid. On `GroupModelInputs` the frames are stacked with a
+    leading ``station_id`` column; on `StationInputData` they have none.
+    """
+
+    time_step: timedelta
+    past_targets: pl.DataFrame
+    past_dynamic: pl.DataFrame
+    future_dynamic: pl.DataFrame
+
+
+def _reject_duplicate_steps(branches: tuple[BranchFrames, ...]) -> None:
+    steps = [branch.time_step for branch in branches]
+    if len(steps) != len(set(steps)):
+        raise ValueError(f"duplicate secondary_dynamic time_step in {steps}")
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
 class StationInputData:
     past_targets: pl.DataFrame
     past_dynamic: pl.DataFrame
     future_dynamic: pl.DataFrame
     static: pl.DataFrame | None
+    # Plan 805 A2b: frames of every secondary branch (`secondary_branches_of`);
+    # empty for a single-branch model. Not training data (Plan 806).
+    secondary_dynamic: tuple[BranchFrames, ...] = ()
+
+    def __post_init__(self) -> None:
+        _reject_duplicate_steps(self.secondary_dynamic)
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -110,6 +137,12 @@ class GroupModelInputs:
     source_evidence: tuple[tuple[StationId, StationSourceEvidence], ...] = ()
     forcing_route: ForcingRoute = ForcingRoute.LEGACY_SUPERSET
     time_grid: ModelTimeGrid | None = None
+    # Plan 805 A2b: stacked frames (leading `station_id` column) of every
+    # secondary branch; empty for a single-branch model.
+    secondary_dynamic: tuple[BranchFrames, ...] = ()
+
+    def __post_init__(self) -> None:
+        _reject_duplicate_steps(self.secondary_dynamic)
 
     def for_station(self, station_id: StationId) -> StationInputData:
         if station_id not in self.station_ids:
@@ -119,6 +152,10 @@ class GroupModelInputs:
 
         def _filter(df: pl.DataFrame) -> pl.DataFrame:
             return df.filter(pl.col("station_id") == sid_str).drop("station_id")
+
+        def _filter_branch(df: pl.DataFrame) -> pl.DataFrame:
+            # A zero-column frame is "no data for this branch", not a schema.
+            return df if not df.columns else _filter(df)
 
         static_filtered: pl.DataFrame | None = None
         if self.static is not None:
@@ -130,6 +167,15 @@ class GroupModelInputs:
             past_dynamic=_filter(self.past_dynamic),
             future_dynamic=_filter(self.future_dynamic),
             static=static_filtered,
+            secondary_dynamic=tuple(
+                BranchFrames(
+                    time_step=branch.time_step,
+                    past_targets=_filter_branch(branch.past_targets),
+                    past_dynamic=_filter_branch(branch.past_dynamic),
+                    future_dynamic=_filter_branch(branch.future_dynamic),
+                )
+                for branch in self.secondary_dynamic
+            ),
         )
 
 
@@ -431,6 +477,9 @@ class BranchRequirement:
     declared_aggregations: frozenset[tuple[str, AggregationMethod]]
     declared_units: frozenset[tuple[str, str]]
     max_nan: frozenset[tuple[str, int]]
+    # Plan 805 A2b: names whose FI unit has no SAP3 canonical mapping; they
+    # are absent from `declared_units`, so onboarding needs them to refuse.
+    unsupported_units: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.lookback_steps < 1:

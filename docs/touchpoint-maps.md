@@ -401,7 +401,7 @@ include them in the task context packet.
   branches). Still `UnsupportedModelRequirementError` (registry skip, never
   `ConfigurationError`): multi-spatial input and a secondary branch whose
   spatial input differs from the primary. `supported_time_steps` is the
-  primary step only. DELIVERY is still refused (below) until Plan 805 A2b.
+  primary step only. DELIVERY of every branch is Plan 805 A2b (below).
   Consumers: `lookback_days_for` (`services/station_readiness.py`) takes the max
   with each secondary branch; `plan_group_assignment`
   (`services/group_model_assignment.py`) refuses a time step that is not the
@@ -419,12 +419,36 @@ include them in the task context packet.
   `_project_requirements` max-collapse — consumed by
   `services/track_projection.py` (Plan 151 T3), with no other caller yet
   (T8 wires the per-track path in a later run)
+- Plan 805 A2b (multi-branch delivery): `predict`/`predict_batch` deliver the
+  primary branch plus every `secondary_branches` entry
+  (`StationInputs.dynamic = {step: ...}`, `_secondary_spatial_inputs`), from
+  `secondary_dynamic: tuple[BranchFrames, ...]` on `StationInputData` /
+  `GroupModelInputs` (default `()`; single-branch models are untouched, no
+  training-data field — Plan 806). `_secondary_branch_problem` is the
+  pre-`predict` check per secondary branch: absent frames
+  (`INPUTS_UNAVAILABLE`), stamps off the branch grid (`CADENCE_MISMATCH`),
+  `max_nan` over the branch's own declared window (`NAN_TOLERANCE_EXCEEDED`),
+  a declared variable with no column or no rows (`INPUTS_UNAVAILABLE`; station
+  evidence omits an unservable branch instead of raising). `secondary_dynamic`
+  rejects duplicate `time_step`s at construction; stacking skips stations with
+  no rows in a frame.
+  In `predict()` it is returned as FI `ModelFailure` and translated to
+  `ModelPredictionFailure` (never a bare exception, the model is not called);
+  in `assess_group_inputs` it excludes that member only (so
+  `evidence_inputs` skips it too). Sites that must carry the field:
+  `GroupModelInputs.for_station`, `_select_group_members` and
+  `_stack_secondary_frames` (`services/run_group_forecast.py`); the hindcast,
+  onboarding-smoke and `stack_model_inputs` constructors keep the empty
+  default. Onboarding compatibility (`validate_compatibility_for_unit`) checks
+  secondary-branch units and features. `train`/`retrain`/`hindcast_batch` still
+  refuse any multi-branch model (Plan 806). A past-only branch beside ONE
+  future-forced branch stays undeliverable (below).
 - Plan 156 (follow-up): the accepted one-future-forced-plus-past-only shape is
   only constructible, not deliverable — `_station_inputs_from_frames`
   (predict/train time) raises `UnsupportedModelRequirementError` via
-  `_assert_single_deliverable_dynamic_branch()` if the `InputRequirement`
-  declares more than one `time_step` branch, rather than silently omitting
-  the non-active branch's variables from `ModelInputs`. Every
+  `_assert_deliverable_dynamic_branches()` if the `InputRequirement`
+  declares a branch with no frames of its own, rather than silently omitting
+  that branch's variables from `ModelInputs`. Every
   `next(iter(supported_time_steps))` call site (native + FI-adapted models)
   goes through `resolve_single_supported_time_step()`
   (`services/model_onboarding.py`), which requires exactly one element and

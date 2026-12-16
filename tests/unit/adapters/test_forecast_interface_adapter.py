@@ -320,8 +320,8 @@ def test_no_future_known_input_raises_unsupported_requirement() -> None:
 def _two_future_forced_branch_requirement() -> fi_boundary.InputRequirement:
     """TWO time_step branches each declaring non-empty future_known — e.g.
     an MTS-LSTM config. Plan 156 rejected it at construction; Plan 805 A2a
-    constructs it (finest step primary, the other a secondary branch) while
-    delivery still refuses until A2b."""
+    constructs it (finest step primary, the other a secondary branch) and
+    A2b delivers both."""
     return fi_boundary.InputRequirement(
         targets={"discharge": _target(fi_boundary.Unit.M3_PER_S)},
         dynamic={
