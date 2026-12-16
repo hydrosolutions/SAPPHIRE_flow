@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -51,6 +53,8 @@ DEPLOYMENT_NAMES = {
     # Plan 157 T3: the external-artifact import path — manually triggered,
     # no cron, on the `default` pool like every other non-ingest deployment.
     "import-model-artifact",
+    # Plan 805 A5a: the sub-daily shadow cycle, inert until its cron is set.
+    "forecast-cycle-shadow",
 }
 
 # ---------------------------------------------------------------------------
@@ -136,9 +140,9 @@ class TestBuildSpecs:
         # Plan 071 adds weather-history ingest; Plan 111 adds the BAFU
         # forecast collector; Plan 136 adds the BAFU observation collector;
         # Plan 146 adds the recap-reanalysis snow ingest; Plan 157 adds the
-        # external-artifact import path.
+        # external-artifact import path; Plan 805 A5a adds the shadow cycle.
         specs = _build_specs()
-        assert len(specs) == 15
+        assert len(specs) == 16
         assert {s.deployment_name for s in specs} == DEPLOYMENT_NAMES
 
     def test_import_model_artifact_is_manual_and_on_the_default_pool(self) -> None:
@@ -560,7 +564,8 @@ class TestRegisterAll:
 # ---------------------------------------------------------------------------
 
 _NEPAL_SKIP = (
-    "collect-bafu-forecasts,collect-bafu-observations,ingest-operational-era5-history"
+    "collect-bafu-forecasts,collect-bafu-observations,"
+    "ingest-operational-era5-history,forecast-cycle-shadow"
 )
 
 
@@ -771,7 +776,7 @@ class TestForecastConfigOverlay:
         specs = _build_specs()
         assert [
             s.deployment_name for s in specs if s.forecast_config_overlay is not None
-        ] == ["forecast-cycle"]
+        ] == ["forecast-cycle", "forecast-cycle-shadow"]
 
     def test_skipped_forecast_stays_skipped(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1190,6 +1195,278 @@ class TestEra5RefreshRegistration:
                 signature(Flow.adeploy).bind(sourced, **kwargs)
                 assert kwargs["schedule"].timezone == "UTC"
                 assert kwargs["schedule"].cron == "35 0 * * *"
+
+
+# Plan 805 A5a. Measured read-only on the staging mini (Prefect `flow_run`,
+# 2026-12-16): 89 cron runs of `forecast-cycle` since 2026-11-24 finished at
+# most 85 min 08 s after their scheduled start (p99 82 min; since 2026-11-30
+# at most 44 min). Rounded up. Runs before 2026-11-24 took up to 2 h 37 min.
+DAILY_RUN_MAX_DURATION = timedelta(minutes=86)
+# The activation value A5c sets (the default stays empty, so nothing runs).
+SHADOW_ACTIVATION_CRON = "30 1,7,13,19 * * *"
+# The daily cron the READY schedule plan (2026-12-12) may move to.
+SCHEDULE_PLAN_DAILY_CRON = "30 3,9,15,21 * * *"
+
+
+def _fires(cron: str, day: datetime) -> list[datetime]:
+    from cronsim import CronSim
+
+    end = day + timedelta(days=1)
+    start = day - timedelta(microseconds=1)
+    return list(takewhile(lambda t: t < end, CronSim(cron, start)))
+
+
+class TestShadowForecastDeployment:
+    def test_default_is_registered_but_unscheduled(self) -> None:
+        by_name = {s.deployment_name: s for s in _build_specs({})}
+        shadow = by_name["forecast-cycle-shadow"]
+        daily = by_name["forecast-cycle"]
+        assert shadow.cron is None
+        assert daily.cron == "0 */6 * * *"
+        assert (shadow.flow_module, shadow.flow_attr) == (
+            daily.flow_module,
+            daily.flow_attr,
+        )
+        assert shadow.work_pool_name == WORK_POOL
+        assert shadow.concurrency_limit == 1
+        assert shadow.parameters == (("model_ids", ("cmal_global_subdaily_pt",)),)
+
+    @pytest.mark.parametrize("raw", ["", "   "])
+    def test_blank_cron_stays_unscheduled(self, raw: str) -> None:
+        by_name = {
+            s.deployment_name: s
+            for s in _build_specs({"SCHEDULE_FORECAST_CYCLE_SHADOW": raw})
+        }
+        assert by_name["forecast-cycle-shadow"].cron is None
+
+    @pytest.mark.parametrize("raw", ["not a cron", "61 * * * *"])
+    def test_invalid_cron_fails_before_registration(self, raw: str) -> None:
+        with pytest.raises(ValueError, match="SCHEDULE_FORECAST_CYCLE_SHADOW"):
+            _build_specs({"SCHEDULE_FORECAST_CYCLE_SHADOW": raw})
+
+    @pytest.mark.asyncio
+    async def test_invalid_cron_registers_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("SAPPHIRE_SKIP_DEPLOYMENTS", raising=False)
+        monkeypatch.delenv("SAPPHIRE_ONLY_DEPLOYMENTS", raising=False)
+        monkeypatch.setenv("SCHEDULE_FORECAST_CYCLE_SHADOW", "61 * * * *")
+        with (
+            patch("prefect.client.orchestration.get_client") as get_client,
+            patch(
+                "sapphire_flow.cli.register_deployments._register_one", AsyncMock()
+            ) as register,
+            pytest.raises(ValueError, match="SCHEDULE_FORECAST_CYCLE_SHADOW"),
+        ):
+            await register_all()
+        get_client.assert_not_called()
+        register.assert_not_called()
+
+    def test_valid_cron_is_accepted(self) -> None:
+        by_name = {
+            s.deployment_name: s
+            for s in _build_specs(
+                {"SCHEDULE_FORECAST_CYCLE_SHADOW": f" {SHADOW_ACTIVATION_CRON} "}
+            )
+        }
+        assert by_name["forecast-cycle-shadow"].cron == SHADOW_ACTIVATION_CRON
+
+    def test_overlay_unused_is_logged_only_when_both_forecast_deployments_skip(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import Mock
+
+        from sapphire_flow.cli import register_deployments as registrar
+
+        monkeypatch.setenv(
+            "SAPPHIRE_FORECAST_CONFIG_OVERLAY",
+            "/app/base.toml,/app/config/overlays/nhs-provider.toml",
+        )
+        monkeypatch.delenv("SAPPHIRE_ONLY_DEPLOYMENTS", raising=False)
+        log = Mock()
+        monkeypatch.setattr(registrar, "log", log)
+        monkeypatch.setenv("SAPPHIRE_SKIP_DEPLOYMENTS", "forecast-cycle")
+        registrar._build_specs()
+        log.info.assert_not_called()
+        monkeypatch.setenv(
+            "SAPPHIRE_SKIP_DEPLOYMENTS", "forecast-cycle,forecast-cycle-shadow"
+        )
+        registrar._build_specs()
+        log.info.assert_called_once_with(
+            "deployment.forecast_config_unused", reason="deployment_skipped"
+        )
+
+    def test_both_cron_strings_are_independent(self) -> None:
+        by_name = {
+            s.deployment_name: s
+            for s in _build_specs(
+                {
+                    "SCHEDULE_FORECAST_CYCLE": SCHEDULE_PLAN_DAILY_CRON,
+                    "SCHEDULE_FORECAST_CYCLE_SHADOW": SHADOW_ACTIVATION_CRON,
+                }
+            )
+        }
+        assert by_name["forecast-cycle"].cron == SCHEDULE_PLAN_DAILY_CRON
+        assert by_name["forecast-cycle-shadow"].cron == SHADOW_ACTIVATION_CRON
+
+    def test_daily_spec_is_unchanged_by_the_shadow_cron(self) -> None:
+        def daily(env: dict[str, str]) -> DeploymentSpec:
+            return next(
+                s for s in _build_specs(env) if s.deployment_name == "forecast-cycle"
+            )
+
+        assert daily({"SCHEDULE_FORECAST_CYCLE_SHADOW": SHADOW_ACTIVATION_CRON}) == (
+            daily({})
+        )
+        assert daily({}) == DeploymentSpec(
+            flow_module="sapphire_flow.flows.run_forecast_cycle",
+            flow_attr="run_forecast_cycle_flow",
+            deployment_name="forecast-cycle",
+            cron="0 */6 * * *",
+            concurrency_limit=1,
+        )
+
+    @pytest.mark.parametrize("daily_override", [None, SCHEDULE_PLAN_DAILY_CRON])
+    def test_activation_cron_starts_after_the_daily_run_has_finished(
+        self, daily_override: str | None
+    ) -> None:
+        """The scratch sweep deletes other cycles' NWP directories, so a shadow
+        run must not start while the preceding daily run can still be running."""
+        env = {"SCHEDULE_FORECAST_CYCLE_SHADOW": SHADOW_ACTIVATION_CRON}
+        if daily_override is not None:
+            env["SCHEDULE_FORECAST_CYCLE"] = daily_override
+        by_name = {s.deployment_name: s for s in _build_specs(env)}
+        daily_cron = by_name["forecast-cycle"].cron
+        shadow_cron = by_name["forecast-cycle-shadow"].cron
+        assert daily_cron is not None
+        assert shadow_cron is not None
+        day = datetime(2026, 12, 16, tzinfo=UTC)
+        daily_starts = _fires(daily_cron, day - timedelta(days=1)) + _fires(
+            daily_cron, day
+        )
+        shadow_starts = _fires(shadow_cron, day)
+        assert len(shadow_starts) == 4
+        for start in shadow_starts:
+            preceding = max(t for t in daily_starts if t <= start)
+            assert start - preceding >= DAILY_RUN_MAX_DURATION, (start, preceding)
+
+    def test_nepal_compose_skips_the_shadow_deployment(self) -> None:
+        import yaml
+
+        overlay = yaml.safe_load(
+            (
+                Path(__file__).resolve().parents[3] / "docker-compose.nepal-cloud.yml"
+            ).read_text()
+        )
+        skip = overlay["services"]["init"]["environment"]["SAPPHIRE_SKIP_DEPLOYMENTS"]
+        names = {
+            s.deployment_name for s in _build_specs({"SAPPHIRE_SKIP_DEPLOYMENTS": skip})
+        }
+        assert "forecast-cycle-shadow" not in names
+        assert "forecast-cycle" in names
+
+    def test_compose_forwards_an_empty_default(self) -> None:
+        import yaml
+
+        compose = yaml.safe_load(
+            (Path(__file__).resolve().parents[3] / "docker-compose.yml").read_text()
+        )
+        env = compose["services"]["init"]["environment"]
+        assert env["SCHEDULE_FORECAST_CYCLE_SHADOW"] == (
+            "${SCHEDULE_FORECAST_CYCLE_SHADOW:-}"
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("existing", [False, True])
+    async def test_registration_pins_model_ids_and_keeps_operator_values(
+        self, existing: bool
+    ) -> None:
+        from types import SimpleNamespace
+
+        from prefect.exceptions import ObjectNotFound
+
+        overlay_value = "/app/base.toml,/app/config/overlays/nhs-provider.toml"
+        spec = next(
+            s
+            for s in _build_specs(
+                {
+                    "SAPPHIRE_FORECAST_CONFIG_OVERLAY": overlay_value,
+                    "SCHEDULE_FORECAST_CYCLE_SHADOW": SHADOW_ACTIVATION_CRON,
+                }
+            )
+            if s.deployment_name == "forecast-cycle-shadow"
+        )
+        client = AsyncMock()
+        if existing:
+            client.read_deployment_by_name.return_value = SimpleNamespace(
+                parameters={"model_ids": ["edited"], "station_ids": ["2009"]},
+                job_variables={"env": {"OTHER": "kept"}},
+            )
+        else:
+            client.read_deployment_by_name.side_effect = ObjectNotFound(
+                http_exc=RuntimeError("absent")
+            )
+        sourced = MagicMock(adeploy=AsyncMock(return_value="id"))
+        flow = MagicMock(afrom_source=AsyncMock(return_value=sourced))
+        flow.name = "forecast-cycle"
+        with (
+            patch("prefect.client.orchestration.get_client") as get_client,
+            patch(
+                "importlib.import_module",
+                return_value=SimpleNamespace(run_forecast_cycle_flow=flow),
+            ),
+        ):
+            get_client.return_value.__aenter__ = AsyncMock(return_value=client)
+            get_client.return_value.__aexit__ = AsyncMock(return_value=False)
+            await _register_one(spec)
+
+        client.read_deployment_by_name.assert_awaited_once_with(
+            "forecast-cycle/forecast-cycle-shadow"
+        )
+        kwargs = sourced.adeploy.call_args.kwargs
+        expected: dict[str, object] = {"model_ids": ["cmal_global_subdaily_pt"]}
+        if existing:
+            expected["station_ids"] = ["2009"]
+            assert kwargs["job_variables"]["env"]["OTHER"] == "kept"
+        assert kwargs["parameters"] == expected
+        assert kwargs["cron"] == SHADOW_ACTIVATION_CRON
+        assert kwargs["concurrency_limit"] == 1
+        assert kwargs["work_pool_name"] == WORK_POOL
+        assert (
+            kwargs["job_variables"]["env"]["SAPPHIRE_FORECAST_CONFIG_OVERLAY"]
+            == overlay_value
+        )
+
+    @pytest.mark.asyncio
+    async def test_default_registration_has_no_schedule(self) -> None:
+        from types import SimpleNamespace
+
+        from prefect.exceptions import ObjectNotFound
+
+        spec = next(
+            s for s in _build_specs({}) if s.deployment_name == "forecast-cycle-shadow"
+        )
+        client = AsyncMock()
+        client.read_deployment_by_name.side_effect = ObjectNotFound(
+            http_exc=RuntimeError("absent")
+        )
+        sourced = MagicMock(adeploy=AsyncMock(return_value="id"))
+        flow = MagicMock(afrom_source=AsyncMock(return_value=sourced))
+        flow.name = "forecast-cycle"
+        with (
+            patch("prefect.client.orchestration.get_client") as get_client,
+            patch(
+                "importlib.import_module",
+                return_value=SimpleNamespace(run_forecast_cycle_flow=flow),
+            ),
+        ):
+            get_client.return_value.__aenter__ = AsyncMock(return_value=client)
+            get_client.return_value.__aexit__ = AsyncMock(return_value=False)
+            await _register_one(spec)
+
+        kwargs = sourced.adeploy.call_args.kwargs
+        assert "cron" not in kwargs
+        assert "schedule" not in kwargs
 
 
 class TestMainHelp:

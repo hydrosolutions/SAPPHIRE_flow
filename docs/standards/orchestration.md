@@ -313,7 +313,7 @@ the catalogue*, **not** a verified successful download.
 
 ## Concurrency controls
 
-**Per-flow**: `run_forecast_cycle_flow` (Flow 1) has a concurrency limit of 1 — two instances of the same cycle must not run simultaneously. This prevents double-writes on Prefect server restart or accidental duplicate triggers.
+**Per-flow**: `run_forecast_cycle_flow` (Flow 1) has a concurrency limit of 1 — two instances of the same cycle must not run simultaneously. This prevents double-writes on Prefect server restart or accidental duplicate triggers. The limit is per deployment: `forecast-cycle-shadow` has its own, so its cron is offset instead (§ Sub-daily shadow forecast deployment).
 
 **Shared resources**: Use Prefect's `concurrency()` context manager to guard shared resources within a flow. For example, flows that write to the DB in bulk should acquire a named concurrency slot to avoid saturating the connection pool:
 
@@ -346,7 +346,7 @@ The `init` service (see cicd.md § First-boot sequence) registers all Prefect de
 - Concurrency limit (where applicable)
 - Default parameters (e.g. `mode` for `train_models`)
 
-Deployment names follow conventions.md kebab-case convention: `forecast-cycle`, `ingest-observations`, `monitor-pipeline`, `onboard-stations`, `onboard-weather-stations`, `train-models`, `onboard-model`, `run-hindcast`, `compute-skills`, `compute-combined-skills`, `recover-nwp-gaps`, `reprocess-observations`, `backup-database`, `drain-dlq`, `archive-cold-data`, `rehearse-backup-restore`.
+Deployment names follow conventions.md kebab-case convention: `forecast-cycle`, `forecast-cycle-shadow`, `ingest-observations`, `monitor-pipeline`, `onboard-stations`, `onboard-weather-stations`, `train-models`, `onboard-model`, `run-hindcast`, `compute-skills`, `compute-combined-skills`, `recover-nwp-gaps`, `reprocess-observations`, `backup-database`, `drain-dlq`, `archive-cold-data`, `rehearse-backup-restore`.
 
 Deployment names for v1-only flows: `drain-dlq`, `archive-cold-data`, `rehearse-backup-restore`.
 
@@ -527,6 +527,31 @@ an empty weather requirement (`past=None`, `future=None`), skips the daily
 basin-average refusal and stays out of the time-grid declarations; the cycle
 forecasts it without any weather fetch. Weather-using and group-scheduled
 assignments keep every existing refusal.
+
+### Sub-daily shadow forecast deployment (Plan 805 A5a)
+
+`forecast-cycle-shadow` runs the same `forecast-cycle` flow with
+`model_ids=["cmal_global_subdaily_pt"]` (a shadow model, `shadow_model_ids`), on the
+`default` pool (only the forecast-cycle worker image has the ML stack), concurrency 1.
+Its cron comes from `SCHEDULE_FORECAST_CYCLE_SHADOW`, **empty by default**: empty
+registers the deployment with no schedule, so nothing runs; setting the variable and
+re-registering is the activation (Plan 805 A5c). An invalid value fails the whole
+registration before any deployment is touched, naming the variable (as the ERA5
+cron); `init` then exits non-zero, so workers stay down until it is fixed.
+Re-registration keeps operator
+parameters and job variables like `forecast-cycle` and carries the same forecast
+overlay, but always restores `model_ids` (without it the deployment would run the
+whole daily cycle). The Nepal overlay skips it.
+
+Concurrency 1 is per deployment, so the daily and shadow runs can overlap, and the
+NWP scratch sweep (`adapters/meteoswiss_nwp.py`, `fetch_forecasts`) deletes other
+cycles' directories. The shadow cron must therefore start after the preceding daily
+run has finished: the reviewed activation value `30 1,7,13,19 * * *` starts 90 min
+after `0 */6 * * *` (measured daily maximum 85 min, staging, 89 cron runs since
+2026-11-24; earlier runs took up to 2 h 37 min) and 4 h after the schedule plan's
+`30 3,9,15,21 * * *`. `tests/unit/cli/test_register_deployments.py`
+(`TestShadowForecastDeployment`) holds that offset against both daily crons; re-measure
+and update it before changing either cron.
 
 ### Nepal operational ERA5 refresh
 
