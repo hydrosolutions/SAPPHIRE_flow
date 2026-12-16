@@ -183,17 +183,52 @@ class PgHumanIdentityStore:
         self, actor_id: UserId, target_id: UserId
     ) -> None:
         """In-app reduce-access guard: active tenant Administrator, not self,
-        same tenant, target not an Administrator. Raises HumanIdentityError."""
-        actor = self._lock_user(actor_id)
-        if actor.status is not HumanStatus.ACTIVE or not actor.is_administrator:
+        same tenant, target not an Administrator. The actor is only share-locked
+        (resolve_principal already holds that lock); the target is locked FOR UPDATE.
+        """
+        actor = (
+            self._conn.execute(
+                sa.select(users.c.tenant_id)
+                .where(
+                    users.c.id == actor_id,
+                    users.c.role == ADMINISTRATOR_ROLE,
+                    users.c.is_active.is_(True),
+                )
+                .with_for_update(read=True, of=users)
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if actor is None:
             raise HumanIdentityError("actor is not an active administrator")
         if actor_id == target_id:
             raise HumanIdentityError("an administrator cannot act on themselves")
-        target = self._lock_user(target_id)
-        if target.tenant_id != actor.tenant_id:
-            raise HumanIdentityError("user is unknown")
-        if target.is_administrator:
-            raise HumanIdentityError("administrators are managed on the host only")
+        target = self._conn.execute(
+            sa.select(users.c.id)
+            .where(
+                users.c.id == target_id,
+                users.c.tenant_id == actor["tenant_id"],
+                users.c.role != ADMINISTRATOR_ROLE,
+            )
+            .with_for_update()
+        ).first()
+        if target is None:
+            raise HumanIdentityError(
+                "user is unknown or an administrator (managed on the host only)"
+            )
+
+    def held_permissions(
+        self, user_id: UserId, station_id: StationId
+    ) -> set[HumanPermission]:
+        return {
+            HumanPermission(p)
+            for p in self._conn.execute(
+                sa.select(human_station_grants.c.permission).where(
+                    human_station_grants.c.user_id == user_id,
+                    human_station_grants.c.station_id == station_id,
+                )
+            ).scalars()
+        }
 
     def disable_user(self, user_id: UserId, *, now: UtcDatetime) -> None:
         self._require_not_last_administrator(self._lock_user(user_id))

@@ -44,7 +44,9 @@ Administrator and another tenant, and write an audit row whose actor is the
 verified person. Withdrawing a forecast has a second authorization path in
 `PgForecastPublicationStore._authorize` (withdraw only): an active
 Administrator of the forecast's tenant, with the actor's `users` row locked
-`FOR SHARE`; publish still needs the station grants. The routes arrive in A2.
+`FOR SHARE`; publish still needs the station grants. The routes arrive in A2. Two host commands that remove two different
+Administrators at the same moment may deadlock; Postgres aborts one, and the
+last-Administrator invariant still holds (rerun the aborted command).
 
 If all `SAPPHIRE_HUMAN_OIDC_*` values are absent, human authentication is off;
 a partial configuration fails API startup. Required values are `ISSUER`,
