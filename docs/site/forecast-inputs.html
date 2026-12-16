@@ -45,9 +45,8 @@
           <ul>
             <li><a href="#at-issue">What is known at issue time</a></li>
             <li><a href="#time-alignment">Time grids and aggregation</a></li>
-            <li><a href="#nepal-modelling">Spatial representation</a></li>
+            <li><a href="#spatial-representation">Spatial representation</a></li>
             <li><a href="#basin-attributes">Catchment attributes</a></li>
-            <li><a href="#worked-inputs">Synthetic example</a></li>
           </ul>
         </nav>
 
@@ -86,11 +85,11 @@
               hours. The forecast and verifying observation need matching
               windows, regardless of whether their timestamps mark the start
               or end of the period.
-              <a href="forecaster-manual.html#forecast-window">Forecast timestamp example</a> ·
+              <a href="technical-reference.html#time-conventions">Time conventions</a> ·
               <a href="forecast-evaluation.html#benchmarking">Matched verification</a>.</p>
           </section>
 
-          <section id="nepal-modelling" aria-labelledby="input-design">
+          <section id="spatial-representation" aria-labelledby="input-design"><span id="nepal-modelling"></span>
             <h2 id="input-design"><span id="nepal-heading"></span>Spatial representation of weather</h2>
             <p>A basin average of weather grid values represents the weather over
               the contributing area in a single sequence. Within a steep
@@ -118,73 +117,13 @@
             <p>Basin package specification <span class="status">Coming soon</span></p>
           </section>
 
-          <section aria-labelledby="example-heading">
-            <h2 id="example-heading">Synthetic input example</h2>
-            <details id="worked-inputs">
-              <summary id="worked-inputs-heading">Inputs for one forecast day</summary>
-              <p>This synthetic example is issued at local midnight on 16 November 2026
-                at a station in UTC+03:00. It uses an
-                <a href="forecast-models.html#example-configuration">illustrative CMAL configuration</a>.
-                The basin, input values, availability times and quantiles are synthetic.</p>
-              <dl>
-                <dt>Weather</dt>
-                <dd>Use the 12:00 UTC cycle on 15 November of the 0.25° ECMWF IFS
-                  control forecast, assumed available at 19:00 UTC that day in the
-                  exercise. The first streamflow day covers weather forecast hours
-                  +9 to +33. The input row also needs the mean temperature over those
-                  24 hours. <a href="https://www.ecmwf.int/en/forecasts/datasets/open-data">ECMWF product description</a>.</dd>
-                <dt>Recent discharge</dt>
-                <dd>This worked input row assumes the model’s 30 required daily discharge
-                  means are available by issue time and meet its input requirements.
-                  For example, the mean for 14 November is 23 m³/s and arrives at
-                  00:20 local time on 15 November.</dd>
-                <dt>Catchment area</dt>
-                <dd>The teaching basin overlaps two grid cells. Its contributing
-                  area is 30 km² in cell A and 90 km² in cell B, giving an area
-                  attribute of 120 km². The illustrative configuration also includes
-                  catchment slope.</dd>
-              </dl>
-              <figure class="worked-figure" id="basin-weather-grid">
-                <figcaption>The part of each weather cell upstream of the gauge</figcaption>
-                <img src="basin-weather-grid.webp" width="1200" height="700" loading="lazy"
-                  alt="A synthetic catchment crosses two weather grid cells. The outlined area drains to the gauge outlet. It overlaps 30 km² of cell A and 90 km² of cell B.">
-              </figure>
-              <table id="example-precipitation">
-                <caption>Synthetic total precipitation (<code>tp</code>) for one weather
-                  run, converted from metres to millimetres of water equivalent.
-                  The window runs from local midnight on 16 November to local midnight on
-                  17 November (21:00 UTC on 15 and 16 November, respectively).</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Grid cell</th>
-                    <th scope="col">Basin area in cell</th>
-                    <th scope="col">Accumulation at start → end</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><th scope="row">A</th><td>30 km²</td><td>2 → 6 mm</td></tr>
-                  <tr><th scope="row">B</th><td>90 km²</td><td>3 → 15 mm</td></tr>
-                </tbody>
-              </table>
-              <p>Subtract the start accumulation from the end accumulation in each
-                cell to get the 24-hour total. Cell A gets 4 mm and cell B gets
-                12 mm. Weight each total by the fraction of the catchment in
-                that cell. The basin input is <strong>10 mm</strong>
-                (0.25 × 4 mm + 0.75 × 12 mm), expressed as water equivalent.</p>
-              <p>The <a href="forecaster-manual.html#forecast-range">forecast chart</a>
-                and <a href="technical-reference.html#api-example">API example</a>
-                use fixed teaching quantiles for that same day.</p>
-            </details>
-          </section>
         </article>
       </div>
     </main>
 
     <footer class="site-footer">
-      <nav class="container page-links" aria-label="Documentation sequence">
-        <a class="page-previous" href="science-models.html" rel="prev">Previous<span>Science &amp; models</span></a>
+      <nav class="container page-links" aria-label="Documentation">
         <a class="page-home" href="reference.html">Technical docs</a>
-        <a class="page-next" href="forecast-models.html" rel="next">Next<span>Machine learning &amp; forecast models</span></a>
       </nav>
     </footer>
   </body>
