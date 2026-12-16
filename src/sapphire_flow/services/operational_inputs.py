@@ -95,6 +95,9 @@ class OperationalInputMetadata:
     past_forcing_before_conformance: pl.DataFrame | None = field(
         default=None, compare=False, repr=False
     )
+    # Plan 805 A4b: newest daily-past days taken from ICON (sub-daily path
+    # only, 0 to 3); `None` on every daily path.
+    icon_filled_days: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

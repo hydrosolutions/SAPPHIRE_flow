@@ -648,6 +648,10 @@ _EXPECTED_READ_INVENTORY: dict[str, tuple[str, ...]] = {
         # The dated route qualifies accepted discharge on its declared period.
         "QcStatus.QC_PASSED",
     ),
+    # Plan 805 A4b: sub-daily discharge model input, same split as the daily path.
+    "src/sapphire_flow/services/subdaily_operational_inputs.py": (
+        "MODEL_INPUT_QC_STATUSES",
+    ),
     # Plan 540 M4a: the readiness lookback counts passed + unchecked days only.
     "src/sapphire_flow/services/station_promotion.py": ("USABLE_STATUSES",),
     "src/sapphire_flow/services/station_readiness.py": ("USABLE_STATUSES",),
