@@ -259,8 +259,8 @@ FI conformance check against `interface/protocol.py`, `input/requirement.py`, `i
 (`:3855`); a run whose selection is all-shadow skips `daily_evaluation` preparation instead of requiring the daily model (`:2854`). Gate:
 the default cycle with the model listed and an ACTIVE assignment never loads it and records no error (deployment and legacy routes);
 `model_ids=[shadow]` runs only it; with the field empty the cycle is byte-identical; a run that is given an explicit `cycle_time` writes none of `FORECAST_FRESHNESS`,
-`FORECAST_STATION_DARK`, the `NWP_DELIVERY` staleness record (`_check_nwp_grid_staleness`, `:1326-1373`, measured against the issue time it
-would read stale), `FLOW_RUN_HEALTH` (enum only, no writer found; the test pins that), a `_pooled` or combined forecast; fetch-outcome
+`FORECAST_STATION_DARK`, the `NWP_DELIVERY` staleness record (`_check_nwp_grid_staleness`, `:1326-1373`, measured against `clock()`, the real time of the run, so a shadow run
+late after the nominal issue could read stale and write the daily deployment's `NWP_DELIVERY` record; A8a passes `daily_heartbeat_store=None` for an all-shadow run, merged in #815), `FLOW_RUN_HEALTH` (enum only, no writer found; the test pins that), a `_pooled` or combined forecast; fetch-outcome
 `NWP_DELIVERY` records inside `_fetch_nwp_task` (`:1717-1935`) are real events and stay. Every other use of an explicit `cycle_time` is
 audited and listed in the PR (`:233, 2566, 2573, 2663, 3440, 3493, 4182, 4246, 4355, 5390, 5538`). The same assertions for an all-shadow run
 without an explicit `cycle_time` (the cron case) are an A5 gate, because the entry derivation that makes them true is built in A5.
