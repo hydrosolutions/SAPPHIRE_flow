@@ -592,9 +592,9 @@ A10e); an invalid value fails the registration naming the variable. The Nepal ov
 skips it.
 
 Order and limits: **a filled row has no effect on the model input until the
-imported-over-live precedence of Plan 805 A10b (PR #842) is deployed**, because until
-then `_hourly_discharge` lets a live reading at HH:00 replace the imported row; run the
-A10d backfill only after it. A fill is a snapshot: live readings that arrive late for an
+imported-over-live precedence of Plan 805 A10b (PR #842, merged) is deployed to the
+host**, because the older `_hourly_discharge` lets a live reading at HH:00 replace the
+imported row; run the A10d backfill only after that deployment. A fill is a snapshot: live readings that arrive late for an
 hour after it was filled do not replace the file value. Side effects: daily models and
 the network overview read all sources, so a filled hour enters daily means as one row
 among 10-minute rows; the Forecast Lab, the scoreboard and the Swiss overview ignore
