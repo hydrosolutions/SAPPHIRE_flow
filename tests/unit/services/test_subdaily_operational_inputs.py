@@ -254,7 +254,7 @@ class _World:
 
     def control(self) -> list[WeatherForecastRecord]:
         cycles = _hours(
-            _utc(_ISSUE - timedelta(days=6)), _utc(_ISSUE - 6 * _HOUR), 6 * _HOUR
+            _utc(_ISSUE - timedelta(days=8)), _utc(_ISSUE - 6 * _HOUR), 6 * _HOUR
         )
         return [
             _weather(self.sid, cycle, _utc(cycle + lead * _HOUR), 0, name, value)
@@ -500,7 +500,7 @@ class TestSecondaryDailyBranch:
         )
         assert future["temperature_4"][0] == pytest.approx((13 * 2.0 + 11 * 4.0) / 24)
 
-    def test_real_checkpoint_shapes(self) -> None:
+    def test_real_primary_lookback_shapes(self) -> None:
         world = _World()
         adapter, _ = _adapter(
             {world.sid: world.code}, primary_lookback=56, daily_lookback=6
@@ -610,7 +610,8 @@ class TestFailureRules:
         assert metadata.icon_filled_days == 3
 
     def test_reanalysis_gap_before_the_newest_days_is_past_weather(self) -> None:
-        gap = _utc(_DAY0 - 5 * _DAY)
+        # ICON could fill D-2, so only the gap-before-newest rule refuses it
+        gap = _utc(_DAY0 - 2 * _DAY)
 
         result = _assemble(_World(missing_reanalysis_tail=0, reanalysis_gap=gap))
 
@@ -663,12 +664,37 @@ class TestFailureRules:
             "statics",
         )
 
-    def test_primary_past_weather_hole_stays_a_dense_nan_row(self) -> None:
-        inputs, _ = _ok(_assemble(_stitch_hole_world()))
+    def test_primary_past_weather_hole_is_past_weather(self) -> None:
+        result = _assemble(_stitch_hole_world())
 
-        past = inputs.data.past_dynamic
-        assert past.height == _PRIMARY_LOOKBACK
-        assert past["precipitation"].is_nan().any()
+        assert _failure(result) == (
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+        )
+
+    def test_stitched_hole_on_issue_day_is_past_weather_not_future(self) -> None:
+        # no control cycle reaches end stamps D 07:00..12:00
+        dropped = frozenset({_DAY0, _utc(_DAY0 + 6 * _HOUR)})
+
+        result = _assemble(_World(drop_control_cycles=dropped))
+
+        assert _failure(result) == (
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+        )
+
+    def test_live_hour_with_its_on_the_hour_reading_and_three_others_is_absent(
+        self,
+    ) -> None:
+        hour_end = _utc(_ISSUE - _HOUR)
+        dropped = frozenset(hour_end - timedelta(minutes=m) for m in (40, 50))
+
+        result = _assemble(_World(drop_discharge=frozenset(map(_utc, dropped))))
+
+        assert _failure(result) == (
+            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
+            "past_discharge",
+        )
 
 
 class TestNoLeakage:
@@ -804,17 +830,40 @@ class TestGroupDispatch:
                 assert (past.height, future.height) == heights
                 assert future.columns == ["datetime", *_member_columns("precipitation")]
 
-    def test_adapter_nan_gate_names_past_weather_for_a_stitch_hole(self) -> None:
+    def test_stitch_hole_maps_to_a_past_weather_member_issue(self) -> None:
         good, holed = _World(code="2009"), _stitch_hole_world(code="2056")
         adapter, _ = _adapter({good.sid: good.code, holed.sid: holed.code})
 
         outcome = _group_outcome([good, holed], adapter)
-        assert outcome.inputs is not None
-        issues = adapter.assess_group_inputs(outcome.inputs)
 
-        assert [(i.station_id, i.reason, i.detail) for i in issues] == [
-            (holed.sid, GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED, "past_weather")
-        ]
+        assert [
+            (i.station_id, i.reason, i.detail) for i in outcome.unavailable_members
+        ] == [(holed.sid, GroupMemberInputReason.INPUTS_UNAVAILABLE, "past_weather")]
+
+    def test_delivered_discharge_carries_availability_on_both_branches(
+        self,
+    ) -> None:
+        # The pinned aquacast nulls observed discharge without available_at_us.
+        worlds = [_World(code="2009"), _World(code="2056")]
+        adapter, model = _adapter({w.sid: w.code for w in worlds})
+        issue_us = int(_ISSUE.timestamp() * 1_000_000)
+
+        outcome = _group_outcome(worlds, adapter)
+        assert outcome.inputs is not None
+        adapter.predict_batch(b"artifact", outcome.inputs, random.Random(1))
+
+        assert model.received is not None
+        for code in ("2009", "2056"):
+            for step in (_3H, _DAY):
+                data = next(
+                    iter(model.received.stations[code].dynamic[step].data.values())
+                )
+                past = data.past_known["aquacast"]["discharge"].data
+                expected = [
+                    int((t + step).timestamp() * 1_000_000) for t in past["datetime"]
+                ]
+                assert past["available_at_us"].to_list() == expected
+                assert past["available_at_us"].max() <= issue_us
 
     def test_single_branch_model_never_reaches_the_subdaily_assembler(
         self, monkeypatch: pytest.MonkeyPatch
@@ -849,6 +898,36 @@ class TestGroupDispatch:
             assert outcome.inputs.secondary_dynamic == ()
             assert all(
                 m.icon_filled_days is None for m in outcome.metadata_by_station.values()
+            )
+
+    def test_missing_reanalysis_source_is_refused_before_any_station(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(**_: object) -> None:
+            raise AssertionError("station assembly reached")
+
+        monkeypatch.setattr(group_service, "assemble_subdaily_station_inputs", refuse)
+        world = _World()
+        adapter, _ = _adapter({world.sid: world.code})
+        stores = _Stores()
+
+        with pytest.raises(ConfigurationError, match="reanalysis source"):
+            group_service.assemble_group_operational_inputs_outcome(
+                group=_group(world.sid),
+                model=adapter,
+                model_id=_MODEL_ID,
+                issue_time=_ISSUE,
+                cycle_time=_ISSUE,
+                nwp_source_by_station={world.sid: _NWP},
+                forcing_source=None,
+                weather_forecast_store=stores.weather,
+                obs_store=stores.obs,
+                station_store=stores.station,
+                basin_store=stores.basin,
+                model_state_store=stores.state,
+                clock=lambda: _ISSUE,
+                forecast_horizon_steps=24,
+                time_step=_3H,
             )
 
     def test_selected_weather_is_refused_for_a_two_branch_model(self) -> None:

@@ -44,6 +44,7 @@ from sapphire_flow.services.selected_weather_evidence import (
 from sapphire_flow.services.subdaily_operational_inputs import (
     SubdailyInputFailure,
     assemble_subdaily_station_inputs,
+    check_subdaily_model,
 )
 from sapphire_flow.services.training_data import expected_past_buckets
 from sapphire_flow.services.weather_gap_fill import prepare_group_weather
@@ -550,12 +551,12 @@ def assemble_group_operational_inputs_outcome(
     # Plan 805 A4b: a two-branch (3 h + daily) model has its own assembler;
     # the daily assembler below is not branched inside.
     sub_daily = bool(secondary_branches_of(model))
-    if sub_daily and (
-        selected_weather_by_station is not None or rating_inputs is not None
-    ):
-        raise ConfigurationError(
-            "sub-daily group models take neither selected weather nor rating inputs"
-        )
+    if sub_daily:
+        if selected_weather_by_station is not None or rating_inputs is not None:
+            raise ConfigurationError(
+                "sub-daily group models take neither selected weather nor rating inputs"
+            )
+        check_subdaily_model(model, time_step=time_step, forcing_source=forcing_source)
 
     def skip(
         sid: StationId,

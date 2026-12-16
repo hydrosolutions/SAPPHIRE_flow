@@ -6,7 +6,10 @@ branch, fixed-CET days (UTC+1): past weather is the stored daily reanalysis, its
 1 to 3 newest missing days built from the stitched ICON control leg. Discharge
 is never filled: hourly means (5 of 6 ten-minute readings; an imported hourly
 row is one complete hour), 3 of 3 hours per 3 h bin, 23 of 24 per CET day.
-Frames are dense (NaN in a hole). Nothing stamped after the issue is read.
+Every past bucket is required; a hole fails the gauge. Observed discharge
+carries ``available_at_us:discharge`` (bucket stamp + step, epoch us): the
+pinned aquacast nulls observed values without it. Nothing stamped after the
+issue is read.
 
 A CET day is bucketed at its START (D-1 23:00 UTC) and relabelled ``D 00:00
 UTC``, the label aquacast and the M3/Track B scripts use. Every anticipated
@@ -126,7 +129,9 @@ def assemble_subdaily_station_inputs(
     time_step: timedelta,
 ) -> SubdailyAssembly:
     reqs = model.data_requirements
-    daily = _daily_branch(model, time_step)
+    daily, reanalysis_source = check_subdaily_model(
+        model, time_step=time_step, forcing_source=forcing_source
+    )
     weather = sorted(reqs.future_dynamic_features)
     issue = ensure_utc(issue_time)
     if ensure_utc(cycle_time) != issue:
@@ -187,11 +192,7 @@ def assemble_subdaily_station_inputs(
         phase=THREE_HOUR_GRID.phase,
         rule=_rule(ICON_3H_RULE, weather),
     )
-    if forcing_source is None:
-        raise ConfigurationError(
-            "sub-daily daily past weather needs a reanalysis source"
-        )
-    raw_forcing = forcing_source.fetch_reanalysis(
+    raw_forcing = reanalysis_source.fetch_reanalysis(
         station_configs=station_store.fetch_reanalysis_bindings(station_id),
         start=_label(past_days[0]),
         end=_label(day_d),
@@ -206,6 +207,13 @@ def assemble_subdaily_station_inputs(
     if isinstance(daily_weather, SubdailyInputFailure):
         return daily_weather
     daily_past, filled_days = daily_weather
+    # Also catches a hole in the stitched hours of issue day D (Track B: past).
+    if gaps := _absent(w_bins.drop_nulls(weather), past_bins):
+        return _fail(
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+            f"{len(gaps)} 3 h past-weather bins incomplete, first {gaps[0]}",
+        )
 
     # --- future weather: the issuing cycle, exactly 21 members ---
     records = weather_forecast_store.fetch_weather_forecasts(
@@ -262,15 +270,22 @@ def assemble_subdaily_station_inputs(
     inputs = StationModelInputs(
         station_id=station_id,
         data=StationInputData(
-            past_targets=_dense(q_bins, past_bins, ["discharge"]),
+            past_targets=_with_availability(
+                _dense(q_bins, past_bins, ["discharge"]), THREE_HOUR_GRID.step
+            ),
             past_dynamic=_dense(w_bins, past_bins, weather),
             future_dynamic=future_3h,
             static=static,
             secondary_dynamic=(
                 BranchFrames(
                     time_step=daily.time_step,
-                    past_targets=_dense(
-                        _relabel(q_days), [_label(d) for d in past_days], ["discharge"]
+                    past_targets=_with_availability(
+                        _dense(
+                            _relabel(q_days),
+                            [_label(d) for d in past_days],
+                            ["discharge"],
+                        ),
+                        _DAY,
                     ),
                     past_dynamic=daily_past,
                     future_dynamic=future_daily,
@@ -302,7 +317,14 @@ def assemble_subdaily_station_inputs(
     return inputs, metadata
 
 
-def _daily_branch(model: GroupForecastModel, time_step: timedelta) -> BranchRequirement:
+def check_subdaily_model(
+    model: GroupForecastModel,
+    *,
+    time_step: timedelta,
+    forcing_source: WeatherReanalysisSource | None,
+) -> tuple[BranchRequirement, WeatherReanalysisSource]:
+    """The model's daily branch and the reanalysis source, or ConfigurationError
+    for a shape or a configuration this assembler does not serve."""
     branches = secondary_branches_of(model)
     reqs = model.data_requirements
     if (
@@ -319,7 +341,11 @@ def _daily_branch(model: GroupForecastModel, time_step: timedelta) -> BranchRequ
             "sub-daily assembly supports a two-branch model only: 3 h primary and "
             "daily secondary, discharge target, ICON precipitation/temperature"
         )
-    return branches[0]
+    if forcing_source is None:
+        raise ConfigurationError(
+            "sub-daily daily past weather needs a reanalysis source"
+        )
+    return branches[0], forcing_source
 
 
 def _fail(
@@ -371,6 +397,14 @@ def _dense(
             pl.col(c).cast(pl.Float64).fill_null(float("nan")) for c in columns
         )
         .sort("timestamp")
+    )
+
+
+def _with_availability(frame: pl.DataFrame, step: timedelta) -> pl.DataFrame:
+    """Observed discharge known at stamp + step (UTC epoch us), as
+    `scripts/m3_run_model.py` passes it to the pinned aquacast."""
+    return frame.with_columns(
+        (pl.col("timestamp") + step).dt.epoch("us").alias("available_at_us:discharge")
     )
 
 

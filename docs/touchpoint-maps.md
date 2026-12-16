@@ -871,8 +871,9 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   is dispatched at the ONE per-station call site of
   `assemble_group_operational_inputs_outcome` to
   `services/subdaily_operational_inputs.py::assemble_subdaily_station_inputs` (3 h
-  primary + daily secondary only, else `ConfigurationError`); selected weather and
-  rating inputs are refused for it. Daily models never reach it, and the daily monolith
+  primary + daily secondary only, with a reanalysis source; checked once per group
+  before any station, else `ConfigurationError`); selected weather and rating inputs
+  are refused for it. Daily models never reach it, and the daily monolith
   is not branched inside. Rules: primary past weather = stitched ICON control leg
   (`stitch_past_leg`), secondary past weather = stored daily reanalysis plus at most 3
   trailing ICON-filled CET days (`icon_filled_days` on `OperationalInputMetadata`;
@@ -881,10 +882,13 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   an imported hourly row; 3 of 3 hours per 3 h bin, 23 of 24 per CET day; any absent
   bucket is `past_discharge`, because the checkpoint's discharge `max_nan` equals its
   lookback); exactly 21 issuing-cycle members as `name_<k>` columns (numeric order) on
-  both branches; frames dense with NaN holes; CET days relabelled `D 00:00 UTC`; nothing
-  stamped after the issue is read. Failures: resolved cycle != issue `WEATHER_EXPIRED`
+  both branches; every past bucket required (a hole fails the gauge); both past-target
+  frames carry Int64 `available_at_us:discharge` = bucket stamp + step (epoch us),
+  without which the pinned aquacast silently nulls observed discharge; CET days
+  relabelled `D 00:00 UTC`; nothing stamped after the issue is read. Failures: resolved cycle != issue `WEATHER_EXPIRED`
   / `late_icon_cycle`; discharge `MISSING_REQUIRED_TARGET` / `past_discharge`; past
-  weather `INPUTS_UNAVAILABLE` / `past_weather`; fewer than 21 members
+  weather (daily, or any 3 h bin including the stitched hours of issue day D)
+  `INPUTS_UNAVAILABLE` / `past_weather`; fewer than 21 members
   `INSUFFICIENT_FUTURE` / `late_icon_cycle`; an incomplete member step or day
   `INSUFFICIENT_FUTURE` / `future_weather`; statics `MISSING_DECLARED_STATIC` /
   `statics`. The FI adapter sets `GroupMemberInputIssue.detail` from its NaN-gate count

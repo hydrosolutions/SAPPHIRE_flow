@@ -5441,7 +5441,9 @@ branches (`secondary_branches_of`) is assembled by
 at the one per-station call site of `assemble_group_operational_inputs_outcome`; the
 daily `assemble_station_operational_inputs` is unchanged. It returns
 `(StationModelInputs, OperationalInputMetadata)` or a frozen
-`SubdailyInputFailure(reason, detail, message)`, mapped to a member issue.
+`SubdailyInputFailure(reason, detail, message)`, mapped to a member issue. Its
+past-target frames (both branches) carry Int64 `available_at_us:discharge` (bucket
+stamp + step, UTC epoch microseconds).
 `GroupMemberInputIssue` gains `detail: InputFailureDetail | None = None`
 (`Literal["past_discharge", "past_weather", "future_weather", "statics",
 "late_icon_cycle"]`), set only for a multi-branch model (assembly failures, and the FI
