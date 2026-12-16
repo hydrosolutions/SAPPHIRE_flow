@@ -6,7 +6,8 @@ title: Reduced CI for pull requests that change only the public docs site
 
 # Reduced CI for pull requests that change only the public docs site
 
-**Status:** DRAFT rev 2, 2026-12-16 (round 1 NEEDS CHANGES: one blocker and six findings, all folded). No plan ID yet (owner grants IDs). HIGH RISK under
+**Status:** DRAFT rev 2, 2026-12-16 (round 1 NEEDS CHANGES: one blocker and six findings, all folded). Owner instructed implementation and approved keeping the Trivy filesystem
+scan on 2026-12-16; the status stays DRAFT until the orchestrator sets READY. No plan ID yet (owner grants IDs). HIGH RISK under
 `AGENTS.md` (CI integrity and release identity). Owner approved the policy change on
 2026-12-16; this plan still needs one independent review before READY. Narrow slice of the
 broader [faster CI feedback](faster-ci-feedback.md) plan; it does not depend on it.
@@ -107,5 +108,4 @@ paths (`docs/*.md` follows its own allowlist) and any change to the Pages deploy
 ## Open questions for the owner
 1. Which status checks does branch protection require today? (Decides the matrix-leg
    risk above.)
-2. Keep the Trivy filesystem scan on site-only PRs? Default: yes; it is part of `lint`
-   and costs seconds.
+2. ~~Keep the Trivy filesystem scan on site-only PRs?~~ Answered 2026-12-16: yes.
