@@ -867,6 +867,30 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   only declared statics and actual prediction members, not the full basin package.
   This does not repair model-internal whole-batch failures or implement the
   separate group-health/attempt reporting proposals.
+- Plan 805 A4b (sub-daily two-branch assembly): a GROUP model with secondary branches
+  is dispatched at the ONE per-station call site of
+  `assemble_group_operational_inputs_outcome` to
+  `services/subdaily_operational_inputs.py::assemble_subdaily_station_inputs` (3 h
+  primary + daily secondary only, else `ConfigurationError`); selected weather and
+  rating inputs are refused for it. Daily models never reach it, and the daily monolith
+  is not branched inside. Rules: primary past weather = stitched ICON control leg
+  (`stitch_past_leg`), secondary past weather = stored daily reanalysis plus at most 3
+  trailing ICON-filled CET days (`icon_filled_days` on `OperationalInputMetadata`;
+  `fill_past_forcing_tail` is NOT used); discharge is never filled (hourly means 5 of 6
+  ten-minute readings, an on-the-hour reading before a gauge's first sub-hourly one is
+  an imported hourly row; 3 of 3 hours per 3 h bin, 23 of 24 per CET day; any absent
+  bucket is `past_discharge`, because the checkpoint's discharge `max_nan` equals its
+  lookback); exactly 21 issuing-cycle members as `name_<k>` columns (numeric order) on
+  both branches; frames dense with NaN holes; CET days relabelled `D 00:00 UTC`; nothing
+  stamped after the issue is read. Failures: resolved cycle != issue `WEATHER_EXPIRED`
+  / `late_icon_cycle`; discharge `MISSING_REQUIRED_TARGET` / `past_discharge`; past
+  weather `INPUTS_UNAVAILABLE` / `past_weather`; fewer than 21 members
+  `INSUFFICIENT_FUTURE` / `late_icon_cycle`; an incomplete member step or day
+  `INSUFFICIENT_FUTURE` / `future_weather`; statics `MISSING_DECLARED_STATIC` /
+  `statics`. The FI adapter sets `GroupMemberInputIssue.detail` from its NaN-gate count
+  keys for a multi-branch model only. Tests:
+  `tests/unit/services/test_subdaily_operational_inputs.py`,
+  `tests/unit/adapters/test_forecast_interface_adapter_delivery.py::TestGroupIssueDetail`.
 - combination (STATION / Phase B only — GROUP dispatch never combines):
   `build_combined_forecasts`, `combine_ensembles_pooled`, `combine_ensembles_bma`
   — `CONSENSUS` is unimplemented and BMA is not operationally wired (the flow

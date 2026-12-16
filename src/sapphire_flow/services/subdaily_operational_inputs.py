@@ -1,0 +1,536 @@
+"""Input assembly for a two-branch sub-daily group model (Plan 805 A4b).
+
+Primary branch, 3-hourly: past weather is the stitched ICON control leg (never
+reanalysis), future weather the issuing ICON cycle's 21 members. Secondary
+branch, fixed-CET days (UTC+1): past weather is the stored daily reanalysis, its
+1 to 3 newest missing days built from the stitched ICON control leg. Discharge
+is never filled: hourly means (5 of 6 ten-minute readings; an imported hourly
+row is one complete hour), 3 of 3 hours per 3 h bin, 23 of 24 per CET day.
+Frames are dense (NaN in a hole). Nothing stamped after the issue is read.
+
+A CET day is bucketed at its START (D-1 23:00 UTC) and relabelled ``D 00:00
+UTC``, the label aquacast and the M3/Track B scripts use. Every anticipated
+shortfall is returned as a ``SubdailyInputFailure``, never raised.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+from math import isnan
+from typing import TYPE_CHECKING
+
+import polars as pl
+
+from sapphire_flow.exceptions import ConfigurationError
+from sapphire_flow.services.caravan_statics import resolve_shared_static_frame
+from sapphire_flow.services.input_quality import (
+    MODEL_INPUT_QC_STATUSES,
+    classify_observation_qc_coverage,
+)
+from sapphire_flow.services.operational_inputs import (
+    OperationalInputMetadata,
+    load_warm_up_state,
+    raw_forcing_to_dataframe,
+)
+from sapphire_flow.services.scoreboard.align import hourly_truth
+from sapphire_flow.services.subdaily_resample import (
+    CET_DAY_GRID,
+    HOUR,
+    ICON_3H_RULE,
+    ICON_CET_DAY_RULE,
+    THREE_HOUR_GRID,
+    BucketRule,
+    complete_bucket_resample,
+    end_to_start,
+    stitch_past_leg,
+)
+from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.enums import AggregationMethod
+from sapphire_flow.types.forecast_evidence import StationSourceEvidence
+from sapphire_flow.types.group_input import GroupMemberInputReason
+from sapphire_flow.types.model import (
+    BranchFrames,
+    StationInputData,
+    StationModelInputs,
+    secondary_branches_of,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from sapphire_flow.protocols.adapters import WeatherReanalysisSource
+    from sapphire_flow.protocols.forecast_model import GroupForecastModel
+    from sapphire_flow.protocols.stores import (
+        BasinStore,
+        ModelStateStore,
+        ObservationStore,
+        StationStore,
+        WeatherForecastStore,
+    )
+    from sapphire_flow.types.datetime import UtcDatetime
+    from sapphire_flow.types.group_input import InputFailureDetail
+    from sapphire_flow.types.ids import ModelId, StationId
+    from sapphire_flow.types.model import BranchRequirement
+    from sapphire_flow.types.observation import Observation
+    from sapphire_flow.types.time_grid import TimeGrid
+    from sapphire_flow.types.weather import WeatherForecastRecord
+
+N_ICON_MEMBERS = 21
+MAX_ICON_FILLED_DAYS = 3
+MIN_READINGS_PER_HOUR = 5
+
+_DAY = timedelta(days=1)
+# CET bucket start (D-1 23:00 UTC) to the aquacast label (D 00:00 UTC).
+_CET_LABEL_SHIFT = CET_DAY_GRID.step - CET_DAY_GRID.phase
+_CONTROL_MEMBERS: frozenset[int | None] = frozenset({None, 0})
+_TS = pl.Datetime("us", "UTC")
+_DISCHARGE_3H = {
+    "discharge": BucketRule(method=AggregationMethod.MEAN, min_slots=3),
+}
+_DISCHARGE_DAY = {
+    "discharge": BucketRule(method=AggregationMethod.MEAN, min_slots=23),
+}
+
+
+@dataclass(frozen=True, kw_only=True, slots=True)
+class SubdailyInputFailure:
+    """One gauge's anticipated input shortfall, mapped to a member issue."""
+
+    reason: GroupMemberInputReason
+    detail: InputFailureDetail
+    message: str
+
+
+SubdailyAssembly = (
+    tuple[StationModelInputs, OperationalInputMetadata] | SubdailyInputFailure
+)
+
+
+def assemble_subdaily_station_inputs(
+    *,
+    station_id: StationId,
+    model: GroupForecastModel,
+    model_id: ModelId,
+    issue_time: UtcDatetime,
+    cycle_time: UtcDatetime,
+    nwp_source: str,
+    forcing_source: WeatherReanalysisSource | None,
+    weather_forecast_store: WeatherForecastStore,
+    obs_store: ObservationStore,
+    station_store: StationStore,
+    basin_store: BasinStore,
+    model_state_store: ModelStateStore,
+    clock: Callable[[], UtcDatetime],
+    forecast_horizon_steps: int,
+    time_step: timedelta,
+) -> SubdailyAssembly:
+    reqs = model.data_requirements
+    daily = _daily_branch(model, time_step)
+    weather = sorted(reqs.future_dynamic_features)
+    issue = ensure_utc(issue_time)
+    if ensure_utc(cycle_time) != issue:
+        return _fail(
+            GroupMemberInputReason.WEATHER_EXPIRED,
+            "late_icon_cycle",
+            f"resolved weather cycle {cycle_time} is not the issue {issue}",
+        )
+    past_bins = _bucket_starts(THREE_HOUR_GRID, issue, reqs.lookback_steps)
+    past_days = _bucket_starts(CET_DAY_GRID, issue, daily.lookback_steps)
+    day_d = CET_DAY_GRID.floor(issue)
+    future_bins = [
+        ensure_utc(issue + k * time_step) for k in range(forecast_horizon_steps)
+    ]
+    future_days = [
+        _label(ensure_utc(day_d + k * _DAY))
+        for k in range(daily.forecast_horizon_steps or 0)
+    ]
+    up_to_issue = ensure_utc(issue + timedelta(microseconds=1))
+
+    # --- discharge: never filled; any absent bucket fails the gauge ---
+    observations = obs_store.fetch_observations(
+        station_id=station_id,
+        parameter="discharge",
+        start=ensure_utc(min(past_bins[0], past_days[0]) - HOUR),
+        end=up_to_issue,
+        qc_status=MODEL_INPUT_QC_STATUSES,
+    )
+    hourly_q = end_to_start(_hourly_discharge(observations))
+    q_bins = complete_bucket_resample(
+        hourly_q, THREE_HOUR_GRID.step, phase=THREE_HOUR_GRID.phase, rule=_DISCHARGE_3H
+    )
+    q_days = complete_bucket_resample(
+        hourly_q, CET_DAY_GRID.step, phase=CET_DAY_GRID.phase, rule=_DISCHARGE_DAY
+    )
+    if missing := _absent(q_bins, past_bins) + _absent(q_days, past_days):
+        return _fail(
+            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
+            "past_discharge",
+            f"{len(missing)} discharge buckets incomplete, first {min(missing)}",
+        )
+
+    # --- past weather: stitched control leg; daily reanalysis + capped fill ---
+    control = weather_forecast_store.fetch_lookback(
+        station_id=station_id,
+        nwp_source=nwp_source,
+        start=ensure_utc(min(past_bins[0], day_d - MAX_ICON_FILLED_DAYS * _DAY) + HOUR),
+        end=up_to_issue,
+        parameters=weather,
+        member_ids=_CONTROL_MEMBERS,
+    )
+    control = [r for r in control if ensure_utc(r.cycle_time) < issue]
+    stitched = stitch_past_leg(control).select("timestamp", *weather)
+    hourly_w = end_to_start(stitched)
+    w_bins = complete_bucket_resample(
+        hourly_w,
+        THREE_HOUR_GRID.step,
+        phase=THREE_HOUR_GRID.phase,
+        rule=_rule(ICON_3H_RULE, weather),
+    )
+    if forcing_source is None:
+        raise ConfigurationError(
+            "sub-daily daily past weather needs a reanalysis source"
+        )
+    raw_forcing = forcing_source.fetch_reanalysis(
+        station_configs=station_store.fetch_reanalysis_bindings(station_id),
+        start=_label(past_days[0]),
+        end=_label(day_d),
+        parameters=weather,
+    )
+    daily_weather = _daily_past_weather(
+        raw_forcing_to_dataframe(raw_forcing, station_id, weather),
+        icon_days=_cet_days(hourly_w, weather),
+        labels=[_label(d) for d in past_days],
+        weather=weather,
+    )
+    if isinstance(daily_weather, SubdailyInputFailure):
+        return daily_weather
+    daily_past, filled_days = daily_weather
+
+    # --- future weather: the issuing cycle, exactly 21 members ---
+    records = weather_forecast_store.fetch_weather_forecasts(
+        station_id=station_id,
+        nwp_source=nwp_source,
+        cycle_time=issue,
+        parameters=weather,
+    )
+    members = sorted({r.member_id for r in records if r.member_id is not None})
+    if len(members) != N_ICON_MEMBERS:
+        return _fail(
+            GroupMemberInputReason.INSUFFICIENT_FUTURE,
+            "late_icon_cycle" if len(members) < N_ICON_MEMBERS else "future_weather",
+            f"issuing cycle has {len(members)} of {N_ICON_MEMBERS} members",
+        )
+    future = _future_frames(
+        records,
+        members=members,
+        weather=weather,
+        day_d_prefix=stitched.filter(pl.col("timestamp") > day_d),
+        bins=future_bins,
+        days=future_days,
+    )
+    if future is None:
+        return _fail(
+            GroupMemberInputReason.INSUFFICIENT_FUTURE,
+            "future_weather",
+            f"a member lacks a step of {len(future_bins)} or a day of "
+            f"{len(future_days)}",
+        )
+    future_3h, future_daily = future
+
+    # --- statics ---
+    static = _static_frame(model, station_id, station_store, basin_store)
+    # Same rule as the daily group path (`run_group_forecast._missing_static`).
+    absent_statics = sorted(
+        name
+        for name in reqs.static_features
+        if static is None
+        or name not in static.columns
+        or (value := static[name][0]) is None
+        or (isinstance(value, float) and isnan(value))
+    )
+    if absent_statics:
+        return _fail(
+            GroupMemberInputReason.MISSING_DECLARED_STATIC,
+            "statics",
+            f"declared statics missing: {', '.join(absent_statics)}",
+        )
+
+    now = clock()
+    warm_up = load_warm_up_state(model_state_store, station_id, model_id, lambda: now)
+    latest = max((o.timestamp for o in observations), default=None)
+    inputs = StationModelInputs(
+        station_id=station_id,
+        data=StationInputData(
+            past_targets=_dense(q_bins, past_bins, ["discharge"]),
+            past_dynamic=_dense(w_bins, past_bins, weather),
+            future_dynamic=future_3h,
+            static=static,
+            secondary_dynamic=(
+                BranchFrames(
+                    time_step=daily.time_step,
+                    past_targets=_dense(
+                        _relabel(q_days), [_label(d) for d in past_days], ["discharge"]
+                    ),
+                    past_dynamic=daily_past,
+                    future_dynamic=future_daily,
+                ),
+            ),
+        ),
+        issue_time=issue_time,
+        forecast_horizon_steps=forecast_horizon_steps,
+        time_step=time_step,
+        time_grid=reqs.time_grid,
+        source_evidence=StationSourceEvidence(
+            observations=tuple(observations),
+            freshness_observations=tuple(observations),
+            historical_forcing=tuple(raw_forcing),
+            future_weather=tuple(records),
+            tail_weather=tuple(control),
+        ),
+    )
+    metadata = OperationalInputMetadata(
+        warm_up_source=warm_up.warm_up_source,
+        warm_up_state_age_hours=warm_up.warm_up_state_age_hours,
+        observation_staleness_hours=None
+        if latest is None
+        else (now - latest).total_seconds() / 3600.0,
+        nwp_age_hours=max(0.0, (now - issue).total_seconds() / 3600.0),
+        observation_qc_coverage=classify_observation_qc_coverage(observations),
+        icon_filled_days=filled_days,
+    )
+    return inputs, metadata
+
+
+def _daily_branch(model: GroupForecastModel, time_step: timedelta) -> BranchRequirement:
+    branches = secondary_branches_of(model)
+    reqs = model.data_requirements
+    if (
+        len(branches) != 1
+        or branches[0].time_step != _DAY
+        or branches[0].forecast_horizon_steps is None
+        or time_step != THREE_HOUR_GRID.step
+        or reqs.required_past_targets != frozenset({"discharge"})
+        or not reqs.future_dynamic_features <= ICON_3H_RULE.keys()
+        or reqs.past_dynamic_features != reqs.future_dynamic_features
+        or branches[0].future_dynamic_features != reqs.future_dynamic_features
+    ):
+        raise ConfigurationError(
+            "sub-daily assembly supports a two-branch model only: 3 h primary and "
+            "daily secondary, discharge target, ICON precipitation/temperature"
+        )
+    return branches[0]
+
+
+def _fail(
+    reason: GroupMemberInputReason, detail: InputFailureDetail, message: str
+) -> SubdailyInputFailure:
+    return SubdailyInputFailure(reason=reason, detail=detail, message=message)
+
+
+def _bucket_starts(grid: TimeGrid, issue: UtcDatetime, steps: int) -> list[UtcDatetime]:
+    start, _ = grid.lookback_bounds(issue, steps)
+    return [ensure_utc(start + k * grid.step) for k in range(steps)]
+
+
+def _label(cet_bucket_start: UtcDatetime) -> UtcDatetime:
+    return ensure_utc(cet_bucket_start + _CET_LABEL_SHIFT)
+
+
+def _relabel(cet_days: pl.DataFrame) -> pl.DataFrame:
+    return cet_days.with_columns(pl.col("timestamp") + _CET_LABEL_SHIFT)
+
+
+def _rule(rule: dict[str, BucketRule], names: Sequence[str]) -> dict[str, BucketRule]:
+    return {name: rule[name] for name in names}
+
+
+def _cet_days(hourly_start_stamped: pl.DataFrame, weather: list[str]) -> pl.DataFrame:
+    """Labelled CET days of a start-stamped hourly frame; complete days only."""
+    days = complete_bucket_resample(
+        hourly_start_stamped,
+        CET_DAY_GRID.step,
+        phase=CET_DAY_GRID.phase,
+        rule=_rule(ICON_CET_DAY_RULE, weather),
+    )
+    return _relabel(days).drop_nulls(weather)
+
+
+def _absent(frame: pl.DataFrame, stamps: list[UtcDatetime]) -> list[UtcDatetime]:
+    have = set(frame["timestamp"].to_list())
+    return [stamp for stamp in stamps if stamp not in have]
+
+
+def _dense(
+    frame: pl.DataFrame, stamps: list[UtcDatetime], columns: list[str]
+) -> pl.DataFrame:
+    grid = pl.DataFrame({"timestamp": pl.Series(stamps, dtype=_TS)})
+    return (
+        grid.join(frame.select("timestamp", *columns), on="timestamp", how="left")
+        .with_columns(
+            pl.col(c).cast(pl.Float64).fill_null(float("nan")) for c in columns
+        )
+        .sort("timestamp")
+    )
+
+
+def _hourly_discharge(observations: Sequence[Observation]) -> pl.DataFrame:
+    """End-stamped hourly means. Readings before the first sub-hourly one that
+    sit on the hour are imported hourly rows (Plan 805 A6 loads them only
+    before a gauge's first live row): each is one complete hour. Every other
+    reading counts under the 5-of-6 rule (`scoreboard.align.hourly_truth`)."""
+    frame = (
+        pl.DataFrame(
+            {
+                "timestamp": [o.timestamp for o in observations],
+                "value": [o.value for o in observations],
+            },
+            schema={"timestamp": _TS, "value": pl.Float64},
+        )
+        .filter(pl.col("value").is_finite())
+        .unique(subset="timestamp", keep="last")
+    )
+    on_hour = pl.col("timestamp") == pl.col("timestamp").dt.truncate("1h")
+    first_live = frame.filter(~on_hour)["timestamp"].min()
+    imported = (
+        on_hour if first_live is None else on_hour & (pl.col("timestamp") < first_live)
+    )
+    readings = frame.filter(~imported).with_columns(pl.lit("").alias("station_code"))
+    means = hourly_truth(readings, min_readings=MIN_READINGS_PER_HOUR)
+    return pl.concat(
+        [
+            frame.filter(imported).rename({"value": "discharge"}),
+            means.select(
+                pl.col("valid_time_utc").alias("timestamp"),
+                pl.col("truth").alias("discharge"),
+            ),
+        ]
+    ).sort("timestamp")
+
+
+def _daily_past_weather(
+    reanalysis: pl.DataFrame | None,
+    *,
+    icon_days: pl.DataFrame,
+    labels: list[UtcDatetime],
+    weather: list[str],
+) -> tuple[pl.DataFrame, int] | SubdailyInputFailure:
+    """Reanalysis days; only a trailing run of at most 3 missing days comes
+    from ICON (Track B `fill_recent_days`). Anything else is `past_weather`."""
+    have = (
+        pl.DataFrame(schema={"timestamp": _TS, **dict.fromkeys(weather, pl.Float64)})
+        if reanalysis is None or not set(weather) <= set(reanalysis.columns)
+        else reanalysis.select(
+            pl.col("timestamp").cast(_TS),
+            *(pl.col(w).cast(pl.Float64) for w in weather),
+        ).filter(pl.all_horizontal(pl.col(w).is_finite() for w in weather))
+    ).filter(pl.col("timestamp").is_in(labels))
+    missing = _absent(have, labels)
+    if missing != labels[len(labels) - len(missing) :]:
+        return _fail(
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+            f"daily reanalysis gap before the newest days: {missing[0]}",
+        )
+    if len(missing) > MAX_ICON_FILLED_DAYS:
+        return _fail(
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+            f"{len(missing)} newest days lack reanalysis (cap {MAX_ICON_FILLED_DAYS})",
+        )
+    fill = icon_days.filter(pl.col("timestamp").is_in(missing))
+    if fill.height != len(missing):
+        return _fail(
+            GroupMemberInputReason.INPUTS_UNAVAILABLE,
+            "past_weather",
+            "stitched ICON series incomplete for the newest days",
+        )
+    frame = pl.concat([have, fill.select(have.columns).cast(have.schema)])
+    return _dense(frame, labels, weather), len(missing)
+
+
+def _future_frames(
+    records: Sequence[WeatherForecastRecord],
+    *,
+    members: list[int],
+    weather: list[str],
+    day_d_prefix: pl.DataFrame,
+    bins: list[UtcDatetime],
+    days: list[UtcDatetime],
+) -> tuple[pl.DataFrame, pl.DataFrame] | None:
+    """Wide ``name_<k>`` frames (members in numeric order) for both branches,
+    or None when any member lacks a step or a day. Each CET day D joins the
+    stitched past hours of D (up to the issue) to the member's own hours."""
+    rows = [
+        (r.member_id, ensure_utc(r.valid_time), r.parameter, r.value)
+        for r in records
+        if r.valid_time > r.cycle_time
+    ]
+    long = pl.DataFrame(
+        rows,
+        schema={
+            "member": pl.Int64,
+            "timestamp": _TS,
+            "parameter": pl.String,
+            "value": pl.Float64,
+        },
+        orient="row",
+    )
+    wide = long.pivot(
+        on="parameter",
+        index=["member", "timestamp"],
+        values="value",
+        aggregate_function="last",
+    )
+    bin_frames: list[pl.DataFrame] = []
+    day_frames: list[pl.DataFrame] = []
+    for member in members:
+        hours = wide.filter(pl.col("member") == member)
+        if not set(weather) <= set(hours.columns):
+            return None
+        hours = hours.select("timestamp", *weather)
+        three = complete_bucket_resample(
+            end_to_start(hours),
+            THREE_HOUR_GRID.step,
+            phase=THREE_HOUR_GRID.phase,
+            rule=_rule(ICON_3H_RULE, weather),
+        ).filter(pl.col("timestamp").is_in(bins))
+        daily = _cet_days(
+            end_to_start(pl.concat([day_d_prefix, hours.cast(day_d_prefix.schema)])),
+            weather,
+        ).filter(pl.col("timestamp").is_in(days))
+        if three.drop_nulls(weather).height != len(bins) or daily.height != len(days):
+            return None
+        suffix = {w: f"{w}_{member}" for w in weather}
+        bin_frames.append(three.rename(suffix))
+        day_frames.append(daily.rename(suffix))
+
+    def wide_frame(frames: list[pl.DataFrame]) -> pl.DataFrame:
+        joined = frames[0]
+        for frame in frames[1:]:
+            joined = joined.join(frame, on="timestamp", how="inner")
+        ordered = [f"{w}_{m}" for w in weather for m in members]
+        return joined.select("timestamp", *ordered).sort("timestamp")
+
+    return wide_frame(bin_frames), wide_frame(day_frames)
+
+
+def _static_frame(
+    model: GroupForecastModel,
+    station_id: StationId,
+    station_store: StationStore,
+    basin_store: BasinStore,
+) -> pl.DataFrame | None:
+    station = station_store.fetch_station(station_id)
+    if station is None or station.basin_id is None:
+        return None
+    basin = basin_store.fetch_basin(station.basin_id)
+    if basin is None or not basin.attributes:
+        return None
+    return pl.DataFrame(
+        [
+            resolve_shared_static_frame(
+                basin.attributes, [model], station_code=station.code
+            )
+        ]
+    )

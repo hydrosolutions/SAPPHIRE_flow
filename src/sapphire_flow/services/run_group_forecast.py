@@ -41,6 +41,10 @@ from sapphire_flow.services.run_station_forecast import (
 from sapphire_flow.services.selected_weather_evidence import (
     selected_weather_issuance_refusal,
 )
+from sapphire_flow.services.subdaily_operational_inputs import (
+    SubdailyInputFailure,
+    assemble_subdaily_station_inputs,
+)
 from sapphire_flow.services.training_data import expected_past_buckets
 from sapphire_flow.services.weather_gap_fill import prepare_group_weather
 from sapphire_flow.types.domain import InputQualityFlag, aggregate_input_quality
@@ -62,7 +66,11 @@ from sapphire_flow.types.group_input import (
     GroupMemberInputReason,
 )
 from sapphire_flow.types.ids import ForecastId
-from sapphire_flow.types.model import BranchFrames, GroupModelInputs
+from sapphire_flow.types.model import (
+    BranchFrames,
+    GroupModelInputs,
+    secondary_branches_of,
+)
 from sapphire_flow.types.rejected_forecast import (
     RejectedAssignmentPayload,
     RejectedParameterPayload,
@@ -101,6 +109,7 @@ if TYPE_CHECKING:
     from sapphire_flow.types.ensemble import ForecastEnsemble
     from sapphire_flow.types.enums import NwpCycleSource
     from sapphire_flow.types.forecast_evidence import ForecastEvidence
+    from sapphire_flow.types.group_input import InputFailureDetail
     from sapphire_flow.types.ids import ArtifactId, ModelId, StationId
     from sapphire_flow.types.model import ModelDataRequirements, StationModelInputs
     from sapphire_flow.types.operational_weather import WeatherUse
@@ -538,9 +547,24 @@ def assemble_group_operational_inputs_outcome(
     unavailable: list[GroupMemberInputIssue] = []
     serviceable: list[tuple[StationModelInputs, OperationalInputMetadata]] = []
     requirements = model.data_requirements
+    # Plan 805 A4b: a two-branch (3 h + daily) model has its own assembler;
+    # the daily assembler below is not branched inside.
+    sub_daily = bool(secondary_branches_of(model))
+    if sub_daily and (
+        selected_weather_by_station is not None or rating_inputs is not None
+    ):
+        raise ConfigurationError(
+            "sub-daily group models take neither selected weather nor rating inputs"
+        )
 
-    def skip(sid: StationId, reason: GroupMemberInputReason) -> None:
-        unavailable.append(GroupMemberInputIssue(station_id=sid, reason=reason))
+    def skip(
+        sid: StationId,
+        reason: GroupMemberInputReason,
+        detail: InputFailureDetail | None = None,
+    ) -> None:
+        unavailable.append(
+            GroupMemberInputIssue(station_id=sid, reason=reason, detail=detail)
+        )
         log.warning(
             "run_group_forecast.station_inputs_unavailable",
             group_id=str(group.id),
@@ -548,6 +572,7 @@ def assemble_group_operational_inputs_outcome(
             model_id=str(model_id),
             issue_time=str(issue_time),
             reason=reason.value,
+            **({} if detail is None else {"detail": detail}),
         )
 
     for sid in expected:
@@ -561,30 +586,50 @@ def assemble_group_operational_inputs_outcome(
             skip(sid, GroupMemberInputReason.MISSING_FORECAST_BINDING)
             continue
         try:
-            result = assemble_station_operational_inputs(
-                station_id=sid,
-                model=model,
-                model_id=model_id,
-                issue_time=issue_time,
-                cycle_time=cycle_time,
-                nwp_source=nwp_source_by_station[sid],
-                forcing_source=forcing_source,
-                weather_forecast_store=weather_forecast_store,
-                obs_store=obs_store,
-                station_store=station_store,
-                basin_store=basin_store,
-                model_state_store=model_state_store,
-                clock=clock,
-                forecast_horizon_steps=forecast_horizon_steps,
-                time_step=time_step,
-                weather_policy=weather_policy,
-                rating_inputs=rating_inputs,
-                selected_weather=None
-                if selected_weather_by_station is None
-                else selected_weather_by_station[sid],
-                provisional_ifs_tail_mode=(
-                    provisional_ifs_tail_mode_by_station or {}
-                ).get(sid, ProvisionalIfsTailMode.DISABLED),
+            result = (
+                assemble_subdaily_station_inputs(
+                    station_id=sid,
+                    model=model,
+                    model_id=model_id,
+                    issue_time=issue_time,
+                    cycle_time=cycle_time,
+                    nwp_source=nwp_source_by_station[sid],
+                    forcing_source=forcing_source,
+                    weather_forecast_store=weather_forecast_store,
+                    obs_store=obs_store,
+                    station_store=station_store,
+                    basin_store=basin_store,
+                    model_state_store=model_state_store,
+                    clock=clock,
+                    forecast_horizon_steps=forecast_horizon_steps,
+                    time_step=time_step,
+                )
+                if sub_daily
+                else assemble_station_operational_inputs(
+                    station_id=sid,
+                    model=model,
+                    model_id=model_id,
+                    issue_time=issue_time,
+                    cycle_time=cycle_time,
+                    nwp_source=nwp_source_by_station[sid],
+                    forcing_source=forcing_source,
+                    weather_forecast_store=weather_forecast_store,
+                    obs_store=obs_store,
+                    station_store=station_store,
+                    basin_store=basin_store,
+                    model_state_store=model_state_store,
+                    clock=clock,
+                    forecast_horizon_steps=forecast_horizon_steps,
+                    time_step=time_step,
+                    weather_policy=weather_policy,
+                    rating_inputs=rating_inputs,
+                    selected_weather=None
+                    if selected_weather_by_station is None
+                    else selected_weather_by_station[sid],
+                    provisional_ifs_tail_mode=(
+                        provisional_ifs_tail_mode_by_station or {}
+                    ).get(sid, ProvisionalIfsTailMode.DISABLED),
+                )
             )
         except StoreError:
             raise
@@ -598,6 +643,9 @@ def assemble_group_operational_inputs_outcome(
                 exc, group=group, model_id=model_id, operation="input_assembly"
             )
             raise
+        if isinstance(result, SubdailyInputFailure):
+            skip(sid, result.reason, result.detail)
+            continue
         if result is None:
             skip(sid, GroupMemberInputReason.CADENCE_MISMATCH)
             continue

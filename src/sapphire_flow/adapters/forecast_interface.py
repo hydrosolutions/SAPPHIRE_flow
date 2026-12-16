@@ -89,6 +89,7 @@ from sapphire_flow.types.forecast_period import ForecastPeriodDefinition
 from sapphire_flow.types.group_input import (
     GroupMemberInputIssue,
     GroupMemberInputReason,
+    InputFailureDetail,
 )
 from sapphire_flow.types.model import (
     BranchFrames,
@@ -1652,9 +1653,36 @@ class ForecastInterfaceAdapter:
                 reason=problem.reason.value,
             )
             issues.append(
-                GroupMemberInputIssue(station_id=station_id, reason=problem.reason)
+                GroupMemberInputIssue(
+                    station_id=station_id,
+                    reason=problem.reason,
+                    detail=self._issue_detail(problem.counts),
+                )
             )
         return tuple(issues)
+
+    def _issue_detail(self, counts: Mapping[str, int]) -> InputFailureDetail | None:
+        """Plan 805 A4b: the shadow-scoreboard category of a NaN-gate issue,
+        from its ``past_known.<name>`` / ``future_known.<name>`` keys; only for
+        a multi-branch model, so every daily path keeps ``None``."""
+        if not self.secondary_branches:
+            return None
+        targets = self.data_requirements.target_parameters
+        found: set[InputFailureDetail] = set()
+        for key in counts:
+            temporality, _, name = key.partition(".")
+            if temporality == "future_known":
+                found.add("future_weather")
+            elif name in targets:
+                found.add("past_discharge")
+            else:
+                found.add("past_weather")
+        order: tuple[InputFailureDetail, ...] = (
+            "past_discharge",
+            "past_weather",
+            "future_weather",
+        )
+        return next((detail for detail in order if detail in found), None)
 
     def _member_problem(
         self, inputs: GroupModelInputs, station_id: StationId

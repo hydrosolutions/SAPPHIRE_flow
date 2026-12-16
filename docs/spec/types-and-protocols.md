@@ -5435,6 +5435,21 @@ diagnostics use pre-fill membership with the caller's input-quality settings. Th
 model receives only the conformed numeric frames. This adds no FI contract or
 public data/diagnostic field.
 
+**Plan 805 A4b (sub-daily two-branch assembly):** a GROUP model with secondary
+branches (`secondary_branches_of`) is assembled by
+`services/subdaily_operational_inputs.py::assemble_subdaily_station_inputs`, dispatched
+at the one per-station call site of `assemble_group_operational_inputs_outcome`; the
+daily `assemble_station_operational_inputs` is unchanged. It returns
+`(StationModelInputs, OperationalInputMetadata)` or a frozen
+`SubdailyInputFailure(reason, detail, message)`, mapped to a member issue.
+`GroupMemberInputIssue` gains `detail: InputFailureDetail | None = None`
+(`Literal["past_discharge", "past_weather", "future_weather", "statics",
+"late_icon_cycle"]`), set only for a multi-branch model (assembly failures, and the FI
+adapter's NaN-gate issues from their `past_known.*` / `future_known.*` count keys);
+every daily path keeps `None`. `OperationalInputMetadata.icon_filled_days: int | None =
+None` carries the number (0 to 3) of newest daily-past days taken from ICON on that
+path only.
+
 ### Forecast combination service
 
 Module: `services/forecast_combination.py`

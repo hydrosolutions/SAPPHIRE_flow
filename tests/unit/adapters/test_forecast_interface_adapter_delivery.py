@@ -482,6 +482,75 @@ class TestIncompleteBranchIsAFailure:
             adapter.predict_batch(b"artifact", inputs, random.Random(1))
 
 
+class TestGroupIssueDetail:
+    """Plan 805 A4b: a two-branch model's NaN-gate issue names the category the
+    shadow scoreboard counts; every single-branch (daily) issue keeps `None`."""
+
+    @staticmethod
+    def _with_nulls(frame: pl.DataFrame, column: str) -> pl.DataFrame:
+        return frame.with_columns(pl.lit(None, dtype=pl.Float64).alias(column))
+
+    def _issue_details(self, inputs: GroupModelInputs) -> list[object]:
+        adapter, _ = _adapter()
+        return [(i.reason, i.detail) for i in adapter.assess_group_inputs(inputs)]
+
+    def test_secondary_discharge_hole_is_past_discharge(self) -> None:
+        bad = _secondary(101.0)
+        bad = replace(bad, past_targets=self._with_nulls(bad.past_targets, "discharge"))
+
+        details = self._issue_details(
+            _group_inputs({_SID_A: _secondary(100.0), _SID_B: bad})
+        )
+
+        assert details == [
+            (GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED, "past_discharge")
+        ]
+
+    def test_primary_past_weather_hole_is_past_weather(self) -> None:
+        inputs = _group_inputs()
+        inputs = replace(
+            inputs, past_dynamic=self._with_nulls(inputs.past_dynamic, "precip")
+        )
+
+        details = self._issue_details(inputs)
+
+        assert (
+            details
+            == [(GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED, "past_weather")] * 2
+        )
+
+    def test_future_hole_is_future_weather(self) -> None:
+        inputs = _group_inputs()
+        inputs = replace(
+            inputs,
+            future_dynamic=self._with_nulls(inputs.future_dynamic, "precip_forecast"),
+        )
+
+        details = self._issue_details(inputs)
+
+        assert (
+            details
+            == [(GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED, "future_weather")] * 2
+        )
+
+    def test_single_branch_model_issue_keeps_no_detail(self) -> None:
+        model = TwoBranchRecordingModel(fi_boundary.FIArtifactScope.GROUP)
+        model.input_requirement = two_branch_fi_input_requirement(primary_only=True)
+        adapter = fi_boundary.ForecastInterfaceAdapter(
+            model, station_code_resolver=lambda sid: _CODES[sid]
+        )
+        inputs = _group_inputs({_SID_A: None, _SID_B: None})
+        inputs = replace(
+            inputs, past_targets=self._with_nulls(inputs.past_targets, "discharge")
+        )
+
+        issues = adapter.assess_group_inputs(inputs)
+
+        assert [(i.reason, i.detail) for i in issues] == [
+            (GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED, None)
+        ] * 2
+
+
 class TestAnchoredSecondaryBranch:
     @staticmethod
     def _anchored() -> tuple[fi_boundary.ForecastInterfaceAdapter, ModelTimeGrid]:
