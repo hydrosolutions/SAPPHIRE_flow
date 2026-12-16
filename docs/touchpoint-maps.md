@@ -535,7 +535,18 @@ gates.
   consume rolling windows while training consumes UTC calendar days, and it
   aligned to `valid_time`, which Plan 226 exists to correct. `resample_to_
   time_step` has no `anchor` parameter any more; every path buckets onto the
-  same UTC-calendar grid, full stop. Validation is additionally scoped to the
+  same UTC-calendar grid, full stop. **Plan 805 A4a**: sub-daily input assembly
+  uses the pure helpers in `services/subdaily_resample.py`, NOT `resample_to_time_step`
+  (which sums a partial bucket and has no phase): `complete_bucket_resample` (SUM needs every
+  native slot, MEAN its stated minimum, else the bucket is absent; buckets on a `TimeGrid`
+  phase; `CET_DAY_GRID` = fixed UTC+1 day, boundary 23:00 UTC), `end_to_start` (the single
+  end-stamp to start-stamp conversion) and `stitch_past_leg` (freshest earlier ICON control
+  cycle, leads 1 h to 12 h, lead 0 excluded because `tp` is de-accumulated). Logic is copied
+  from `scripts/m3_core.py`, which stays untouched. A CET day is stamped at its bucket START
+  (D-1 23:00 UTC), whereas the M3 script and aquacast label it `D 00:00 UTC`: A4b relabels
+  explicitly. `stitch_past_leg` always returns typed `precipitation`/`temperature` columns
+  (empty when nothing is covered), so a gap chains into an empty frame, never a raise.
+  `tests/unit/services/test_subdaily_resample.py` checks value equality against the script. Validation is additionally scoped to the
   MODEL's own declared `lookback_steps` (`declared_lookback_steps`), trimmed
   from the tail — not the runner's much larger fetch window (`lookback_steps`,
   default 720) — so a stale bucket far outside what a model's `.tail(n)`
