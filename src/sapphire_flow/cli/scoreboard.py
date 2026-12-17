@@ -332,7 +332,7 @@ def _merge_sap3(
     forecasts, failures = sap3_shadow.merge_tracks(
         track_b=track_b,
         track_b_failures=track_b_failures,
-        sap3=sap3_table,
+        sap3=sap3_shadow.without_degraded(sap3_table),
         sap3_failures=sap3_shadow.sap3_failures(
             sap3_shadow.latest_per_issue(selected), sap3_long
         ),
@@ -348,6 +348,8 @@ def _merge_sap3(
             f"(with imported hourly means: {r['imported_hours_issues']})\n"
             for r in split.iter_rows(named=True)
         )
+        + "SAP3 gauge-issues degraded_input are left out of the forecasts written "
+        "(headline) and counted above\n"
         + f"SAP3 6 h issues without a SHADOW_ISSUE record: {len(missing)}"
         + "".join(f" {t:%Y-%m-%d %H}Z" for t in missing[:10])
         + (" ..." if len(missing) > 10 else "")

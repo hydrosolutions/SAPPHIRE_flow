@@ -9,7 +9,11 @@ import polars as pl
 import pytest
 
 from sapphire_flow.services.scoreboard import sap3_shadow
-from sapphire_flow.services.scoreboard.extract import GAP_COLUMNS, ICON_COLUMN
+from sapphire_flow.services.scoreboard.extract import (
+    DEGRADED_COLUMN,
+    GAP_COLUMNS,
+    ICON_COLUMN,
+)
 from sapphire_flow.services.scoreboard.schema import parse_forecast_table
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import PipelineCheckType, PipelineHealthStatus
@@ -53,6 +57,12 @@ def _ok_gaps(days: int, bins: int, imported: int, icon: int = 1) -> dict[str, ob
         "discharge_missing_bins": bins,
         "discharge_imported_hours": imported,
     }
+
+
+def _degraded(
+    days: int = 0, bins: int = 0, *, flag: bool | None = True
+) -> dict[str, object]:
+    return {**_ok_gaps(days, bins, 0), "degraded_input": flag}
 
 
 def _fail(reason: str, detail: str | None = None) -> dict[str, object]:
@@ -249,6 +259,7 @@ class TestDischargeGaps:
                 "C": _ok_gaps(0, 1, 0),
                 "D": _ok_gaps(2, 0, 5),
                 "E": _ok(1),
+                "F": _degraded(1, 0),
             }
         )
 
@@ -258,12 +269,50 @@ class TestDischargeGaps:
             ("without_discharge_gaps", 2, 1),
             ("with_discharge_gaps", 2, 1),
             ("gaps_unknown", 1, 0),
+            ("degraded_input", 1, 0),
         ]
 
     def test_every_group_is_listed_when_empty(self) -> None:
         split = sap3_shadow.discharge_gap_split(self._table({"A": _ok_gaps(0, 0, 0)}))
 
-        assert split["gauge_issues"].to_list() == [1, 0, 0]
+        assert split["gauge_issues"].to_list() == [1, 0, 0, 0]
+
+    def test_a_degraded_issue_is_its_own_group_whatever_its_older_gaps(self) -> None:
+        table = self._table({"A": _degraded(0, 0), "B": _degraded(2, 1)})
+
+        split = sap3_shadow.discharge_gap_split(table)
+
+        assert dict(split.select("group", "gauge_issues").rows()) == {
+            "without_discharge_gaps": 0,
+            "with_discharge_gaps": 0,
+            "gaps_unknown": 0,
+            "degraded_input": 2,
+        }
+
+    def test_a_record_without_the_degraded_key_reads_as_not_degraded(self) -> None:
+        table = self._table({"A": _ok_gaps(0, 0, 0)})  # written before A10f
+
+        assert table[DEGRADED_COLUMN].to_list() == [None] * 4
+        assert sap3_shadow.discharge_gap_split(table)["gauge_issues"].to_list() == [
+            1,
+            0,
+            0,
+            0,
+        ]
+        assert sap3_shadow.without_degraded(table).height == table.height
+
+    def test_a_false_label_is_kept_and_a_true_label_is_dropped(self) -> None:
+        table = self._table({"A": _degraded(flag=False), "B": _degraded()})
+
+        kept = sap3_shadow.without_degraded(table)
+
+        assert kept["station_code"].unique().to_list() == ["A"]
+        assert table[DEGRADED_COLUMN].unique().sort().to_list() == [False, True]
+
+    def test_without_degraded_leaves_a_table_without_the_column_alone(self) -> None:
+        bare = pl.DataFrame({"station_code": ["A"]})
+
+        assert sap3_shadow.without_degraded(bare).equals(bare)
 
     def test_merging_with_track_b_leaves_its_counts_null(self) -> None:
         records = [_record(12, {"A": _ok_gaps(1, 0, 4)})]

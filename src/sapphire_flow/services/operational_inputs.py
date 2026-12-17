@@ -4,6 +4,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from enum import Enum
 from math import isfinite
 from typing import TYPE_CHECKING
 
@@ -78,6 +79,21 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 
+class DegradedInput(Enum):
+    """Plan 805 A10f tier 2: which NEWEST past-discharge bucket was missing when
+    the sub-daily model forecast anyway (shadow use only). `NONE` is a complete
+    newest 3 h bin and newest CET day."""
+
+    NONE = "none"
+    NEWEST_BIN = "newest_bin"
+    NEWEST_DAY = "newest_day"
+    NEWEST_BIN_AND_DAY = "newest_bin_and_day"
+
+    @property
+    def degraded(self) -> bool:
+        return self is not DegradedInput.NONE
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class OperationalInputMetadata:
     warm_up_source: WarmUpSource
@@ -103,6 +119,10 @@ class OperationalInputMetadata:
     discharge_missing_days: int | None = None
     discharge_missing_bins: int | None = None
     discharge_imported_hours: int | None = None
+    # Plan 805 A10f: the newest 3 h bin and/or newest CET day were missing and the
+    # gauge forecast anyway (tier 2); `None` on every path but the sub-daily one.
+    # `discharge_missing_*` count the OLDER gaps (tier 1) only.
+    degraded_input: DegradedInput | None = None
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

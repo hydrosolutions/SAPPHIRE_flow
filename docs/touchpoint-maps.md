@@ -861,7 +861,10 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   minus stored members, with the member reason/category or
   `model_failure`/`model_dropped`/`qc_rejected`, `icon_filled_days` and the A10b
   `discharge_missing_days`, `discharge_missing_bins`, `discharge_imported_hours`
-  (null on a failed gauge and on a record written before A10b). The group
+  (null on a failed gauge and on a record written before A10b) and the A10f
+  `degraded_input` (bool) / `degraded_newest` (`none`, `newest_bin`, `newest_day`,
+  `newest_bin_and_day`), null on a failed gauge and on a record written before A10f.
+  The group
   loop records twice (`record_assembly` after assembly, `record_run` after the
   store loop); a member never recorded (assembly exception, skipped group) and
   every later exception path stay `model_failure`. Written after the group loop
@@ -946,11 +949,18 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   sub-hourly reading, is an imported hourly row that beats the live readings of its
   hour (split from live rows before any de-duplication, de-duplicated per timestamp and
   source); 3 of 3 hours per 3 h bin, 23 of 24 per CET day). A bucket that fails its
-  rule stays NaN (Plan 805 A10b): up to `MAX_MISSING_DISCHARGE_BINS` bins and
-  `MAX_MISSING_DISCHARGE_DAYS` days (module constants, placeholder 0 and 0 until A10a
-  sets them), more is `past_discharge` with the counts in the message; the counts
-  travel as `discharge_missing_days`, `discharge_missing_bins`,
-  `discharge_imported_hours` on `OperationalInputMetadata`.
+  rule stays NaN (Plan 805 A10b, A10f). Tier 1, the older buckets: at most
+  `MAX_MISSING_DISCHARGE_BINS` = 7 of 56 bins and `MAX_MISSING_DISCHARGE_DAYS` = 10 of
+  210 CET days, the missing days in runs of at most `MAX_MISSING_DISCHARGE_DAY_RUN` = 3
+  (A10a, owner decision); more is `past_discharge` with the counts and the longest run
+  in the message, returned never raised, that gauge alone. Tier 2, the NEWEST 3 h bin
+  or the NEWEST CET day absent: the gauge still forecasts and is labelled
+  `OperationalInputMetadata.degraded_input` (`DegradedInput`); the newest gaps count
+  toward neither tier-1 bound. Shadow only: tier 2 must become a hard refusal when the
+  model leaves shadow use (a missing newest bin costs about +13 % MAE, A10a). The counts
+  travel as `discharge_missing_days`, `discharge_missing_bins` (older gaps only),
+  `discharge_imported_hours` on `OperationalInputMetadata`. `extract sap3` reports
+  `degraded_input` gauge-issues as their own group and leaves them out of the headline.
   `discharge_imported_hours` = the imported hourly end-stamps in (earliest start of
   the past windows, issue], counted whether or not their bucket then passed; it
   includes the first live hour when a gauge's first live row sits exactly on the

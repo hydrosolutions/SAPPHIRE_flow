@@ -393,7 +393,9 @@ class PipelineCheckType(Enum):
         # the model's ACTIVE groups): `{"reason", "detail", "icon_filled_days",
         # "discharge_missing_days", "discharge_missing_bins",
         # "discharge_imported_hours"}` (the last three: Plan 805 A10b, null
-        # when unknown; a record without them still reads)
+        # when unknown; a record without them still reads; Plan 805 A10f adds
+        # "degraded_input" (bool) and "degraded_newest" ("none" | "newest_bin" |
+        # "newest_day" | "newest_bin_and_day"), null on a failed gauge or an older record)
         # with `reason` = `ok`, a `GroupMemberInputReason` value, `model_failure`,
         # `model_dropped`, `qc_rejected` or `nwp_fetch_failed` (written before
         # the NWP-abort raise), `detail` = the input category or null. OK iff
@@ -5483,6 +5485,12 @@ path only. Plan 805 A10b adds `discharge_missing_days`, `discharge_missing_bins`
 CET days and 3 h bins left NaN (never filled), and the imported hourly end-stamps in
 (earliest past-window start, issue], counted whether or not their bucket then passed
 (this includes the first live hour when a gauge's first live row sits exactly on the hour).
+Plan 805 A10f: `discharge_missing_*` count OLDER gaps only (tier 1: at most 10 CET days,
+in runs of at most 3, and 7 3 h bins; beyond that the gauge fails with
+`MISSING_REQUIRED_TARGET` / `past_discharge`). An absent NEWEST bin or CET day does not
+fail the gauge (tier 2): `degraded_input: DegradedInput | None = None` (`none`,
+`newest_bin`, `newest_day`, `newest_bin_and_day`; same path only) labels it, and tier 2 must
+become a hard refusal when the model leaves shadow use.
 
 ### Forecast combination service
 

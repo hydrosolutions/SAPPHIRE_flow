@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 import polars as pl
 
 from sapphire_flow.services.scoreboard.extract import (
+    DEGRADED_COLUMN,
     GAP_COLUMNS,
     ICON_COLUMN,
     shadow_forecasts_to_long,
@@ -52,6 +53,7 @@ _ENTRY_COLUMNS: dict[str, pl.DataType | type[pl.DataType]] = {
     **FAILURE_COLUMNS,
     ICON_COLUMN: pl.Int64,
     **dict.fromkeys(GAP_COLUMNS, pl.Int64),
+    DEGRADED_COLUMN: pl.Boolean,
 }
 _KEYS = ["station_code", "issue_time_utc"]
 
@@ -95,6 +97,13 @@ def _count(entry: dict[str, object], key: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _flag(entry: dict[str, object], key: str) -> bool | None:
+    """A boolean of a SHADOW_ISSUE entry; None when absent (a record written before
+    the key existed) or not a boolean."""
+    value = entry.get(key)
+    return value if isinstance(value, bool) else None
+
+
 def _entry(
     record: PipelineHealthRecord, code: object, raw: object
 ) -> tuple[object, ...]:
@@ -113,6 +122,7 @@ def _entry(
         record.checked_at,
         _count(entry, ICON_COLUMN),
         *(_count(entry, key) for key in GAP_COLUMNS),
+        _flag(entry, DEGRADED_COLUMN),
     )
 
 
@@ -167,7 +177,7 @@ def gap_counts(entries: pl.DataFrame) -> pl.DataFrame:
     return (
         entries.filter(pl.col("reason") == OK_REASON)
         .unique(subset=_KEYS, keep="first", maintain_order=True)
-        .select(*_KEYS, *GAP_COLUMNS)
+        .select(*_KEYS, *GAP_COLUMNS, DEGRADED_COLUMN)
     )
 
 
@@ -189,6 +199,7 @@ def sap3_shadow_forecasts(
         schema={
             **{k: _ENTRY_COLUMNS[k] for k in _KEYS},
             **dict.fromkeys(GAP_COLUMNS, pl.Int64),
+            DEGRADED_COLUMN: pl.Boolean,
         }
     )
     joined = (
@@ -282,22 +293,50 @@ def merge_tracks(
     return forecasts, failures
 
 
-GAP_GROUPS = ("without_discharge_gaps", "with_discharge_gaps", "gaps_unknown")
+GAP_GROUPS = (
+    "without_discharge_gaps",
+    "with_discharge_gaps",
+    "gaps_unknown",
+    "degraded_input",
+)
+
+
+def without_degraded(sap3: pl.DataFrame) -> pl.DataFrame:
+    """The SAP3 table without the gauge-issues labelled `degraded_input` (the newest
+    3 h bin or CET day was absent, A10f tier 2): they stay out of the scoreboard
+    headline and the Track A / Track B comparison and are counted separately by
+    `discharge_gap_split`."""
+    if DEGRADED_COLUMN not in sap3.columns:
+        return sap3
+    return sap3.filter(~pl.col(DEGRADED_COLUMN).fill_null(False))
 
 
 def discharge_gap_split(sap3: pl.DataFrame) -> pl.DataFrame:
     """Gauge-issues of the SAP3 table (`sap3_shadow_forecasts`) per group:
     `without_discharge_gaps` (no NaN day or bin in the past discharge),
-    `with_discharge_gaps`, and `gaps_unknown` (a record without the counts).
+    `with_discharge_gaps`, `gaps_unknown` (a record without the counts) and
+    `degraded_input` (the newest 3 h bin or CET day was absent, A10f tier 2; takes
+    precedence over the others, whose counts then cover the older gaps only).
     `imported_hours_issues` counts the gauge-issues of the group with at least
     one imported hourly mean. Every group is present, with 0 when empty."""
     days, bins = pl.col("discharge_missing_days"), pl.col("discharge_missing_bins")
     imported = pl.col("discharge_imported_hours")
+    degraded = (
+        pl.col(DEGRADED_COLUMN).fill_null(False)
+        if DEGRADED_COLUMN in sap3.columns
+        else pl.lit(False)
+    )
     grouped = (
-        sap3.select(*_KEYS, *GAP_COLUMNS)
+        sap3.select(
+            *_KEYS,
+            *GAP_COLUMNS,
+            degraded.alias(DEGRADED_COLUMN),
+        )
         .unique(subset=_KEYS)
         .with_columns(
-            pl.when(days.is_null() | bins.is_null())
+            pl.when(pl.col(DEGRADED_COLUMN))
+            .then(pl.lit(GAP_GROUPS[3]))
+            .when(days.is_null() | bins.is_null())
             .then(pl.lit(GAP_GROUPS[2]))
             .when(days + bins > 0)
             .then(pl.lit(GAP_GROUPS[1]))
