@@ -49,8 +49,8 @@ DROP_PROPERTIES = {
     ),
 }
 FORBIDDEN = re.compile(
-    r"provisional|reviewer|publication|published|rating(?!_curve_derived)"
-    r"|bafu|swiss|nepal|chwrr|plan \d|flow map",
+    r"provisional|\breview|publication|published|\brating|bafu|swiss|nepal|chwrr"
+    r"|plan \d|flow map|tombstone|decision_id|data_use|degraded|tenant",
     re.IGNORECASE,
 )
 OPERATION_TEXT = {
@@ -88,7 +88,25 @@ DROP_SCHEMA_PROPERTIES = {
     "StationSummary": frozenset({"has_provisional_forecast"}),
     "PublicationTombstone": frozenset({"publication_state", "decision_id"}),
 }
-RENAMES = {"PublicationTombstone": "WithdrawnForecast"}
+RENAMES = {
+    "PublicationTombstone": "WithdrawnForecast",
+    "ReviewThresholdResponse": "ThresholdResponse",
+}
+SCHEMA_OVERRIDES = {
+    ("LatestObservationsResponse", "source"): {
+        "type": "string",
+        "enum": ["measured"],
+        "title": "Source",
+    },
+}
+KEPT_FIRST_BRANCHES = frozenset(
+    {
+        "ForecastDetail",
+        "PaginatedResponse_ForecastSummary_",
+        "PaginatedResponse_StationSummary_",
+    }
+)
+STRIPPED_PREFIX = "/api/v1"
 TEXT_FIXES = (("QC and provisional status are those", "and QC status are those"),)
 INFO = {
     "title": "SAPPHIRE Flow REST API: read routes",
@@ -112,7 +130,13 @@ def refs(node: object) -> set[str]:
 
 def first_branch(schema: dict) -> dict:
     branches = schema.get("anyOf")
-    return branches[0] if branches else schema
+    if not branches:
+        return schema
+    chosen = branches[0]
+    name = chosen.get("$ref", "").rsplit("/", 1)[-1]
+    if name not in KEPT_FIRST_BRANCHES:
+        raise SystemExit(f"unexpected first response branch: {name!r}")
+    return chosen
 
 
 def build(source: dict) -> dict:
@@ -127,6 +151,8 @@ def build(source: dict) -> dict:
             ok = operation["responses"]["200"]["content"]["application/json"]
             ok["schema"] = first_branch(ok["schema"])
             operation["description"] = OPERATION_TEXT[path]
+            if path.endswith("/forecasts") or "{forecast_id}" in path:
+                operation["responses"].pop("403", None)
             for code, text in RESPONSE_TEXT.items():
                 if code in operation["responses"]:
                     operation["responses"][code]["description"] = text
@@ -140,9 +166,14 @@ def build(source: dict) -> dict:
         for prop in DROP_PROPERTIES.get(name, frozenset()) | DROP_SCHEMA_PROPERTIES.get(
             name, frozenset()
         ):
-            schema.get("properties", {}).pop(prop, None)
+            if prop not in schema["properties"]:
+                raise SystemExit(f"{name}.{prop} is not in the source contract")
+            del schema["properties"][prop]
             if prop in schema.get("required", []):
                 schema["required"].remove(prop)
+        for (target, prop), replacement in SCHEMA_OVERRIDES.items():
+            if name == target:
+                schema["properties"][prop] = replacement
         schemas[name] = schema
         pending |= refs(schema) - schemas.keys()
     text = json.dumps({"paths": paths, "components": schemas})
@@ -156,7 +187,7 @@ def build(source: dict) -> dict:
     document = {
         "openapi": source["openapi"],
         "info": INFO,
-        "paths": paths,
+        "paths": {k.removeprefix(STRIPPED_PREFIX): v for k, v in paths.items()},
         "components": {
             "schemas": dict(sorted(schemas.items())),
             "securitySchemes": source["components"]["securitySchemes"],

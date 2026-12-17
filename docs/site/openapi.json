@@ -511,7 +511,7 @@
           },
           "thresholds": {
             "items": {
-              "$ref": "#/components/schemas/ReviewThresholdResponse"
+              "$ref": "#/components/schemas/ThresholdResponse"
             },
             "title": "Thresholds",
             "type": "array"
@@ -797,7 +797,11 @@
             "type": "string"
           },
           "source": {
-            "$ref": "#/components/schemas/ObservationSource"
+            "enum": [
+              "measured"
+            ],
+            "title": "Source",
+            "type": "string"
           },
           "total": {
             "description": "Number of matching records across all pages, within the caller's scope.",
@@ -948,16 +952,6 @@
         "title": "ObservationResponse",
         "type": "object"
       },
-      "ObservationSource": {
-        "enum": [
-          "measured",
-          "rating_curve_derived",
-          "component_derived",
-          "manual_import"
-        ],
-        "title": "ObservationSource",
-        "type": "string"
-      },
       "PaginatedResponse_ForecastSummary_": {
         "properties": {
           "items": {
@@ -1076,51 +1070,6 @@
         "title": "QcFlagResponse",
         "type": "object"
       },
-      "ReviewThresholdResponse": {
-        "properties": {
-          "danger_level": {
-            "title": "Danger Level",
-            "type": "string"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
-          "parameter": {
-            "const": "discharge",
-            "title": "Parameter",
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/components/schemas/ThresholdSource"
-          },
-          "units": {
-            "const": "m3/s",
-            "title": "Units",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "value": {
-            "title": "Value",
-            "type": "number"
-          }
-        },
-        "required": [
-          "key",
-          "danger_level",
-          "value",
-          "source",
-          "updated_at",
-          "parameter",
-          "units"
-        ],
-        "title": "ReviewThresholdResponse",
-        "type": "object"
-      },
       "StationSummary": {
         "properties": {
           "code": {
@@ -1178,6 +1127,51 @@
           "measured_parameters"
         ],
         "title": "StationSummary",
+        "type": "object"
+      },
+      "ThresholdResponse": {
+        "properties": {
+          "danger_level": {
+            "title": "Danger Level",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "parameter": {
+            "const": "discharge",
+            "title": "Parameter",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ThresholdSource"
+          },
+          "units": {
+            "const": "m3/s",
+            "title": "Units",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "danger_level",
+          "value",
+          "source",
+          "updated_at",
+          "parameter",
+          "units"
+        ],
+        "title": "ThresholdResponse",
         "type": "object"
       },
       "ThresholdSource": {
@@ -1433,7 +1427,7 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/v1/forecasts/{forecast_id}": {
+    "/forecasts/{forecast_id}": {
       "get": {
         "description": "One forecast with its ensemble or quantiles, input quality and output QC.",
         "operationId": "get_forecast_api_v1_forecasts__forecast_id__get",
@@ -1469,16 +1463,6 @@
               }
             },
             "description": "Missing or invalid access token."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Your key is not permitted to read this resource."
           },
           "404": {
             "content": {
@@ -1542,7 +1526,7 @@
         ]
       }
     },
-    "/api/v1/observations/latest": {
+    "/observations/latest": {
       "get": {
         "description": "The latest visible observation of the requested parameter at each station in scope, within an inclusive window ending at generated_at. A station without a reading has a null observation. Latest does not imply quality-checked or recent.",
         "operationId": "list_latest_observations_api_v1_observations_latest_get",
@@ -1649,7 +1633,7 @@
         ]
       }
     },
-    "/api/v1/stations": {
+    "/stations": {
       "get": {
         "description": "List stations within your access scope, with their configured lifecycle status. Use the returned UUID in paths; code is the provider's display identifier.",
         "operationId": "list_stations_api_v1_stations_get",
@@ -1784,7 +1768,7 @@
         ]
       }
     },
-    "/api/v1/stations/{station_id}/forecasts": {
+    "/stations/{station_id}/forecasts": {
       "get": {
         "description": "Forecast summaries for one station, newest first. The default window is the preceding seven days of issue time; start is inclusive and end exclusive.",
         "operationId": "list_forecasts_api_v1_stations__station_id__forecasts_get",
@@ -1920,16 +1904,6 @@
             },
             "description": "Missing or invalid access token."
           },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Your key is not permitted to read this resource."
-          },
           "404": {
             "content": {
               "application/json": {
@@ -1982,7 +1956,7 @@
         ]
       }
     },
-    "/api/v1/stations/{station_id}/observations": {
+    "/stations/{station_id}/observations": {
       "get": {
         "description": "Stored observations for one station and parameter at native timestamps, with QC status and typed QC flags. start and end are required; end is exclusive. An empty array means no visible matching observations.",
         "operationId": "list_observations_api_v1_stations__station_id__observations_get",
