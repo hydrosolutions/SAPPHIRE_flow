@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from sapphire_flow.config.qc_rules import resolve_qc_rules
 from sapphire_flow.exceptions import ConfigurationError, TenantIsolationError
@@ -817,10 +818,75 @@ class TestReadsAreBounded:
 
         assert min(start for start, _ in store.reads) == self.SINCE
 
-    def test_a_since_after_the_live_record_started_finds_no_live_rows(self) -> None:
+    def test_a_since_inside_the_live_record_starts_the_search_there(self) -> None:
         rig, _ = self.rig()
-        (gauge,) = rig.run(until=END, since=utc(2026, 12, 11)).gauges
-        assert gauge.status is GaugeStatus.NO_LIVE_ROWS
+
+        report = rig.run(until=END, since=utc(2026, 12, 10, 9))
+
+        (gauge,) = report.gauges
+        assert gauge.first_live == utc(2026, 12, 10, 9, 10)
+        assert report.filled == 1  # the hole at 12:00 is after `since`
+
+    def test_hours_before_since_are_never_filled(self) -> None:
+        rig, _ = self.rig()
+
+        report = rig.run(until=END, since=utc(2026, 12, 10, 13))
+
+        assert report.filled == 0  # the only hole, 12:00, is before `since`
+        (gauge,) = report.gauges
+        assert gauge.first_live == utc(2026, 12, 10, 13, 10)
+
+    @pytest.mark.parametrize("since", [END, END + timedelta(hours=1)])
+    def test_since_not_before_until_fails_before_anything_is_read(
+        self, since: datetime
+    ) -> None:
+        rig, store = self.rig()
+        store.reads.clear()
+
+        with pytest.raises(ConfigurationError, match="since"):
+            rig.run(until=END, since=since)
+
+        assert store.reads == []
+        assert rig.fetcher.calls == []
+
+
+class TestFirstLiveRow:
+    def test_it_is_reported_per_gauge(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        (gauge,) = rig.run(until=END).gauges
+
+        assert gauge.first_live == START
+        assert gauge.to_json()["first_live"] == START.isoformat()
+
+    def test_a_first_live_row_within_a_scan_window_of_since_is_warned_about(
+        self,
+    ) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        with capture_logs() as logs:
+            rig.run(until=END, since=START - timedelta(days=10))
+
+        (warning,) = [
+            e for e in logs if e["event"] == "bafu_gap_fill.first_live_near_since"
+        ]
+        assert (warning["gauge"], warning["log_level"]) == ("2016", "warning")
+
+    def test_a_first_live_row_far_after_since_is_not_warned_about(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        with capture_logs() as logs:
+            rig.run(until=END, since=START - timedelta(days=200))
+
+        assert not [
+            e for e in logs if e["event"] == "bafu_gap_fill.first_live_near_since"
+        ]
 
 
 class TestFlaggedByRule:
@@ -926,3 +992,34 @@ class TestGaugeCodes:
     def test_an_empty_selection_is_an_error_not_the_whole_group(self) -> None:
         with pytest.raises(ConfigurationError, match="empty"):
             self.two_gauges().run(until=END, gauge_codes=frozenset())
+
+
+class TestHourlyStepAndRuleCoverage:
+    """A rule set with no 3600 s rules leaves the filled rows `unchecked`, not
+    `unjudged`: the zero-rule count must see the forced step too."""
+
+    @staticmethod
+    def only_ten_minute_rules() -> QcRuleSet:
+        every = resolve_qc_rules()[0]
+        return QcRuleSet(
+            version=every.version,
+            rules=tuple(r for r in every.rules if r.time_step == TEN_MIN),
+        )
+
+    def rig(self) -> Rig:
+        rig = Rig(qc_rules=self.only_ten_minute_rules())
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        return rig
+
+    def test_filled_rows_with_no_hourly_rule_are_unchecked_not_unjudged(self) -> None:
+        (gauge,) = self.rig().run(until=END).gauges
+        assert (gauge.unchecked, gauge.unjudged) == (1, 0)
+
+    def test_apply_refuses_them_under_the_default_policy(self) -> None:
+        rig = self.rig()
+
+        report = rig.run(until=END, mode=WriteMode.APPLY)
+
+        assert report.outcome is RunOutcome.REFUSED_UNCHECKED
+        assert rig.stored(ObservationSource.MANUAL_IMPORT) == []

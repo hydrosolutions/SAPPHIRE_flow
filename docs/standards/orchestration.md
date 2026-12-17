@@ -567,7 +567,13 @@ file). The window runs from the gauge's first live row (as A4b defines it: the f
 usable, finite, non-hour reading) to `until` (default now). The first live row is
 searched for forward from `since` (default `HOURLY_HISTORY_START`, 2026-04-01 UTC, the
 start of the A6 history load) in 90-day bounded reads; nothing before `since` is read
-and the whole-history `fetch_station_summary` is not used. A gauge's rows are read
+and the whole-history `fetch_station_summary` is not used. **Hours before the first
+live row found at or after `since` are never filled.** The first live row is reported
+per gauge (`first_live`, in the log line and the health record), and a warning
+(`bafu_gap_fill.first_live_near_since`) is logged when it sits within one 90-day window
+of `since`, because then `since` may be later than the gauge's true first live row.
+`since` must be before `until` (a `ConfigurationError` otherwise, before anything is
+read). A gauge's rows are read
 only while it is planned, judged or written, so memory stays flat across gauges. An hour is present with at
 least 5 usable live readings (finite, one per timestamp, as A4b counts them) or any
 `MANUAL_IMPORT` row (whatever its QC verdict). Not writing an existing row rests on
@@ -594,8 +600,11 @@ rows to fill would be flagged by QC (exactly 0.5 % passes), unless set to
 `allow_above_threshold`; `allow_unchecked` (`refuse` default); `since` (UTC datetime,
 default 2026-04-01); `gauge_codes` (list of gauge codes to restrict the run to, default
 the whole group; a code outside the group fails the run before anything is read, an
-empty list is an error), so the job can run in small batches (the 0.5 % gate then
-applies per run); `until`; `tenant_code`.
+empty list is an error), so the job can run in small batches; `until`; `tenant_code`.
+**The 0.5 % gate is per run:** a small batch holding one bad gauge is refused where the
+same gauge inside a 40-gauge run might pass. Run the whole group once as the final dry
+run (the orchestrator's check of the overall flagged share and of every gauge's
+`flagged_by_rule`) before applying in batches.
 Each run, dry runs included, writes one `BAFU_HOURLY_GAP_FILL` health record with the
 per-gauge counts (holes, filled, still missing, flagged, flagged by rule, unchecked,
 unjudged) and the sha256 of each file read. `flagged_by_rule` counts the flagged hours

@@ -19,6 +19,10 @@ switch on the frozen-sensor rule. Reads are bounded: the first live row is searc
 for forward from `since` in `_SCAN_CHUNK` windows, and a gauge's rows are read only
 while it is being planned, judged or written, so memory stays flat across gauges.
 
+Hours before the gauge's first live row at or after `since` are never filled, and
+`since` must be before `until`; the first live row found is reported per gauge, with
+a warning when it sits within one scan window of `since`.
+
 Files are START-stamped (Plan 802): the hour ending at ``h`` is the row stamped
 ``h - 1 h``, so the hour ending 00:00 on the 1st sits in the previous month's file.
 Network, clock and sleep are injected; all files are fetched and verified before the
@@ -141,6 +145,9 @@ class GaugeReport:
     # Flagged hours by the rule that flagged them (a row two rules flag counts under
     # both, so the values can sum to more than `flagged`).
     flagged_by_rule: Mapping[str, int] = field(default_factory=dict[str, int])
+    # The first live row found (searched for forward from `since`); hours before it
+    # are never filled.
+    first_live: datetime | None = None
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -152,6 +159,7 @@ class GaugeReport:
             "unchecked": self.unchecked,
             "unjudged": self.unjudged,
             "flagged_by_rule": dict(sorted(self.flagged_by_rule.items())),
+            "first_live": self.first_live.isoformat() if self.first_live else None,
         }
 
 
@@ -566,6 +574,15 @@ def _plan_gauge(
     )
     if first_live is None:
         return None
+    if first_live - since < _SCAN_CHUNK:
+        # The search starts at `since`, so a first live row this close to it may not
+        # be the gauge's true first one: hours before `since` are never filled.
+        log.warning(
+            "bafu_gap_fill.first_live_near_since",
+            gauge=station.code,
+            first_live=first_live.isoformat(),
+            since=since.isoformat(),
+        )
     observations = _read_range(deps.observations, station.id, first_live, until)
     return _GaugeWork(
         station=station,
@@ -606,6 +623,10 @@ def fill_hourly_gaps(
     since: datetime = HOURLY_HISTORY_START,
     gauge_codes: frozenset[str] | None = None,
 ) -> GapFillReport:
+    if since >= until:
+        raise ConfigurationError(
+            f"since {since.isoformat()} must be before until {until.isoformat()}"
+        )
     reports: dict[str, GaugeReport] = {}
     works: list[_GaugeWork] = []
     # Pass 1, one gauge at a time: find the holes, keep nothing else of the gauge.
@@ -701,6 +722,7 @@ def fill_hourly_gaps(
             unchecked=counts.unchecked,
             unjudged=counts.unjudged,
             flagged_by_rule=counts.by_rule,
+            first_live=w.first_live,
         )
     outcome = (
         RunOutcome.REFUSED_FLAGGED_ABOVE_THRESHOLD

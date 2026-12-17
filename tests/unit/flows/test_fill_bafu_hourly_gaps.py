@@ -88,6 +88,7 @@ class TestFlow:
             "unchecked": 0,
             "unjudged": 0,
             "flagged_by_rule": {},
+            "first_live": "2026-12-10T08:10:00+00:00",
         }
 
     def test_a_refused_gauge_is_a_warning_and_writes_nothing(self) -> None:
@@ -174,11 +175,17 @@ class TestFlow:
         harness = Harness(seeded_rig())
 
         restricted = harness.run(gauge_codes=["2016"], since=utc(2026, 12, 1))
-        after_the_live_record = harness.run(since=utc(2026, 12, 11))
+        after_the_hole = harness.run(since=utc(2026, 12, 10, 13))
 
         assert [g.code for g in restricted.gauges] == ["2016"]
         assert restricted.filled == 1
-        assert after_the_live_record.filled == 0
+        assert after_the_hole.filled == 0
+
+    def test_since_not_before_until_is_a_configuration_error(self) -> None:
+        from tests.unit.services.test_bafu_hourly_gap_fill import utc
+
+        with pytest.raises(ConfigurationError, match="since"):
+            Harness(seeded_rig()).run(since=utc(2026, 12, 11))
 
 
 def month_file_with_jump() -> bytes:

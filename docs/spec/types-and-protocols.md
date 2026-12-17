@@ -407,7 +407,8 @@ class PipelineCheckType(Enum):
         # `unchecked`, `flagged_share`, `above_flagged_threshold`, `files_sha256`,
         # `months_unpublished`, and `gauges` keyed by station code (`status`,
         # `holes`, `filled`, `still_missing`, `flagged`, `unchecked`, `unjudged`,
-        # `flagged_by_rule`: flagged hours by QC rule_id). A failed run (unreadable
+        # `flagged_by_rule`: flagged hours by QC rule_id, `first_live`: the first live row
+        # found from `since`). A failed run (unreadable
         # file, store UPDATE, QC that did not settle) writes a CRITICAL record with
         # `error` and `committed_gauges` only.
 
