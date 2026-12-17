@@ -556,3 +556,85 @@ class TestUndeclaredCadence:
             target_ids=frozenset(o.id for o in obs),
         )
         assert (report.counts["passed"], report.zero_rule_groups) == (200, ())
+
+
+class TestForcedTimeStep:
+    """Hourly rows judged next to 10 minute neighbours (Plan 805 A10c2)."""
+
+    HOUR_STEP = timedelta(hours=1)
+
+    @staticmethod
+    def mixed_group(
+        hourly_value: float, neighbour_value: float, *, neighbours: int = 3
+    ) -> tuple[list[Observation], frozenset[Any]]:
+        """One hourly row at 10:00 with 10 minute readings either side of it."""
+        from tests.conftest import make_observation
+
+        def row(stamp: datetime, value: float, status: QcStatus) -> Observation:
+            return make_observation(
+                station_id=STATION,
+                timestamp=ensure_utc(stamp),
+                value=value,
+                qc_status=status,
+            )
+
+        noon = datetime(2026, 12, 10, 10, tzinfo=UTC)
+        around = [
+            row(noon + timedelta(minutes=10 * k), neighbour_value, QcStatus.QC_PASSED)
+            for k in range(-neighbours, neighbours + 1)
+            if k != 0
+        ]
+        target = row(noon, hourly_value, QcStatus.RAW)
+        return [*around, target], frozenset({target.id})
+
+    def judge(
+        self,
+        group: tuple[list[Observation], frozenset[Any]],
+        *,
+        step: timedelta | None,
+        overrides: tuple[StationQcOverride, ...] = (),
+    ) -> tuple[QcStatus, set[str]]:
+        observations, targets = group
+        report = run_stage1_qc(
+            observations,
+            None,
+            FakeClimBaselineStore(),
+            STATION,
+            "discharge",
+            RULES,
+            station_networks=NETWORKS,
+            datum=None,
+            overrides=overrides,
+            target_ids=targets,
+            time_step=step,
+        )
+        (target_id,) = targets
+        return report.statuses[target_id], {f.rule_id for f in report.flags[target_id]}
+
+    def test_inferred_cadence_of_the_mixed_group_applies_the_ten_minute_spike_limit(
+        self,
+    ) -> None:
+        status, rules = self.judge(self.mixed_group(14.0, 10.0), step=None)
+        assert status is QcStatus.QC_SUSPECT
+        assert rules == {"spike"}
+
+    def test_hourly_step_applies_the_hourly_spike_tolerance(self) -> None:
+        status, rules = self.judge(self.mixed_group(14.0, 10.0), step=self.HOUR_STEP)
+        assert (status, rules) == (QcStatus.QC_PASSED, set())
+
+    def test_a_per_station_hourly_override_applies_with_the_hourly_step(self) -> None:
+        tight = StationQcOverride(
+            station_id=STATION,
+            rule_id="spike",
+            parameter="discharge",
+            time_step=self.HOUR_STEP,
+            thresholds={"tolerance": 0.3},
+        )
+        group = self.mixed_group(14.0, 10.0)
+        status, rules = self.judge(group, step=self.HOUR_STEP, overrides=(tight,))
+        assert (status, rules) == (QcStatus.QC_SUSPECT, {"spike"})
+
+    def test_hourly_step_does_not_run_the_ten_minute_frozen_sensor_rule(self) -> None:
+        flat = self.mixed_group(10.0, 10.0, neighbours=13)
+        assert self.judge(flat, step=None)[0] is QcStatus.QC_SUSPECT
+        assert self.judge(flat, step=self.HOUR_STEP) == (QcStatus.QC_PASSED, set())

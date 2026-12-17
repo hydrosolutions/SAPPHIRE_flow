@@ -11,6 +11,14 @@ and any update of an existing row fails the run and rolls the gauge's rows back.
 Each gauge is written and QC-judged in one transaction, as the station load tool
 does; a verdict that does not settle rolls the gauge back.
 
+The filled rows are QC-judged with the HOURLY (3600 s) rule set, whatever mix of
+readings surrounds them: the 10 minute live readings next to a filled hour are
+neighbours only, and judging the mixed group at its inferred cadence (600 s) would
+apply the 10 minute spike tolerance, drop the per-station hourly overrides and
+switch on the frozen-sensor rule. Reads are bounded: the first live row is searched
+for forward from `since` in `_SCAN_CHUNK` windows, and a gauge's rows are read only
+while it is being planned, judged or written, so memory stays flat across gauges.
+
 Files are START-stamped (Plan 802): the hour ending at ``h`` is the row stamped
 ``h - 1 h``, so the hour ending 00:00 on the 1st sits in the previous month's file.
 Network, clock and sleep are injected; all files are fetched and verified before the
@@ -23,7 +31,7 @@ import hashlib
 import math
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Final, Protocol
@@ -31,6 +39,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 import polars as pl
 import structlog
 
+from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.protocols.stores import ObservationStore
 from sapphire_flow.services.bafu_hourly import (
     Fetcher,
@@ -80,6 +89,11 @@ MIN_LIVE_READINGS: Final = 5  # the A4b / scoreboard 5-of-6 rule
 # (A6 gate): exactly 0.5 % passes. Exact arithmetic, so the boundary is exact.
 FLAGGED_SHARE_LIMIT: Final = Fraction(1, 200)
 _SCAN_CHUNK: Final = timedelta(days=90)
+# The cadence the filled rows are judged for (see the module docstring).
+HOURLY_STEP: Final = HOUR
+# Where the first-live-row search starts by default: the start of the A6 hourly
+# history load, so the older, unbounded past is never read.
+HOURLY_HISTORY_START: Final = ensure_utc(datetime(2026, 4, 1, tzinfo=UTC))
 QC_ATTEMPTS: Final = 3  # a stale QC verdict is recomputed, as the load CLI asks
 _FLAGGED: Final = frozenset({QcStatus.QC_FAILED, QcStatus.QC_SUSPECT})
 _BACKOFF_SECONDS: Final = 2.0
@@ -124,6 +138,9 @@ class GaugeReport:
     flagged: int = 0
     unchecked: int = 0  # no QC rule applied to the rows
     unjudged: int = 0  # rules applied but none could judge the rows
+    # Flagged hours by the rule that flagged them (a row two rules flag counts under
+    # both, so the values can sum to more than `flagged`).
+    flagged_by_rule: Mapping[str, int] = field(default_factory=dict[str, int])
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -134,6 +151,7 @@ class GaugeReport:
             "flagged": self.flagged,
             "unchecked": self.unchecked,
             "unjudged": self.unjudged,
+            "flagged_by_rule": dict(sorted(self.flagged_by_rule.items())),
         }
 
 
@@ -337,7 +355,6 @@ def fetch_hourly_files(
 class _GaugeWork:
     station: StationConfig
     gauge: int
-    observations: list[Observation]
     first_live: datetime
     holes: list[datetime]
 
@@ -367,6 +384,7 @@ class _QcCounts:
     flagged: int
     unchecked: int
     unjudged: int
+    by_rule: Mapping[str, int] = field(default_factory=dict[str, int])
 
 
 class WritableObservationStore(ObservationStore, Protocol):
@@ -385,6 +403,7 @@ def _judge(
     work: _GaugeWork,
     raws: list[RawObservation],
     *,
+    context: Sequence[Observation],
     store: ObservationStore | None,
     baselines: ClimBaselineStore,
     tenants: TenantStore,
@@ -400,7 +419,6 @@ def _judge(
     rollback).
     """
     first, last = raws[0].timestamp, raws[-1].timestamp
-    window = [o for o in work.observations if first - timedelta(hours=2) <= o.timestamp]
 
     def evaluate() -> tuple[Stage1QcReport, list[Observation]]:
         return qc_loaded_observations(
@@ -416,7 +434,8 @@ def _judge(
             qc_rules=qc_rules,
             clock=clock,
             new_id=new_id,
-            context=[o for o in window if o.timestamp <= last],
+            context=context,
+            time_step=HOURLY_STEP,
         )
 
     report, observed = evaluate()
@@ -440,44 +459,54 @@ def _judge(
             f"gauge {work.station.code}: {verdicts.count(QcStatus.RAW)} filled hours "
             "were not judged by QC"
         )
+    by_rule = Counter(
+        flag.rule_id
+        for o in observed
+        if o.source is ObservationSource.MANUAL_IMPORT
+        and o.timestamp in stamps
+        and report.statuses[o.id] in _FLAGGED
+        for flag in report.flags.get(o.id, ())
+    )
     return _QcCounts(
         flagged=sum(v in _FLAGGED for v in verdicts),
         unchecked=report.counts["unchecked"],
         unjudged=report.counts["unjudged"],
+        by_rule=dict(by_rule),
     )
 
 
-def _read_from_first_live(
-    store: ObservationStore, station_id: StationId, until: datetime
-) -> tuple[list[Observation], datetime | None]:
-    """The gauge's first live row and the stored rows from `QC_CONTEXT` before it.
+def _find_first_live(
+    store: ObservationStore, station_id: StationId, *, since: datetime, until: datetime
+) -> datetime | None:
+    """The gauge's first usable non-hour reading at or after `since`.
 
-    The first live row is the first usable non-hour reading, so it is searched for
-    forward from the gauge's earliest discharge row in `_SCAN_CHUNK` windows; the
-    history before it (A6) is never read in one go, and only the rows from the
-    first live row on are kept.
+    Searched for forward in `_SCAN_CHUNK` windows, each a bounded read, so neither
+    the history before it (A6) nor anything before `since` is read.
     """
-    earliest = min(
-        (
-            r.first
-            for r in store.fetch_station_summary(station_id)
-            if r.parameter == PARAMETER
-        ),
-        default=None,
-    )
     end = ensure_utc(until + timedelta(microseconds=1))
-    start = earliest
-    while start is not None and start < end:
-        chunk = store.fetch_observations(
-            station_id, PARAMETER, start, min(ensure_utc(start + _SCAN_CHUNK), end)
-        )
+    start = ensure_utc(since)
+    while start < end:
+        chunk_end = min(ensure_utc(start + _SCAN_CHUNK), end)
+        chunk = store.fetch_observations(station_id, PARAMETER, start, chunk_end)
         if (first_live := first_live_row(chunk)) is not None:
-            rows = store.fetch_observations(
-                station_id, PARAMETER, ensure_utc(first_live - QC_CONTEXT), end
-            )
-            return rows, first_live
-        start = ensure_utc(start + _SCAN_CHUNK)
-    return [], None
+            return first_live
+        start = chunk_end
+    return None
+
+
+def _read_range(
+    store: ObservationStore,
+    station_id: StationId,
+    first: datetime,
+    last: datetime,
+) -> list[Observation]:
+    """The rows from `QC_CONTEXT` before `first` to `last`, as one bounded read."""
+    return store.fetch_observations(
+        station_id,
+        PARAMETER,
+        ensure_utc(first - QC_CONTEXT),
+        ensure_utc(last + timedelta(microseconds=1)),
+    )
 
 
 # ---- the run ------------------------------------------------------------------
@@ -502,6 +531,69 @@ class GapFillDeps:
     principal: WritePrincipal | None = None
 
 
+def _select_stations(
+    group: StationGroup, deps: GapFillDeps, gauge_codes: frozenset[str] | None
+) -> list[StationConfig]:
+    """The group's stations, restricted to `gauge_codes`; an unknown code fails fast."""
+    stations = [
+        station
+        for station_id in sorted(group.station_ids, key=str)
+        if (station := deps.stations.fetch_station(station_id)) is not None
+    ]
+    if gauge_codes is None:
+        return stations
+    if not gauge_codes:
+        raise ConfigurationError("gauge_codes is empty; pass None for the whole group")
+    unknown = gauge_codes - {s.code for s in stations}
+    if unknown:
+        raise ConfigurationError(
+            f"gauge codes not in group {group.name!r}: {sorted(unknown)}"
+        )
+    return [s for s in stations if s.code in gauge_codes]
+
+
+def _plan_gauge(
+    station: StationConfig,
+    gauge: int,
+    deps: GapFillDeps,
+    *,
+    since: datetime,
+    until: datetime,
+) -> _GaugeWork | None:
+    """The gauge's holes; its rows are read here and released before it returns."""
+    first_live = _find_first_live(
+        deps.observations, station.id, since=since, until=until
+    )
+    if first_live is None:
+        return None
+    observations = _read_range(deps.observations, station.id, first_live, until)
+    return _GaugeWork(
+        station=station,
+        gauge=gauge,
+        first_live=first_live,
+        holes=hole_hours(observations, first_live=first_live, until=until),
+    )
+
+
+def _judge_in_memory(
+    work: _GaugeWork, raws: list[RawObservation], deps: GapFillDeps
+) -> _QcCounts:
+    context = _read_range(
+        deps.observations, work.station.id, raws[0].timestamp, raws[-1].timestamp
+    )
+    return _judge(
+        work,
+        raws,
+        context=context,
+        store=None,
+        baselines=deps.baselines,
+        tenants=deps.tenants,
+        qc_rules=deps.qc_rules,
+        clock=deps.clock,
+        new_id=deps.new_id,
+    )
+
+
 def fill_hourly_gaps(
     group: StationGroup,
     deps: GapFillDeps,
@@ -511,13 +603,13 @@ def fill_hourly_gaps(
     gate: FlaggedGate,
     unchecked: UncheckedPolicy = UncheckedPolicy.REFUSE,
     excluded_gauges: frozenset[str],
+    since: datetime = HOURLY_HISTORY_START,
+    gauge_codes: frozenset[str] | None = None,
 ) -> GapFillReport:
     reports: dict[str, GaugeReport] = {}
     works: list[_GaugeWork] = []
-    for station_id in sorted(group.station_ids, key=str):
-        station = deps.stations.fetch_station(station_id)
-        if station is None:
-            continue
+    # Pass 1, one gauge at a time: find the holes, keep nothing else of the gauge.
+    for station in _select_stations(group, deps, gauge_codes):
         if station.code in excluded_gauges:
             # LINDAS litres labelled m3/s: the unit guard does not cover this source.
             log.warning("bafu_gap_fill.refused_litre_labelled", gauge=station.code)
@@ -541,23 +633,13 @@ def fill_hourly_gaps(
             detail={"code": station.code, "parameter": PARAMETER},
             now=deps.clock(),
         )
-        observations, first_live = _read_from_first_live(
-            deps.observations, station.id, until
-        )
-        if first_live is None:
+        work = _plan_gauge(station, gauge, deps, since=since, until=until)
+        if work is None:
             reports[station.code] = GaugeReport(
                 code=station.code, status=GaugeStatus.NO_LIVE_ROWS
             )
             continue
-        works.append(
-            _GaugeWork(
-                station=station,
-                gauge=gauge,
-                observations=observations,
-                first_live=first_live,
-                holes=hole_hours(observations, first_live=first_live, until=until),
-            )
-        )
+        works.append(work)
 
     holes = [h for w in works for h in w.holes]
     files = fetch_hourly_files(
@@ -568,23 +650,15 @@ def fill_hourly_gaps(
         sleep=deps.sleep,
     )
 
-    # Judge everything in memory first: the gate must hold before any write.
+    # Pass 2: judge everything in memory (one gauge's rows at a time) so the gate
+    # holds before any write.
     planned = {
         w.station.code: _candidates(w, files.values.get(w.gauge, {}))
         for w in works
         if w.holes
     }
     judged = {
-        w.station.code: _judge(
-            w,
-            planned[w.station.code],
-            store=None,
-            baselines=deps.baselines,
-            tenants=deps.tenants,
-            qc_rules=deps.qc_rules,
-            clock=deps.clock,
-            new_id=deps.new_id,
-        )
+        w.station.code: _judge_in_memory(w, planned[w.station.code], deps)
         for w in works
         if planned.get(w.station.code)
     }
@@ -626,6 +700,7 @@ def fill_hourly_gaps(
             flagged=counts.flagged,
             unchecked=counts.unchecked,
             unjudged=counts.unjudged,
+            flagged_by_rule=counts.by_rule,
         )
     outcome = (
         RunOutcome.REFUSED_FLAGGED_ABOVE_THRESHOLD
@@ -682,6 +757,7 @@ def _write_and_judge(
         counts = _judge(
             work,
             raws,
+            context=(),
             store=store,
             baselines=deps.baselines,
             tenants=deps.tenants,
