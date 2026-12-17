@@ -984,7 +984,7 @@ function alPlot(o){
 }
 function alCheck(s){
   const P=alPairs(s), z=S.al, fit=z&&z.id===s.id&&z.kind==='offset'?z.f.fit:'const';
-  const head=`<div class="row between"><h2>Check alignment</h2><span class="tag warn">Not built yet</span></div>`;
+  const head=`<div class="row between"><h2>Check alignment</h2><span class="tag warn">Server side built, screen not built yet</span></div>`;
   if(!P.pairs.length) return `<div class="panel panel-pad stack">${head}<div class="callout info">No manual readings are paired with this automatic gauge yet, so there is nothing to compare. No manual stage import yet: the file format is still to be agreed with the data provider; an operator will load it by hand. You can still enter a correction by hand below, for example from a levelling survey of the gauge zero.</div></div>`;
   const q=alFit(P), D=P.pairs.map(p=>({d:p.d,h:p.h,m:p.m,e:+(p.h-p.m).toFixed(3)})), late=daysBetween(P.last,TODAY)-1;
   const all=D.flatMap(p=>[p.h,p.m]), a0=Math.min(...all)-.1, a1=Math.max(...all)+.1, dm=Math.max(.1,Math.max(...D.map(p=>Math.abs(p.e)))*1.3);
@@ -1034,7 +1034,7 @@ function alForm(s){
       ${ALPROOF[s.id]?`<label class="switch"><input type="checkbox" id="alf-ack" data-alf="ack"${f.ack?' checked':''}${d}> <span>The rating reference already carries an offset of ${sgn(ALPROOF[s.id])} m. This correction is the remainder on top of it, and I understand both act on the same series.</span></label>`:''}
       <div class="field" style="min-width:min(100%,520px)"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. compared 14 manual readings with the automatic gauge; median difference 0.18 m"${d}>${esc(f.why)}</textarea></div>`;
   const pl=z.preview?alPlan(s):null;
-  return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3><span class="tag warn">${isR?'Dashboard upload not built yet':'Not built yet'}</span></div>
+  return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3><span class="tag warn">${isR?'Dashboard upload not built yet':'Server side built, screen not built yet'}</span></div>
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">${fields}</div>
     ${!isR&&!surv&&hasP?`<span class="muted">Checked range: ${f.lo} – ${f.hi} m (stages where pairs exist).</span>`:''}
     <label class="switch"><input type="checkbox" id="alf-re" data-alf="re"${f.re?' checked':''}${d}> <span>${isR?'Recompute derived discharge and quality checks for the affected readings':'Also request a recompute of history from the valid-from date (off by default: recompute is a separate step, dry run first)'}</span></label>
@@ -1053,7 +1053,7 @@ function rdList(s){
 function rdPanel(s){
   const ok=can('correct'), rs=rdList(s), done=s.rdc||[];
   const rows=done.map(r=>`<tr><td>${esc(r.t)}</td><td class="num"><s>${r.raw} m</s> (raw, kept)</td><td class="num"><b>${r.val} m</b> <span class="pill warn">Corrected</span></td><td class="muted">${esc(r.why)}<br><small>${esc(r.who)} · ${esc(r.when)}</small></td></tr>`).join('');
-  return `<div class="stepbox stack"><div class="row between"><h3>Correct a single reading</h3><span class="tag warn">Not built yet</span></div>
+  return `<div class="stepbox stack"><div class="row between"><h3>Correct a single reading</h3><span class="tag warn">Server side built, screen not built yet</span></div>
     <span class="muted">For one wrong operational reading, for example a spike. The corrected value is shown as a flagged layer over the raw reading; the raw reading stays stored.</span>
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end"><div class="field" style="max-width:260px"><label for="rd-pick">Reading</label><select id="rd-pick"${ok?'':' disabled'}>${rs.map((r,i)=>`<option value="${i}">${r.t} · ${r.raw} m</option>`).join('')}</select></div>
       <div class="field" style="max-width:160px"><label for="rd-val">Corrected value (m)</label><input id="rd-val" type="number" step="0.01"${ok?'':' disabled'}></div>
@@ -1110,7 +1110,7 @@ function alignTab(s){
       <div class="scroll"><table><thead><tr><th>Version</th><th>Valid</th><th>Source</th><th>Range</th><th>State</th></tr></thead><tbody>${rrows}</tbody></table></div>
       <div class="row"><button class="btn primary" data-act="al-open" data-kind="rating" type="button"${dis(can_)}>Add a new rating table…</button></div>
       ${f&&f.kind==='rating'?alForm(s):''}</div>
-    <div class="panel panel-pad stack"><div class="row between"><h2>Level corrections</h2><span class="tag warn">Not built yet</span></div>
+    <div class="panel panel-pad stack"><div class="row between"><h2>Level corrections</h2><span class="tag warn">Server side built, screen not built yet</span></div>
       <p class="muted">A level correction shifts the automatic gauge's water level, before the rating table, so it matches the manual gauge. Each one is valid for a period and is never edited or deleted: to change it, end it and add a new one. Raw readings are always kept.</p>
       ${lcSide(s)}
       <div class="row between"><span>Corrections in forecasts for this station: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small" data-act="corr-on" type="button"${dis(canF)}>${s.corrOn?'Switch off for forecasts':'Activate for forecasts'}</button></div>
