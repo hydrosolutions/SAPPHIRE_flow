@@ -17,7 +17,7 @@
 
   2026-12-15: level corrections now show the decided states (estimated / confirmed), the rating table each
   was derived against with a review flag, raw against corrected level, large-shift caution above 1 m (never blocks),
-  no editing or deleting (change = end + add). New "Data quality" area: morning status board, marking periods to leave
+  no editing or deleting (change = end + add). New "Data quality" area: marking periods to leave
   out or flag (separate from corrections), import of a corrections file with a dry run. Roles: hydrologists review and
   correct, leads also confirm and activate, administrators manage users. Stations are renamed Station A.. / River 1..
   so no real gauge names appear.
@@ -223,6 +223,9 @@ details[open] summary{margin-bottom:8px}
 .bar i{display:block;height:10px;border-radius:5px;background:var(--accent);min-width:3px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .tile{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.tile{font:inherit;color:inherit;text-align:left}
+button.tile{cursor:pointer}
+button.tile[aria-pressed=true]{outline:2px solid var(--accent);background:var(--band)}
 .tile b{display:block;font-family:var(--font-display);font-size:1.6rem;line-height:1.2}
 .todo-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);align-items:center}
 .todo-item:last-child{border-bottom:0}
@@ -362,7 +365,7 @@ function seedAlign(o){
 function initial0(){
   return {
     view:'login', role:'Administrator', filter:'all', sview:'ops', focus:'NP-0101', tab:null, viewStep:null, model:'A', sel:new Set(), exceptions:{}, excOpen:false, prev:new Set(), rc:{}, newBatch:false, hostSwitch:false, evidence:[], pz:null,
-    assign:{status:'ACTIVE'}, dqTab:'board', lcOpen:{}, ovf:'all', ovSel:null, hyd:true, wd:null, dis:null,
+    assign:{status:'ACTIVE'}, dqTab:'marks', lcOpen:{}, ovf:'all', ovSel:null, hyd:true, wd:null, dis:null,
     adm:[{t:'7 Dec 2026, 11:25',who:'Lukas Meier',what:'Withdrew a published forecast: Station N, issued 7 Dec 06:00',why:'Gauge was re-levelled; forecast too low'},{t:'5 Dec 2026, 09:05',who:'Lukas Meier',what:'Ended a level correction: Station H, from 1 Oct 2026',why:'Gauge relocated'},{t:'2 Dec 2026, 14:20',who:'Lukas Meier',what:'Revoked a grant: a consultant account lost its Observer role',why:'Contract ended'}],
     pub:[{id:'p1',st:'NP-0101',t:'Today 06:00',state:'Published'},{id:'p2',st:'NP-0102',t:'Today 06:00',state:'Published'},{id:'p3',st:'NP-0103',t:'Today 06:00',state:'Published'},{id:'p4',st:'NP-0107',t:'Today 06:00',state:'Published'},{id:'p5',st:'NP-0113',t:'Today 06:00',state:'Published'}],
     mk:null, imp:{ran:false}, artSel:'a-v4', artForm:null, add:null, vn:6,
@@ -713,7 +716,7 @@ function ovMap(rows){
 }
 function mapLegend(){
   const sh={check:'<rect x="2" y="2" width="14" height="14" rx="2" fill="var(--bad)"/>',look:'<path d="M9 1L17 16H1Z" fill="var(--warn)"/>',stale:'<path d="M9 1L17 9 9 17 1 9Z" fill="var(--warn)"/>',ok:'<circle cx="9" cy="9" r="8" fill="var(--ok)"/>',off:'<circle cx="9" cy="9" r="7" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="2"/>'};
-  const txt={check:'needs checking: failed checks, or sensor and manual gauge far apart',look:'look at: something to read, nothing failed',stale:'stale: last reading late, but under '+STALE_H+' hours',off:'offline: no data for '+STALE_H+' hours or more, or the station is not live',ok:'all fine'};
+  const txt={check:'needs checking: failed checks, or automatic and manual gauge far apart',look:'look at: something to read, nothing failed',stale:'stale: last reading late, but under '+STALE_H+' hours',off:'offline: no data for '+STALE_H+' hours or more, or the station is not live',ok:'all fine'};
   return `<ul class="needs">${['check','look','stale','off','ok'].map(k=>`<li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">${sh[k]}</svg><span><b>${DQC[k][2]}</b> ${txt[k]}</span></li>`).join('')}
     <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--accent)" stroke-width="2.5"/></svg><span>ring: forecast paused, or a level correction is open</span></li></ul>`;
 }
@@ -724,14 +727,13 @@ function ovTable(rows){
     <td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}<br>${esc(r.who)}</span></td>
     <td><span class="pill ${d[1]}">${d[0]}</span><div class="muted" style="font-size:.76rem;max-width:30ch">${esc(r.why)}</div></td>
     <td>${esc(r.at)}<div class="muted" style="font-size:.76rem">${esc(r.age)}</div>${r.lvl?`<div class="muted" style="font-size:.76rem;max-width:30ch">${esc(r.lvl)}</div>`:''}</td>
-    <td class="num">${r.diff===null?'<span class="muted">no manual reading</span>':`<span${big?' style="color:var(--warn);font-weight:600"':''}>${r.diff.toFixed(2)} m</span>`}</td>
+    <td class="num">${r.diff===null?'<span class="muted">no manual reading</span>':`<span${big?' style="color:var(--warn);font-weight:600"':''}>${r.diff.toFixed(2)} m</span>`+(()=>{const P=alPairs(r.s);return P.pairs.length?`<div class="muted" style="font-size:.76rem">pair ${daysBetween(P.last,TODAY)-1} days ago</div>`:'';})()}</td>
     <td>${esc(r.checks)}</td><td class="c num">${r.open||'–'}</td>
     <td><span class="pill ${fl[1]}">${fl[0]}</span></td><td class="muted">${esc(r.chg)}</td>
-    <td><span class="qa"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Sensor vs manual</button><button class="btn small" data-act="fake" data-t="Concept: this would open the forecast for ${esc(r.s.name)} in the SAPPHIRE flow map." type="button">Forecast</button></span></td></tr>`;}).join('')||'<tr><td colspan="9" class="muted">No stations match this filter.</td></tr>';
-  return `<div class="scroll"><table class="ovt"><thead><tr><th>Station</th><th>Status</th><th>Last reading</th><th>Sensor vs manual</th><th>Checks</th><th class="c">Open corrections</th><th>Forecast</th><th>Changed since yesterday</th><th>Quick actions</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    <td><span class="qa"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Level corrections</button><button class="btn small" data-act="fake" data-t="Concept: this would open the forecast for ${esc(r.s.name)} in the SAPPHIRE flow map." type="button">Forecast</button></span></td></tr>`;}).join('')||'<tr><td colspan="9" class="muted">No stations match this filter.</td></tr>';
+  return `<div class="scroll"><table class="ovt"><thead><tr><th>Station</th><th>Status</th><th>Last reading</th><th>Automatic vs manual</th><th>Checks</th><th class="c">Open corrections</th><th>Forecast</th><th>Changed since yesterday</th><th>Quick actions</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function sysPanel(rows){
-  const deg=rows.filter(r=>r.fc==='degraded').length;
   return `<div class="panel panel-pad stack"><div class="row between"><h2>Systems</h2><span class="row"><span class="tag">Existing checks</span>${proposed}<span class="muted" style="font-size:.76rem">new: feeds, backups, disk</span></span></div>
     <div class="row between"><span>Database and workers</span><span class="pill ok">Healthy</span></div>
     <div class="row between"><span>Data Gateway reachable</span><span class="pill ok">Checked 06:10</span></div>
@@ -739,19 +741,19 @@ function sysPanel(rows){
     <div class="row between"><span>Weather feed (forecast weather)</span><span class="pill ok">Fetched Today 05:40</span></div>
     <div class="row between"><span>Weather history refresh</span><span class="pill ok">Daily 00:35 UTC, ok</span></div>
     <div class="row between"><span>Backups</span><span class="pill ok">Last success Today 01:30</span></div>
-    <div class="row between"><span>Disk</span><span class="pill ok">62% used, 410 GB free</span></div>
-    <div class="row between"><span>Last forecast cycle</span><span class="pill ${deg?'warn':'ok'}">${deg?'Degraded, '+deg+' station'+(deg>1?'s':''):'All ran'}</span></div></div>`;
+    <div class="row between"><span>Disk</span><span class="pill ok">62% used, 410 GB free</span></div></div>`;
 }
 function morning(){
-  const rows=ovRows();
+  const rows=ovRows().filter(r=>r.fc!=='none');
   const cnt=(k)=>rows.filter(r=>r.k===k).length;
-  const chips=Object.entries(OVF).map(([k,[t,f]])=>`<button class="chip" data-act="ovf" data-f="${k}" aria-pressed="${S.ovf===k}" type="button">${t}<b class="num">${rows.filter(f).length}</b></button>`).join('');
+  const chips=`<button class="chip" data-act="ovf" data-f="mine" aria-pressed="${S.ovf==='mine'}" type="button">Mine<b class="num">${rows.filter(OVF.mine[1]).length}</b></button>`;
+  const tile=(k,t)=>`<button class="tile" data-act="ovf" data-f="${k}" aria-pressed="${S.ovf===k}" type="button"><b class="num">${cnt(k)}</b><span class="muted">${t}</span></button>`;
   return `<div class="page-head"><div><div class="eyebrow">Operational hydrology <span class="tag warn">Concept, screen not built yet</span></div><h1>Morning check</h1>
     <p class="muted">Is the data fit to forecast with, and did the forecasts run? The forecast cycle itself is on the Forecasting Overview. Worst first. Nothing on this page changes any data.</p></div>
     <span class="pill info" title="Time of the last overnight status check">Checked at 06:00</span></div>
     <div class="stack">
-    <div class="tiles"><div class="tile"><b class="num">${cnt('check')}</b><span class="muted">need checking</span></div><div class="tile"><b class="num">${cnt('look')}</b><span class="muted">look at</span></div>
-      <div class="tile"><b class="num">${cnt('stale')}</b><span class="muted">stale</span></div><div class="tile"><b class="num">${cnt('off')}</b><span class="muted">offline</span></div><div class="tile"><b class="num">${cnt('ok')}</b><span class="muted">all fine</span></div></div>
+    <div class="tiles">${tile('check','need checking')}${tile('look','look at')}${tile('stale','stale')}${tile('off','offline')}${tile('ok','all fine')}</div>
+    <span class="muted" style="margin-top:-8px">Press a number to show only those stations in the table. Press it again to show all. Retired stations are on Station setup.</span>
     <div class="panel panel-pad stack"><div class="row between"><h2>Where the stations are</h2>${proposed}</div>${ovMap(rows)}
       <span class="muted">The map shows the health of the incoming data and the forecast status only. It does not show warning levels. Where a station has several issues, the worst state wins. Press a marker to find its row.</span></div>
     <div class="panel panel-pad stack"><h2>How to read the map</h2>${mapLegend()}</div>
@@ -761,7 +763,7 @@ function morning(){
 }
 function overview(){
   const ord={degraded:0,paused:1,none:2,ran:3}, rows=ovRows().sort((a,b)=>ord[a.fc]-ord[b.fc]);
-  const deg=rows.filter(r=>r.fc==='degraded'), pau=rows.filter(r=>r.fc==='paused'), pend=S.arts.filter(a=>a.status==='pending_approval');
+  const deg=rows.filter(r=>r.fc==='degraded'), pend=S.arts.filter(a=>a.status==='pending_approval');
   const lk=(r)=>`<button class="btn link" data-act="open" data-id="${r.id}" type="button">${esc(r.s.name)}</button>`;
   const frows=rows.map(r=>{const fl=FCL[r.fc], note=r.fc==='degraded'?r.deg:r.fc==='paused'?(r.s.pz.fc?r.s.pz.fc.why:''):r.fc==='none'?'Retired, not forecasting':'';
     return `<tr><td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}</span></td><td><span class="pill ${fl[1]}">${fl[0]}</span></td><td class="muted">${esc(modelLabel(r.s))}</td><td class="muted">${r.fc==='none'||r.fc==='paused'?'–':'Today 06:00 cycle'}</td><td class="muted">${esc(note)}</td><td><button class="btn small" data-act="open" data-id="${r.id}" type="button">Open</button></td></tr>`;}).join('');
@@ -771,8 +773,7 @@ function overview(){
     <div class="stack">
     <div class="cols2"><div class="panel panel-pad stack"><div class="row between"><h2>Last forecast cycle</h2><span class="muted">Today 06:00</span></div>
         <div><b>${rows.filter(r=>r.fc==='ran').length} ran normally</b></div>
-        ${deg.length?`<div><b>Ran with less data than usual</b><ul class="list">${deg.map(r=>`<li>${lk(r)} <span class="muted">${esc(r.deg)}</span></li>`).join('')}</ul></div>`:''}
-        ${pau.length?`<div><b>Forecasts paused</b><ul class="list">${pau.map(r=>`<li>${lk(r)} <span class="muted">${esc(r.s.pz.fc?r.s.pz.fc.why:'')}</span></li>`).join('')}</ul></div>`:''}</div>
+        <span class="muted">Stations that ran with less data than usual, or are paused, are in the table below.</span></div>
       <div class="panel panel-pad stack"><div class="row between"><h2>Waiting for review</h2><span class="count num">${pend.length}</span></div>
         ${pend.map(a=>`<div class="row between"><span><b>${a.model} ${a.v}</b> <span class="muted">· model version. Approving replaces the active version.</span></span><button class="btn small primary" data-act="toart" data-id="${a.id}" type="button">Open</button></div>`).join('')||'<span class="muted">No model version is waiting.</span>'}</div></div>
     <div class="panel"><div class="panel-pad"><h2>Forecast status by station</h2></div><div class="scroll"><table><thead><tr><th>Station</th><th>Forecast</th><th>Model</th><th>Last forecast</th><th>Note</th><th></th></tr></thead><tbody>${frows}</tbody></table></div></div>
@@ -834,10 +835,10 @@ function stationsPage(){
 }
 function stepState(s,i){ return finished(s)||i<s.step?'done':i===s.step?(s.block?(s.block.type==='held'?'bad':'warn'):'cur'):'todo'; }
 function station(){
-  const s=byId(S.focus), tab0=S.tab||(finished(s)?'overview':'setup'), tab=tab0==='align'&&!S.hyd?'overview':tab0;
-  const tabs=[['overview','Overview'],['setup','Setup steps'],['models','Model']].concat(S.hyd?[['align','Level corrections']]:[]).concat([['history','History']]).map(([k,t])=>`<button data-act="tab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
+  const s=byId(S.focus), tab0=S.tab||(finished(s)?'overview':'setup'), tab=tab0;
+  const tabs=[['overview','Overview'],['setup','Setup steps'],['models','Model']].concat([['history','History']]).map(([k,t])=>`<button data-act="tab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
   const sel=`<select id="wst" data-act="wstation" aria-label="Choose station">${S.stations.map(x=>`<option value="${x.id}"${x.id===s.id?' selected':''}>${esc(x.name)} · ${esc(x.river)}</option>`).join('')}</select>`;
-  const body=tab==='overview'?overviewTab(s):tab==='setup'?setupTab(s):tab==='models'?stModelTab(s):tab==='align'?alignTab(s):historyTab(s);
+  const body=tab==='overview'?overviewTab(s):tab==='setup'?setupTab(s):tab==='models'?stModelTab(s):historyTab(s);
   return `<div class="page-head"><div><div class="eyebrow"><button class="btn link" data-act="nav" data-view="stations" type="button">← All stations</button></div>
     <h1>${esc(s.name)} <span class="muted" style="font-weight:400">· ${esc(s.river)}</span></h1>
     <p class="muted"><span class="mono">${s.id}</span> · ${s.area.toLocaleString('en-GB')} km² · ${pill(statusOf(s))}</p></div>
@@ -902,7 +903,7 @@ function overviewTab(s){
       ${bothPaused(s)?`<button class="btn" data-act="pz-open" data-id="${s.id}" data-what="both" data-mode="resume" type="button"${dis(can('approve'))}>Reactivate…</button>`
         :`<button class="btn danger" data-act="pz-open" data-id="${s.id}" data-what="both" data-mode="pause" type="button"${dis(can('onboard'))}>Retire station…</button>`}</div></div></div>
     <div class="stack"><div class="panel panel-pad stack"><h2>At a glance</h2><dl class="kv"><dt>Last reading</dt><dd>${s.poll==='on'?'Today 05:50':'Stopped '+esc(s.pz.poll.when)}</dd><dt>Last forecast</dt><dd>${s.fc==='on'?'Today 06:00 cycle':'Stopped '+esc(s.pz.fc.when)}</dd>
-      <dt>Active model</dt><dd>${esc(modelLabel(s))}</dd><dt>Fallback model</dt><dd>${s.fallback?'linreg (priority 2)':'none'}</dd><dt>Gauge datum</dt><dd class="num">${s.datum} m a.s.l.</dd><dt>Rating table</dt><dd>${curRt(s)?'v'+curRt(s).v+' since '+fmtD(curRt(s).from):'none yet'}</dd><dt>Level correction</dt><dd class="num">${curOf(s).length?curOf(s).map(p=>sgn(p.c0)+' m'+(p.k?' + tilt':'')).join(', ')+(S.hyd?' · <button class="btn small" data-act="tab" data-t="align" type="button">View</button>':''):'none'}</dd><dt>Skill on past data (KGE)</dt><dd class="num">${m?fmt(m.kge):'–'}</dd></dl></div>
+      <dt>Active model</dt><dd>${esc(modelLabel(s))}</dd><dt>Fallback model</dt><dd>${s.fallback?'linreg (priority 2)':'none'}</dd><dt>Gauge datum</dt><dd class="num">${s.datum} m a.s.l.</dd><dt>Rating table</dt><dd>${curRt(s)?'v'+curRt(s).v+' since '+fmtD(curRt(s).from):'none yet'}</dd><dt>Level correction</dt><dd class="num">${curOf(s).length?curOf(s).map(p=>sgn(p.c0)+' m'+(p.k?' + tilt':'')).join(', ')+(S.hyd?' · <button class="btn small" data-act="hydlink" data-id="${s.id}" data-v="levels" type="button">View</button>':''):'none'}</dd><dt>Skill on past data (KGE)</dt><dd class="num">${m?fmt(m.kge):'–'}</dd></dl></div>
       <div class="panel panel-pad stack"><h2>Pause or retire?</h2><ul class="list"><li><b>Pause polling</b> when the data source is the problem and forecasts should carry on.</li><li><b>Pause forecasts</b> when the forecasts are doubtful but readings are still good.</li><li><b>Retire</b> pauses both, for a station you stop using.</li></ul></div></div></div>`;
 }
 const TODAY='2026-12-09';
@@ -1098,7 +1099,7 @@ function alPlot(o){
   let g='';
   for(let k=0;k<=3;k++){const q=y0+(y1-y0)*k/3;g+=`<line x1="${L}" x2="${W-R}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)"/><text x="${L-6}" y="${y(q)+4}" text-anchor="end">${o.yf(q)}</text>`;}
   for(let k=0;k<=2;k++){const q=x0+(x1-x0)*k/2;g+=`<text x="${x(q)}" y="${H-18}" text-anchor="${k===0?'start':k===2?'end':'middle'}">${o.xf(q)}</text>`;}
-  return `<div class="stack"><b>${o.title}</b><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">${g}${o.body(x,y)}<text x="${(L+W-R)/2}" y="${H-3}" text-anchor="middle">${o.xl}</text><text x="4" y="11" style="font-size:10px">${o.yl}</text></svg></div>`;
+  return `<div class="stack"><b>${o.title}</b><svg class="chart" style="max-height:300px" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">${g}${o.body(x,y)}<text x="${(L+W-R)/2}" y="${H-3}" text-anchor="middle">${o.xl}</text><text x="4" y="11" style="font-size:10px">${o.yl}</text></svg></div>`;
 }
 const LC_RO=()=>S.role==='Observer'||S.role==='API client';
 function lcWhy(kind){
@@ -1127,17 +1128,17 @@ function lcCompare(s){
   const fitLine=(x,y)=>fit==='lin'?`<line x1="${x(q.lo)}" y1="${y(q.md+q.b*(q.lo-q.mh))}" x2="${x(q.hi)}" y2="${y(q.md+q.b*(q.hi-q.mh))}" stroke="var(--accent)" stroke-width="2"/>`:`<line x1="${x(q.lo)}" y1="${y(q.med)}" x2="${x(q.hi)}" y2="${y(q.med)}" stroke="var(--accent)" stroke-width="2"/>`;
   const dots=(fx,fy)=>D.map(p=>`<circle cx="${fx(p)}" cy="${fy(p)}" r="3" fill="var(--accent)" fill-opacity=".75"/>`).join('');
   const pl={
-    sc:alPlot({title:'Automatic against manual',aria:'Scatter of automatic against manual stage with the 1:1 line and the checked range',x:[a0,a1],y:[a0,a1],xf:fm,yf:fm,xl:'Manual stage (m)',yl:'Automatic stage (m)',
-      body:(x,y)=>band(x,y,y(a1),y(a0))+`<line x1="${x(a0)}" y1="${y(a0)}" x2="${x(a1)}" y2="${y(a1)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/>`+dots(p=>x(p.m),p=>y(p.h))}),
     st:alPlot({title:'Difference against stage',aria:'Difference automatic minus manual against stage, with the fitted line and the checked range',x:[a0,a1],y:[-dm,dm],xf:fm,yf:(v)=>sgn(v),xl:'Automatic stage (m)',yl:'Automatic − manual (m)',
       body:(x,y)=>band(x,y,y(dm),y(-dm))+`<line x1="${x(a0)}" x2="${x(a1)}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/>`+fitLine(x,y)+dots(p=>x(p.h),p=>y(p.e))}),
     tm:alPlot({title:'Difference over time',aria:'Difference automatic minus manual over time',x:[t0,t1],y:[-dm,dm],xf:shortD,yf:(v)=>sgn(v),xl:'Date of the pair',yl:'Automatic − manual (m)',
       body:(x,y)=>`<line x1="${x(t0)}" x2="${x(t1)}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/><path d="${D.map((p,i)=>(i?'L':'M')+x(tm(p.d)).toFixed(1)+' '+y(p.e).toFixed(1)).join('')}" fill="none" stroke="var(--line)" stroke-width="1.2"/>`+dots(p=>x(tm(p.d)),p=>y(p.e))})};
+  const prop=alLinOk(q)&&Math.abs(q.b)>.03?'linear ('+sgn(-q.md)+' m at '+q.mh.toFixed(2)+' m, tilt '+sgn(-q.b,3)+' m per m)':'constant ('+sgn(-q.med)+' m)';
   return `<p class="muted">Spread ±${q.sd.toFixed(2)} m, stages ${q.lo.toFixed(2)} – ${q.hi.toFixed(2)} m, readings within ±30 minutes of each other.${Math.abs(q.b)>.03?' The difference changes with stage by '+sgn(q.b,3)+' m per m.':''}</p>
     ${late>14?`<div class="callout warn"><b>Manual readings arrive late.</b> Last pair: ${fmtD(P.last)} (${late} days ago).</div>`:''}
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">${pl.sc}${pl.tm}</div>
-    <div class="legend"><span><i style="background:var(--band);height:12px"></i>Checked range (stages with pairs)</span><span>- - 1:1 line / zero line</span><span class="muted">Flat line: constant offset. Steps: the gauge moved. Example data.</span></div>
-    <details><summary>More: difference against stage, the pairs</summary><div class="stack">${pl.st}<p>Median difference ${sgn(q.med)} m; Theil–Sen slope ${sgn(q.b,3)} m per m of stage. Proposed: <b>${alLinOk(q)&&Math.abs(q.b)>.03?'linear ('+sgn(-q.md)+' m at '+q.mh.toFixed(2)+' m, tilt '+sgn(-q.b,3)+' m per m)':'constant ('+sgn(-q.med)+' m)'}</b>.${alLinOk(q)?'':' Linear is not proposed: it needs at least 20 pairs and 0.5 m of stage span; there are '+q.n+' pairs spanning '+(q.hi-q.lo).toFixed(2)+' m.'}</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">${pl.tm}${pl.st}</div>
+    <div class="legend"><span><i style="background:var(--band);height:12px"></i>Checked range (stages with pairs)</span><span class="muted">Over time: flat line = constant offset, steps = gauge moved. Against stage: a slope = sensor or rating problem. Example data.</span></div>
+    <p>Median difference ${sgn(q.med)} m; median of pairwise slopes ${sgn(q.b,3)} m per m of stage. Proposed for step 2: <b>${prop}</b>.${alLinOk(q)?'':' Linear is not proposed: it needs at least 20 pairs and 0.5 m of stage span; there are '+q.n+' pairs spanning '+(q.hi-q.lo).toFixed(2)+' m.'}</p>
+    <details><summary>The pairs</summary><div class="stack">
       <div class="scroll" style="max-height:220px"><table><thead><tr><th>Date</th><th class="r">Manual (m)</th><th class="r">Automatic (m)</th><th class="r">Automatic − manual (m)</th></tr></thead><tbody>${D.map(p=>`<tr><td>${fmtD(p.d)}</td><td class="num r">${p.m.toFixed(2)}</td><td class="num r">${p.h.toFixed(2)}</td><td class="num r">${sgn(p.e)}</td></tr>`).join('')}</tbody></table></div>
       <span class="muted">Dropped pairs: ${P.dropped.map(x=>fmtD(x.d)+' ('+x.why+')').join('; ')||'none'}.</span></div></details>
     ${go}${bad}`;
@@ -1152,7 +1153,7 @@ function alForm(s){
       <div class="field" style="max-width:260px"><label for="alf-interp">Between table points</label><select id="alf-interp" data-alf="interp"${d}><option value="log-linear"${f.interp==='log-linear'?' selected':''}>Log-linear</option><option value="linear"${f.interp==='linear'?' selected':''}>Linear</option></select></div>`
     :`<fieldset class="stack" style="border:0;padding:0;margin:0;width:100%"><legend><b>How the correction is worked out</b></legend>
         ${radio('const','Constant (recommended)')}${radio('lin','Linear (usually a sensor problem, check the instrument first)')}${radio('hand','Enter by hand')}
-        <span class="muted">${hasP?'Proposed values come from the '+P.pairs.length+' paired readings (constant: median; linear: Theil–Sen, the median of pairwise slopes) and can be edited. '+(linOk?'':'Linear needs at least 20 pairs spanning 0.5 m of stage, so constant is proposed. '):'No manual readings imported yet, so only values entered by hand are possible. '} The correction is added to the automatic gauge's water level, before the rating table.</span></fieldset>
+        <span class="muted">${hasP?'Proposed values come from the '+P.pairs.length+' paired readings (constant: median; linear: the median of pairwise slopes) and can be edited. '+(linOk?'':'Linear needs at least 20 pairs spanning 0.5 m of stage, so constant is proposed. '):'No manual readings imported yet, so only values entered by hand are possible. '} The correction is added to the automatic gauge's water level, before the rating table.</span></fieldset>
       ${alField(f.fit==='lin'?'Correction at the middle stage '+(+f.h0).toFixed(2)+' m (m)':'Correction added to the automatic level (m)','c0','number',' step="0.01"')}
       ${tilt?alField('Tilt (m per m of stage, 0 for none)','k','number',' step="0.001"'):''}
       <span class="muted" style="flex-basis:100%">Examples: −1.25 m or −3.1 m. Up to 4 m can be saved. Above 1 m a caution asks you to check the gauge zero; it never blocks saving.</span>
@@ -1203,13 +1204,13 @@ function appliedLegend(){
     <table><tbody><tr><td><span class="pill info">Estimated</span></td><td>Our evidence from paired readings, or a levelling survey. In force once a person accepts the preview and saves: it is applied to the stored level series.</td></tr>
     <tr><td><span class="pill ok">Confirmed (proposed)</span></td><td>Proposed state: who may confirm a correction is an open question for CHWRR (see Open questions). <span class="tag warn">Proposed, not planned</span> No confirm route exists.</td></tr>
     <tr><td><span class="pill idle">Ended</span></td><td>No longer in force. The record stays in the history. Ending is the undo.</td></tr></tbody></table>
-    <span class="muted">Raw readings are always kept; a correction is a visible layer over them. A shift above 1 m shows a caution and never blocks saving (4 m is the limit). Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span></div></details>`;
+    <span class="muted">A shift above 1 m shows a caution and never blocks saving (4 m is the limit).</span></div></details>`;
 }
 function lcSteps(s){
   const inF=curOf(s), ended=s.of.filter(p=>p.to&&p.to<TODAY).length, form=S.al&&S.al.id===s.id&&S.al.kind==='offset', o=S.lcOpen[s.id]||{};
   const def={1:!inF.length&&!form,2:!!form,3:inF.length>0&&!form,4:false};
-  const op=(n)=>n===2&&form?true:(n in o?o[n]:def[n]);
-  const built='<span class="tag warn">Server side built, screen not built yet</span>';
+  const op=(n)=>(form&&(n===1||n===2))?true:(n in o?o[n]:def[n]);
+  const built='';
   const step=(n,title,sum,tags,body,act)=>`<details class="stp" data-lc="${n}"${op(n)?' open':''}><summary class="lcsum"><span class="stepn">${n}</span><span class="lcmain"><b>${title}</b><span class="muted">${esc(sum)}</span>${act||''}</span><span class="lctags">${tags}</span></summary><div class="stack">${body}</div></details>`;
   const rows=s.of.slice().reverse().map(p=>{
     const st=STATE[p.state], rv=rtReview(s,p), isEnd=p.to&&p.to<TODAY;
@@ -1221,18 +1222,18 @@ function lcSteps(s){
     ${reasons.map(r=>`<span class="muted">${esc(r)}</span>`).join('')}
     <span class="muted">Raw readings are always kept. A correction is never edited: End it (the undo; it stays in the history) or Replace it (end and add in one save). Published data and forecasts already issued are not rewritten. <button class="btn link" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Rating tables</button></span>`;
   const s4=`<div class="callout warn"><b>Demonstration only.</b> This switch is planned and cannot be used yet.</div><div class="row between"><span>Forecasts use corrected data: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small" data-act="corr-on" type="button"${lcDis('use')}>${s.corrOn?'Switch off for forecasts':'Use corrected data in forecasts'}</button></div>
-    <span class="muted">This changes the water level the forecast model receives, from now on. It does not change raw readings, published data or forecasts already issued. Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span>
+    <span class="muted">This changes the water level the forecast model receives, from now on. It does not change raw readings, published data or forecasts already issued. Alerts stay on the raw automatic-gauge level until CHWRR confirms which scale the warning levels use.</span>
     <div class="field" style="max-width:360px"><label for="trainsrc">Training source for this station <span class="tag warn">Planned, needs an owner decision</span></label><select id="trainsrc" disabled title="Not available yet"><option>Manual-converted discharge</option></select></div>`;
   return step(1,'Compare automatic and manual gauge',lcSum1(s),built,lcCompare(s),form?'':`<span><button class="btn small primary" data-act="al-open" data-kind="offset" type="button"${lcDis('add')}>${alPairs(s).pairs.length?'Add a correction from this comparison':'Add a correction by hand'}</button></span>`)
-    +step(2,'Add or replace a correction',form?(S.al.preview?'Preview shown, nothing saved yet.':'Form open, nothing saved yet.'):'Nothing in progress.',built,(form?alForm(s):'<span class="muted">Start from step 1, or replace a correction in step 3. You will see a preview before anything is saved.</span>')+lcNote('add')+'<span class="muted">Saving is off until sign-in is switched on.</span>')
+    +step(2,'Add or replace a correction',form?(S.al.preview?'Preview shown, nothing saved yet.':'Form open, nothing saved yet.'):'Nothing in progress.',built,(form?alForm(s):'<span class="muted">Start from step 1, or replace a correction in step 3. You will see a preview before anything is saved.</span>')+lcNote('add'))
     +step(3,'In force now, and history',inF.length+' in force'+(inF.length?' ('+[...new Set(inF.map(p=>p.state))].join(', ')+')':'')+', '+ended+' ended.',built+'<span class="tag warn">Confirm: Proposed, not planned. Waits for CHWRR to say who confirms</span>',s3)
     +step(4,'Use in forecasts','Forecasts use corrected data: '+(s.corrOn?'ON':'OFF')+'.'+(lcWhy('use')?' '+lcWhy('use'):''),'<span class="tag warn">Planned, not ready. Waits for the CHWRR answer on their data management system</span>',s4);
 }
 function lcOpenQ(){
   return `<details data-lcf="2"><summary>Open questions for CHWRR</summary><ol class="list" style="padding-left:20px">
-    <li>Who at CHWRR may save a correction: any hydrologist, or only a lead hydrologist after the preview?</li>
+    <li>For the first version, any hydrologist may save a correction after the preview. Should it stay that way, or should only a lead hydrologist be allowed to?</li>
     <li>Who at CHWRR confirms a correction, and is one person enough? Until you say, a saved correction is in force as "estimated".</li>
-    <li>Which scale do the warning and danger levels use: the sensor scale or the manual gauge? We keep alerts on the raw sensor level until you tell us.</li>
+    <li>Which scale do the warning and danger levels use: the automatic gauge or the manual gauge? We keep alerts on the raw automatic-gauge level until you tell us.</li>
     <li>Should a lead hydrologist be asked again when a newer rating table is stored, or is the flag enough? A correction records the rating table it was worked out against; nothing is carried over automatically.</li>
     <li>Pairing window: manual and automatic readings within ±30 minutes by default. Does that fit how readings are taken?</li>
     <li>Changing or ending a past period will later recompute derived history (planned, not built). Is a dry run first the right way?</li></ol></details>`;
@@ -1251,16 +1252,14 @@ function levelFlow(s){
   return `<div class="callout info"><b>${esc(s.name)}:</b> ${inF.length?inF.length+' correction'+(inF.length>1?'s':'')+' in force ('+stTxt+')':'no correction in force'} · forecasts use corrected data: <b>${s.corrOn?'ON':'OFF'}</b></div>
     <div class="stack" style="gap:10px">${lcSteps(s)}</div>${appliedLegend()}${lcOpenQ()}`;
 }
-function alignTab(s){
-  return `<div class="stack">${levelFlow(s)}</div>`;
-}
 function stPicker(){
   return `<div class="row"><label class="muted" for="wst">Station</label><select id="wst" data-act="wstation" aria-label="Choose station">${S.stations.map(x=>`<option value="${x.id}"${x.id===S.focus?' selected':''}>${esc(x.name)} · ${esc(x.river)}</option>`).join('')}</select><button class="btn small" data-act="open" data-id="${S.focus}" type="button">Open the station page</button></div>`;
 }
 function levels(){
   const s=byId(S.focus);
   return `<div class="page-head"><div><div class="eyebrow">Operational hydrology</div><h1>Level corrections</h1>
-    <p class="muted">Four steps for one station: compare the two gauges, add or replace a correction, see what is in force, and decide whether forecasts use the corrected data.</p></div>${stPicker()}</div>
+    <p class="muted">Four steps for one station: compare the two gauges, add or replace a correction, see what is in force, and decide whether forecasts use the corrected data.</p>
+    <p style="margin-top:6px"><span class="tag warn">Steps 1 to 3: server side built, screen not built yet</span></p></div>${stPicker()}</div>
     <div class="stack">${levelFlow(s)}</div>`;
 }
 function ratings(){
@@ -1275,8 +1274,8 @@ const STALE_H=6;
 const OV_ORD={check:0,off:1,stale:2,look:3,ok:4};
 const DQC={check:['Needs checking','bad','C'],off:['Offline','idle','O'],stale:['Stale','warn','S'],look:['Look at','warn','L'],ok:['All fine','ok','F']};
 const FCL={ran:['Ran','ok'],degraded:['Degraded','warn'],paused:['Paused','warn'],none:['None','idle']};
-const OVF={all:['All',()=>true],check:['Needs a look',r=>r.k==='check'||r.k==='look'],stale:['Stale or offline',r=>r.k==='stale'||r.k==='off'],mine:['Mine',r=>r.who===myName()]};
-/* One row per station, shared by the Morning check and the Data quality board. k = worst state. */
+const OVF={all:['All',()=>true],check:['Need checking',r=>r.k==='check'],look:['Look at',r=>r.k==='look'],stale:['Stale',r=>r.k==='stale'],off:['Offline',r=>r.k==='off'],ok:['All fine',r=>r.k==='ok'],mine:['Mine',r=>r.who===myName()]};
+/* One row per station, shared by the Morning check and the Overview. k = worst state. */
 const DQ_ROWS=[
  {id:'NP-0107',k:'check',why:'3 of 24 readings failed the quality checks since 18:00',at:'Today 05:50',age:'10 min ago',diff:0.03,checks:'3 of 24 failed',fc:'degraded',deg:'3 level readings left out as a gap',chg:'New since yesterday',who:'Prakash Thapa'},
  {id:'NP-0113',k:'off',why:'No readings since polling was paused; a manual reading file is waiting',at:'26 Nov 11:02',age:'13 days ago',diff:null,checks:'Not run',fc:'degraded',deg:'Last known level used',chg:'No change',who:'Lukas Meier'},
@@ -1291,13 +1290,6 @@ const MKKIND={exclude:'Leave out',flag:'Flag'};
 const MKSER={level:'Water level (automatic gauge)',daily:'Historical daily discharge (from CHWRR)'};
 function mkForm(){return S.mk||(S.mk={st:'NP-0107',series:'level',from:'2026-12-08',to:'2026-12-09',kind:'exclude',use:'both',why:''});}
 const mkHit=(m,st,d)=>!m.lifted&&m.st===st&&m.series==='daily'&&d>=m.from&&d<=m.to;
-function dqBoard(){
-  const rows0=ovRows(), cnt=(k)=>rows0.filter(r=>r.k===k).length, can_=can('mark');
-  const rows=rows0.map(r=>{const d=DQC[r.k];return `<tr><td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}</span></td><td><span class="pill ${d[1]}">${d[0]}</span></td><td>${esc(r.why)}</td><td class="muted">${esc(r.at)}</td><td><span class="row"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period…</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Corrections</button></span></td></tr>`;}).join('');
-  return `<div class="stack"><div class="tiles"><div class="tile"><b>${cnt('check')}</b><span class="muted">Need checking</span></div><div class="tile"><b>${cnt('look')}</b><span class="muted">Look at</span></div><div class="tile"><b>${cnt('stale')}</b><span class="muted">Stale</span></div><div class="tile"><b>${cnt('off')}</b><span class="muted">Offline</span></div><div class="tile"><b>${cnt('ok')}</b><span class="muted">All fine</span></div></div>
-    <div class="panel"><div class="panel-pad row between"><h2>Overnight status, checked at 06:00</h2><span class="muted">Look first. Nothing here changes any data.</span></div><div class="scroll"><table><thead><tr><th>Station</th><th>Status</th><th>Why</th><th>Last reading</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
-    <span class="muted">These are the same rows as the Morning check page, which adds the map, the forecast status and the changes since yesterday. The worst state wins. A missing reading is shown as "no data received, cause unknown". A fast-rising level is not checked in the first version. Example data.</span></div>`;
-}
 function dqMarks(){
   const z=mkForm(), can_=can('mark'), d=can_?'':' disabled';
   const radio=(k,v,t)=>`<label class="switch"><input type="radio" name="mk-${k}" data-mk="${k}" value="${v}"${z[k]===v?' checked':''}${d}> <span>${t}</span></label>`;
@@ -1340,12 +1332,12 @@ function dqImport(){
       <div class="row"><button class="btn primary" data-act="imp-do" type="button"${n&&can('confirm')?'':' disabled'}>Import the ${n} rows that can be added</button>${can('confirm')?'':'<span class="muted">A lead hydrologist imports, after the check.</span>'}<span class="muted">Conflicts are never overwritten: end the old correction first, then check again.</span></div>`:''}</div></div>`;
 }
 function dq(){
-  const tab=S.dqTab, tabs=[['board','Status board'],['marks','Mark periods'],['import','Import corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
+  const tab=S.dqTab, tabs=[['marks','Mark periods'],['import','Import corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
   return `<div class="page-head"><div><div class="eyebrow">Data quality <span class="tag warn">Concept, screen not built yet</span></div><h1>Is the data fit to forecast with?</h1>
-    <p class="muted">A separate, simple place for the hydrologist on duty: look at what arrived overnight, mark values you do not trust, correct the level when the gauge reads wrongly. The forecast system only ever receives the checked series.</p></div></div>
+    <p class="muted">A separate, simple place for the hydrologist on duty: mark values you do not trust, correct the level when the gauge reads wrongly. The forecast system only ever receives the checked series. What arrived overnight is on the Morning check.</p></div></div>
     <div class="tabs" role="tablist">${tabs}</div>
-    ${tab==='board'?dqBoard():tab==='marks'?dqMarks():dqImport()}
-    <div class="ask"><b>Assumption</b><span>Look first, then mark, then correct. A marked value is a gap for the forecast: nothing is filled in. Hydrologists can mark and correct; a lead hydrologist confirms, imports files and activates stations. Please tell us if the morning board is missing something you check at 06:00.</span></div>`;
+    ${tab==='marks'?dqMarks():dqImport()}
+    <div class="ask"><b>Assumption</b><span>Look first (on the Morning check), then mark, then correct. A marked value is a gap for the forecast: nothing is filled in. Proposed: hydrologists can mark and correct; a lead hydrologist confirms, imports files and activates stations. Please tell us if the Morning check is missing something you check at 06:00.</span></div>`;
 }
 function setupTab(s){
   const v=S.viewStep===null?Math.min(s.step,N-1):S.viewStep;
@@ -1739,7 +1731,7 @@ document.addEventListener('click',e=>{
     case 'nav': go(el.dataset.view); break;
     case 'reset': S=initial(); location.hash='login'; render(); toast('Demo reset'); break;
     case 'filter': S.filter=el.dataset.f; render(); break;
-    case 'ovf': S.ovf=el.dataset.f; render(); break;
+    case 'ovf': S.ovf=S.ovf===el.dataset.f?'all':el.dataset.f; render(); break;
     case 'ovsel': { S.ovSel=id; document.querySelectorAll('[data-ov]').forEach(n=>n.classList.toggle('focus',n.dataset.ov===id));
       if(el.tagName.toLowerCase()==='g'){const r=document.querySelector('tr[data-ov="'+id+'"]'); if(r) r.scrollIntoView({block:'center',behavior:'smooth'});} break; }
     case 'hydsw': { S.hyd=el.dataset.v==='on'; if(!S.hyd&&HYDV.includes(S.view)){go('overview');} else render(); toast(S.hyd?'Operational hydrology tools on for this deployment.':'Operational hydrology tools off for this deployment. Forecasting works the same on its own.'); break; }
