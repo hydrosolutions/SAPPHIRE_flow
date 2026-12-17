@@ -9,7 +9,7 @@ is the only guard against drift.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
@@ -24,6 +24,7 @@ from sapphire_flow.services.station_qc_overrides import (
     resolve_configured_station_qc,
 )
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import QcFlag
 from sapphire_flow.types.enums import QcStatus
 from sapphire_flow.types.ids import ObservationId
 from sapphire_flow.types.observation import Observation
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
         TenantStore,
     )
     from sapphire_flow.types.datetime import UtcDatetime
-    from sapphire_flow.types.domain import QcFlag, QcRuleSet, StationQcOverride
+    from sapphire_flow.types.domain import QcRuleSet, StationQcOverride
     from sapphire_flow.types.ids import StationId
     from sapphire_flow.types.observation import RawObservation
     from sapphire_flow.types.station import StationConfig
@@ -66,6 +67,10 @@ class Stage1QcReport:
     stale: bool
     baseline_ran: bool
     statuses: dict[ObservationId, QcStatus]
+    # The flags each judged row received (empty when the evaluation was stale).
+    flags: dict[ObservationId, tuple[QcFlag, ...]] = field(
+        default_factory=dict[ObservationId, tuple[QcFlag, ...]]
+    )
 
 
 def _empty_counts() -> dict[str, int]:
@@ -101,6 +106,7 @@ def run_stage1_qc(
     datum: float | None,
     overrides: tuple[StationQcOverride, ...],
     target_ids: frozenset[ObservationId],
+    time_step: timedelta | None = None,
 ) -> Stage1QcReport:
     """``obs_store=None`` evaluates in memory (dry run) and writes nothing."""
     version = obs_qc_rule_version(parameter, datum)
@@ -131,6 +137,7 @@ def run_stage1_qc(
         baselines=baselines,
         station_networks=station_networks,
         skipped_rule_ids=skipped,
+        time_step=time_step,
     )
     flags = add_observation_datum_details(
         checked.flags,
@@ -144,6 +151,7 @@ def run_stage1_qc(
         qc_rules,
         station_networks=station_networks,
         skipped_rule_ids=skipped,
+        time_step=time_step,
     )
     unresolved = {key for key, (_, n_rules) in selection.items() if n_rules == 0}
     zero_rule_groups: list[QcZeroRuleGroup] = []
@@ -217,6 +225,7 @@ def run_stage1_qc(
         stale=False,
         baseline_ran=bool(baselines),
         statuses=statuses,
+        flags={obs.id: tuple(obs_flags) for obs, _, obs_flags in updates},
     )
 
 
@@ -235,6 +244,7 @@ def qc_loaded_observations(
     clock: Callable[[], UtcDatetime],
     new_id: Callable[[], UUID],
     context: Sequence[Observation] = (),
+    time_step: timedelta | None = None,
 ) -> tuple[Stage1QcReport, list[Observation]]:
     """Stage 1 QC over a load: its rows plus a `QC_CONTEXT` lead-in before `first`.
 
@@ -242,7 +252,9 @@ def qc_loaded_observations(
     back through the QC-context reader and their verdicts are written. With
     ``observations=None`` the rows are judged in memory as RAW (plus `context`,
     already-stored readings that only serve as neighbours) and nothing is written.
-    Returns the report and every observation it covered.
+    Returns the report and every observation it covered. `time_step` forces the
+    cadence the rules are chosen for (default: inferred from the rows, as the load
+    tool does); the lead-in and `context` rows then only serve as neighbours.
     """
     window_end = ensure_utc(last + timedelta(microseconds=1))
     window_start = ensure_utc(first - QC_CONTEXT)
@@ -289,5 +301,6 @@ def qc_loaded_observations(
         datum=datum,
         overrides=resolve_configured_station_qc([station], qc_rules, tenants).overrides,
         target_ids=target_ids,
+        time_step=time_step,
     )
     return report, all_obs

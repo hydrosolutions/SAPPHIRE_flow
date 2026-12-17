@@ -3,18 +3,20 @@ from __future__ import annotations
 import gzip
 import math
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from sapphire_flow.config.qc_rules import resolve_qc_rules
-from sapphire_flow.exceptions import TenantIsolationError
+from sapphire_flow.exceptions import ConfigurationError, TenantIsolationError
 from sapphire_flow.services.bafu_hourly import FetchResponse
 from sapphire_flow.services.bafu_hourly_gap_fill import (
+    HOURLY_HISTORY_START,
     FlaggedGate,
     GapFillDeps,
     GapFillError,
@@ -228,6 +230,8 @@ class Rig:
         gate: FlaggedGate = FlaggedGate.ENFORCE,
         unchecked: UncheckedPolicy = UncheckedPolicy.REFUSE,
         excluded: frozenset[str] = LITRE_LABELLED,
+        since: datetime = HOURLY_HISTORY_START,
+        gauge_codes: frozenset[str] | None = None,
     ):  # noqa: ANN201
         return fill_hourly_gaps(
             self.group,
@@ -237,6 +241,8 @@ class Rig:
             gate=gate,
             unchecked=unchecked,
             excluded_gauges=excluded,
+            since=since,
+            gauge_codes=gauge_codes,
         )
 
     def stored(self, source: ObservationSource | None = None) -> list[Observation]:
@@ -754,20 +760,266 @@ class TestHoleRuleMatchesA4b:
         assert utc(2026, 12, 10, 12) not in self.holes(rows)
 
 
-class TestReadsStartAtTheFirstLiveRow:
-    def test_history_before_the_first_live_row_is_never_read_in_one_go(self) -> None:
+class UnboundedReadError(AssertionError):
+    pass
+
+
+class BoundedStore(FakeObservationStore):
+    """Raises on any read the gap fill must not issue: the whole-history summary, a
+    read from before `since` (less the QC lead-in) or past `until`, or a read that
+    names no time range."""
+
+    def __init__(self, since: datetime, until: datetime) -> None:
+        super().__init__()
+        self.since, self.until = since, until
+        self.reads: list[tuple[datetime, datetime]] = []
+
+    def fetch_station_summary(self, station_id):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN201
+        raise UnboundedReadError("fetch_station_summary reads the whole history")
+
+    def fetch_observations(self, station_id, parameter, start, end, **kw):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN003, ANN201
+        if start < self.since - timedelta(hours=2) or end > self.until + timedelta(
+            seconds=1
+        ):
+            raise UnboundedReadError(
+                f"read ({start}, {end}) is outside the run's range"
+            )
+        self.reads.append((start, end))
+        return super().fetch_observations(station_id, parameter, start, end, **kw)
+
+
+class TestReadsAreBounded:
+    SINCE = utc(2026, 8, 1)
+
+    def rig(self) -> tuple[Rig, BoundedStore]:
+        store = BoundedStore(self.SINCE, END)
+        rig = Rig(store=store)
+        # About 100 days of A6-style hourly rows, then the live record.
+        rig.seed([(self.SINCE + k * HOUR, 9.0) for k in range(24 * 100)])
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        return rig, store
+
+    @pytest.mark.parametrize("mode", [WriteMode.DRY_RUN, WriteMode.APPLY])
+    def test_no_unbounded_read_is_issued(self, mode: WriteMode) -> None:
+        rig, store = self.rig()
+        store.reads.clear()
+
+        report = rig.run(until=END, mode=mode, since=self.SINCE)
+
+        assert report.filled == 1
+        assert max(end - start for start, end in store.reads) <= timedelta(days=90)
+
+    def test_the_search_for_the_first_live_row_starts_at_since(self) -> None:
+        rig, store = self.rig()
+        store.reads.clear()
+
+        rig.run(until=END, since=self.SINCE)
+
+        assert min(start for start, _ in store.reads) == self.SINCE
+
+    def test_a_since_inside_the_live_record_starts_the_search_there(self) -> None:
+        rig, _ = self.rig()
+
+        report = rig.run(until=END, since=utc(2026, 12, 10, 9))
+
+        (gauge,) = report.gauges
+        assert gauge.first_live == utc(2026, 12, 10, 9, 10)
+        assert report.filled == 1  # the hole at 12:00 is after `since`
+
+    def test_hours_before_since_are_never_filled(self) -> None:
+        rig, _ = self.rig()
+
+        report = rig.run(until=END, since=utc(2026, 12, 10, 13))
+
+        assert report.filled == 0  # the only hole, 12:00, is before `since`
+        (gauge,) = report.gauges
+        assert gauge.first_live == utc(2026, 12, 10, 13, 10)
+
+    @pytest.mark.parametrize("since", [END, END + timedelta(hours=1)])
+    def test_since_not_before_until_fails_before_anything_is_read(
+        self, since: datetime
+    ) -> None:
+        rig, store = self.rig()
+        store.reads.clear()
+
+        with pytest.raises(ConfigurationError, match="since"):
+            rig.run(until=END, since=since)
+
+        assert store.reads == []
+        assert rig.fetcher.calls == []
+
+
+class TestFirstLiveRow:
+    def test_it_is_reported_per_gauge(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        (gauge,) = rig.run(until=END).gauges
+
+        assert gauge.first_live == START
+        assert gauge.to_json()["first_live"] == START.isoformat()
+
+    def test_a_first_live_row_within_a_scan_window_of_since_is_warned_about(
+        self,
+    ) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        with capture_logs() as logs:
+            rig.run(until=END, since=START - timedelta(days=10))
+
+        (warning,) = [
+            e for e in logs if e["event"] == "bafu_gap_fill.first_live_near_since"
+        ]
+        assert (warning["gauge"], warning["log_level"]) == ("2016", "warning")
+
+    def test_a_first_live_row_far_after_since_is_not_warned_about(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+
+        with capture_logs() as logs:
+            rig.run(until=END, since=START - timedelta(days=200))
+
+        assert not [
+            e for e in logs if e["event"] == "bafu_gap_fill.first_live_near_since"
+        ]
+
+
+class TestFlaggedByRule:
+    def test_the_rule_that_fired_is_reported_per_gauge(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": month_file(file_row(2016, utc(2026, 12, 10, 11), 5000.0))})
+
+        (gauge,) = rig.run(until=END).gauges
+
+        assert gauge.flagged == 1
+        assert gauge.flagged_by_rule == {"rate_of_change": 1}
+        assert gauge.to_json()["flagged_by_rule"] == {"rate_of_change": 1}
+
+    def test_an_unflagged_gauge_reports_no_rules(self) -> None:
+        rig = Rig()
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        (gauge,) = rig.run(until=END).gauges
+        assert gauge.flagged_by_rule == {}
+
+
+class TestFilledRowsAreJudgedAtTheHourlyCadence:
+    def rig(self) -> Rig:
+        # A hole at 12:00 with no live reading at 12:00 itself (so the filled row sits
+        # between 11:50 and 12:10), and a later hole at 15:00 that extends the QC window
+        # past it so the 12:00 row has a next neighbour.
+        rig = Rig()
+        rig.seed(
+            live_series(
+                START,
+                END,
+                drop={
+                    utc(2026, 12, 10, 11, 20),
+                    utc(2026, 12, 10, 11, 30),
+                    utc(2026, 12, 10, 12),
+                    utc(2026, 12, 10, 14, 20),
+                    utc(2026, 12, 10, 14, 30),
+                },
+            )
+        )
+        # About 40 % above its 10 minute neighbours: the 10 minute spike tolerance
+        # (0.10) flags it, the hourly one (0.75) does not.
+        rig.files(
+            {
+                "202612": month_file(
+                    file_row(2016, utc(2026, 12, 10, 11), 14.5),
+                    file_row(
+                        2016,
+                        utc(2026, 12, 10, 14),
+                        hour_mean(FULL, utc(2026, 12, 10, 15)),
+                    ),
+                )
+            }
+        )
+        return rig
+
+    def test_an_hourly_value_the_ten_minute_rules_would_flag_passes(self) -> None:
+        rig = self.rig()
+
+        report = rig.run(until=END, mode=WriteMode.APPLY)
+
+        filled = rig.stored(ObservationSource.MANUAL_IMPORT)
+        assert report.flagged == 0
+        assert {f.qc_status for f in filled} == {QcStatus.QC_PASSED}
+        assert [f.qc_flags for f in filled] == [[], []]
+
+    def test_a_dry_run_judges_at_the_hourly_cadence_too(self) -> None:
+        assert self.rig().run(until=END).flagged == 0
+
+
+class TestGaugeCodes:
+    def two_gauges(self) -> Rig:
+        rig = Rig()
+        other = make_station_config(station_id=StationId(uuid4()), code="2017")
+        rig.stations.store_station(other)
+        rig.group = replace(rig.group, station_ids=rig.group.station_ids | {other.id})
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        return rig
+
+    def test_the_whole_group_is_processed_by_default(self) -> None:
+        report = self.two_gauges().run(until=END)
+        assert [g.code for g in report.gauges] == ["2016", "2017"]
+
+    def test_only_the_named_gauges_are_processed(self) -> None:
+        report = self.two_gauges().run(until=END, gauge_codes=frozenset({"2016"}))
+        assert [g.code for g in report.gauges] == ["2016"]
+
+    def test_a_code_outside_the_group_fails_before_anything_is_read(self) -> None:
         spy = SpyStore()
         rig = Rig(store=spy)
-        # About 100 days of A6-style hourly rows, then the live record.
-        history = [(utc(2026, 8, 1) + k * HOUR, 9.0) for k in range(24 * 100)]
-        rig.seed(history)
         rig.seed(GAPPED)
         rig.files({"202612": december_file(FULL)})
         spy.reads.clear()
 
-        rig.run(until=END)
+        with pytest.raises(ConfigurationError, match="9999"):
+            rig.run(until=END, gauge_codes=frozenset({"2016", "9999"}))
 
-        spans = [end - start for start, end in spy.reads]
-        assert max(spans) <= timedelta(days=90, microseconds=1)
-        starts = sorted(start for start, _ in spy.reads)
-        assert starts[-1] == START - timedelta(hours=2)
+        assert spy.reads == []
+        assert rig.fetcher.calls == []
+
+    def test_an_empty_selection_is_an_error_not_the_whole_group(self) -> None:
+        with pytest.raises(ConfigurationError, match="empty"):
+            self.two_gauges().run(until=END, gauge_codes=frozenset())
+
+
+class TestHourlyStepAndRuleCoverage:
+    """A rule set with no 3600 s rules leaves the filled rows `unchecked`, not
+    `unjudged`: the zero-rule count must see the forced step too."""
+
+    @staticmethod
+    def only_ten_minute_rules() -> QcRuleSet:
+        every = resolve_qc_rules()[0]
+        return QcRuleSet(
+            version=every.version,
+            rules=tuple(r for r in every.rules if r.time_step == TEN_MIN),
+        )
+
+    def rig(self) -> Rig:
+        rig = Rig(qc_rules=self.only_ten_minute_rules())
+        rig.seed(GAPPED)
+        rig.files({"202612": december_file(FULL)})
+        return rig
+
+    def test_filled_rows_with_no_hourly_rule_are_unchecked_not_unjudged(self) -> None:
+        (gauge,) = self.rig().run(until=END).gauges
+        assert (gauge.unchecked, gauge.unjudged) == (1, 0)
+
+    def test_apply_refuses_them_under_the_default_policy(self) -> None:
+        rig = self.rig()
+
+        report = rig.run(until=END, mode=WriteMode.APPLY)
+
+        assert report.outcome is RunOutcome.REFUSED_UNCHECKED
+        assert rig.stored(ObservationSource.MANUAL_IMPORT) == []

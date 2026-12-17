@@ -121,6 +121,7 @@ def resolve_selection(
     *,
     station_networks: Mapping[StationId, str],
     skipped_rule_ids: frozenset[str] = frozenset(),
+    time_step: timedelta | None = None,
 ) -> dict[tuple[StationId, str], tuple[timedelta | None, int]]:
     """Plan 272 T3: what `check` will select, per group, **before** it runs.
 
@@ -130,6 +131,9 @@ def resolve_selection(
 
     🔑 Deliberately a separate, pure function over the SAME observation list the
     caller passes to `check`, so both see one row set and agree by construction.
+
+    `time_step` forces the cadence for every group instead of inferring it, for a
+    caller that knows what it is judging (see `check_with_coverage`).
     """
     resolved: dict[tuple[StationId, str], tuple[timedelta | None, int]] = {}
     for key, group_iter in groupby(
@@ -137,7 +141,7 @@ def resolve_selection(
         key=group_key,
     ):
         group = list(group_iter)
-        step = infer_time_step(group)
+        step = time_step if time_step is not None else infer_time_step(group)
         network = _network_for_station(key[0], station_networks)
         rules = (
             rule_set.rules_for(group[0].parameter, step, network=network)
@@ -425,10 +429,16 @@ class Stage1QualityChecker:
         *,
         station_networks: Mapping[StationId, str],
         skipped_rule_ids: frozenset[str] = frozenset(),
+        time_step: timedelta | None = None,
     ) -> QcCheckResult:
         """Plan 323 T4. `check` delegates here and keeps its contract, so the
         `QualityChecker` Protocol, onboarding and `scripts/dhm_precip/` are
-        unchanged."""
+        unchanged.
+
+        `time_step=None` infers the cadence of each group from its readings. A
+        caller judging rows of one known cadence next to neighbours of another
+        (hourly rows beside 10 minute readings) passes it: the median gap of the
+        mixed group is the neighbours' cadence and would select their rules."""
         if not observations:
             return QcCheckResult(flags={}, judged=frozenset())
 
@@ -448,15 +458,11 @@ class Stage1QualityChecker:
 
         for (station_id, parameter), group_iter in groupby(sorted_obs, key=group_key):
             group = list(group_iter)
-            time_step = infer_time_step(group)
+            step = time_step if time_step is not None else infer_time_step(group)
             network = _network_for_station(station_id, station_networks)
             # `None` means no cadence could be inferred, so no rule can be
             # selected for this group — NOT that an hourly one should be.
-            rules = (
-                rule_set.rules_for(parameter, time_step, network=network)
-                if time_step
-                else ()
-            )
+            rules = rule_set.rules_for(parameter, step, network=network) if step else ()
 
             for rule in rules:
                 if rule.rule_id in skipped_rule_ids:

@@ -28,6 +28,7 @@ from sapphire_flow.config.qc_rules import resolve_qc_rules
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services.bafu_hourly import FetchError, FetchResponse
 from sapphire_flow.services.bafu_hourly_gap_fill import (
+    HOURLY_HISTORY_START,
     FlaggedGate,
     GapFillDeps,
     GapFillError,
@@ -122,6 +123,8 @@ def fill_bafu_hourly_gaps_flow(
     mode: WriteMode = WriteMode.DRY_RUN,
     allow_flagged_above_threshold: FlaggedGate = FlaggedGate.ENFORCE,
     allow_unchecked: UncheckedPolicy = UncheckedPolicy.REFUSE,
+    since: datetime | None = None,
+    gauge_codes: list[str] | None = None,
     deps: object | None = None,
     group_store: object | None = None,
     pipeline_health_store: object | None = None,
@@ -182,6 +185,8 @@ def fill_bafu_hourly_gaps_flow(
                 mode=mode,
                 gate=allow_flagged_above_threshold,
                 unchecked=allow_unchecked,
+                since=ensure_utc(since) if since is not None else HOURLY_HISTORY_START,
+                gauge_codes=frozenset(gauge_codes) if gauge_codes is not None else None,
                 excluded_gauges=litre_labelled_gauges(registry),
             )
         except GapFillError as exc:

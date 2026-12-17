@@ -564,15 +564,29 @@ and update it before changing either cron.
 Plan 802 / B1 BAFU hourly files (start-stamped: the hour ending `h` is the file row
 stamped `h - 1 h`; the hour ending 00:00 on the 1st is in the previous month's
 file). The window runs from the gauge's first live row (as A4b defines it: the first
-usable, finite, non-hour reading) to `until` (default now). An hour is present with at
+usable, finite, non-hour reading) to `until` (default now). The first live row is
+searched for forward from `since` (default `HOURLY_HISTORY_START`, 2026-04-01 UTC, the
+start of the A6 history load) in 90-day bounded reads; nothing before `since` is read
+and the whole-history `fetch_station_summary` is not used. **Hours before the first
+live row found at or after `since` are never filled.** The first live row is reported
+per gauge (`first_live`, in the log line and the health record), and a warning
+(`bafu_gap_fill.first_live_near_since`) is logged when it sits within one 90-day window
+of `since`, because then `since` may be later than the gauge's true first live row.
+`since` must be before `until` (a `ConfigurationError` otherwise, before anything is
+read). A gauge's rows are read
+only while it is planned, judged or written, so memory stays flat across gauges. An hour is present with at
 least 5 usable live readings (finite, one per timestamp, as A4b counts them) or any
 `MANUAL_IMPORT` row (whatever its QC verdict). Not writing an existing row rests on
 reading before writing plus a guard after each write: the store's upsert would
 overwrite a differing value and reset QC, so if it reports an UPDATE the gauge is
 rolled back and the run fails (CRITICAL record naming the gauge and hours, and
 listing `committed_gauges`, the gauges already committed earlier in the run). Rows get
-the load tool's stage 1 QC (`qc_loaded_observations`), and each gauge's write and QC run in
-one transaction, as the load tool does: QC verdicts still stale after 3 attempts, or
+the load tool's stage 1 QC (`qc_loaded_observations`) judged at the HOURLY (3600 s)
+cadence: the 10-minute live rows next to a filled hour are neighbours only, because
+inferring the cadence of the mixed group gives 600 s and would apply the 10-minute
+spike tolerance, drop the per-station hourly overrides and switch on the frozen-sensor
+rule (the load tool itself keeps inferring: `time_step` is an optional argument).
+Each gauge's write and QC run in one transaction, as the load tool does: QC verdicts still stale after 3 attempts, or
 filled rows no QC rule applies to (`unchecked`), roll that gauge back and fail the run
 (the latter unless `allow_unchecked=allow`). The four litre-labelled gauges (2206, 2251,
 2252, 2414; `config/bafu_units.py`, plus any gauge a unit registry declares in l/s)
@@ -583,10 +597,19 @@ record).
 Parameters: `mode` (`dry_run` default, or `apply`); `allow_flagged_above_threshold`
 (`enforce` default): `apply` refuses, writing nothing, when MORE than 0.5 % of the
 rows to fill would be flagged by QC (exactly 0.5 % passes), unless set to
-`allow_above_threshold`; `allow_unchecked` (`refuse` default); `until`; `tenant_code`.
+`allow_above_threshold`; `allow_unchecked` (`refuse` default); `since` (UTC datetime,
+default 2026-04-01); `gauge_codes` (list of gauge codes to restrict the run to, default
+the whole group; a code outside the group fails the run before anything is read, an
+empty list is an error), so the job can run in small batches; `until`; `tenant_code`.
+**The 0.5 % gate is per run:** a small batch holding one bad gauge is refused where the
+same gauge inside a 40-gauge run might pass. Run the whole group once as the final dry
+run (the orchestrator's check of the overall flagged share and of every gauge's
+`flagged_by_rule`) before applying in batches.
 Each run, dry runs included, writes one `BAFU_HOURLY_GAP_FILL` health record with the
-per-gauge counts (holes, filled, still missing, flagged, unchecked, unjudged) and the
-sha256 of each file read. The cron comes from `SCHEDULE_FILL_BAFU_HOURLY_GAPS`,
+per-gauge counts (holes, filled, still missing, flagged, flagged by rule, unchecked,
+unjudged) and the sha256 of each file read. `flagged_by_rule` counts the flagged hours
+by the QC rule that flagged them (an hour two rules flag counts under both) and is also
+in the per-gauge log line. The cron comes from `SCHEDULE_FILL_BAFU_HOURLY_GAPS`,
 **empty by default** (registered, never scheduled; the recurring schedule is Plan 805
 A10e); an invalid value fails the registration naming the variable. The Nepal overlay
 skips it.
