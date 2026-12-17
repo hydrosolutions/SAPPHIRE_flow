@@ -24,6 +24,7 @@ from sapphire_flow.adapters import forecast_interface as fi_boundary
 from sapphire_flow.exceptions import ConfigurationError
 from sapphire_flow.services import run_group_forecast as group_service
 from sapphire_flow.services import subdaily_operational_inputs as subdaily
+from sapphire_flow.services.operational_inputs import DegradedInput
 from sapphire_flow.services.subdaily_operational_inputs import (
     SubdailyInputFailure,
     assemble_subdaily_station_inputs,
@@ -60,8 +61,6 @@ from tests.unit.adapters.test_forecast_interface_adapter_delivery import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from sapphire_flow.services.operational_inputs import OperationalInputMetadata
     from sapphire_flow.types.model import StationModelInputs
 
@@ -247,11 +246,14 @@ class _World:
     extra_observations: tuple[Observation, ...] = ()
     # The store orders by timestamp only; rows of one timestamp come in any order.
     manual_row_last: bool = False
+    # Days of discharge and reanalysis history; raise both with a longer daily lookback.
+    history_days: int = 8
+    daily_lookback: int = _DAILY_LOOKBACK
 
     def observations(self) -> list[Observation]:
         imported = [
             _observation(self.sid, t, 5.0)
-            for t in _hours(_utc(_ISSUE - timedelta(days=8)), _SEAM)
+            for t in _hours(_utc(_ISSUE - timedelta(days=self.history_days)), _SEAM)
             if t not in self.drop_discharge
         ]
         readings = [
@@ -296,7 +298,7 @@ class _World:
     def reanalysis(self) -> list:
         labels = [
             _utc(_DAY0 - k * _DAY)
-            for k in range(1 + self.missing_reanalysis_tail, _DAILY_LOOKBACK + 4)
+            for k in range(1 + self.missing_reanalysis_tail, self.daily_lookback + 4)
         ]
         return [
             make_raw_historical_forcing(
@@ -573,16 +575,14 @@ class TestFailureRules:
             "late_icon_cycle",
         )
 
-    def test_one_missing_hour_in_a_three_hour_bin_is_past_discharge(self) -> None:
+    def test_one_missing_hour_in_a_three_hour_bin_leaves_the_bin_absent(self) -> None:
         hour = _utc(_ISSUE - 2 * _HOUR)
         readings = frozenset({hour, _utc(hour - timedelta(minutes=10))})
 
-        result = _assemble(_World(drop_discharge=readings))
+        _, metadata = _ok(_assemble(_World(drop_discharge=readings)))
 
-        assert _failure(result) == (
-            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
-            "past_discharge",
-        )
+        # the newest bin: tier 2, the gauge forecasts and is labelled degraded
+        assert metadata.degraded_input is DegradedInput.NEWEST_BIN
 
     def test_five_of_six_readings_make_a_complete_hour(self) -> None:
         result = _assemble(_World(drop_discharge=frozenset({_utc(_ISSUE - _HOUR)})))
@@ -594,24 +594,22 @@ class TestFailureRules:
             _utc(_ISSUE - _HOUR - timedelta(minutes=m)) for m in (0, 10)
         )
 
-        result = _assemble(_World(drop_discharge=dropped))
+        _, metadata = _ok(_assemble(_World(drop_discharge=dropped)))
 
-        assert _failure(result)[1] == "past_discharge"
+        assert metadata.degraded_input is DegradedInput.NEWEST_BIN
 
     def test_cet_day_tolerates_one_missing_imported_hour(self) -> None:
         old = _utc(_DAY0 - 4 * _DAY + 5 * _HOUR)
 
         _ok(_assemble(_World(drop_discharge=frozenset({old}))))
 
-    def test_cet_day_with_two_missing_hours_is_past_discharge(self) -> None:
+    def test_cet_day_with_two_missing_hours_leaves_the_day_absent(self) -> None:
         old = _utc(_DAY0 - 4 * _DAY + 5 * _HOUR)
 
         result = _assemble(_World(drop_discharge=frozenset({old, _utc(old + _HOUR)})))
 
-        assert _failure(result) == (
-            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
-            "past_discharge",
-        )
+        _, metadata = _ok(result)
+        assert metadata.discharge_missing_days == 1
 
     def test_more_than_three_days_without_reanalysis_is_past_weather(self) -> None:
         result = _assemble(_World(missing_reanalysis_tail=4))
@@ -706,12 +704,11 @@ class TestFailureRules:
         hour_end = _utc(_ISSUE - _HOUR)
         dropped = frozenset(hour_end - timedelta(minutes=m) for m in (40, 50))
 
-        result = _assemble(_World(drop_discharge=frozenset(map(_utc, dropped))))
-
-        assert _failure(result) == (
-            GroupMemberInputReason.MISSING_REQUIRED_TARGET,
-            "past_discharge",
+        _, metadata = _ok(
+            _assemble(_World(drop_discharge=frozenset(map(_utc, dropped))))
         )
+
+        assert metadata.degraded_input is DegradedInput.NEWEST_BIN
 
 
 def _hour_readings(
@@ -814,133 +811,253 @@ class TestImportedHoursBeatLiveRows:
         assert with_live_import.discharge_imported_hours == 4 * 24 + 13 + 1
 
 
-class TestTolerantDischargeAssembly:
-    @pytest.fixture
-    def tolerate(self, monkeypatch: pytest.MonkeyPatch) -> Callable[[int, int], None]:
-        def set_bound(days: int, bins: int) -> None:
-            monkeypatch.setattr(subdaily, "MAX_MISSING_DISCHARGE_DAYS", days)
-            monkeypatch.setattr(subdaily, "MAX_MISSING_DISCHARGE_BINS", bins)
+def _drop_hours(*hour_ends: UtcDatetime) -> frozenset[UtcDatetime]:
+    """Every stored stamp of the hours ending at `hour_ends` (the imported row or the
+    six ten-minute readings), so each hour is absent."""
+    return frozenset().union(*(_hour_readings(h) for h in hour_ends))
 
-        return set_bound
 
-    @staticmethod
-    def _bin_holes(*hours_before_issue: int) -> frozenset[UtcDatetime]:
-        """Every reading of the hours ending N hours before the issue."""
-        return frozenset().union(
-            *(_hour_readings(_utc(_ISSUE - h * _HOUR)) for h in hours_before_issue)
-        )
+def _day_label(days_back: int) -> UtcDatetime:
+    return _utc(_DAY0 - days_back * _DAY)
 
-    @staticmethod
-    def _two_hours_of_a_past_day() -> frozenset[UtcDatetime]:
-        old = _utc(_DAY0 - 4 * _DAY + 5 * _HOUR)
-        return frozenset({old, _utc(old + _HOUR)})
 
-    def test_the_placeholder_bound_keeps_the_old_rule(self) -> None:
-        assert subdaily.MAX_MISSING_DISCHARGE_DAYS == 0
-        assert subdaily.MAX_MISSING_DISCHARGE_BINS == 0
+def _day_holes(*days_back: int) -> frozenset[UtcDatetime]:
+    """Two hours of each CET day `days_back` days before D: the day is absent (23 of
+    24 hours needed). Their hours sit before 12:00, outside a 24 h bin window."""
+    return _drop_hours(
+        *(_utc(_day_label(k) + h * _HOUR) for k in days_back for h in (5, 6))
+    )
 
-    def test_missing_bins_reach_the_model_as_nan_not_as_values(
-        self, tolerate: Callable[[int, int], None]
-    ) -> None:
-        tolerate(0, 2)
-        # the hours ending 11:00 and 05:00 are absent: bins 09-12 and 03-06
-        world = _World(drop_discharge=self._bin_holes(1, 7))
 
-        inputs, metadata = _ok(_assemble(world))
+def _bin_holes_one_per_day(*days_back: int) -> frozenset[UtcDatetime]:
+    """One hour at 13:00 of each CET day: one 3 h bin absent, no day lost."""
+    return _drop_hours(*(_utc(_day_label(k) + 13 * _HOUR) for k in days_back))
 
-        values = inputs.data.past_targets["discharge"]
-        assert values.is_nan().to_list() == [
-            False, False, False, False, False, True, False, True
-        ]  # fmt: skip
-        assert values.drop_nans().to_list() == pytest.approx([6.0] * 6)
-        assert (metadata.discharge_missing_bins, metadata.discharge_missing_days) == (
-            2,
-            0,
-        )
 
-    def test_nan_rows_keep_their_availability_stamp(
-        self, tolerate: Callable[[int, int], None]
-    ) -> None:
-        tolerate(1, 1)
-        world = _World(
-            drop_discharge=self._bin_holes(1) | self._two_hours_of_a_past_day()
-        )
+_NEWEST_BIN_HOLE = _drop_hours(_utc(_ISSUE - _HOUR))
+_NEWEST_DAY_HOLE = _day_holes(1)
+# 10 older days in runs of 3, 3, 3 and 1; the 11th joins the last run to make 2.
+_TEN_DAYS = (2, 3, 4, 6, 7, 8, 10, 11, 12, 14)
+_LONG_DAILY = 20
 
-        inputs, _ = _ok(_assemble(world))
 
-        (branch,) = inputs.data.secondary_dynamic
-        for frame, step in (
-            (inputs.data.past_targets, _3H),
-            (branch.past_targets, _DAY),
-        ):
-            assert frame["discharge"].is_nan().sum() == 1
-            expected = [
-                int((t + step).timestamp() * 1_000_000) for t in frame["timestamp"]
-            ]
-            assert frame["available_at_us:discharge"].to_list() == expected
+def _long_world(**kwargs: object) -> _World:
+    return _World(history_days=_LONG_DAILY + 4, daily_lookback=_LONG_DAILY, **kwargs)  # type: ignore[arg-type]
 
-    def test_missing_days_are_counted_and_stay_nan(
-        self, tolerate: Callable[[int, int], None]
-    ) -> None:
-        tolerate(1, 0)
-        world = _World(drop_discharge=self._two_hours_of_a_past_day())
 
-        inputs, metadata = _ok(_assemble(world))
+def _assemble_long(
+    world: _World, *, primary_lookback: int = _PRIMARY_LOOKBACK
+) -> tuple[StationModelInputs, OperationalInputMetadata] | SubdailyInputFailure:
+    adapter, _ = _adapter(
+        {world.sid: world.code},
+        primary_lookback=primary_lookback,
+        daily_lookback=_LONG_DAILY,
+    )
+    return _assemble(world, model=adapter)
+
+
+class TestTierOneGapBound:
+    """Older buckets: at most 10 CET days (runs of at most 3) and 7 3 h bins (A10f)."""
+
+    def test_the_bound_constants_are_the_owner_decision(self) -> None:
+        assert subdaily.MAX_MISSING_DISCHARGE_DAYS == 10
+        assert subdaily.MAX_MISSING_DISCHARGE_DAY_RUN == 3
+        assert subdaily.MAX_MISSING_DISCHARGE_BINS == 7
+
+    def test_ten_older_days_in_runs_of_three_are_tolerated_and_stay_nan(self) -> None:
+        world = _long_world(drop_discharge=_day_holes(*_TEN_DAYS))
+
+        inputs, metadata = _ok(_assemble_long(world))
 
         (branch,) = inputs.data.secondary_dynamic
-        assert branch.past_targets["discharge"].is_nan().sum() == 1
-        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
-            1,
-            0,
-        )
+        assert branch.past_targets["discharge"].is_nan().sum() == 10
+        assert metadata.discharge_missing_days == 10
+        assert metadata.degraded_input is DegradedInput.NONE
 
-    def test_complete_inputs_report_zero_counts(self) -> None:
-        _, metadata = _ok(_assemble(_World()))
+    def test_eleven_older_days_fail_with_the_counts(self) -> None:
+        world = _long_world(drop_discharge=_day_holes(*_TEN_DAYS, 15))
 
-        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
-            0,
-            0,
-        )
-
-    def test_bins_beyond_the_bound_fail_with_the_counts_in_the_message(
-        self, tolerate: Callable[[int, int], None]
-    ) -> None:
-        tolerate(0, 1)
-
-        result = _assemble(_World(drop_discharge=self._bin_holes(1, 7)))
+        result = _assemble_long(world)
 
         assert _failure(result) == (
             GroupMemberInputReason.MISSING_REQUIRED_TARGET,
             "past_discharge",
         )
         assert isinstance(result, SubdailyInputFailure)
-        assert "2 3 h bins (bound 1)" in result.message
-        assert "0 CET days (bound 0)" in result.message
+        assert "11 older CET days (bound 10, longest run 3" in result.message
 
-    def test_days_beyond_the_bound_fail_with_the_counts_in_the_message(
-        self, tolerate: Callable[[int, int], None]
-    ) -> None:
-        tolerate(1, 1)
-        holes = frozenset(
-            _utc(_DAY0 - d * _DAY + h * _HOUR) for d in (3, 4) for h in (5, 6)
+    def test_a_run_of_three_days_is_tolerated(self) -> None:
+        _, metadata = _ok(
+            _assemble_long(_long_world(drop_discharge=_day_holes(2, 3, 4)))
         )
+        assert metadata.discharge_missing_days == 3
 
-        result = _assemble(_World(drop_discharge=holes))
+    def test_a_run_of_four_days_fails_with_the_run_length(self) -> None:
+        world = _long_world(drop_discharge=_day_holes(2, 3, 4, 5))
+
+        result = _assemble_long(world)
 
         assert _failure(result)[1] == "past_discharge"
         assert isinstance(result, SubdailyInputFailure)
-        assert "2 CET days (bound 1)" in result.message
+        assert "longest run 4, bound 3" in result.message
 
-    def test_a_gauge_beyond_the_bound_fails_alone_and_the_group_runs(
-        self, tolerate: Callable[[int, int], None]
+    def test_days_apart_do_not_form_a_run(self) -> None:
+        world = _long_world(drop_discharge=_day_holes(2, 3, 5, 6, 8, 9, 11, 12))
+        _, metadata = _ok(_assemble_long(world))
+        assert metadata.discharge_missing_days == 8
+
+    def test_seven_older_bins_are_tolerated_and_stay_nan(self) -> None:
+        world = _long_world(drop_discharge=_bin_holes_one_per_day(*range(1, 8)))
+
+        inputs, metadata = _ok(_assemble_long(world, primary_lookback=56))
+
+        assert inputs.data.past_targets["discharge"].is_nan().sum() == 7
+        assert (metadata.discharge_missing_bins, metadata.discharge_missing_days) == (
+            7,
+            0,
+        )
+        assert metadata.degraded_input is DegradedInput.NONE
+
+    def test_eight_older_bins_fail_with_the_counts(self) -> None:
+        extra = _drop_hours(_utc(_day_label(7) + 16 * _HOUR))  # a second bin on D-7
+        world = _long_world(drop_discharge=_bin_holes_one_per_day(*range(1, 8)) | extra)
+
+        result = _assemble_long(world, primary_lookback=56)
+
+        assert _failure(result)[1] == "past_discharge"
+        assert isinstance(result, SubdailyInputFailure)
+        assert "8 older 3 h bins (bound 7)" in result.message
+
+    def test_a_failure_is_returned_not_raised_for_every_bound(self) -> None:
+        for holes in (_day_holes(*_TEN_DAYS, 15), _day_holes(2, 3, 4, 5)):
+            result = _assemble_long(_long_world(drop_discharge=holes))
+            assert isinstance(result, SubdailyInputFailure)
+
+
+class TestTierTwoDegradedInput:
+    """The newest 3 h bin and the newest CET day may be absent: the gauge forecasts
+    and is labelled degraded, and neither counts toward a tier-1 bound."""
+
+    @pytest.mark.parametrize(
+        ("holes", "label"),
+        [
+            (_NEWEST_BIN_HOLE, DegradedInput.NEWEST_BIN),
+            (_NEWEST_DAY_HOLE, DegradedInput.NEWEST_DAY),
+            (_NEWEST_BIN_HOLE | _NEWEST_DAY_HOLE, DegradedInput.NEWEST_BIN_AND_DAY),
+            (frozenset(), DegradedInput.NONE),
+        ],
+    )
+    def test_the_newest_gap_forecasts_and_is_labelled(
+        self, holes: frozenset[UtcDatetime], label: DegradedInput
     ) -> None:
-        tolerate(0, 1)
-        good = _World(code="2009")
-        gappy = _World(code="2056", drop_discharge=self._bin_holes(1))  # in bound
-        broken = _World(code="2099", drop_discharge=self._bin_holes(1, 7))
-        adapter, model = _adapter({w.sid: w.code for w in (good, gappy, broken)})
+        _, metadata = _ok(_assemble(_World(drop_discharge=holes)))
 
-        outcome = _group_outcome([good, gappy, broken], adapter)
+        assert metadata.degraded_input is label
+        assert (metadata.discharge_missing_bins, metadata.discharge_missing_days) == (
+            0,
+            0,
+        )
+
+    def test_a_newest_bin_gap_alone_is_one_nan_bin_and_no_day_gap(self) -> None:
+        inputs, _ = _ok(_assemble(_World(drop_discharge=_NEWEST_BIN_HOLE)))
+
+        assert inputs.data.past_targets["discharge"].is_nan().to_list()[-1] is True
+        (branch,) = inputs.data.secondary_dynamic
+        assert branch.past_targets["discharge"].is_nan().sum() == 0
+
+    def test_a_newest_day_gap_alone_is_one_nan_day_and_no_bin_gap(self) -> None:
+        inputs, _ = _ok(_assemble(_World(drop_discharge=_NEWEST_DAY_HOLE)))
+
+        (branch,) = inputs.data.secondary_dynamic
+        assert branch.past_targets["discharge"].is_nan().to_list()[-1] is True
+        assert inputs.data.past_targets["discharge"].is_nan().sum() == 0
+
+    def test_both_tiers_at_once_count_only_the_older_gaps(self) -> None:
+        holes = (
+            _NEWEST_BIN_HOLE
+            | _NEWEST_DAY_HOLE
+            | _day_holes(3, 4)
+            | _drop_hours(_utc(_ISSUE - 7 * _HOUR))
+        )
+
+        _, metadata = _ok(_assemble(_World(drop_discharge=holes)))
+
+        assert metadata.degraded_input is DegradedInput.NEWEST_BIN_AND_DAY
+        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
+            2,
+            1,
+        )
+
+    def test_the_newest_day_counts_toward_neither_the_day_bound_nor_the_run(
+        self,
+    ) -> None:
+        # 10 older days plus the newest day: 11 absent in all, still inside the bound,
+        # and D-1 next to a run starting at D-2 would be a run of 4 if it counted.
+        world = _long_world(drop_discharge=_day_holes(1, *_TEN_DAYS))
+
+        _, metadata = _ok(_assemble_long(world))
+
+        assert metadata.degraded_input is DegradedInput.NEWEST_DAY
+        assert metadata.discharge_missing_days == 10
+
+    def test_the_newest_bin_counts_toward_neither_the_bin_bound(self) -> None:
+        world = _long_world(
+            drop_discharge=_NEWEST_BIN_HOLE | _bin_holes_one_per_day(*range(1, 8))
+        )
+
+        _, metadata = _ok(_assemble_long(world, primary_lookback=56))
+
+        assert metadata.degraded_input is DegradedInput.NEWEST_BIN
+        assert metadata.discharge_missing_bins == 7
+
+    def test_a_newest_gap_does_not_excuse_older_gaps_beyond_the_bound(self) -> None:
+        world = _long_world(drop_discharge=_day_holes(1, 2, 3, 4, 5))
+
+        result = _assemble_long(world)
+
+        assert _failure(result)[1] == "past_discharge"
+
+    @pytest.mark.parametrize(
+        "holes",
+        [
+            _NEWEST_BIN_HOLE,
+            _NEWEST_DAY_HOLE,
+            _NEWEST_BIN_HOLE | _NEWEST_DAY_HOLE,
+            _day_holes(3) | _drop_hours(_utc(_ISSUE - 7 * _HOUR)),
+        ],
+    )
+    def test_nan_rows_keep_their_availability_stamp_on_every_path(
+        self, holes: frozenset[UtcDatetime]
+    ) -> None:
+        inputs, _ = _ok(_assemble(_World(drop_discharge=holes)))
+
+        (branch,) = inputs.data.secondary_dynamic
+        for frame, step in (
+            (inputs.data.past_targets, _3H),
+            (branch.past_targets, _DAY),
+        ):
+            expected = [
+                int((t + step).timestamp() * 1_000_000) for t in frame["timestamp"]
+            ]
+            assert frame["available_at_us:discharge"].to_list() == expected
+        assert (
+            inputs.data.past_targets["discharge"].is_nan().sum()
+            + branch.past_targets["discharge"].is_nan().sum()
+            >= 1
+        )
+
+    def test_a_group_of_three_one_fails_tier_one_two_forecast_one_degraded(
+        self,
+    ) -> None:
+        clean = _long_world(code="2009")
+        degraded = _long_world(code="2056", drop_discharge=_NEWEST_BIN_HOLE)
+        broken = _long_world(code="2099", drop_discharge=_day_holes(2, 3, 4, 5))
+        adapter, model = _adapter(
+            {w.sid: w.code for w in (clean, degraded, broken)},
+            daily_lookback=_LONG_DAILY,
+        )
+
+        outcome = _group_outcome([clean, degraded, broken], adapter)
 
         assert [
             (i.station_id, i.reason, i.detail) for i in outcome.unavailable_members
@@ -952,15 +1069,29 @@ class TestTolerantDischargeAssembly:
             )
         ]
         assert outcome.inputs is not None
-        assert set(outcome.inputs.station_ids) == {good.sid, gappy.sid}
+        assert set(outcome.inputs.station_ids) == {clean.sid, degraded.sid}
+        assert {
+            sid: m.degraded_input for sid, m in outcome.metadata_by_station.items()
+        } == {clean.sid: DegradedInput.NONE, degraded.sid: DegradedInput.NEWEST_BIN}
         assert adapter.assess_group_inputs(outcome.inputs) == ()
         forecasts = adapter.predict_batch(b"artifact", outcome.inputs, random.Random(1))
-        assert set(forecasts) == {good.sid, gappy.sid}
+        assert set(forecasts) == {clean.sid, degraded.sid}
         assert model.received is not None
         data = next(iter(model.received.stations["2056"].dynamic[_3H].data.values()))
         delivered = data.past_known["aquacast"]["discharge"].data
         assert delivered["available_at_us"].null_count() == 0
         assert delivered["discharge"].is_nan().sum() == 1
+
+
+class TestTolerantDischargeAssembly:
+    def test_complete_inputs_report_zero_counts_and_no_degradation(self) -> None:
+        _, metadata = _ok(_assemble(_World()))
+
+        assert (metadata.discharge_missing_days, metadata.discharge_missing_bins) == (
+            0,
+            0,
+        )
+        assert metadata.degraded_input is DegradedInput.NONE
 
 
 class TestNoLeakage:

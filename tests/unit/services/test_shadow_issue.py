@@ -8,7 +8,10 @@ from uuid import uuid4
 import pytest
 
 from sapphire_flow.exceptions import ConfigurationError
-from sapphire_flow.services.operational_inputs import OperationalInputMetadata
+from sapphire_flow.services.operational_inputs import (
+    DegradedInput,
+    OperationalInputMetadata,
+)
 from sapphire_flow.services.shadow_issue import (
     DischargeGaps,
     ShadowGaugeOutcome,
@@ -112,6 +115,28 @@ class TestGroupMemberOutcomes:
         )
         assert out[_B].discharge_missing_days is None
 
+    def test_stored_member_carries_its_degraded_label(self) -> None:
+        out = group_member_outcomes(
+            [_A, _B],
+            results={_A, _B},
+            stored={_A, _B},
+            discharge_gaps={
+                _A: DischargeGaps(degraded=DegradedInput.NEWEST_BIN),
+                _B: DischargeGaps(degraded=DegradedInput.NONE),
+            },
+        )
+
+        assert out[_A].degraded_input is DegradedInput.NEWEST_BIN
+        assert out[_A].to_json()["degraded_input"] is True
+        assert out[_A].to_json()["degraded_newest"] == "newest_bin"
+        assert out[_B].to_json()["degraded_input"] is False
+        assert out[_B].to_json()["degraded_newest"] == "none"
+
+    def test_a_member_without_the_label_reads_as_null(self) -> None:
+        out = group_member_outcomes([_A], results={_A}, stored={_A})
+
+        assert out[_A].to_json()["degraded_input"] is None
+
     def test_input_issue_keeps_reason_and_category(self) -> None:
         issue = GroupMemberInputIssue(
             station_id=_A,
@@ -159,6 +184,8 @@ class TestShadowIssueDetail:
             "discharge_missing_days": None,
             "discharge_missing_bins": None,
             "discharge_imported_hours": None,
+            "degraded_input": None,
+            "degraded_newest": None,
         }
         assert detail == {
             "2056": {"reason": "ok", "detail": None, "icon_filled_days": 1, **no_gaps},
@@ -187,6 +214,8 @@ class TestShadowIssueDetail:
             "discharge_missing_days": 2,
             "discharge_missing_bins": 3,
             "discharge_imported_hours": 40,
+            "degraded_input": None,
+            "degraded_newest": None,
         }
 
     def test_one_failed_gauge_is_a_warning_with_the_enum_value(self) -> None:
@@ -209,6 +238,8 @@ class TestShadowIssueDetail:
             "discharge_missing_days": None,
             "discharge_missing_bins": None,
             "discharge_imported_hours": None,
+            "degraded_input": None,
+            "degraded_newest": None,
         }
 
     def test_an_expected_member_without_outcome_is_model_failure(self) -> None:
@@ -320,6 +351,7 @@ class TestRecordRunCarriesDischargeCounts:
             discharge_missing_days=2,
             discharge_missing_bins=1,
             discharge_imported_hours=5,
+            degraded_input=DegradedInput.NEWEST_DAY,
         )
         outcome = SimpleNamespace(unavailable_members=(), rejected=(), results={_A: 1})
         admitted = {_A: SimpleNamespace(forecasts=[object()])}
@@ -340,4 +372,6 @@ class TestRecordRunCarriesDischargeCounts:
             "discharge_missing_days": 2,
             "discharge_missing_bins": 1,
             "discharge_imported_hours": 5,
+            "degraded_input": True,
+            "degraded_newest": "newest_day",
         }

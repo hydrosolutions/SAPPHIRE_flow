@@ -189,6 +189,8 @@ GAP_COLUMNS = (
     "discharge_missing_bins",
     "discharge_imported_hours",
 )
+# Plan 805 A10f: true when the newest 3 h bin or CET day was absent (tier 2).
+DEGRADED_COLUMN = "degraded_input"
 
 
 def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
@@ -202,9 +204,16 @@ def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
         raise ValueError(f"shadow table has no {ICON_COLUMN} column")
     table = parse_forecast_table(frame)
     gaps = [c for c in GAP_COLUMNS if c in frame.columns]
+    flags = (
+        [frame[DEGRADED_COLUMN].cast(pl.Boolean)]
+        if DEGRADED_COLUMN in frame.columns
+        else []
+    )
     if table.is_empty():
         return table.with_columns(
-            frame[ICON_COLUMN].cast(pl.Int64), *(frame[c].cast(pl.Int64) for c in gaps)
+            frame[ICON_COLUMN].cast(pl.Int64),
+            *(frame[c].cast(pl.Int64) for c in gaps),
+            *flags,
         )
     for (model,), part in table.partition_by("model", as_dict=True).items():
         step = native_step_hours(part)
@@ -221,6 +230,7 @@ def shadow_forecasts_to_long(frame: pl.DataFrame) -> pl.DataFrame:
     return parse_forecast_table(frame).with_columns(
         frame[ICON_COLUMN].cast(pl.Int64).alias(ICON_COLUMN),
         *(frame[c].cast(pl.Int64).alias(c) for c in gaps),
+        *flags,
     )
 
 

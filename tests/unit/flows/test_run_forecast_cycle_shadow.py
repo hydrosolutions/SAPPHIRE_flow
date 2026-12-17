@@ -33,6 +33,7 @@ from sapphire_flow.flows.run_forecast_cycle import (
     _NwpFetchOutcome,
     run_forecast_cycle_flow,
 )
+from sapphire_flow.services.operational_inputs import DegradedInput
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import (
     EnsembleRepresentation,
@@ -702,6 +703,7 @@ class TestShadowIssueRecordCoversEveryPath:
                         discharge_missing_days=1,
                         discharge_missing_bins=2,
                         discharge_imported_hours=3,
+                        degraded_input=DegradedInput.NEWEST_BIN,
                     )
                     for sid, m in out.metadata_by_station.items()
                 },
@@ -723,6 +725,8 @@ class TestShadowIssueRecordCoversEveryPath:
                 "discharge_missing_days": 1,
                 "discharge_missing_bins": 2,
                 "discharge_imported_hours": 3,
+                "degraded_input": True,
+                "degraded_newest": "newest_bin",
             }
             for code in _CODES.values()
         }
@@ -789,6 +793,8 @@ class TestShadowIssueRecordCoversEveryPath:
             "discharge_missing_days": None,
             "discharge_missing_bins": None,
             "discharge_imported_hours": None,
+            "degraded_input": None,
+            "degraded_newest": None,
         }
         assert record.detail[self._code_of(stores, sid_b)]["detail"] == (
             "past_discharge"

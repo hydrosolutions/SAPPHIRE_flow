@@ -7,11 +7,15 @@ branch, fixed-CET days (UTC+1): past weather is the stored daily reanalysis, its
 is never filled or interpolated: hourly means (5 of 6 ten-minute readings; an
 imported hourly row is one complete hour and beats the live readings of its
 hour), 3 of 3 hours per 3 h bin, 23 of 24 per CET day. A bucket that fails its
-rule stays NaN; up to ``MAX_MISSING_DISCHARGE_BINS`` bins and
-``MAX_MISSING_DISCHARGE_DAYS`` days may be NaN (Plan 805 A10b), more fails the
-gauge. Observed discharge carries ``available_at_us:discharge`` (bucket stamp +
-step, epoch us) on NaN rows too: the pinned aquacast nulls all observed values
-without it. Nothing stamped after the issue is read.
+rule stays NaN. Two tiers (Plan 805 A10f, from the A10a measurement): older
+buckets may be NaN up to ``MAX_MISSING_DISCHARGE_BINS`` bins and
+``MAX_MISSING_DISCHARGE_DAYS`` days, the days in runs of at most
+``MAX_MISSING_DISCHARGE_DAY_RUN``, more fails the gauge (tier 1); the NEWEST 3 h
+bin and the NEWEST CET day may be NaN without failing it, the gauge forecasts
+and is labelled degraded, and those two count toward neither bound (tier 2,
+shadow use only). Observed discharge carries ``available_at_us:discharge``
+(bucket stamp + step, epoch us) on NaN rows too: the pinned aquacast nulls all
+observed values without it. Nothing stamped after the issue is read.
 
 A CET day is bucketed at its START (D-1 23:00 UTC) and relabelled ``D 00:00
 UTC``, the label aquacast and the M3/Track B scripts use. Every anticipated
@@ -34,6 +38,7 @@ from sapphire_flow.services.input_quality import (
     classify_observation_qc_coverage,
 )
 from sapphire_flow.services.operational_inputs import (
+    DegradedInput,
     OperationalInputMetadata,
     load_warm_up_state,
     raw_forcing_to_dataframe,
@@ -84,10 +89,17 @@ if TYPE_CHECKING:
 N_ICON_MEMBERS = 21
 MAX_ICON_FILLED_DAYS = 3
 MIN_READINGS_PER_HOUR = 5
-# Plan 805 A10b gap bound for the past discharge, set after A10a (the sensitivity
-# measurement has not run): 0 and 0 is the old rule (any absent bucket fails).
-MAX_MISSING_DISCHARGE_DAYS = 0
-MAX_MISSING_DISCHARGE_BINS = 0
+# Plan 805 A10f tier-1 gap bound for the OLDER past discharge, owner decision
+# 2026-12-17 from the A10a measurement (`docs/plans/805-subdaily-model-onboarding.md`
+# A10a, A10f): of the 210 CET days at most 10 missing, in runs of at most 3
+# consecutive days; of the 56 3 h bins at most 7 missing. The newest bin and the
+# newest day are NOT counted here (tier 2, `DegradedInput`): a missing newest bin
+# costs about +13 % MAE and a missing newest day about +12 %, so those issues are
+# labelled degraded and kept out of the scoreboard headline. Tier 2 is for shadow
+# use only: when the model leaves shadow use it becomes a hard refusal.
+MAX_MISSING_DISCHARGE_DAYS = 10
+MAX_MISSING_DISCHARGE_DAY_RUN = 3
+MAX_MISSING_DISCHARGE_BINS = 7
 
 _DAY = timedelta(days=1)
 # CET bucket start (D-1 23:00 UTC) to the aquacast label (D 00:00 UTC).
@@ -174,17 +186,27 @@ def assemble_subdaily_station_inputs(
     q_days = complete_bucket_resample(
         hourly_q, CET_DAY_GRID.step, phase=CET_DAY_GRID.phase, rule=_DISCHARGE_DAY
     )
-    missing_bins = _absent(q_bins, past_bins)
-    missing_days = _absent(q_days, past_days)
+    absent_bins = _absent(q_bins, past_bins)
+    absent_days = _absent(q_days, past_days)
+    degraded = _degraded(
+        newest_bin_absent=past_bins[-1] in absent_bins,
+        newest_day_absent=past_days[-1] in absent_days,
+    )
+    # Tier 1 counts the older buckets only; the newest of each is tier 2.
+    missing_bins = [b for b in absent_bins if b != past_bins[-1]]
+    missing_days = [d for d in absent_days if d != past_days[-1]]
+    day_run = _longest_run(missing_days, _DAY)
     if (
         len(missing_bins) > MAX_MISSING_DISCHARGE_BINS
         or len(missing_days) > MAX_MISSING_DISCHARGE_DAYS
+        or day_run > MAX_MISSING_DISCHARGE_DAY_RUN
     ):
         return _fail(
             GroupMemberInputReason.MISSING_REQUIRED_TARGET,
             "past_discharge",
-            f"{len(missing_days)} CET days (bound {MAX_MISSING_DISCHARGE_DAYS}) and "
-            f"{len(missing_bins)} 3 h bins (bound {MAX_MISSING_DISCHARGE_BINS}) "
+            f"{len(missing_days)} older CET days (bound {MAX_MISSING_DISCHARGE_DAYS}, "
+            f"longest run {day_run}, bound {MAX_MISSING_DISCHARGE_DAY_RUN}) and "
+            f"{len(missing_bins)} older 3 h bins (bound {MAX_MISSING_DISCHARGE_BINS}) "
             f"of the past discharge incomplete, first "
             f"{min(missing_days + missing_bins)}",
         )
@@ -333,6 +355,7 @@ def assemble_subdaily_station_inputs(
         discharge_missing_days=len(missing_days),
         discharge_missing_bins=len(missing_bins),
         discharge_imported_hours=imported_hours,
+        degraded_input=degraded,
     )
     return inputs, metadata
 
@@ -400,6 +423,29 @@ def _cet_days(hourly_start_stamped: pl.DataFrame, weather: list[str]) -> pl.Data
         rule=_rule(ICON_CET_DAY_RULE, weather),
     )
     return _relabel(days).drop_nulls(weather)
+
+
+def _degraded(*, newest_bin_absent: bool, newest_day_absent: bool) -> DegradedInput:
+    match (newest_bin_absent, newest_day_absent):
+        case (True, True):
+            return DegradedInput.NEWEST_BIN_AND_DAY
+        case (True, False):
+            return DegradedInput.NEWEST_BIN
+        case (False, True):
+            return DegradedInput.NEWEST_DAY
+        case _:
+            return DegradedInput.NONE
+
+
+def _longest_run(stamps: list[UtcDatetime], step: timedelta) -> int:
+    """The longest run of consecutive `step`-spaced stamps (0 for none)."""
+    longest = run = 0
+    previous: UtcDatetime | None = None
+    for stamp in sorted(stamps):
+        run = run + 1 if previous is not None and stamp - previous == step else 1
+        longest = max(longest, run)
+        previous = stamp
+    return longest
 
 
 def _absent(frame: pl.DataFrame, stamps: list[UtcDatetime]) -> list[UtcDatetime]:

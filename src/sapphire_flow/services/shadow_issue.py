@@ -15,7 +15,10 @@ from sapphire_flow.types.group_input import GroupMemberInputReason
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
-    from sapphire_flow.services.operational_inputs import OperationalInputMetadata
+    from sapphire_flow.services.operational_inputs import (
+        DegradedInput,
+        OperationalInputMetadata,
+    )
     from sapphire_flow.services.run_group_forecast import (
         GroupForecastOutcome,
         GroupInputAssembly,
@@ -43,6 +46,7 @@ class ShadowGaugeOutcome:
     discharge_missing_days: int | None = None
     discharge_missing_bins: int | None = None
     discharge_imported_hours: int | None = None
+    degraded_input: DegradedInput | None = None
 
     def to_json(self) -> dict[str, object]:
         reason = self.reason
@@ -55,6 +59,14 @@ class ShadowGaugeOutcome:
             "discharge_missing_days": self.discharge_missing_days,
             "discharge_missing_bins": self.discharge_missing_bins,
             "discharge_imported_hours": self.discharge_imported_hours,
+            # true when the newest 3 h bin or CET day was absent (tier 2); null on a
+            # record written before A10f or a path without the sub-daily assembly.
+            "degraded_input": None
+            if self.degraded_input is None
+            else self.degraded_input.degraded,
+            "degraded_newest": None
+            if self.degraded_input is None
+            else self.degraded_input.value,
         }
 
 
@@ -65,6 +77,7 @@ class DischargeGaps:
     missing_days: int | None = None
     missing_bins: int | None = None
     imported_hours: int | None = None
+    degraded: DegradedInput | None = None
 
 
 def _floor_to_cycle(t: UtcDatetime) -> UtcDatetime:
@@ -129,6 +142,7 @@ def group_member_outcomes(
                 discharge_missing_days=gap.missing_days,
                 discharge_missing_bins=gap.missing_bins,
                 discharge_imported_hours=gap.imported_hours,
+                degraded_input=gap.degraded,
             )
 
         if sid in stored:
@@ -244,6 +258,7 @@ class ShadowIssueLedger:
                         missing_days=m.discharge_missing_days,
                         missing_bins=m.discharge_missing_bins,
                         imported_hours=m.discharge_imported_hours,
+                        degraded=m.degraded_input,
                     )
                     for sid, m in metadata.items()
                 },
