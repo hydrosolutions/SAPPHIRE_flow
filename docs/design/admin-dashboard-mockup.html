@@ -22,6 +22,12 @@
   correct, leads also confirm and activate, administrators manage users. Stations are renamed Station A.. / River 1..
   so no real gauge names appear.
 
+  2026-12-17: the Overview is now the morning forecast-operations board ("Morning check": map of stations with
+  status by shape, colour and letter, a worst-first table, last forecast cycle, systems). Station setup is a small
+  per-deployment option (switch in the header, on for Nepal); the onboarding queue moved into it. New proposed
+  Administration page; the Administrator role text and role matrix now list only the rights an administrator really has.
+  The map is a fictional outline; no tiles, libraries or network.
+
   Naming: DHM was split into CHWRR (hydrology) and NMD (meteorology), so the page says CHWRR for
   hydrology data. Command lines keep the code's own names (--network dhm, import_dhm_delivery).
   Boxes labelled "Assumption" or "Documented workflow" are where partner feedback is wanted. Open the file in a browser;
@@ -135,7 +141,8 @@ tbody tr[data-act]{cursor:pointer}
 tbody tr.focus{background:var(--accent-soft)}
 tbody tr:hover{background:var(--surface-2)} tbody tr.focus:hover{background:var(--accent-soft)}
 td.r,th.r{text-align:right} td.c,th.c{text-align:center}
-.sname b{display:block;font-weight:600}
+.sname b{display:block;font-weight:600;white-space:nowrap}
+td.r{white-space:nowrap}
 .th-sub{display:block;text-transform:none;letter-spacing:0;font-weight:400;font-size:.7rem}
 
 .cell{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:.7rem;font-weight:700;border:2px solid var(--line);background:var(--surface)}
@@ -230,6 +237,18 @@ fieldset legend{padding:0 0 4px}
 .sep::before,.sep::after{content:"";flex:1;border-top:1px solid var(--line)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-weight:500;z-index:20;max-width:calc(100vw - 32px)}
 
+
+.ovt th{white-space:normal}
+.ovt td.sname b{white-space:nowrap}
+.ovt .qa{display:flex;flex-direction:column;align-items:stretch;gap:4px;min-width:124px}
+.mapsvg{width:100%;height:auto;display:block}
+.mapsvg text{font-family:var(--font-body)}
+.mapsvg .ltr{font-size:12px;font-weight:700}
+.mapsvg .mklabel{font-size:11px;fill:var(--ink-2)}
+.mk{cursor:pointer;outline:none}
+.mk .halo{fill:var(--surface);fill-opacity:0;stroke:transparent;stroke-width:3}
+.mk:hover .halo{fill-opacity:.7}
+.mk:focus-visible .halo,.mk.focus .halo{stroke:var(--ink);fill-opacity:.7}
 @media (max-width:1000px){ .split{grid-template-columns:minmax(0,1fr)} .walk{grid-template-columns:minmax(0,1fr)} .rail{position:static;max-height:none} }
 @media (max-width:900px){
   .shell{grid-template-columns:minmax(0,1fr)}
@@ -291,7 +310,8 @@ const PERMS = [
   ['view','View stations, skill and decisions'],['api','Read forecasts through the API'],
   ['approve','Approve basins, models and resuming forecasts'],['exception','Record skill exceptions'],
   ['onboard','Run setup steps; pause, retire or stop stations and models'],['alerts','Configure alert thresholds and CAP output'],
-  ['users','Manage users and roles'],
+  ['ulist','List users and their grants'],['urevoke','Revoke a grant; disable a user (a reason is required)'],['ugrant','Grant access or create users'],
+  ['endany','End any open level correction'],['withdraw','Withdraw a published forecast'],
   ['correct','Add or end level corrections; correct single readings'],
   ['mark','Mark periods to leave out or flag'],
   ['confirm','Confirm corrections, import correction files, activate a station for forecasts; choose discharge and training source']
@@ -326,20 +346,24 @@ function seedAlign(o){
 function initial0(){
   return {
     view:'login', role:'Administrator', filter:'all', sview:'ops', focus:'NP-0101', tab:null, viewStep:null, model:'A', sel:new Set(), exceptions:{}, excOpen:false, prev:new Set(), rc:{}, newBatch:false, hostSwitch:false, evidence:[], pz:null,
-    assign:{status:'ACTIVE'}, dqTab:'board', mk:null, imp:{ran:false}, artSel:'a-v4', artForm:null, add:null, vn:6,
+    assign:{status:'ACTIVE'}, dqTab:'board', ovf:'all', ovSel:null, stTools:true, wd:null, dis:null,
+    adm:[{t:'7 Dec 2026, 11:25',who:'Lukas Meier',what:'Withdrew a published forecast: Station N, issued 7 Dec 06:00',why:'Gauge was re-levelled; forecast too low'},{t:'5 Dec 2026, 09:05',who:'Lukas Meier',what:'Ended a level correction: Station H, from 1 Oct 2026',why:'Gauge relocated'},{t:'2 Dec 2026, 14:20',who:'Lukas Meier',what:'Revoked a grant: a consultant account lost its Observer role',why:'Contract ended'}],
+    pub:[{id:'p1',st:'NP-0101',t:'Today 06:00',state:'Published'},{id:'p2',st:'NP-0102',t:'Today 06:00',state:'Published'},{id:'p3',st:'NP-0103',t:'Today 06:00',state:'Published'},{id:'p4',st:'NP-0107',t:'Today 06:00',state:'Published'},{id:'p5',st:'NP-0113',t:'Today 06:00',state:'Published'}],
+    mk:null, imp:{ran:false}, artSel:'a-v4', artForm:null, add:null, vn:6,
     perms:{
-      'Administrator':{view:1,api:1,approve:0,exception:0,onboard:1,alerts:1,users:1,correct:0,mark:0,confirm:0},
-      'Hydrologist':{view:1,api:1,approve:0,exception:0,onboard:0,alerts:0,users:0,correct:1,mark:1,confirm:0},
-      'Lead hydrologist':{view:1,api:1,approve:1,exception:1,onboard:0,alerts:0,users:0,correct:1,mark:1,confirm:1},
-      'Observer':{view:1,api:0,approve:0,exception:0,onboard:0,alerts:0,users:0,correct:0,mark:0,confirm:0},
-      'API client':{view:0,api:1,approve:0,exception:0,onboard:0,alerts:0,users:0,correct:0,mark:0,confirm:0}
+      'Administrator':{view:1,api:1,approve:0,exception:0,onboard:1,alerts:1,ulist:1,urevoke:1,ugrant:0,endany:1,withdraw:1,correct:0,mark:0,confirm:0},
+      'Hydrologist':{view:1,api:1,approve:0,exception:0,onboard:0,alerts:0,ulist:0,urevoke:0,ugrant:0,endany:0,withdraw:0,correct:1,mark:1,confirm:0},
+      'Lead hydrologist':{view:1,api:1,approve:1,exception:1,onboard:0,alerts:0,ulist:0,urevoke:0,ugrant:0,endany:0,withdraw:0,correct:1,mark:1,confirm:1},
+      'Observer':{view:1,api:0,approve:0,exception:0,onboard:0,alerts:0,ulist:0,urevoke:0,ugrant:0,endany:0,withdraw:0,correct:0,mark:0,confirm:0},
+      'API client':{view:0,api:1,approve:0,exception:0,onboard:0,alerts:0,ulist:0,urevoke:0,ugrant:0,endany:0,withdraw:0,correct:0,mark:0,confirm:0}
     },
     users:[
       {id:'u1',name:'Lukas Meier',org:'hydrosolutions',role:'Administrator',st:'Active',last:'Today, 09:12'},
       {id:'u2',name:'Sita Gurung',org:'NHS',role:'Lead hydrologist',st:'Active',last:'Yesterday'},
       {id:'u3',name:'Prakash Thapa',org:'NHS',role:'Hydrologist',st:'Active',last:'24 Nov'},
       {id:'u4',name:'Maya Rai',org:'NHS',role:'Observer',st:'Invited',last:'Never'},
-      {id:'u5',name:'flow-map service',org:'NHS',role:'API client',st:'Active token',last:'Today, 14:00'}
+      {id:'u5',name:'flow-map service',org:'NHS',role:'API client',st:'Active token',last:'Today, 14:00'},
+      {id:'u6',name:'Anna Keller',org:'hydrosolutions',role:'Administrator',st:'Active',last:'Today, 08:40'}
     ],
     capOn:true, deliv:'push', endpoint:'https://alerts.example-nhs.test/cap/inbox',
     arts:[
@@ -645,43 +669,104 @@ function login(){
     </div></div></div>`;
 }
 
+const proposed='<span class="tag warn">Proposed</span>';
+const myName=()=>S.role===H?'Sita Gurung':S.role==='Hydrologist'?'Prakash Thapa':'Lukas Meier';
+function ovRows(){
+  return DQ_ROWS.map(r=>{const s=byId(r.id), open=s.of.filter(o=>!o.to).length, fc=bothPaused(s)?'none':s.fc==='paused'?'paused':r.fc;
+    return Object.assign({},r,{s,open,fc});}).sort((a,b)=>OV_ORD[a.k]-OV_ORD[b.k]);
+}
+const OUTLINE=[[79.7,28.5],[80.0,29.3],[81.3,29.35],[82.2,28.85],[83.3,28.75],[84.1,28.95],[85.0,28.55],[85.9,28.35],[86.8,28.1],[87.6,27.7],[87.8,27.0],[87.2,26.65],[86.0,26.65],[85.0,26.75],[83.9,27.1],[82.8,27.4],[81.8,27.9],[80.9,28.3]];
+function mapMarker(r){
+  const X=30+(r.s.lon-79.5)/8.5*840, Y=20+(29.6-r.s.lat)/3.2*300, d=DQC[r.k];
+  const c={check:'var(--bad)',look:'var(--warn)',stale:'var(--warn)',ok:'var(--ok)',off:'var(--ink-2)'}[r.k];
+  const shape={check:`<rect x="-9" y="-9" width="18" height="18" rx="2" fill="${c}"/>`,look:`<path d="M0-12L12 9H-12Z" fill="${c}"/>`,stale:`<path d="M0-12L12 0 0 12-12 0Z" fill="${c}"/>`,
+    ok:`<circle r="10" fill="${c}"/>`,off:`<circle r="9" fill="var(--surface)" stroke="${c}" stroke-width="2.5"/>`}[r.k];
+  const ring=(r.open>0||r.fc==='paused')?'<circle r="17" fill="none" stroke="var(--accent)" stroke-width="2.5"/>':'';
+  const why=[d[0],'forecast '+FCL[r.fc][0].toLowerCase()].concat(r.open?[r.open+' open correction'+(r.open>1?'s':'')]:[]).concat(r.fc==='paused'?['forecast paused']:[]);
+  return `<g class="mk${S.ovSel===r.id?' focus':''}" transform="translate(${X.toFixed(0)} ${Y.toFixed(0)})" data-act="ovsel" data-id="${r.id}" data-ov="${r.id}" tabindex="0" role="button" aria-label="${esc(r.s.name+', '+r.s.river+': '+why.join('; '))}">
+    <circle class="halo" r="23"/>${ring}${shape}<text y="${r.k==='look'?6:4}" text-anchor="middle" class="ltr" fill="${r.k==='off'?'var(--ink-2)':'var(--surface)'}">${d[2]}</text><text y="${r.id==='NP-0101'?-24:31}" text-anchor="middle" class="mklabel">${esc(r.s.name.replace('Station','Stn'))}</text></g>`;
+}
+function ovMap(rows){
+  const pts=OUTLINE.map(([lo,la])=>(30+(lo-79.5)/8.5*840).toFixed(0)+','+(20+(29.6-la)/3.2*300).toFixed(0)).join(' ');
+  return `<svg class="mapsvg" viewBox="0 30 900 290" role="group" aria-label="Map of stations on a fictional country outline. Each station is a marker; the table below lists the same stations."><polygon points="${pts}" fill="var(--surface-2)" stroke="var(--line)" stroke-width="2" stroke-linejoin="round"/>
+    <text x="14" y="312" class="mklabel">Fictional outline, not to scale</text>${rows.map(mapMarker).join('')}</svg>`;
+}
+function mapLegend(){
+  const sh={check:'<rect x="2" y="2" width="14" height="14" rx="2" fill="var(--bad)"/>',look:'<path d="M9 1L17 16H1Z" fill="var(--warn)"/>',stale:'<path d="M9 1L17 9 9 17 1 9Z" fill="var(--warn)"/>',ok:'<circle cx="9" cy="9" r="8" fill="var(--ok)"/>',off:'<circle cx="9" cy="9" r="7" fill="var(--surface)" stroke="var(--ink-2)" stroke-width="2"/>'};
+  const txt={check:'needs checking: failed checks, or sensor and manual gauge far apart',look:'look at: something to read, nothing failed',stale:'stale: last reading late, but under '+STALE_H+' hours',off:'offline: no data for '+STALE_H+' hours or more, or the station is not live',ok:'all fine'};
+  return `<ul class="needs">${['check','look','stale','off','ok'].map(k=>`<li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">${sh[k]}</svg><span><b>${DQC[k][2]}</b> ${txt[k]}</span></li>`).join('')}
+    <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--accent)" stroke-width="2.5"/></svg><span>ring: forecast paused, or a level correction is open</span></li></ul>`;
+}
+function ovTable(rows){
+  const f=OVF[S.ovf]||OVF.all, list=rows.filter(f[1]), can_=can('mark');
+  const body=list.map(r=>{const d=DQC[r.k], fl=FCL[r.fc], big=r.diff!==null&&r.diff>0.10;
+    return `<tr data-act="ovsel" data-id="${r.id}" data-ov="${r.id}" class="${S.ovSel===r.id?'focus':''}" tabindex="0" aria-label="${esc(r.s.name+': '+d[0])}">
+    <td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}<br>${esc(r.who)}</span></td>
+    <td><span class="pill ${d[1]}">${d[0]}</span><div class="muted" style="font-size:.76rem;max-width:30ch">${esc(r.why)}</div></td>
+    <td>${esc(r.at)}<div class="muted" style="font-size:.76rem">${esc(r.age)}</div>${r.lvl?`<div class="muted" style="font-size:.76rem;max-width:30ch">${esc(r.lvl)}</div>`:''}</td>
+    <td class="num">${r.diff===null?'<span class="muted">no manual reading</span>':`<span${big?' style="color:var(--warn);font-weight:600"':''}>${r.diff.toFixed(2)} m</span>`}</td>
+    <td>${esc(r.checks)}</td><td class="c num">${r.open||'–'}</td>
+    <td><span class="pill ${fl[1]}">${fl[0]}</span></td><td class="muted">${esc(r.chg)}</td>
+    <td><span class="qa"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Sensor vs manual</button><button class="btn small" data-act="fake" data-t="Concept: this would open the forecast for ${esc(r.s.name)} in the SAPPHIRE flow map." type="button">Forecast</button></span></td></tr>`;}).join('')||'<tr><td colspan="9" class="muted">No stations match this filter.</td></tr>';
+  return `<div class="scroll"><table class="ovt"><thead><tr><th>Station</th><th>Status</th><th>Last reading</th><th>Sensor vs manual</th><th>Checks</th><th class="c">Open corrections</th><th>Forecast</th><th>Changed since yesterday</th><th>Quick actions</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+function sysPanel(rows){
+  const deg=rows.filter(r=>r.fc==='degraded').length;
+  return `<div class="panel panel-pad stack"><div class="row between"><h2>Systems</h2><span class="row"><span class="tag">Existing checks</span>${proposed}<span class="muted" style="font-size:.76rem">new: feeds, backups, disk</span></span></div>
+    <div class="row between"><span>Database and workers</span><span class="pill ok">Healthy</span></div>
+    <div class="row between"><span>Data Gateway reachable</span><span class="pill ok">Checked 06:10</span></div>
+    <div class="row between"><span>Observation feed from CHWRR</span><span class="pill ok">Last file Today 05:50</span></div>
+    <div class="row between"><span>Weather feed (forecast weather)</span><span class="pill ok">Fetched Today 05:40</span></div>
+    <div class="row between"><span>Weather history refresh</span><span class="pill ok">Daily 00:35 UTC, ok</span></div>
+    <div class="row between"><span>Backups</span><span class="pill ok">Last success Today 01:30</span></div>
+    <div class="row between"><span>Disk</span><span class="pill ok">62% used, 410 GB free</span></div>
+    <div class="row between"><span>Last forecast cycle</span><span class="pill ${deg?'warn':'ok'}">${deg?'Degraded, '+deg+' station'+(deg>1?'s':''):'All ran'}</span></div></div>`;
+}
 function overview(){
-  const inprog=S.stations.filter(s=>!finished(s)), pend=S.arts.filter(a=>a.status==='pending_approval');
-  const paused=S.stations.filter(s=>finished(s)&&(s.poll==='paused'||s.fc==='paused'));
-  const live=S.stations.filter(s=>statusOf(s)==='active').length;
+  const rows=ovRows(), deg=rows.filter(r=>r.fc==='degraded'), pau=rows.filter(r=>r.fc==='paused'), pend=S.arts.filter(a=>a.status==='pending_approval');
+  const cnt=(k)=>rows.filter(r=>r.k===k).length;
+  const chips=Object.entries(OVF).map(([k,[t,f]])=>`<button class="chip" data-act="ovf" data-f="${k}" aria-pressed="${S.ovf===k}" type="button">${t}<b class="num">${rows.filter(f).length}</b></button>`).join('');
+  const lk=(r)=>`<button class="btn link" data-act="open" data-id="${r.id}" type="button">${esc(r.s.name)}</button>`;
+  return `<div class="page-head"><div><div class="eyebrow">Overview <span class="tag warn">Concept, screen not built yet</span></div><h1>Morning check</h1>
+    <p class="muted">Is the data fit to forecast with, and did the forecasts run? Worst first. Nothing on this page changes any data.</p></div>
+    <span class="pill info" title="Time of the last overnight status check">Checked at 06:00</span></div>
+    <div class="stack">
+    <div class="tiles"><div class="tile"><b class="num">${cnt('check')}</b><span class="muted">need checking</span></div><div class="tile"><b class="num">${cnt('look')}</b><span class="muted">look at</span></div>
+      <div class="tile"><b class="num">${cnt('stale')}</b><span class="muted">stale</span></div><div class="tile"><b class="num">${cnt('off')}</b><span class="muted">offline</span></div><div class="tile"><b class="num">${cnt('ok')}</b><span class="muted">all fine</span></div></div>
+    <div class="panel panel-pad stack"><div class="row between"><h2>Where the stations are</h2>${proposed}</div>${ovMap(rows)}
+      <span class="muted">The map shows the health of the incoming data and the forecast status only. It does not show warning levels. Where a station has several issues, the worst state wins. Press a marker to find its row.</span></div>
+    <div class="cols2"><div class="panel panel-pad stack"><h2>How to read the map</h2>${mapLegend()}</div>
+      <div class="panel panel-pad stack"><div class="row between"><h2>Last forecast cycle</h2><span class="pill ${deg.length?'warn':'ok'}">${deg.length?'Degraded, '+deg.length+' station'+(deg.length>1?'s':''):'All ran'}</span></div>
+        <span class="muted">Today 06:00 cycle</span>
+        ${deg.length?`<div><b>Ran with less data than usual</b><ul class="list">${deg.map(r=>`<li>${lk(r)} <span class="muted">${esc(r.deg)}</span></li>`).join('')}</ul></div>`:''}
+        ${pau.length?`<div><b>Forecasts paused</b><ul class="list">${pau.map(r=>`<li>${lk(r)} <span class="muted">${esc(r.s.pz.fc?r.s.pz.fc.why:'')}</span></li>`).join('')}</ul></div>`:''}
+        ${pend.length?`<div class="row between"><span>${pend.length} model version waiting for review</span><button class="btn small" data-act="toart" data-id="${pend[0].id}" type="button">Open</button></div>`:''}</div></div>
+    <div class="panel"><div class="panel-pad stack"><div class="row between"><h2>Every station, worst first</h2><div class="chips" style="margin:0">${chips}</div></div></div>${ovTable(rows)}</div>
+    ${sysPanel(rows)}</div>
+    <div class="ask"><b>Assumption</b><span>This is the page a hydrologist opens first. "Stale" means the last reading is late but under ${STALE_H} hours old; "offline" means ${STALE_H} hours or more. Please tell us what you check at the start of a shift that is missing here, and whether ${STALE_H} hours is the right limit.</span></div>`;
+}
+function onbQueue(){
+  const inprog=S.stations.filter(s=>!finished(s)), paused=S.stations.filter(s=>finished(s)&&(s.poll==='paused'||s.fc==='paused'));
   const items=inprog.map(s=>({s,step:STEPS[s.step],g:s.block?'wait':STEPS[s.step].who[0]===H?'hydro':'admin'}));
   const grp=(g)=>items.filter(i=>i.g===g);
   const li=(i)=>`<div class="todo-item"><div class="sname"><b>${esc(i.s.name)} <span class="muted" style="font-weight:400">· ${esc(i.s.river)}</span></b>
       <span class="muted">${i.s.block?esc(i.s.block.text):esc(i.step.t)}</span></div>
       <div class="row">${i.s.block?`<span class="pill ${i.s.block.type==='held'?'bad':'warn'}">${esc(i.s.block.who)}</span>`:''}<button class="btn small${i.g==='wait'?'':' primary'}" data-act="open" data-id="${i.s.id}" type="button">${i.g==='wait'?'Look':'Open'}</button></div></div>`;
-  const artLi=(a)=>`<div class="todo-item"><div class="sname"><b>${a.model} ${a.v} <span class="muted" style="font-weight:400">· model version</span></b><span class="muted">Ready for review. Approving replaces the active version.</span></div><div class="row"><button class="btn small primary" data-act="toart" data-id="${a.id}" type="button">Open</button></div></div>`;
   const pauseLi=(s)=>{const p=s.pz.poll||s.pz.fc, what=bothPaused(s)?'Retired':s.fc==='paused'?'Forecasts paused':'Polling paused';
     return `<div class="todo-item"><div class="sname"><b>${esc(s.name)} <span class="muted" style="font-weight:400">· ${what}, ${p?p.days:0} days</span></b><span class="muted">${p?esc(p.why):''}</span></div><div class="row"><button class="btn small" data-act="open" data-id="${s.id}" type="button">Open</button></div></div>`;};
-  const sec=(t,sub,body,n,mine)=>`<div class="panel"><div class="panel-pad row between"><div><h2>${t}</h2><span class="muted">${sub}</span></div>${mine?'<span class="tag accent">Your turn</span>':''}<span class="count num">${n}</span></div>${body||'<div class="panel-pad muted">Nothing here.</div>'}</div>`;
+  const sec=(t,body,n)=>`<div class="panel"><div class="panel-pad row between"><h3>${t}</h3><span class="count num">${n}</span></div>${body||'<div class="panel-pad muted">Nothing here.</div>'}</div>`;
   const perPhase=PHASES.map((p,k)=>({t:p.t,n:inprog.filter(s=>STEPS[s.step].ph===k).length}));
   const max=Math.max(1,...perPhase.map(p=>p.n));
-  return `<div class="page-head"><div><div class="eyebrow">Overview</div><h1>What needs attention</h1>
-    <p class="muted">Every station and model version is somewhere on its journey. This page says who is next, and what we are waiting on.</p></div></div>
-    <div class="stack">
-    <div class="tiles"><div class="tile"><b class="num">${S.stations.length}</b><span class="muted">stations in total</span></div>
-      <div class="tile"><b class="num">${live}</b><span class="muted">forecasting normally</span></div>
-      <div class="tile"><b class="num">${paused.length}</b><span class="muted">paused or retired</span></div>
-      <div class="tile"><b class="num">${grp('admin').length}</b><span class="muted">ready for an administrator</span></div>
-      <div class="tile"><b class="num">${grp('hydro').length+pend.length}</b><span class="muted">ready for a lead hydrologist</span></div>
-      <div class="tile"><b class="num">${grp('wait').length}</b><span class="muted">waiting on someone else</span></div></div>
-    <div class="cols2"><div class="stack">${sec('Ready for an administrator','Run the next step',grp('admin').map(li).join(''),grp('admin').length,S.role===A)}
-      ${sec('Ready for a lead hydrologist','Review and decide',pend.map(artLi).join('')+grp('hydro').map(li).join(''),grp('hydro').length+pend.length,S.role===H)}</div>
-    <div class="stack">${sec('Waiting on someone else','CHWRR data, the Gateway, the owner',grp('wait').map(li).join(''),grp('wait').length,false)}
-      ${sec('Paused and retired','Stations that are not running normally',paused.map(pauseLi).join(''),paused.length,false)}
-      <div class="panel panel-pad stack"><h2>Stations still being set up</h2>
-        ${perPhase.map(p=>`<div class="bar"><span style="width:130px">${p.t}</span><i style="width:${p.n/max*100}%"></i><b class="num">${p.n}</b></div>`).join('')}</div>
-      <div class="panel panel-pad stack"><div class="row between"><h2>Systems</h2><span class="tag">From existing health checks</span></div>
-        <div class="row between"><span>Database and workers</span><span class="pill ok">Healthy</span></div>
-        <div class="row between"><span>Data Gateway reachable</span><span class="pill ok">Checked 06:10</span></div>
-        <div class="row between"><span>Weather history refresh</span><span class="pill ok">Daily 00:35 UTC, ok</span></div>
-        <div class="row between"><span>Last forecast cycle</span><span class="pill warn">Degraded, 1 station</span></div></div></div></div></div>`;
+  return `<div class="panel panel-pad stack"><div class="row between"><h2>Who is next</h2><span class="tag">Minimal</span></div>
+    <div class="tiles"><div class="tile"><b class="num" style="font-size:1.2rem">${grp('admin').length}</b><span class="muted">ready for an administrator</span></div>
+      <div class="tile"><b class="num" style="font-size:1.2rem">${grp('hydro').length}</b><span class="muted">ready for a lead hydrologist</span></div>
+      <div class="tile"><b class="num" style="font-size:1.2rem">${grp('wait').length}</b><span class="muted">waiting on someone else</span></div>
+      <div class="tile"><b class="num" style="font-size:1.2rem">${paused.length}</b><span class="muted">paused or retired</span></div></div>
+    <div class="stack" style="gap:4px"><h3>Stations still being set up</h3>${perPhase.map(p=>`<div class="bar"><span style="width:130px">${p.t}</span><i style="width:${p.n/max*100}%"></i><b class="num">${p.n}</b></div>`).join('')}</div>
+    <details><summary>The lists behind these numbers</summary><div class="stack">${sec('Ready for an administrator',grp('admin').map(li).join(''),grp('admin').length)}${sec('Ready for a lead hydrologist',grp('hydro').map(li).join(''),grp('hydro').length)}${sec('Waiting on someone else',grp('wait').map(li).join(''),grp('wait').length)}${sec('Paused and retired',paused.map(pauseLi).join(''),paused.length)}</div></details></div>`;
 }
 function stationsPage(){
+  if(!S.stTools) return `<div class="page-head"><div><div class="eyebrow">Station setup (minimum)</div><h1>Station tools are off for this deployment</h1><p class="muted">Switch them on with the deployment setting at the top. Everything else works the same.</p></div></div>`;
   const pred={all:()=>true,onb:s=>!finished(s),live:s=>statusOf(s)==='active',paused:s=>['pollpaused','fcpaused'].includes(statusOf(s)),retired:s=>statusOf(s)==='retired',attn:s=>!!s.block};
   const label={all:'All',onb:'Being set up',live:'Live',paused:'Paused',retired:'Retired',attn:'Needs attention'};
   const chips=Object.keys(pred).map(k=>`<button class="chip" data-act="filter" data-f="${k}" aria-pressed="${S.filter===k}" type="button">${label[k]}<b class="num">${S.stations.filter(pred[k]).length}</b></button>`).join('');
@@ -705,10 +790,10 @@ function stationsPage(){
       'Credentials stored as files, never pasted into a message',
       'The Gateway developer knows a new batch is coming'].map((t,i)=>`<li><input type="checkbox" id="nb${i}" aria-label="${esc(t)}"><label for="nb${i}">${esc(t)}</label></li>`).join('')}</ul>
     <div class="row"><button class="btn primary" data-act="newbatch-go" type="button"${dis(can('onboard'))}>Create batch and begin</button><button class="btn" data-act="newbatch" type="button">Cancel</button></div></div>`:'';
-  return `<div class="page-head"><div><div class="eyebrow">Stations</div><h1>Every station, from first setup to retirement</h1>
-    <p class="muted">Day-to-day state on one page: is the station collecting readings and making forecasts, and who is next if something is stuck. Open a station to set it up, pause it or retire it.</p></div>
+  return `<div class="page-head"><div><div class="eyebrow">Station setup (minimum) <span class="tag">Per deployment, on for Nepal</span></div><h1>Just enough station data to forecast</h1>
+    <p class="muted">Add a station, check its data, switch it on or off, and see who is next if something is stuck. This is the minimum needed for forecasting. A larger station-management tool (registers, gauge history, visits) is not built here: it would be linked out to CHWRR's own data management system.</p></div>
     <button class="btn primary" data-act="newbatch" type="button"${dis(can('onboard'))}>Add stations</button></div>
-    <div class="stack">${batch}<div class="row between"><div class="chips" style="margin:0">${chips}</div>
+    <div class="stack">${onbQueue()}${batch}<div class="row between"><div class="chips" style="margin:0">${chips}</div>
       <div class="seg" role="group" aria-label="View"><button data-act="sview" data-v="ops" aria-pressed="${S.sview==='ops'}" type="button">Operations</button><button data-act="sview" data-v="journey" aria-pressed="${S.sview==='journey'}" type="button">Setup journey</button></div></div>
     <div class="panel"><div class="scroll"><table>${S.sview==='ops'?ops:journey}</table></div></div>
     ${S.sview==='journey'?`<div class="legend"><span>${cell('done')}Done</span><span>${cell('cur')}Next step is ready</span><span>${cell('warn')}Waiting on others</span><span>${cell('bad')}Held, with a reason</span><span>${cell('todo')}Not reached yet</span><span>${cell('stopped')}Retired</span></div>`:''}</div>
@@ -716,11 +801,11 @@ function stationsPage(){
 }
 function stepState(s,i){ return finished(s)||i<s.step?'done':i===s.step?(s.block?(s.block.type==='held'?'bad':'warn'):'cur'):'todo'; }
 function station(){
-  const s=byId(S.focus), tab=S.tab||(finished(s)?'overview':'setup');
-  const tabs=[['overview','Overview'],['setup','Setup steps'],['models','Model'],['align','Rating & level correction'],['history','History']].map(([k,t])=>`<button data-act="tab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
+  const s=byId(S.focus), tab=S.tab&&!(S.tab==='setup'&&!S.stTools)?S.tab:(finished(s)||!S.stTools?'overview':'setup');
+  const tabs=[['overview','Overview']].concat(S.stTools?[['setup','Setup steps']]:[]).concat([['models','Model'],['align','Rating & level correction'],['history','History']]).map(([k,t])=>`<button data-act="tab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
   const sel=`<select id="wst" data-act="wstation" aria-label="Choose station">${S.stations.map(x=>`<option value="${x.id}"${x.id===s.id?' selected':''}>${esc(x.name)} · ${esc(x.river)}</option>`).join('')}</select>`;
   const body=tab==='overview'?overviewTab(s):tab==='setup'?setupTab(s):tab==='models'?stModelTab(s):tab==='align'?alignTab(s):historyTab(s);
-  return `<div class="page-head"><div><div class="eyebrow"><button class="btn link" data-act="nav" data-view="stations" type="button">← All stations</button></div>
+  return `<div class="page-head"><div><div class="eyebrow">${S.stTools?'<button class="btn link" data-act="nav" data-view="stations" type="button">← All stations</button>':'<button class="btn link" data-act="nav" data-view="overview" type="button">← Morning check</button>'}</div>
     <h1>${esc(s.name)} <span class="muted" style="font-weight:400">· ${esc(s.river)}</span></h1>
     <p class="muted"><span class="mono">${s.id}</span> · ${s.area.toLocaleString('en-GB')} km² · ${pill(statusOf(s))}</p></div>
     <div class="row"><label class="muted" for="wst">Station</label>${sel}</div></div>
@@ -1126,8 +1211,20 @@ function alignTab(s){
     <div class="ask"><b>For discussion</b><span><ol style="margin:0 0 0 18px;padding:0"><li>Which scale do the warning and danger levels use: the sensor scale or the manual gauge? We keep alerts on the raw sensor level until you tell us.</li><li>Who at CHWRR confirms a correction, and is one person enough?</li><li>Should a lead hydrologist be asked again when a newer rating table is stored, or is the flag enough?</li><li>Pairing window: manual and automatic readings within ±30 minutes by default. Does that fit how readings are taken?</li></ol></span></div></div>`;
 }
 /* ---------- data quality area ---------- */
-const DQ_ROWS=[['NP-0102','red','No data received since 02:40 (cause unknown)','Yesterday 18:00'],['NP-0107','red','3 of 24 readings failed the quality checks since 18:00','Today 05:50'],['NP-0103','yellow','Level 4.80 m is above the warning level 4.50 m','Today 05:50'],['NP-0113','yellow','A manual reading file is waiting to be checked','Today 05:50'],['NP-0114','yellow','Automatic and manual gauge differ by 0.18 m','Today 05:50'],['NP-0101','green','All readings arrived and passed the checks','Today 05:50']];
-const DQC={red:['Needs checking','bad'],yellow:['Look at','warn'],green:['All fine','ok']};
+const STALE_H=6;
+const OV_ORD={check:0,off:1,stale:2,look:3,ok:4};
+const DQC={check:['Needs checking','bad','C'],off:['Offline','idle','O'],stale:['Stale','warn','S'],look:['Look at','warn','L'],ok:['All fine','ok','F']};
+const FCL={ran:['Ran','ok'],degraded:['Degraded','warn'],paused:['Paused','warn'],none:['None','idle']};
+const OVF={all:['All',()=>true],check:['Needs checking',r=>r.k==='check'||r.k==='look'],stale:['Stale or offline',r=>r.k==='stale'||r.k==='off'],mine:['Mine',r=>r.who===myName()]};
+/* One row per station, shared by the Morning check and the Data quality board. k = worst state. */
+const DQ_ROWS=[
+ {id:'NP-0107',k:'check',why:'3 of 24 readings failed the quality checks since 18:00',at:'Today 05:50',age:'10 min ago',diff:0.03,checks:'3 of 24 failed',fc:'degraded',deg:'3 level readings left out as a gap',chg:'New since yesterday',who:'Prakash Thapa'},
+ {id:'NP-0113',k:'off',why:'No readings since polling was paused; a manual reading file is waiting',at:'26 Nov 11:02',age:'13 days ago',diff:null,checks:'Not run',fc:'degraded',deg:'no new readings, last known level used',chg:'No change',who:'Lukas Meier'},
+ {id:'NP-0108',k:'off',why:'Retired, not live',at:'20 Nov 08:15',age:'19 days ago',diff:null,checks:'Not run',fc:'none',deg:'',chg:'No change',who:'Lukas Meier'},
+ {id:'NP-0102',k:'stale',why:'No new reading since 02:40 (cause unknown)',at:'Today 02:40',age:'3 h 20 min ago',diff:null,checks:'All passed',fc:'ran',deg:'',chg:'New since yesterday',who:'Sita Gurung'},
+ {id:'NP-0114',k:'look',why:'Automatic and manual gauge differ by 0.18 m',at:'Today 05:50',age:'10 min ago',diff:0.18,checks:'All passed',fc:'ran',deg:'',chg:'No change',who:'Sita Gurung'},
+ {id:'NP-0103',k:'look',why:'A manual reading file is waiting to be checked',at:'Today 05:50',age:'10 min ago',diff:0.05,checks:'All passed',lvl:'Level 4.80 m (raw sensor level, threshold reference not yet confirmed with CHWRR)',fc:'ran',deg:'',chg:'Was fine yesterday',who:'Prakash Thapa'},
+ {id:'NP-0101',k:'ok',why:'All readings arrived and passed the checks',at:'Today 05:50',age:'10 min ago',diff:0.02,checks:'All passed',fc:'ran',deg:'',chg:'No change',who:'Sita Gurung'}];
 const IMP_ROWS=[{st:'NP-0101',from:'2026-01-15',to:'2026-08-31',c0:-3.1,why:'Gauge zero moved after the flood'},{st:'NP-0103',from:'2026-10-05',to:null,c0:-0.4,why:'Sensor re-fitted'},{st:'NP-0102',from:'2026-11-01',to:null,c0:0.6,why:'Staff gauge re-levelled'},{st:'NP-0101',from:'2026-08-01',to:'2026-10-01',c0:-1,why:'Second estimate, same gauge'},{st:'NP-0107',from:'2026-11-20',to:null,c0:-5,why:'Typing error in the file?'}];
 const MKUSE={train:'Training',op:'Operation',both:'Training and operation'};
 const MKKIND={exclude:'Leave out',flag:'Flag'};
@@ -1135,11 +1232,11 @@ const MKSER={level:'Water level (automatic gauge)',daily:'Historical daily disch
 function mkForm(){return S.mk||(S.mk={st:'NP-0107',series:'level',from:'2026-12-08',to:'2026-12-09',kind:'exclude',use:'both',why:''});}
 const mkHit=(m,st,d)=>!m.lifted&&m.st===st&&m.series==='daily'&&d>=m.from&&d<=m.to;
 function dqBoard(){
-  const cnt=(k)=>DQ_ROWS.filter(r=>r[1]===k).length, can_=can('mark');
-  const rows=DQ_ROWS.map(([id,c,why,last])=>{const s=byId(id), d=DQC[c];return `<tr><td class="sname"><b>${esc(s.name)}</b><span class="muted">${esc(s.river)}</span></td><td><span class="pill ${d[1]}">${d[0]}</span></td><td>${esc(why)}</td><td class="muted">${last}</td><td><span class="row"><button class="btn small" data-act="dq-mark" data-id="${id}" type="button"${dis(can_)}>Mark a period…</button><button class="btn small" data-act="dq-corr" data-id="${id}" type="button">Corrections</button></span></td></tr>`;}).join('');
-  return `<div class="stack"><div class="tiles"><div class="tile"><b>${cnt('red')}</b><span class="muted">Need checking</span></div><div class="tile"><b>${cnt('yellow')}</b><span class="muted">Look at</span></div><div class="tile"><b>${cnt('green')}</b><span class="muted">All fine</span></div></div>
+  const rows0=ovRows(), cnt=(k)=>rows0.filter(r=>r.k===k).length, can_=can('mark');
+  const rows=rows0.map(r=>{const d=DQC[r.k];return `<tr><td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}</span></td><td><span class="pill ${d[1]}">${d[0]}</span></td><td>${esc(r.why)}</td><td class="muted">${esc(r.at)}</td><td><span class="row"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period…</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Corrections</button></span></td></tr>`;}).join('');
+  return `<div class="stack"><div class="tiles"><div class="tile"><b>${cnt('check')}</b><span class="muted">Need checking</span></div><div class="tile"><b>${cnt('look')}</b><span class="muted">Look at</span></div><div class="tile"><b>${cnt('stale')}</b><span class="muted">Stale</span></div><div class="tile"><b>${cnt('off')}</b><span class="muted">Offline</span></div><div class="tile"><b>${cnt('ok')}</b><span class="muted">All fine</span></div></div>
     <div class="panel"><div class="panel-pad row between"><h2>Overnight status, checked at 06:00</h2><span class="muted">Look first. Nothing here changes any data.</span></div><div class="scroll"><table><thead><tr><th>Station</th><th>Status</th><th>Why</th><th>Last reading</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
-    <span class="muted">Red wins over yellow. A missing reading is shown as "no data received, cause unknown". A fast-rising level is not checked in the first version. Example data.</span></div>`;
+    <span class="muted">These are the same rows as the Morning check on the Overview page, which adds the map, the forecast status and the changes since yesterday. The worst state wins. A missing reading is shown as "no data received, cause unknown". A fast-rising level is not checked in the first version. Example data.</span></div>`;
 }
 function dqMarks(){
   const z=mkForm(), can_=can('mark'), d=can_?'':' disabled';
@@ -1387,17 +1484,42 @@ function alerts(){
     <div class="panel panel-pad stack"><h2>Example message</h2><p class="muted">Marked as a test message until the NHS agrees the format.</p><pre id="cap-pre" tabindex="0">${capPreview()}</pre></div></div>
     <div class="ask"><b>Assumption</b><span>Alerts are produced in CAP format for the NHS pipeline, and an administrator sets the thresholds here. Not known yet: which CAP fields the pipeline expects (sender, area codes, languages), whether we push or they collect a feed, and where official levels come from. Please tell us.</span></div>`;
 }
+function admin(){
+  const cw=can('withdraw'), ce=can('endany'), cu=can('urevoke');
+  const open=S.stations.flatMap(s=>s.of.filter(o=>!o.to).map(o=>({s,o})));
+  const orows=open.map(({s,o})=>`<tr><td class="sname"><b>${esc(s.name)}</b><span class="muted">${esc(s.river)}</span></td><td>${fmtD(o.from)} – open-ended</td><td class="num r">${sgn(o.c0)} m</td><td><span class="pill ${o.state==='confirmed'?'ok':'info'}">${o.state==='confirmed'?'Confirmed':'Estimated'}</span></td><td class="muted">${esc(o.why)}</td><td><button class="btn small" data-act="adm-end" data-id="${s.id}" data-cid="${o.id}" type="button"${dis(ce)}>End this correction</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No open corrections.</td></tr>';
+  const prows=S.pub.map(p=>`<tr><td class="sname"><b>${esc(byId(p.st).name)}</b><span class="muted">${esc(byId(p.st).river)}</span></td><td>${esc(p.t)}</td><td><span class="pill ${p.state==='Published'?'ok':'idle'}">${p.state}</span></td><td>${p.state==='Published'?`<button class="btn small danger" data-act="adm-wd-open" data-id="${p.id}" type="button"${dis(cw)}>Withdraw…</button>`:'<span class="muted">Kept in the record</span>'}</td></tr>`).join('');
+  const wd=S.wd?`<div class="callout warn stack"><b>Withdraw the forecast for ${esc(byId(S.pub.find(x=>x.id===S.wd.id).st).name)}?</b><span>It stops being served to the flow map and the API. The forecast itself is kept in the record.</span><div class="field"><label for="wdwhy">Reason (kept with the record)</label><textarea id="wdwhy" rows="2" placeholder="e.g. input data later found wrong"></textarea></div><div class="row"><button class="btn danger" data-act="adm-wd-do" type="button">Withdraw the forecast</button><button class="btn" data-act="adm-wd-cancel" type="button">Cancel</button></div></div>`:'';
+  const why=(u)=>u.role==='Administrator'?'An Administrator cannot act on themselves or on another Administrator':'';
+  const urows=S.users.map(u=>{const done=u.st==='Disabled'||u.st==='Grant revoked', blocked=!!why(u)||!cu||done, tt=why(u)||(cu?'':'Your role cannot do this');
+    return `<tr><td class="sname"><b>${esc(u.name)}</b><span class="muted">${esc(u.org)}</span></td><td>${esc(u.role)}</td><td><span class="pill ${done?'idle':u.st==='Invited'?'warn':'ok'}">${esc(u.st)}</span></td><td><span class="row"><button class="btn small" data-act="adm-rev" data-id="${u.id}" type="button"${blocked?` disabled title="${esc(tt)}"`:''}>Revoke grant</button><button class="btn small danger" data-act="adm-dis-open" data-id="${u.id}" type="button"${blocked?` disabled title="${esc(tt)}"`:''}>Disable user…</button></span></td></tr>`;}).join('');
+  const du=S.dis?S.users.find(x=>x.id===S.dis.id):null;
+  const dis_=du?`<div class="callout warn stack"><b>Disable ${esc(du.name)}?</b><div class="field"><label for="diswhy">Reason (required, kept with the record)</label><textarea id="diswhy" rows="2" placeholder="e.g. left the organisation"></textarea></div><div class="row"><button class="btn danger" data-act="adm-dis-do" type="button">Disable the user</button><button class="btn" data-act="adm-dis-cancel" type="button">Cancel</button></div></div>`:'';
+  const arows=S.adm.slice().reverse().map(a=>`<tr><td class="muted" style="white-space:nowrap">${esc(a.t)}</td><td>${esc(a.who)}</td><td>${esc(a.what)}</td><td class="muted">${esc(a.why)}</td></tr>`).join('');
+  return `<div class="page-head"><div><div class="eyebrow">Administration <span class="tag warn">Proposed, screen not built yet</span></div><h1>What an administrator can do</h1>
+    <p class="muted">A small place for the person who looks after the system. It holds no station data and no forecast approvals. An administrator can see who has access and take it away, end an open level correction, and withdraw a published forecast. Every action asks for, or keeps, a reason.</p></div></div>
+    <div class="stack">
+    <div class="panel"><div class="panel-pad row between"><h2>Recent administrator actions</h2>${proposed}</div><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Why</th></tr></thead><tbody>${arows}</tbody></table></div></div>
+    <div class="panel"><div class="panel-pad row between"><div><h2>Open level corrections</h2><span class="muted">Ending a correction keeps the record. Hydrologists add corrections; an administrator can end any of them.</span></div>${proposed}</div><div class="scroll"><table><thead><tr><th>Station</th><th>From</th><th class="r">Offset</th><th>State</th><th>Why</th><th></th></tr></thead><tbody>${orows}</tbody></table></div></div>
+    <div class="panel"><div class="panel-pad row between"><div><h2>Published forecasts</h2><span class="muted">Today's cycle. Withdrawing one stops it being served; it is not deleted.</span></div>${proposed}</div>${wd?`<div class="panel-pad">${wd}</div>`:''}<div class="scroll"><table><thead><tr><th>Station</th><th>Issued</th><th>State</th><th></th></tr></thead><tbody>${prows}</tbody></table></div></div>
+    <div class="panel"><div class="panel-pad row between"><div><h2>Users and grants</h2><span class="muted">Only users of this deployment are listed. Granting access and creating users are not done here.</span></div>${proposed}</div>${dis_?`<div class="panel-pad">${dis_}</div>`:''}<div class="scroll"><table><thead><tr><th>Person</th><th>Grant (role)</th><th>Status</th><th></th></tr></thead><tbody>${urows}</tbody></table></div></div>
+    <div class="panel panel-pad stack"><div class="row between"><h2>Backups and export</h2>${proposed}</div>
+      <div class="row between"><span>Database backup</span><span class="pill ok">Last success Today 01:30</span></div>
+      <div class="row between"><span>Export of observations and forecasts</span><span class="pill ok">Last success Today 06:20</span></div>
+      <span class="muted">Fuller status (disk, data feeds, last forecast cycle) is under Systems on the Overview page.</span></div></div>
+    <div class="ask"><b>Assumption</b><span>An administrator looks after access and the system, and does not decide on data or forecasts. They can end a correction or withdraw a forecast, because a mistake there should not wait for a hydrologist. Please tell us if that fits, and who should be allowed to grant access.</span></div>`;
+}
 function people(){
   const urows=S.users.map(u=>`<tr><td class="sname"><b>${esc(u.name)}</b><span class="muted">${esc(u.org)}</span></td>
-    <td><select data-act="urole" data-id="${u.id}" aria-label="Role for ${esc(u.name)}"${can('users')?'':' disabled'}>${ROLES.map(r=>`<option${r===u.role?' selected':''}>${r}</option>`).join('')}</select></td>
-    <td><span class="pill ${u.st==='Invited'?'warn':'ok'}">${u.st}</span></td><td class="muted">${u.last}</td></tr>`).join('');
-  const mrows=PERMS.map(([k,t])=>`<tr><td>${t}</td>${ROLES.map(r=>`<td><input type="checkbox" data-act="perm" data-role="${r}" data-perm="${k}" aria-label="${r}: ${t}"${S.perms[r][k]?' checked':''}${can('users')&&!(r==='Administrator'&&k==='users')?'':' disabled'}></td>`).join('')}</tr>`).join('');
+    <td><select data-act="urole" data-id="${u.id}" aria-label="Role for ${esc(u.name)}" disabled title="Granting access is not an Administrator right">${ROLES.map(r=>`<option${r===u.role?' selected':''}>${r}</option>`).join('')}</select></td>
+    <td><span class="pill ${u.st==='Invited'?'warn':u.st==='Disabled'||u.st==='Grant revoked'?'idle':'ok'}">${u.st}</span></td><td class="muted">${u.last}</td></tr>`).join('');
+  const mrows=PERMS.map(([k,t])=>`<tr><td>${t}</td>${ROLES.map(r=>`<td><input type="checkbox" data-act="perm" data-role="${r}" data-perm="${k}" aria-label="${r}: ${t}"${S.perms[r][k]?' checked':''}disabled></td>`).join('')}</tr>`).join('');
   return `<div class="page-head"><div><div class="eyebrow">People &amp; roles <span class="tag">Rough draft</span></div><h1>Who can do what</h1>
-    <p class="muted">Administrators give people a role and decide what each role may do. Try it: change a permission, then switch "Viewing as" at the top and watch the walkthrough buttons change.</p></div>
-    <button class="btn primary" data-act="invite" type="button"${dis(can('users'))}>Invite person</button></div>
+    <p class="muted">Who holds which role, and what each role may do. Switch "Viewing as" at the top and watch the buttons change. Granting access and creating users are not Administrator rights; who holds them is still to be decided. Revoking and disabling are on the Administration page.</p></div>
+    <button class="btn primary" data-act="invite" type="button" disabled title="Creating users is not an Administrator right">Invite person</button></div>
     <div class="stack">
       <div class="panel"><div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th>Last sign-in</th></tr></thead><tbody>${urows}</tbody></table></div></div>
-      <div class="panel"><div class="panel-pad"><h2>Role permissions</h2><p class="muted">The administrator role always keeps user management. Decisions are separate from running steps.</p><ul class="list"><li><b>Hydrologist</b> (consultants included): reviews and corrects data. Looks at stations and skill, adds or ends level corrections, marks periods to leave out or flag, corrects single readings. Cannot confirm a correction.</li><li><b>Lead hydrologist</b>: everything a hydrologist does, plus confirms corrections, imports correction files, activates a station for forecasts, approves basins and models, and publishes.</li><li><b>Administrator</b>: manages users, tokens, stations, imports and deployment. No forecast or data decisions.</li></ul></div>
+      <div class="panel"><div class="panel-pad"><h2>Role permissions</h2><p class="muted">Read-only here. Decisions are separate from running steps.</p><ul class="list"><li><b>Hydrologist</b> (consultants included): reviews and corrects data. Looks at stations and skill, adds or ends level corrections, marks periods to leave out or flag, corrects single readings. Cannot confirm a correction.</li><li><b>Lead hydrologist</b>: everything a hydrologist does, plus confirms corrections, imports correction files, activates a station for forecasts, approves basins and models, and publishes.</li><li><b>Administrator</b>: can list users and their grants, revoke a grant, disable a user (a reason is required), end any open level correction, and withdraw a published forecast. Cannot grant access or create users, and cannot act on themselves, on another Administrator or on another tenant. Holds no station data rights and no forecast-approval rights. <span class="muted">In this concept the Administrator also runs the Nepal station setup steps and alert settings, shown as ticked in the matrix; that is an assumption to settle, not part of the list above.</span></li></ul></div>
         <div class="scroll"><table class="matrix"><thead><tr><th>Permission</th>${ROLES.map(r=>`<th>${r}</th>`).join('')}</tr></thead><tbody>${mrows}</tbody></table></div></div>
       <div class="panel panel-pad stack"><h2>How people sign in</h2>
         <div class="row"><span class="pill info">People</span><span>Username, password and a one-time code, held by SAPPHIRE Flow. An administrator creates the accounts. No external identity provider for now.</span></div>
@@ -1488,18 +1610,18 @@ function addPanel(){
 function shell(content){
   const needs=S.stations.filter(s=>!finished(s)&&!s.block).length;
   const pend=S.arts.filter(a=>a.status==='pending_approval').length;
-  const sel={station:'stations',review:'models'}[S.view]||S.view;
-  const nav=[['overview','Overview',''],['stations','Stations',needs],['models','Models',pend],['dq','Data quality',''],['alerts','Alerts · draft',''],['people','People & roles · draft','']]
+  const sel={station:S.stTools?'stations':'overview',review:'models'}[S.view]||S.view;
+  const nav=[['overview','Overview · morning check',''],['dq','Data quality',''],['models','Models',pend],['alerts','Alerts · draft','']].concat(S.stTools?[['stations','Station setup (minimum)',needs]]:[]).concat([['admin','Administration · proposed',''],['people','People & roles · draft','']])
     .map(([k,t,c])=>`<button data-act="nav" data-view="${k}" type="button"${sel===k?' aria-current="page"':''}>${t}${c!==''?`<span class="count num">${c}</span>`:''}</button>`).join('');
   return `<div class="shell"><aside class="side"><div class="brand"><i></i><div>SAPPHIRE Flow<small>Administration</small></div></div>
     <nav class="nav" aria-label="Main">${nav}</nav>
-    <div class="outside"><b>Not in this tool</b><br>Looking at forecasts is done in the SAPPHIRE flow map. It reads the forecast API.</div></aside>
-    <main class="main"><div class="topbar"><span class="muted">Nepal · evaluation environment</span>
+    <div class="outside"><b>Not in this tool</b><br>Looking at forecasts is done in the SAPPHIRE flow map. It reads the forecast API.<br><br>Full station management would be linked out to CHWRR's own data management system, not built here.</div></aside>
+    <main class="main"><div class="topbar"><div class="row"><span class="muted">Deployment: Nepal · evaluation environment</span><span class="muted">Station tools</span><div class="seg" role="group" aria-label="Station tools for this deployment"><button data-act="sttools" data-v="on" aria-pressed="${S.stTools}" type="button">On</button><button data-act="sttools" data-v="off" aria-pressed="${!S.stTools}" type="button">Off</button></div></div>
       <div class="who"><label for="role">Viewing as</label><select id="role" data-act="role">${['Administrator','Hydrologist','Lead hydrologist','Observer'].map(r=>`<option${r===S.role?' selected':''}>${r}</option>`).join('')}</select>
       <span class="avatar" aria-hidden="true">${S.role[0]}</span><button class="btn small" data-act="logout" type="button">Sign out</button></div></div>
       ${content}</main></div>`;
 }
-const VIEWS={overview,stations:stationsPage,station,models,review,dq,alerts,people};
+const VIEWS={overview,admin,stations:stationsPage,station,models,review,dq,alerts,people};
 function render(){ $('#app').innerHTML = S.view==='login'?login():shell(VIEWS[S.view]()); }
 
 /* ---------- actions ---------- */
@@ -1547,6 +1669,21 @@ document.addEventListener('click',e=>{
     case 'nav': go(el.dataset.view); break;
     case 'reset': S=initial(); location.hash='login'; render(); toast('Demo reset'); break;
     case 'filter': S.filter=el.dataset.f; render(); break;
+    case 'ovf': S.ovf=el.dataset.f; render(); break;
+    case 'ovsel': { S.ovSel=id; document.querySelectorAll('[data-ov]').forEach(n=>n.classList.toggle('focus',n.dataset.ov===id));
+      if(el.tagName.toLowerCase()==='g'){const r=document.querySelector('tr[data-ov="'+id+'"]'); if(r) r.scrollIntoView({block:'center',behavior:'smooth'});} break; }
+    case 'sttools': { S.stTools=el.dataset.v==='on'; if(!S.stTools&&S.view==='stations'){go('overview');} else render(); toast(S.stTools?'Station tools on for this deployment.':'Station tools off for this deployment. Nothing else changes.'); break; }
+    case 'adm-end': { const s=byId(id), o=s.of.find(x=>x.id===el.dataset.cid); if(!can('endany')){toast('Your role cannot do this.');break;}
+      o.to=TODAY; const what='Ended a level correction: '+s.name+', from '+fmtD(o.from); S.adm.push({t:stamp(),who:nameNow(),what,why:'Ended by an administrator; the record is kept'}); render(); toast(what+'. The record is kept (concept).'); break; }
+    case 'adm-wd-open': S.wd={id}; render(); break;
+    case 'adm-wd-cancel': S.wd=null; render(); break;
+    case 'adm-wd-do': { const why=($('#wdwhy')||{}).value||''; if(why.trim().length<8){toast('Please give a reason (a short sentence).');break;}
+      const p=S.pub.find(x=>x.id===S.wd.id); p.state='Withdrawn'; S.adm.push({t:stamp(),who:nameNow(),what:'Withdrew a published forecast: '+byId(p.st).name+', issued '+p.t,why:why.trim()}); S.wd=null; render(); toast('Forecast withdrawn. The flow map and API stop showing it (concept).'); break; }
+    case 'adm-rev': { const u=S.users.find(x=>x.id===id); u.st='Grant revoked'; S.adm.push({t:stamp(),who:nameNow(),what:'Revoked a grant: '+u.name+', '+u.role,why:''}); render(); toast('Grant revoked (concept).'); break; }
+    case 'adm-dis-open': S.dis={id}; render(); break;
+    case 'adm-dis-cancel': S.dis=null; render(); break;
+    case 'adm-dis-do': { const why=($('#diswhy')||{}).value||''; if(why.trim().length<8){toast('A reason is required (a short sentence).');break;}
+      const u=S.users.find(x=>x.id===S.dis.id); u.st='Disabled'; S.adm.push({t:stamp(),who:nameNow(),what:'Disabled a user: '+u.name,why:why.trim()}); S.dis=null; render(); toast(u.name+' disabled (concept).'); break; }
     case 'sview': S.sview=el.dataset.v; render(); break;
     case 'open': S.focus=id; S.tab=null; S.viewStep=null; S.pz=null; S.al=null; go('station'); break;
     case 'tab': S.tab=el.dataset.t; S.pz=null; S.al=null; render(); break;
@@ -1636,7 +1773,7 @@ document.addEventListener('click',e=>{
     case 'invite': S.users.push({id:'u'+(S.users.length+1),name:'New person (invited)',org:'NHS',role:'Observer',st:'Invited',last:'Never'}); render(); toast('Invitation sent (concept).'); break;
   }
 });
-document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr[data-act]')){e.preventDefault();e.target.click();} });
+document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr[data-act],g[data-act]')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));} });
 document.addEventListener('change',e=>{
   const el=e.target, a=el.dataset.act;
   if(a==='role'){S.role=el.value;render();toast('Now viewing as '+el.value+'.');}
@@ -1657,7 +1794,7 @@ document.addEventListener('input',e=>{
   if(el.dataset.mk&&(el.type==='date'||el.tagName==='TEXTAREA'))mkForm()[el.dataset.mk]=el.value;
   if(el.dataset.alf&&S.al)S.al.f[el.dataset.alf]=el.type==='checkbox'?el.checked:el.value;
 });
-const ROUTES=['login','overview','stations','station','models','review','dq','alerts','people'];
+const ROUTES=['login','overview','admin','stations','station','models','review','dq','alerts','people'];
 function go(v){S.view=v;S.excOpen=false;if(location.hash!=='#'+v)location.hash=v;render();window.scrollTo(0,0);}
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(ROUTES.includes(v)&&v!==S.view){S.view=v;render();}});
 {const v=location.hash.slice(1);if(ROUTES.includes(v))S.view=v;}
