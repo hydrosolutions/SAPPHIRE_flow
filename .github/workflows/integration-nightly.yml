@@ -29,7 +29,11 @@ env:
 
 jobs:
   integration-nightly:
-    runs-on: ubuntu-latest
+    # Pinned like the `unit` and `integration-shard` jobs in ci.yml: on the
+    # Ubuntu 26.04 image behind `ubuntu-latest` the apt install of
+    # libeccodes0 fails (libevent version conflict), which failed every
+    # nightly from 2026-12-10 before any test ran.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5  # postgis/postgis:16-3.4
