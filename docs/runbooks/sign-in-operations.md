@@ -275,6 +275,18 @@ the `prefect-worker-backup` container (the same Python module ran with the same 
 real OIDC sign-in and Keycloak, the IdP-side disable (section 6 step 7), the `--no-acl` REVOKE for old dumps,
 reopening sign-in.
 
+### 7c. Real-dump rehearsal of migrations 0112-0114 (2026-12-17)
+
+The Nepal staging nightly dump of 2026-12-17 (schema 0106, 4.7 GB) was restored with
+`--single-transaction --exit-on-error --no-owner --no-acl` (about 10 minutes) into a scratch PostGIS 16
+container on a laptop, then `alembic upgrade head` ran on it. Result: **pass, no errors**, version 0114.
+Run twice: without the scoped roles, and with `sapphire_worker`, `sapphire_api`, `sapphire_backup` and
+`sapphire_correction_writer` present (as on the real host); in the second run the worker had EXECUTE on
+`level_correction_validate` and PUBLIC did not. A downgrade to 0106 and a second upgrade also passed.
+The `--no-acl` trap does not arise for a dump at 0106: the functions are created by the migrations
+themselves. It only matters for a dump already at 0110-0112. Not checked: running `init`'s role bootstrap
+after the upgrade, and the real migration time on the server (the copy took about 80 s per upgrade here).
+
 ## 8. M5 activation checklist (staging host only, owner-triggered)
 
 Plan: sign-in M5 plus R5/R6. Not production (there is none). Marks: **OWNER** = only the owner or a
@@ -299,8 +311,8 @@ admin names, the sign-in host name, and who trusts the proxy certificate on staf
    copy. The restore-with-`--no-acl` trap: a dump taken at schema 0110-0112 and restored that way
    leaves default PUBLIC execute on the correction functions, which 0113 refuses. Before `init` on
    the copy, run the REVOKE/GRANT from cicd.md (database restore step 3, the paragraph starting
-   "A dump taken at schema 0110-0112"). The same applies to any real restore. This rehearsal has not
-   been done yet; record the result (pass or the error text, no data) in section 7 style. Do not
+   "A dump taken at schema 0110-0112"). The same applies to any real restore. This rehearsal was done
+   on 2026-12-17 (section 7c, pass). Repeat it only if the dump is newer than 0106. Do not
    continue on a failure.
 4. **OWNER: deploy the code** (normal deploy procedure, `docker compose ... up -d`, base stack, the
    host overlay already in use, NO new overlays yet). `init` applies 0112-0114. Check

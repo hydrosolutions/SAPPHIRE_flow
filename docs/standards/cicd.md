@@ -2093,7 +2093,7 @@ workers or consumer routes:
    validator needs this before 0113; revoking `level_correction_apply(float8,jsonb,timestamptz)`
    from PUBLIC as well is harmless and redundant (0114 converges it). The remaining
    grants come back with the bootstrap; a dump at 0113 or later needs nothing.
-   The real dump-copy rehearsal of this path is still to be done.
+   The real dump-copy rehearsal (a dump at 0106) passed on 2026-12-17: sign-in runbook section 7c.
    Downgrading below 0114 or 0113 is a separate, evidence-checked step:
    downgrade 0114 first. After a downgrade to 0113 with live corrections above
    1 m still present, new captures can store evidence that the 1 m clamp
