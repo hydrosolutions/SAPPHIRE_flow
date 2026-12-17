@@ -1,0 +1,2119 @@
+{
+  "components": {
+    "schemas": {
+      "EnsembleResponse": {
+        "properties": {
+          "forecast_horizon_steps": {
+            "title": "Forecast Horizon Steps",
+            "type": "integer"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "parameter": {
+            "title": "Parameter",
+            "type": "string"
+          },
+          "period_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPeriodPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "representation": {
+            "title": "Representation",
+            "type": "string"
+          },
+          "series": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "description": "Values keyed by member identifier or quantile level according to representation; each array aligns with valid_times.",
+            "title": "Series",
+            "type": "object"
+          },
+          "time_step_seconds": {
+            "description": "Forecast time step in seconds.",
+            "title": "Time Step Seconds",
+            "type": "integer"
+          },
+          "units": {
+            "description": "Unit for every series value, e.g. discharge m\u00b3/s.",
+            "title": "Units",
+            "type": "string"
+          },
+          "valid_times": {
+            "description": "Forecast validity times in the same order as every series array.",
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Valid Times",
+            "type": "array"
+          }
+        },
+        "required": [
+          "representation",
+          "parameter",
+          "units",
+          "forecast_horizon_steps",
+          "time_step_seconds",
+          "member_count",
+          "valid_times",
+          "series"
+        ],
+        "title": "EnsembleResponse",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Detail"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "ExceedanceProbabilityResponse": {
+        "properties": {
+          "lower": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lower"
+          },
+          "method": {
+            "$ref": "#/components/schemas/ProbabilityMethod"
+          },
+          "probability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probability"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "upper": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper"
+          }
+        },
+        "required": [
+          "probability",
+          "lower",
+          "upper",
+          "method",
+          "reason"
+        ],
+        "title": "ExceedanceProbabilityResponse",
+        "type": "object"
+      },
+      "ForecastDetail": {
+        "properties": {
+          "combination_strategy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Combination Strategy"
+          },
+          "created_at": {
+            "description": "Time this forecast record was created; not the forecast issue time.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ensemble": {
+            "$ref": "#/components/schemas/EnsembleResponse"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_quality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Assessment of model inputs; null means no recorded assessment. Separate from output QC.",
+            "title": "Input Quality"
+          },
+          "input_quality_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded input assessments. category distinguishes observation from forcing; detail explains missing observations, estimated weather inputs or other degradation. Null means unknown, unlike an assessed empty list.",
+            "title": "Input Quality Flags"
+          },
+          "issued_at": {
+            "description": "Forecast issue time, distinct from storage time and the weather source run.",
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_display_name": {
+            "description": "Registered full display name; falls back to model_id.",
+            "title": "Model Display Name",
+            "type": "string"
+          },
+          "model_display_name_short": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional compact label; not a unique identifier.",
+            "title": "Model Display Name Short"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_tier": {
+            "title": "Model Tier",
+            "type": "string"
+          },
+          "nwp_cycle_reference_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reference time of the NWP run; may differ from issued_at.",
+            "title": "Nwp Cycle Reference Time"
+          },
+          "nwp_cycle_source": {
+            "title": "Nwp Cycle Source",
+            "type": "string"
+          },
+          "observation_staleness_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Staleness Hours"
+          },
+          "parameter": {
+            "title": "Parameter",
+            "type": "string"
+          },
+          "period_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPeriodPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "qc_flags": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/QcFlagResponse"
+            },
+            "title": "Qc Flags",
+            "type": "array"
+          },
+          "qc_status": {
+            "description": "Quality-control state of the forecast output, separate from input quality.",
+            "enum": [
+              "raw",
+              "qc_passed",
+              "qc_suspect",
+              "qc_failed",
+              "missing",
+              "qc_unchecked"
+            ],
+            "title": "Qc Status",
+            "type": "string"
+          },
+          "representation": {
+            "title": "Representation",
+            "type": "string"
+          },
+          "source_model_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Model Ids"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "threshold_probabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastProbabilitiesResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-time exceedance probabilities for this exact forecast; no window-event probability or alert decision."
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "warm_up_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warm Up Source"
+          },
+          "weather_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeatherUseResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Persisted weather-source and freshness facts used for this forecast; null means unknown, not current."
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "model_id",
+          "model_tier",
+          "issued_at",
+          "parameter",
+          "representation",
+          "status",
+          "qc_status",
+          "nwp_cycle_source",
+          "created_at",
+          "version",
+          "updated_at",
+          "ensemble"
+        ],
+        "title": "ForecastDetail",
+        "type": "object"
+      },
+      "ForecastPeriodPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregation": {
+            "enum": [
+              "sum",
+              "mean",
+              "max"
+            ],
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "start",
+              "end"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "origin_seconds": {
+            "minimum": 0.0,
+            "title": "Origin Seconds",
+            "type": "integer"
+          },
+          "step_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Step Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_seconds",
+          "origin_seconds",
+          "label",
+          "aggregation"
+        ],
+        "title": "ForecastPeriodPayload",
+        "type": "object"
+      },
+      "ForecastProbabilitiesResponse": {
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "partial",
+              "unavailable",
+              "thresholds_not_configured"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "kind": {
+            "const": "operational",
+            "default": "operational",
+            "title": "Kind",
+            "type": "string"
+          },
+          "period_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPeriodPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastProbabilityPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "probability_definition": {
+            "default": "P(stored forecast value > threshold), without tolerance or rounding. Per valid time; the forecast identity, issue time, and QC status are those of the parent forecast. Quantile tails have bounds, not invented point probabilities. Members use empirical frequencies. Exceedance of an aggregated value is not the probability of a peak anywhere in its period. Unknown temporal support implies no aggregation.",
+            "title": "Probability Definition",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "temporal_support": {
+            "enum": [
+              "declared_period",
+              "unknown"
+            ],
+            "title": "Temporal Support",
+            "type": "string"
+          },
+          "threshold_basis": {
+            "default": "Current stored discharge thresholds in m3/s; updated_at is snapshot metadata, not a historical effective date.",
+            "title": "Threshold Basis",
+            "type": "string"
+          },
+          "thresholds": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewThresholdResponse"
+            },
+            "title": "Thresholds",
+            "type": "array"
+          },
+          "window_event_probability": {
+            "const": "unsupported",
+            "default": "unsupported",
+            "title": "Window Event Probability",
+            "type": "string"
+          }
+        },
+        "required": [
+          "availability",
+          "reason",
+          "temporal_support",
+          "period_definition",
+          "thresholds",
+          "points"
+        ],
+        "title": "ForecastProbabilitiesResponse",
+        "type": "object"
+      },
+      "ForecastProbabilityPoint": {
+        "properties": {
+          "support_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support End"
+          },
+          "support_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Start"
+          },
+          "threshold_probabilities": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExceedanceProbabilityResponse"
+            },
+            "title": "Threshold Probabilities",
+            "type": "object"
+          },
+          "valid_time": {
+            "format": "date-time",
+            "title": "Valid Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "valid_time",
+          "support_start",
+          "support_end",
+          "threshold_probabilities"
+        ],
+        "title": "ForecastProbabilityPoint",
+        "type": "object"
+      },
+      "ForecastSummary": {
+        "properties": {
+          "created_at": {
+            "description": "Time this forecast record was created; not the forecast issue time.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_quality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Assessment of model inputs; null means no recorded assessment. Separate from output QC.",
+            "title": "Input Quality"
+          },
+          "input_quality_flags": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recorded input assessments. category distinguishes observation from forcing; detail explains missing observations, estimated weather inputs or other degradation. Null means unknown, unlike an assessed empty list.",
+            "title": "Input Quality Flags"
+          },
+          "issued_at": {
+            "description": "Forecast issue time, distinct from storage time and the weather source run.",
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "model_display_name": {
+            "description": "Registered full display name; falls back to model_id.",
+            "title": "Model Display Name",
+            "type": "string"
+          },
+          "model_display_name_short": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional compact label; not a unique identifier.",
+            "title": "Model Display Name Short"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_tier": {
+            "title": "Model Tier",
+            "type": "string"
+          },
+          "nwp_cycle_source": {
+            "title": "Nwp Cycle Source",
+            "type": "string"
+          },
+          "parameter": {
+            "title": "Parameter",
+            "type": "string"
+          },
+          "period_definition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPeriodPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "qc_flags": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/QcFlagResponse"
+            },
+            "title": "Qc Flags",
+            "type": "array"
+          },
+          "qc_status": {
+            "description": "Quality-control state of the forecast output, separate from input quality.",
+            "enum": [
+              "raw",
+              "qc_passed",
+              "qc_suspect",
+              "qc_failed",
+              "missing",
+              "qc_unchecked"
+            ],
+            "title": "Qc Status",
+            "type": "string"
+          },
+          "representation": {
+            "title": "Representation",
+            "type": "string"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "model_id",
+          "model_tier",
+          "issued_at",
+          "parameter",
+          "representation",
+          "status",
+          "qc_status",
+          "nwp_cycle_source",
+          "created_at"
+        ],
+        "title": "ForecastSummary",
+        "type": "object"
+      },
+      "GeoCoordResponse": {
+        "properties": {
+          "altitude_masl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Altitude Masl"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lon",
+          "lat"
+        ],
+        "title": "GeoCoordResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LatestObservationsResponse": {
+        "properties": {
+          "generated_at": {
+            "description": "Response generation time; derive observation age from each sample timestamp.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LatestStationObservationResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum records requested for this page.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching records skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "parameter": {
+            "enum": [
+              "discharge",
+              "water_level"
+            ],
+            "title": "Parameter",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ObservationSource"
+          },
+          "total": {
+            "description": "Number of matching records across all pages, within the caller's scope.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "window_start": {
+            "description": "Inclusive start of the latest-observation search window.",
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "parameter",
+          "source",
+          "window_start",
+          "generated_at"
+        ],
+        "title": "LatestObservationsResponse",
+        "type": "object"
+      },
+      "LatestStationObservationResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "measured_parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Measured Parameters",
+            "type": "array"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest visible record in the requested window, or null if none. A record may itself have a null value."
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "code",
+          "network",
+          "measured_parameters",
+          "observation"
+        ],
+        "title": "LatestStationObservationResponse",
+        "type": "object"
+      },
+      "ObservationResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parameter": {
+            "title": "Parameter",
+            "type": "string"
+          },
+          "qc_flags": {
+            "items": {
+              "$ref": "#/components/schemas/QcFlagResponse"
+            },
+            "title": "Qc Flags",
+            "type": "array"
+          },
+          "qc_rule_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored QC code-generation marker, not a rule-set version; null when not recorded.",
+            "title": "Qc Rule Version"
+          },
+          "qc_status": {
+            "description": "Quality-control state of this record. raw and qc_unchecked are not a pass.",
+            "enum": [
+              "raw",
+              "qc_passed",
+              "qc_suspect",
+              "qc_failed",
+              "missing",
+              "qc_unchecked"
+            ],
+            "title": "Qc Status",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "description": "Observation time, including UTC offset; not ingestion time.",
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stored observation value; null is missing, never zero. Discharge uses m\u00b3/s and water level uses m; consult station datum metadata for its reference.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "timestamp",
+          "parameter",
+          "source",
+          "qc_status",
+          "qc_flags"
+        ],
+        "title": "ObservationResponse",
+        "type": "object"
+      },
+      "ObservationSource": {
+        "enum": [
+          "measured",
+          "rating_curve_derived",
+          "component_derived",
+          "manual_import"
+        ],
+        "title": "ObservationSource",
+        "type": "string"
+      },
+      "PaginatedResponse_ForecastSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum records requested for this page.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching records skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of matching records across all pages, within the caller's scope.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "PaginatedResponse[ForecastSummary]",
+        "type": "object"
+      },
+      "PaginatedResponse_StationSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StationSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum records requested for this page.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching records skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of matching records across all pages, within the caller's scope.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "PaginatedResponse[StationSummary]",
+        "type": "object"
+      },
+      "ProbabilityMethod": {
+        "enum": [
+          "empirical_members",
+          "piecewise_linear_quantile_cdf",
+          "quantile_bounds",
+          "unavailable"
+        ],
+        "title": "ProbabilityMethod",
+        "type": "string"
+      },
+      "QcFlagResponse": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "rule_version": {
+            "title": "Rule Version",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "qc_passed",
+              "qc_suspect",
+              "qc_failed",
+              "qc_unchecked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_version",
+          "status"
+        ],
+        "title": "QcFlagResponse",
+        "type": "object"
+      },
+      "ReviewThresholdResponse": {
+        "properties": {
+          "danger_level": {
+            "title": "Danger Level",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "parameter": {
+            "const": "discharge",
+            "title": "Parameter",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ThresholdSource"
+          },
+          "units": {
+            "const": "m3/s",
+            "title": "Units",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "danger_level",
+          "value",
+          "source",
+          "updated_at",
+          "parameter",
+          "units"
+        ],
+        "title": "ReviewThresholdResponse",
+        "type": "object"
+      },
+      "StationSummary": {
+        "properties": {
+          "code": {
+            "description": "Provider station code for display and lookup, not an API path identifier.",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "Station UUID used in API paths; distinct from the provider station code.",
+            "title": "Id",
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/GeoCoordResponse"
+          },
+          "measured_parameters": {
+            "description": "Parameters configured for this station; does not prove recent data availability.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Measured Parameters",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "network": {
+            "title": "Network",
+            "type": "string"
+          },
+          "ownership": {
+            "title": "Ownership",
+            "type": "string"
+          },
+          "station_kind": {
+            "title": "Station Kind",
+            "type": "string"
+          },
+          "station_status": {
+            "description": "Configured lifecycle status, not evidence of recent observations or forecasts.",
+            "title": "Station Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "location",
+          "station_kind",
+          "station_status",
+          "network",
+          "ownership",
+          "measured_parameters"
+        ],
+        "title": "StationSummary",
+        "type": "object"
+      },
+      "ThresholdSource": {
+        "enum": [
+          "authority",
+          "inferred"
+        ],
+        "title": "ThresholdSource",
+        "type": "string"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WeatherLegResponse": {
+        "properties": {
+          "freshness": {
+            "enum": [
+              "current",
+              "stale",
+              "unused",
+              "unknown"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/WeatherLegUseResponse"
+            },
+            "title": "Uses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "freshness",
+          "uses"
+        ],
+        "title": "WeatherLegResponse",
+        "type": "object"
+      },
+      "WeatherLegUseResponse": {
+        "properties": {
+          "age_at_use_seconds": {
+            "description": "Seconds between retrieval/validation and use by the forecast, not age at this API request.",
+            "minimum": 0.0,
+            "title": "Age At Use Seconds",
+            "type": "number"
+          },
+          "failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure At"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "freshness": {
+            "enum": [
+              "current",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "retrieved_at": {
+            "description": "Time the retained weather input was retrieved or validated.",
+            "format": "date-time",
+            "title": "Retrieved At",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/WeatherSourceRunResponse"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "freshness",
+          "failure_code",
+          "failure_at",
+          "snapshot_id",
+          "snapshot_sha256",
+          "retrieved_at",
+          "age_at_use_seconds",
+          "sources"
+        ],
+        "title": "WeatherLegUseResponse",
+        "type": "object"
+      },
+      "WeatherSourceRunResponse": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_run": {
+            "description": "Weather source run/reference time, not forecast issue or retrieval time.",
+            "format": "date-time",
+            "title": "Source Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "source_run"
+        ],
+        "title": "WeatherSourceRunResponse",
+        "type": "object"
+      },
+      "WeatherUseResponse": {
+        "properties": {
+          "future": {
+            "$ref": "#/components/schemas/WeatherLegResponse"
+          },
+          "issue_time": {
+            "format": "date-time",
+            "title": "Issue Time",
+            "type": "string"
+          },
+          "past": {
+            "$ref": "#/components/schemas/WeatherLegResponse"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "station_id",
+          "issue_time",
+          "past",
+          "future"
+        ],
+        "title": "WeatherUseResponse",
+        "type": "object"
+      },
+      "WithdrawnForecast": {
+        "properties": {
+          "forecast_id": {
+            "title": "Forecast Id",
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "parameter": {
+            "title": "Parameter",
+            "type": "string"
+          },
+          "station_id": {
+            "title": "Station Id",
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "format": "date-time",
+            "title": "Withdrawn At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "forecast_id",
+          "station_id",
+          "parameter",
+          "issued_at",
+          "withdrawn_at"
+        ],
+        "title": "WithdrawnForecast",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Read-only routes for stations, forecasts and observations. Requests authenticate with a personal API key sent as a bearer token. The base URL is supplied by the administrator of a deployment.",
+    "title": "SAPPHIRE Flow REST API: read routes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/forecasts/{forecast_id}": {
+      "get": {
+        "description": "One forecast with its ensemble or quantiles, input quality and output QC.",
+        "operationId": "get_forecast_api_v1_forecasts__forecast_id__get",
+        "parameters": [
+          {
+            "description": "Forecast UUID returned by a list or overview; preserve its data-use category.",
+            "in": "path",
+            "name": "forecast_id",
+            "required": true,
+            "schema": {
+              "title": "Forecast Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Your key is not permitted to read this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown or out-of-scope station/forecast \u2014 the same body either way (never reveals which)."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawnForecast"
+                }
+              }
+            },
+            "description": "The forecast was withdrawn; the body identifies it."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sanitized internal error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Required data is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get forecast details",
+        "tags": [
+          "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/observations/latest": {
+      "get": {
+        "description": "The latest visible observation of the requested parameter at each station in scope, within an inclusive window ending at generated_at. A station without a reading has a null observation. Latest does not imply quality-checked or recent.",
+        "operationId": "list_latest_observations_api_v1_observations_latest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "parameter",
+            "required": true,
+            "schema": {
+              "enum": [
+                "discharge",
+                "water_level"
+              ],
+              "title": "Parameter",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "observation_hours",
+            "required": false,
+            "schema": {
+              "default": 168,
+              "maximum": 720,
+              "minimum": 1,
+              "title": "Observation Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LatestObservationsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Latest observations unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get latest observations",
+        "tags": [
+          "Observations"
+        ]
+      }
+    },
+    "/api/v1/stations": {
+      "get": {
+        "description": "List stations within your access scope, with their configured lifecycle status. Use the returned UUID in paths; code is the provider's display identifier.",
+        "operationId": "list_stations_api_v1_stations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Filter configured station lifecycle status, not sensor or forecast freshness.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_StationSummary_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed query value or station_id (error envelope: {\"error\": <message>, \"detail\": null})."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sanitized internal error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Required data is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List stations",
+        "tags": [
+          "Stations"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/forecasts": {
+      "get": {
+        "description": "Forecast summaries for one station, newest first. The default window is the preceding seven days of issue time; start is inclusive and end exclusive.",
+        "operationId": "list_forecasts_api_v1_stations__station_id__forecasts_get",
+        "parameters": [
+          {
+            "description": "Station UUID returned by the station list, not the provider code.",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parameter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Parameter"
+            }
+          },
+          {
+            "description": "Inclusive start of the forecast issue-time window. Include Z or a UTC offset.",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "description": "Exclusive end of the forecast issue-time window. Include Z or a UTC offset.",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_ForecastSummary_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed query value or station_id (error envelope: {\"error\": <message>, \"detail\": null})."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Your key is not permitted to read this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown or out-of-scope station/forecast \u2014 the same body either way (never reveals which)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Sanitized internal error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Required data is unavailable."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List station forecasts",
+        "tags": [
+          "Forecasts"
+        ]
+      }
+    },
+    "/api/v1/stations/{station_id}/observations": {
+      "get": {
+        "description": "Stored observations for one station and parameter at native timestamps, with QC status and typed QC flags. start and end are required; end is exclusive. An empty array means no visible matching observations.",
+        "operationId": "list_observations_api_v1_stations__station_id__observations_get",
+        "parameters": [
+          {
+            "description": "Station UUID returned by the station list, not the provider code.",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "title": "Station Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parameter",
+            "required": true,
+            "schema": {
+              "title": "Parameter",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive start of the observation-time window. Include Z or a UTC offset.",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive end of the observation-time window. Include Z or a UTC offset.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "qc_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Qc Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ObservationResponse"
+                  },
+                  "title": "Response List Observations Api V1 Stations  Station Id  Observations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed query value or station_id (error envelope: {\"error\": <message>, \"detail\": null})."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid access token."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown or out-of-scope station/forecast \u2014 the same body either way (never reveals which)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get station observations",
+        "tags": [
+          "Observations"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ]
+}
