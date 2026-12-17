@@ -350,7 +350,7 @@ function seedAlign(o){
   function mk0(){const s=by('NP-0101');return {pts:40,lo:0.25,hi:Math.round((1.5+Math.log10(s.area)*1.6)*10)/10,interp:'log-linear'};}
   by('NP-0101').of=[
     {id:'o1',state:'estimated',conf:null,rtv:1,method:'constant',c0:-3.1,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'Prakash Thapa',sdate:'2026-01-14',from:'2026-01-15',to:'2026-08-31',why:'Gauge zero moved by about 3 m after the flood; confirmed by the levelling survey.',who:'Prakash Thapa',when:'20 Jan 2026'},
-    {id:'o2',state:'estimated',conf:null,rtv:2,method:'constant',c0:-1.25,k:0,h0:3.2,lo:0.5,hi:6.0,n:0,basis:'est',from:'2026-09-12',to:null,why:'Automatic gauge reads 1.25 m below the manual gauge, compared by hand on 12 Sep (the readings are not imported here).',who:'Prakash Thapa',when:'14 Sep 2026'}];
+    {id:'o2',state:'estimated',conf:null,rtv:2,method:'constant',c0:-1.25,k:0,h0:3.2,lo:0.5,hi:6.0,n:0,basis:'est',from:'2026-09-12',to:null,why:'Automatic gauge read 1.25 m below the manual gauge when compared on 12 Sep. Paired readings since then agree within about 0.02 m.',who:'Prakash Thapa',when:'14 Sep 2026'}];
   by('NP-0107').of=[
     {id:'o1',state:'confirmed',conf:{who:'Sita Gurung',role:'Lead hydrologist',when:'2 Jun 2026'},rtv:null,method:'constant',c0:0.05,k:0,h0:2.1,lo:1.1,hi:3.0,n:9,basis:'est',from:'2026-06-01',to:'2026-09-30',why:'Sensor swapped; compared with manual staff-gauge readings.',who:'Sita Gurung',when:'2 Jun 2026'},
     {id:'o2',state:'estimated',conf:null,rtv:1,method:'constant',c0:0.03,k:0,h0:2.1,lo:1.0,hi:3.3,n:13,basis:'est',from:'2026-10-01',to:null,why:'Second comparison after the monsoon: automatic readings sit about 3 cm below the manual gauge.',who:'Sita Gurung',when:'4 Oct 2026'}];
@@ -390,11 +390,11 @@ function initial0(){
       {id:'a-v5',v:'v5',model:'cmal_small',status:'training',src:'Fine-tuned here (donor v3)',trained:'–',period:'Fitting 2010 – 2018, evaluation 2019 – 2020',sha:'pending',prov:'Known',lineage:'Warm start from v3, LoRA rank 16',decision:'Training started 27 Nov 2026 · L. Meier',reason:'',note:'Fitting is running. The active version keeps forecasting.'}
     ],
     stations:[
-      st('NP-0101','Station A','River 1',4110,IDX.approve,{lon:85.17,lat:28.00,datum:560,last:'Model assigned 25 Nov',fallback:true,
+      st('NP-0101','Station A','River 1',4110,N,{lon:85.17,lat:28.00,datum:560,last:'Went live 24 Nov',fallback:true,
         A:{kge:.78,nse:.74,bias:3,cov:96},B:{kge:.81,nse:.77,bias:2,cov:96},thr:[420,680]}),
-      st('NP-0102','Station B','River 2',3830,IDX.approve,{lon:84.82,lat:28.05,datum:470,last:'Model assigned 25 Nov',fallback:true,
+      st('NP-0102','Station B','River 2',3830,N,{lon:84.82,lat:28.05,datum:470,last:'Went live 24 Nov',fallback:true,
         A:{kge:.71,nse:.69,bias:-6,cov:94},B:{kge:.76,nse:.73,bias:-4,cov:94},thr:[390,640]}),
-      st('NP-0103','Station C','River 3',3190,IDX.approve,{lon:84.42,lat:28.27,datum:840,last:'Model assigned 26 Nov',
+      st('NP-0103','Station C','River 3',3190,N,{lon:84.42,lat:28.27,datum:840,last:'Went live 26 Nov',
         A:{kge:.41,nse:.38,bias:18,cov:88},B:{kge:.52,nse:.49,bias:11,cov:88},thr:[360,600]}),
       st('NP-0104','Station D','River 4',31100,IDX.ready,{lon:84.43,lat:27.72,datum:165,dhmMissing:true,last:'Readiness report 26 Nov',
         block:{type:'held',who:'CHWRR',text:'Datum, rating curve and discharge series are missing. The data request to CHWRR is open.'},thr:[4800,7200]}),
@@ -405,7 +405,7 @@ function initial0(){
       st('NP-0107','Station G','River 7',150,N,{lon:85.43,lat:27.77,datum:1490,last:'Went live 14 Nov',fallback:true,A:{kge:.69,nse:.66,bias:2,cov:97},thr:[180,320]}),
       st('NP-0108','Station H','River 8',42890,N,{lon:81.28,lat:28.64,datum:225,last:'Retired 20 Nov',fallback:true,poll:'paused',fc:'paused',
         pz:{poll:{who:'Lukas Meier',when:'20 Nov 2026',days:8,why:'Gauge relocated; rating curve outdated.'},fc:{who:'Lukas Meier',when:'20 Nov 2026',days:8,why:'Gauge relocated; rating curve outdated.'}},A:{kge:.73,nse:.70,bias:-2,cov:93},thr:[5200,8100]}),
-      st('NP-0109','Station I','River 9',2850,IDX.model,{lon:86.17,lat:27.63,datum:760,last:'Readiness report 25 Nov',thr:[300,520]}),
+      st('NP-0109','Station I','River 9',2850,IDX.approve,{lon:86.17,lat:27.63,datum:760,last:'Model assigned 26 Nov',A:{kge:.41,nse:.38,bias:18,cov:88},B:{kge:.52,nse:.49,bias:11,cov:88},thr:[300,520]}),
       st('NP-0110','Station J','River 10',1170,IDX.basin_approve,{lon:86.05,lat:27.38,datum:610,last:'Package attached 26 Nov',thr:[110,190]}),
       st('NP-0111','Station K','River 11',4530,IDX.basin_approve,{lon:85.86,lat:27.57,datum:790,last:'Package attached 26 Nov',thr:[260,430]}),
       st('NP-0112','Station L','River 12',2110,IDX.gw_confirm,{lon:85.90,lat:27.79,datum:850,last:'Basins registered 26 Nov',thr:[210,350]}),
@@ -805,7 +805,7 @@ function stationsPage(){
   const chips=Object.keys(pred).map(k=>`<button class="chip" data-act="filter" data-f="${k}" aria-pressed="${S.filter===k}" type="button">${label[k]}<b class="num">${S.stations.filter(pred[k]).length}</b></button>`).join('');
   const list=S.stations.filter(pred[S.filter]);
   const stateCell=(s,w)=>!finished(s)?'<span class="muted">–</span>':s[w]==='on'?`<span class="pill ok">${w==='poll'?'Collecting':'Forecasting'}</span>`:`<span class="pill warn">Paused</span>`;
-  const lastR=(s)=>!finished(s)?'–':s.poll==='on'?'Today 06:10':'Stopped '+s.pz.poll.when;
+  const lastR=(s)=>!finished(s)?'–':s.poll==='on'?'Today 05:50':'Stopped '+s.pz.poll.when;
   const lastF=(s)=>!finished(s)?'–':s.fc==='on'?'Today 06:00 cycle':'Stopped '+s.pz.fc.when;
   const ops=`<thead><tr><th>Station</th><th>State</th><th>Observations</th><th>Forecasts</th><th>Model</th><th>Last reading</th><th>Last forecast</th><th>Waiting on</th></tr></thead><tbody>${list.map(s=>`<tr data-act="open" data-id="${s.id}" tabindex="0" aria-label="Open ${esc(s.name)}">
     <td class="sname"><b>${esc(s.name)}</b><span class="muted">${esc(s.river)} · <span class="mono">${s.id}</span></span></td>
@@ -824,7 +824,7 @@ function stationsPage(){
       'The Gateway developer knows a new batch is coming'].map((t,i)=>`<li><input type="checkbox" id="nb${i}" aria-label="${esc(t)}"><label for="nb${i}">${esc(t)}</label></li>`).join('')}</ul>
     <div class="row"><button class="btn primary" data-act="newbatch-go" type="button"${dis(can('onboard'))}>Create batch and begin</button><button class="btn" data-act="newbatch" type="button">Cancel</button></div></div>`:'';
   return `<div class="page-head"><div><div class="eyebrow">Forecasting · Station setup</div><h1>Bring stations into forecasting</h1>
-    <p class="muted">The setup journey of every station, from the first basin to going live, and on to pausing or retiring it. Checks that are operational hydrology (alignment, rating table, level corrections) are steps marked "Done in Operational hydrology", with a link to that screen.</p></div>
+    <p class="muted">The setup journey of every station, from the first basin to going live, and on to pausing or retiring it. ${S.hyd?'Checks that are operational hydrology (alignment, rating table, level corrections) are steps marked "Done in Operational hydrology", with a link to that screen.':'Checks that are operational hydrology, such as alignment and the rating table, are done outside this dashboard for this deployment and only recorded here.'}</p></div>
     <button class="btn primary" data-act="newbatch" type="button"${dis(can('onboard'))}>Add stations</button></div>
     <div class="stack">${onbQueue()}${batch}<div class="row between"><div class="chips" style="margin:0">${chips}</div>
       <div class="seg" role="group" aria-label="View"><button data-act="sview" data-v="ops" aria-pressed="${S.sview==='ops'}" type="button">Operations</button><button data-act="sview" data-v="journey" aria-pressed="${S.sview==='journey'}" type="button">Setup journey</button></div></div>
@@ -901,7 +901,7 @@ function overviewTab(s){
       <hr><div class="row between"><span class="muted">${bothPaused(s)?'This station is retired. Everything is kept.':'Stop everything for this station, reversibly.'}</span>
       ${bothPaused(s)?`<button class="btn" data-act="pz-open" data-id="${s.id}" data-what="both" data-mode="resume" type="button"${dis(can('approve'))}>Reactivate…</button>`
         :`<button class="btn danger" data-act="pz-open" data-id="${s.id}" data-what="both" data-mode="pause" type="button"${dis(can('onboard'))}>Retire station…</button>`}</div></div></div>
-    <div class="stack"><div class="panel panel-pad stack"><h2>At a glance</h2><dl class="kv"><dt>Last reading</dt><dd>${s.poll==='on'?'Today 06:10':'Stopped '+esc(s.pz.poll.when)}</dd><dt>Last forecast</dt><dd>${s.fc==='on'?'Today 06:00 cycle':'Stopped '+esc(s.pz.fc.when)}</dd>
+    <div class="stack"><div class="panel panel-pad stack"><h2>At a glance</h2><dl class="kv"><dt>Last reading</dt><dd>${s.poll==='on'?'Today 05:50':'Stopped '+esc(s.pz.poll.when)}</dd><dt>Last forecast</dt><dd>${s.fc==='on'?'Today 06:00 cycle':'Stopped '+esc(s.pz.fc.when)}</dd>
       <dt>Active model</dt><dd>${esc(modelLabel(s))}</dd><dt>Fallback model</dt><dd>${s.fallback?'linreg (priority 2)':'none'}</dd><dt>Gauge datum</dt><dd class="num">${s.datum} m a.s.l.</dd><dt>Rating table</dt><dd>${curRt(s)?'v'+curRt(s).v+' since '+fmtD(curRt(s).from):'none yet'}</dd><dt>Level correction</dt><dd class="num">${curOf(s).length?curOf(s).map(p=>sgn(p.c0)+' m'+(p.k?' + tilt':'')).join(', ')+(S.hyd?' · <button class="btn small" data-act="tab" data-t="align" type="button">View</button>':''):'none'}</dd><dt>Skill on past data (KGE)</dt><dd class="num">${m?fmt(m.kge):'–'}</dd></dl></div>
       <div class="panel panel-pad stack"><h2>Pause or retire?</h2><ul class="list"><li><b>Pause polling</b> when the data source is the problem and forecasts should carry on.</li><li><b>Pause forecasts</b> when the forecasts are doubtful but readings are still good.</li><li><b>Retire</b> pauses both, for a station you stop using.</li></ul></div></div></div>`;
 }
@@ -912,8 +912,8 @@ const dayBefore=(iso)=>{const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()-
 const daysBetween=(a,b)=>Math.max(0,Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/864e5))+1;
 const isoOf=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const shortD=(ms)=>new Date(ms).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
-const ALCASE={'NP-0114':'const','NP-0107':'slope'};
-const ALDIFF={const:()=>-.18,slope:(h)=>-.03+.08*(h-2.1),none:()=>0};
+const ALCASE={'NP-0114':'resid0','NP-0101':'resid','NP-0107':'slope'};
+const ALDIFF={const:()=>-.18,resid:()=>-.02,resid0:()=>0,slope:(h)=>-.03+.08*(h-2.1),none:()=>0};
 const ALMETH={constant:'Constant',linear:'Linear'};
 const ALPROOF={'NP-0107':0.04};
 const ALP={};
@@ -921,15 +921,15 @@ function alPairs(s){
   if(ALP[s.id]) return ALP[s.id];
   const kind=ALCASE[s.id]||'none', P={kind,pairs:[],dropped:[],last:null};
   if(kind!=='none'){
-    const r=rng(+s.id.slice(3)*31+7), n=kind==='const'?14:22, end=kind==='const'?'2026-12-06':'2026-11-05', step=kind==='const'?1.5:2;
+    const r=rng(+s.id.slice(3)*31+7), n=kind==='slope'?22:14, end=kind==='slope'?'2026-11-05':'2026-12-06', step=kind==='slope'?2:1.5;
     for(let i=0;i<n;i++){
       const d=new Date(end+'T00:00:00'); d.setDate(d.getDate()-Math.round((n-1-i)*step));
-      const h=kind==='const'?2.25+.65*Math.sin(i/2.1)+(r()-.5)*.3:2.1+1.15*Math.sin(i/3.3)+(r()-.5)*.3;
-      const diff=ALDIFF[kind](h)+(r()-.5)*(kind==='const'?.04:.03);
+      const h=kind!=='slope'?2.25+.65*Math.sin(i/2.1)+(r()-.5)*.3:2.1+1.15*Math.sin(i/3.3)+(r()-.5)*.3;
+      const diff=ALDIFF[kind](h)+(r()-.5)*(kind!=='slope'?.04:.03);
       P.pairs.push({d:isoOf(d),h:+h.toFixed(2),m:+(h-diff).toFixed(2)});
     }
     P.last=end;
-    P.dropped=kind==='const'?[{d:'2026-11-27',why:'automatic stage changing 0.09 m per hour'}]:[{d:'2026-10-08',why:'automatic stage changing 0.07 m per hour'},{d:'2026-10-21',why:'no automatic reading within ±30 min'}];
+    P.dropped=kind!=='slope'?[{d:'2026-11-27',why:'automatic stage changing 0.09 m per hour'}]:[{d:'2026-10-08',why:'automatic stage changing 0.07 m per hour'},{d:'2026-10-21',why:'no automatic reading within ±30 min'}];
   }
   return ALP[s.id]=P;
 }
@@ -1220,13 +1220,13 @@ function lcSteps(s){
   const s3=`${rows?`<div class="scroll"><table><thead><tr><th>Valid</th><th class="r">Shift</th><th>State</th><th>Why, who</th><th>Rating table</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="callout info">No correction recorded. Automatic readings are used as they arrive.</div>'}
     ${reasons.map(r=>`<span class="muted">${esc(r)}</span>`).join('')}
     <span class="muted">Raw readings are always kept. A correction is never edited: End it (the undo; it stays in the history) or Replace it (end and add in one save). Published data and forecasts already issued are not rewritten. <button class="btn link" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Rating tables</button></span>`;
-  const s4=`<div class="callout warn"><b>Demonstration only.</b> This switch is planned (M6b) and cannot be used yet.</div><div class="row between"><span>Forecasts use corrected data: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small" data-act="corr-on" type="button"${lcDis('use')}>${s.corrOn?'Switch off for forecasts':'Use corrected data in forecasts'}</button></div>
+  const s4=`<div class="callout warn"><b>Demonstration only.</b> This switch is planned and cannot be used yet.</div><div class="row between"><span>Forecasts use corrected data: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small" data-act="corr-on" type="button"${lcDis('use')}>${s.corrOn?'Switch off for forecasts':'Use corrected data in forecasts'}</button></div>
     <span class="muted">This changes the water level the forecast model receives, from now on. It does not change raw readings, published data or forecasts already issued. Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span>
-    <div class="field" style="max-width:360px"><label for="trainsrc">Training source for this station <span class="tag warn">Planned (M6c), needs owner decision</span></label><select id="trainsrc" disabled title="Not available yet"><option>Manual-converted discharge</option></select></div>`;
+    <div class="field" style="max-width:360px"><label for="trainsrc">Training source for this station <span class="tag warn">Planned, needs an owner decision</span></label><select id="trainsrc" disabled title="Not available yet"><option>Manual-converted discharge</option></select></div>`;
   return step(1,'Compare automatic and manual gauge',lcSum1(s),built,lcCompare(s),form?'':`<span><button class="btn small primary" data-act="al-open" data-kind="offset" type="button"${lcDis('add')}>${alPairs(s).pairs.length?'Add a correction from this comparison':'Add a correction by hand'}</button></span>`)
     +step(2,'Add or replace a correction',form?(S.al.preview?'Preview shown, nothing saved yet.':'Form open, nothing saved yet.'):'Nothing in progress.',built,(form?alForm(s):'<span class="muted">Start from step 1, or replace a correction in step 3. You will see a preview before anything is saved.</span>')+lcNote('add')+'<span class="muted">Saving is off until sign-in is switched on.</span>')
     +step(3,'In force now, and history',inF.length+' in force'+(inF.length?' ('+[...new Set(inF.map(p=>p.state))].join(', ')+')':'')+', '+ended+' ended.',built+'<span class="tag warn">Confirm: Proposed, not planned. Waits for CHWRR to say who confirms</span>',s3)
-    +step(4,'Use in forecasts','Forecasts use corrected data: '+(s.corrOn?'ON':'OFF')+'.'+(lcWhy('use')?' '+lcWhy('use'):''),'<span class="tag warn">Planned (M6b), not ready. Waits for the CHWRR answer on their data management system</span>',s4);
+    +step(4,'Use in forecasts','Forecasts use corrected data: '+(s.corrOn?'ON':'OFF')+'.'+(lcWhy('use')?' '+lcWhy('use'):''),'<span class="tag warn">Planned, not ready. Waits for the CHWRR answer on their data management system</span>',s4);
 }
 function lcOpenQ(){
   return `<details data-lcf="2"><summary>Open questions for CHWRR</summary><ol class="list" style="padding-left:20px">
@@ -1275,15 +1275,15 @@ const STALE_H=6;
 const OV_ORD={check:0,off:1,stale:2,look:3,ok:4};
 const DQC={check:['Needs checking','bad','C'],off:['Offline','idle','O'],stale:['Stale','warn','S'],look:['Look at','warn','L'],ok:['All fine','ok','F']};
 const FCL={ran:['Ran','ok'],degraded:['Degraded','warn'],paused:['Paused','warn'],none:['None','idle']};
-const OVF={all:['All',()=>true],check:['Needs checking',r=>r.k==='check'||r.k==='look'],stale:['Stale or offline',r=>r.k==='stale'||r.k==='off'],mine:['Mine',r=>r.who===myName()]};
+const OVF={all:['All',()=>true],check:['Needs a look',r=>r.k==='check'||r.k==='look'],stale:['Stale or offline',r=>r.k==='stale'||r.k==='off'],mine:['Mine',r=>r.who===myName()]};
 /* One row per station, shared by the Morning check and the Data quality board. k = worst state. */
 const DQ_ROWS=[
  {id:'NP-0107',k:'check',why:'3 of 24 readings failed the quality checks since 18:00',at:'Today 05:50',age:'10 min ago',diff:0.03,checks:'3 of 24 failed',fc:'degraded',deg:'3 level readings left out as a gap',chg:'New since yesterday',who:'Prakash Thapa'},
- {id:'NP-0113',k:'off',why:'No readings since polling was paused; a manual reading file is waiting',at:'26 Nov 11:02',age:'13 days ago',diff:null,checks:'Not run',fc:'degraded',deg:'no new readings, last known level used',chg:'No change',who:'Lukas Meier'},
+ {id:'NP-0113',k:'off',why:'No readings since polling was paused; a manual reading file is waiting',at:'26 Nov 11:02',age:'13 days ago',diff:null,checks:'Not run',fc:'degraded',deg:'Last known level used',chg:'No change',who:'Lukas Meier'},
  {id:'NP-0108',k:'off',why:'Retired, not live',at:'20 Nov 08:15',age:'19 days ago',diff:null,checks:'Not run',fc:'none',deg:'',chg:'No change',who:'Lukas Meier'},
  {id:'NP-0102',k:'stale',why:'No new reading since 02:40 (cause unknown)',at:'Today 02:40',age:'3 h 20 min ago',diff:null,checks:'All passed',fc:'ran',deg:'',chg:'New since yesterday',who:'Sita Gurung'},
- {id:'NP-0114',k:'look',why:'Automatic and manual gauge differ by 0.18 m',at:'Today 05:50',age:'10 min ago',diff:0.18,checks:'All passed',fc:'ran',deg:'',chg:'No change',who:'Sita Gurung'},
- {id:'NP-0103',k:'look',why:'A manual reading file is waiting to be checked',at:'Today 05:50',age:'10 min ago',diff:0.05,checks:'All passed',lvl:'Level 4.80 m (raw sensor level, threshold reference not yet confirmed with CHWRR)',fc:'ran',deg:'',chg:'Was fine yesterday',who:'Prakash Thapa'},
+ {id:'NP-0114',k:'look',why:'A +0.18 m level correction is in force; the remaining difference is about 0.00 m. Forecasts are paused for review',at:'Today 05:50',age:'10 min ago',diff:0.00,checks:'All passed',fc:'ran',deg:'',chg:'No change',who:'Sita Gurung'},
+ {id:'NP-0103',k:'look',why:'A manual reading file is waiting to be checked. Level 4.80 m (raw sensor level, threshold reference not yet confirmed with CHWRR)',at:'Today 05:50',age:'10 min ago',diff:0.05,checks:'All passed',fc:'ran',deg:'',chg:'Was fine yesterday',who:'Prakash Thapa'},
  {id:'NP-0101',k:'ok',why:'All readings arrived and passed the checks',at:'Today 05:50',age:'10 min ago',diff:0.02,checks:'All passed',fc:'ran',deg:'',chg:'No change',who:'Sita Gurung'}];
 const IMP_ROWS=[{st:'NP-0101',from:'2026-01-15',to:'2026-08-31',c0:-3.1,why:'Gauge zero moved after the flood'},{st:'NP-0103',from:'2026-10-05',to:null,c0:-0.4,why:'Sensor re-fitted'},{st:'NP-0102',from:'2026-11-01',to:null,c0:0.6,why:'Staff gauge re-levelled'},{st:'NP-0101',from:'2026-08-01',to:'2026-10-01',c0:-1,why:'Second estimate, same gauge'},{st:'NP-0107',from:'2026-11-20',to:null,c0:-5,why:'Typing error in the file?'}];
 const MKUSE={train:'Training',op:'Operation',both:'Training and operation'};
@@ -1296,7 +1296,7 @@ function dqBoard(){
   const rows=rows0.map(r=>{const d=DQC[r.k];return `<tr><td class="sname"><b>${esc(r.s.name)}</b><span class="muted">${esc(r.s.river)}</span></td><td><span class="pill ${d[1]}">${d[0]}</span></td><td>${esc(r.why)}</td><td class="muted">${esc(r.at)}</td><td><span class="row"><button class="btn small" data-act="dq-mark" data-id="${r.id}" type="button"${dis(can_)}>Mark a period…</button><button class="btn small" data-act="dq-corr" data-id="${r.id}" type="button">Corrections</button></span></td></tr>`;}).join('');
   return `<div class="stack"><div class="tiles"><div class="tile"><b>${cnt('check')}</b><span class="muted">Need checking</span></div><div class="tile"><b>${cnt('look')}</b><span class="muted">Look at</span></div><div class="tile"><b>${cnt('stale')}</b><span class="muted">Stale</span></div><div class="tile"><b>${cnt('off')}</b><span class="muted">Offline</span></div><div class="tile"><b>${cnt('ok')}</b><span class="muted">All fine</span></div></div>
     <div class="panel"><div class="panel-pad row between"><h2>Overnight status, checked at 06:00</h2><span class="muted">Look first. Nothing here changes any data.</span></div><div class="scroll"><table><thead><tr><th>Station</th><th>Status</th><th>Why</th><th>Last reading</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>
-    <span class="muted">These are the same rows as the Morning check on the Overview page, which adds the map, the forecast status and the changes since yesterday. The worst state wins. A missing reading is shown as "no data received, cause unknown". A fast-rising level is not checked in the first version. Example data.</span></div>`;
+    <span class="muted">These are the same rows as the Morning check page, which adds the map, the forecast status and the changes since yesterday. The worst state wins. A missing reading is shown as "no data received, cause unknown". A fast-rising level is not checked in the first version. Example data.</span></div>`;
 }
 function dqMarks(){
   const z=mkForm(), can_=can('mark'), d=can_?'':' disabled';
@@ -1341,7 +1341,7 @@ function dqImport(){
 }
 function dq(){
   const tab=S.dqTab, tabs=[['board','Status board'],['marks','Mark periods'],['import','Import corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
-  return `<div class="page-head"><div><div class="eyebrow">Data quality <span class="tag warn">Concept</span></div><h1>Is the data fit to forecast with?</h1>
+  return `<div class="page-head"><div><div class="eyebrow">Data quality <span class="tag warn">Concept, screen not built yet</span></div><h1>Is the data fit to forecast with?</h1>
     <p class="muted">A separate, simple place for the hydrologist on duty: look at what arrived overnight, mark values you do not trust, correct the level when the gauge reads wrongly. The forecast system only ever receives the checked series.</p></div></div>
     <div class="tabs" role="tablist">${tabs}</div>
     ${tab==='board'?dqBoard():tab==='marks'?dqMarks():dqImport()}
@@ -1534,7 +1534,7 @@ function alerts(){
     <td class="r"><input type="number" data-act="thr" data-id="${s.id}" data-k="0" value="${s.thr[0]}" aria-label="Warning level for ${esc(s.name)}"${can('alerts')?'':' disabled'}></td>
     <td class="r"><input type="number" data-act="thr" data-id="${s.id}" data-k="1" value="${s.thr[1]}" aria-label="Danger level for ${esc(s.name)}"${can('alerts')?'':' disabled'}></td>
     <td><span class="pill idle">Manual entry</span></td></tr>`).join('');
-  return `<div class="page-head"><div><div class="eyebrow">Alerts <span class="tag">Rough draft</span></div><h1>Alert thresholds and CAP output</h1>
+  return `<div class="page-head"><div><div class="eyebrow">Alerts <span class="tag warn">Draft, screen not built yet</span></div><h1>Alert thresholds and CAP output</h1>
     <p class="muted">Alerts are optional. When switched on, we produce CAP messages for the NHS pipeline. We do not publish to the public ourselves.</p>
     <div class="row" style="margin-top:8px"><span class="pill warn">Warning levels: scale to be confirmed</span><span class="muted">Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span></div></div></div>
     <div class="cols2"><div class="stack">
@@ -1573,7 +1573,7 @@ function admin(){
     <div class="panel panel-pad stack"><div class="row between"><h2>Backups and export</h2>${proposed}</div>
       <div class="row between"><span>Database backup</span><span class="pill ok">Last success Today 01:30</span></div>
       <div class="row between"><span>Export of observations and forecasts</span><span class="pill ok">Last success Today 06:20</span></div>
-      <span class="muted">Fuller status (disk, data feeds, last forecast cycle) is under Systems on the Overview page.</span></div></div>
+      <span class="muted">Fuller status (disk, data feeds, last forecast cycle) is under Systems on the Forecast overview page.</span></div></div>
     <div class="ask"><b>Assumption</b><span>An administrator looks after access and the system, and does not decide on data or forecasts. They can end a correction or withdraw a forecast, because a mistake there should not wait for a hydrologist. Please tell us if that fits, and who should be allowed to grant access.</span></div>`;
 }
 function people(){
@@ -1581,7 +1581,7 @@ function people(){
     <td><select data-act="urole" data-id="${u.id}" aria-label="Role for ${esc(u.name)}" disabled title="Granting access is not an Administrator right">${ROLES.map(r=>`<option${r===u.role?' selected':''}>${r}</option>`).join('')}</select></td>
     <td><span class="pill ${u.st==='Invited'?'warn':u.st==='Disabled'||u.st==='Grant revoked'?'idle':'ok'}">${u.st}</span></td><td class="muted">${u.last}</td></tr>`).join('');
   const mrows=PERMS.map(([k,t])=>`<tr><td>${t}</td>${ROLES.map(r=>`<td><input type="checkbox" data-act="perm" data-role="${r}" data-perm="${k}" aria-label="${r}: ${t}"${S.perms[r][k]?' checked':''}disabled></td>`).join('')}</tr>`).join('');
-  return `<div class="page-head"><div><div class="eyebrow">People &amp; roles <span class="tag">Rough draft</span></div><h1>Who can do what</h1>
+  return `<div class="page-head"><div><div class="eyebrow">People &amp; roles <span class="tag warn">Draft, screen not built yet</span></div><h1>Who can do what</h1>
     <p class="muted">Who holds which role, and what each role may do. Switch "Viewing as" at the top and watch the buttons change. Granting access and creating users are not Administrator rights; who holds them is still to be decided. Revoking and disabling are on the Administration page.</p></div>
     <button class="btn primary" data-act="invite" type="button" disabled title="Creating users is not an Administrator right">Invite person</button></div>
     <div class="stack">
