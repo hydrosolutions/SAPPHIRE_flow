@@ -1,49 +1,39 @@
 <!doctype html>
 <!--
-  SAPPHIRE Flow administrator dashboard: concept mockup (2026-11-28).
-  A single self-contained page for showing project partners. Nothing here is connected to
-  a running system and all stations, numbers and names are invented.
+  SAPPHIRE Flow administrator dashboard: concept mockup (first version 2026-11-28, restructured 2026-12-17).
+  A single self-contained page for showing project partners. Nothing here is connected to a running
+  system and all stations (Station A.., River 1..), numbers and names are invented.
 
-  Derived from docs/operations/onboarding-start-here.md and new-station-by-hand.md (station
-  journey), model-onboarding.md and model-artifact-import-runbook.md (model versions),
-  and issues #450, #455, #501, #538. The commands inside it will drift: check them against
-  those documents before relying on them.
+  Structure: one dashboard, two groups.
+  - "Operational hydrology" (Morning check, Data quality, Level corrections, Rating tables) is the
+    deployment-specific group. The header switch turns it on or off (on for Nepal).
+  - "Forecasting" (Overview, Models, Alerts, Station setup), plus Administration and People & roles,
+    is always there and works on its own. Station setup is the onboarding process for forecasting; its
+    hydrology check is a step "done in Operational hydrology" that links to those screens.
+  Level corrections is a four-step flow per station: compare automatic and manual gauge, add or replace
+  a correction (preview first), see what is in force, decide whether forecasts use corrected data.
+  States are estimated and confirmed; confirming is a proposal, not planned.
 
-  Marked "not built yet" in the page: forecast pause switch, model rollback, model assignment
-  switch-off, lead-hydrologist model approval screen, retire/reactivate, rating-table upload from the
-  dashboard, and the time-limited offset between training and live data (2026-11-30 addition).
-  2026-12-09: that offset became a level correction of the automatic gauge against the manual gauge (check
-  alignment plots, constant/linear/by-hand fit, surveyed or estimated basis, checked range, held above it).
+  Tags tell what exists: "Server side built, screen not built yet", "Planned, not ready" (waits for the
+  CHWRR answer on their data management system), "Concept" / "Draft", "Proposed". Where a tag and
+  the plans in docs/plans/ disagree, the plans win.
 
-  2026-12-15: level corrections now show the decided states (estimated / confirmed), the rating table each
-  was derived against with a review flag, raw against corrected level, large-shift caution above 1 m (never blocks),
-  no editing or deleting (change = end + add). New "Data quality" area: marking periods to leave
-  out or flag (separate from corrections), import of a corrections file with a dry run. Roles: hydrologists review and
-  correct, leads also confirm and activate, administrators manage users. Stations are renamed Station A.. / River 1..
-  so no real gauge names appear.
-
-  2026-12-17: the Overview is now the morning forecast-operations board ("Morning check": map of stations with
-  status by shape, colour and letter, a worst-first table, last forecast cycle, systems). The onboarding queue sits in Station setup. New proposed
-  Administration page; the Administrator role text and role matrix now list only the rights an administrator really has.
-  The map is a fictional outline; no tiles, libraries or network.
-
-  2026-12-17 (later): the dashboard is split into two groups in one page. "Operational hydrology" (Morning check, Data
-  quality, Level corrections, Rating tables) is the deployment-specific group, switched on or off in the header (on for
-  Nepal). "Forecasting" (Overview, Models, Alerts, Station setup) plus Administration and People & roles are always there
-  and work on their own. Station setup is the onboarding process; its hydrology check is a step "done in Operational
-  hydrology" that links to those screens.
+  Derived from docs/operations/onboarding-start-here.md and new-station-by-hand.md (station journey),
+  model-onboarding.md and model-artifact-import-runbook.md (model versions), and issues #450, #455,
+  #501, #538. The commands inside it will drift: check them against those documents before relying on them.
 
   Naming: DHM was split into CHWRR (hydrology) and NMD (meteorology), so the page says CHWRR for
   hydrology data. Command lines keep the code's own names (--network dhm, import_dhm_delivery).
-  Boxes labelled "Assumption" or "Documented workflow" are where partner feedback is wanted. Open the file in a browser;
-  the web fonts load from Google Fonts and fall back to system fonts offline.
+  Boxes labelled "Assumption" or "Open questions" are where partner feedback is wanted. The map is a
+  fictional outline; no tiles, libraries or network. Open the file in a browser; the web fonts load from
+  Google Fonts and fall back to system fonts offline.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SAPPHIRE Flow Admin</title>
-<meta name="claude:search" content="Clickable concept mockup of an administrator dashboard for a river forecasting system. Browse stations, onboarding steps, forecast models with approve and roll-back, and a rating and level-correction tab that compares an automatic water-level sensor with manual readings. Looks like a clean operations console with tables, tabs and small charts. All data is invented.">
+<meta name="claude:search" content="Clickable concept mockup of an administrator dashboard for a river forecasting system. Browse a morning data check with a station map, level corrections that compare an automatic water-level gauge with manual readings, station onboarding steps, and forecast models with approve and roll-back. Looks like a clean operations console with tables, tabs and small charts. All data is invented.">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
