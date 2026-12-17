@@ -349,8 +349,8 @@ function seedAlign(o){
   by('NP-0101').rt=[Object.assign(mk0(),{v:1,from:'2000-01-01',to:'2026-09-11',src:'CHWRR delivery 2026_06'}),Object.assign(mk0(),{v:2,from:'2026-09-12',to:null,src:'CHWRR delivery 2026_10'})];
   function mk0(){const s=by('NP-0101');return {pts:40,lo:0.25,hi:Math.round((1.5+Math.log10(s.area)*1.6)*10)/10,interp:'log-linear'};}
   by('NP-0101').of=[
-    {id:'o1',state:'confirmed',conf:{who:'Sita Gurung',role:'Lead hydrologist',when:'12 Sep 2026'},rtv:1,method:'constant',c0:-3.1,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'Prakash Thapa',sdate:'2026-01-14',from:'2026-01-15',to:'2026-08-31',why:'Gauge zero moved by about 3 m after the flood; confirmed by the levelling survey.',who:'Prakash Thapa',when:'20 Jan 2026'},
-    {id:'o2',state:'estimated',conf:null,rtv:2,method:'constant',c0:-1.25,k:0,h0:3.2,lo:0.5,hi:6.0,n:18,basis:'est',from:'2026-09-12',to:null,why:'Automatic gauge reads 1.25 m below the manual gauge in 18 paired readings.',who:'Prakash Thapa',when:'14 Sep 2026'}];
+    {id:'o1',state:'estimated',conf:null,rtv:1,method:'constant',c0:-3.1,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'Prakash Thapa',sdate:'2026-01-14',from:'2026-01-15',to:'2026-08-31',why:'Gauge zero moved by about 3 m after the flood; confirmed by the levelling survey.',who:'Prakash Thapa',when:'20 Jan 2026'},
+    {id:'o2',state:'estimated',conf:null,rtv:2,method:'constant',c0:-1.25,k:0,h0:3.2,lo:0.5,hi:6.0,n:0,basis:'est',from:'2026-09-12',to:null,why:'Automatic gauge reads 1.25 m below the manual gauge, compared by hand on 12 Sep (the readings are not imported here).',who:'Prakash Thapa',when:'14 Sep 2026'}];
   by('NP-0107').of=[
     {id:'o1',state:'confirmed',conf:{who:'Sita Gurung',role:'Lead hydrologist',when:'2 Jun 2026'},rtv:null,method:'constant',c0:0.05,k:0,h0:2.1,lo:1.1,hi:3.0,n:9,basis:'est',from:'2026-06-01',to:'2026-09-30',why:'Sensor swapped; compared with manual staff-gauge readings.',who:'Sita Gurung',when:'2 Jun 2026'},
     {id:'o2',state:'estimated',conf:null,rtv:1,method:'constant',c0:0.03,k:0,h0:2.1,lo:1.0,hi:3.3,n:13,basis:'est',from:'2026-10-01',to:null,why:'Second comparison after the monsoon: automatic readings sit about 3 cm below the manual gauge.',who:'Sita Gurung',when:'4 Oct 2026'}];
@@ -956,7 +956,7 @@ const curOf=(s)=>s.of.filter(p=>p.from<=TODAY&&(!p.to||p.to>=TODAY));
 const alPerm=()=>can('onboard')||can('approve');
 function alOpen(s,kind,edit){
   const p=edit?s.of.find(x=>x.id===edit):null, P=alPairs(s), hasP=P.pairs.length>0;
-  const f=kind==='rating'?{file:'rating_'+code(s)+'_2026-11.csv',from:TODAY,interp:'log-linear',re:true,why:'',who:nameNow()}
+  const f=kind==='rating'?{file:'rating_'+code(s)+'_2026-11.csv',from:TODAY,interp:'log-linear',re:false,why:'',who:nameNow()}
     :p?{fit:p.hand?'hand':p.method==='linear'?'lin':'const',c0:String(p.c0),k:String(p.k),h0:String(p.h0),lo:p.lo==null?'':String(p.lo),hi:p.hi==null?'':String(p.hi),from:TODAY,to:'',basis:p.basis,sby:'',sdate:'',ack:!!p.ack,zero:false,re:false,why:'',who:nameNow()}
     :Object.assign({fit:hasP?'const':'hand',from:hasP?P.pairs[0].d:TODAY,to:'',basis:hasP?'est':'surv',sby:'',sdate:'',ack:false,zero:false,re:false,why:'',who:nameNow()},alProposal(s,'const'));
   S.al={id:s.id,kind,edit:edit||null,preview:false,f};
@@ -970,7 +970,7 @@ function alPlan(s){
     items.push('Checks: discharge rises with level (ok); levels are in m a.s.l. like the gauge datum (ok); table covers 0.25 – '+(cur?cur.hi:6.0)+' m');
     if(cur) items.push('Compared with v'+cur.v+': at 1 m '+sgn(-1.8+n*.7,1)+' %, at 2 m '+sgn(2.4+n*.5,1)+' %, at 4 m '+sgn(6.1+n*.9,1)+' % discharge');
     items.push('Levels outside the table range are flagged on the reading');
-    if(f.re) items.push('Discharge derived from level since '+fmtD(f.from)+' is recomputed and stored as a new version; the old values stay');
+    items.push('Recomputing derived discharge from '+fmtD(f.from)+' is planned, not built; nothing is recomputed now');
     items.push('Forecasts already issued keep the table they used');
     return {items,warn};
   }
@@ -1005,7 +1005,7 @@ function alValidate(s){
   if(V.c0===0&&!V.k&&!f.zero){toast('A zero offset needs the acknowledgement: tick that you checked the gauge and zero is intended.');return false;}
   if(f.basis==='surv'&&(!(f.sby||'').trim()||!f.sdate)){toast('Say who levelled the gauge zero, and when.');return false;}
   if(f.to&&f.to<f.from){toast('The end date is before the start date.');return false;}
-  if(ALPROOF[s.id]&&!f.ack){toast('Tick the acknowledgement: the rating reference already carries an offset.');return false;}
+  if(ALPROOF[s.id]&&!f.ack){z.ackErr=true;toast('Tick the acknowledgement: the rating reference already carries an offset.');render();return false;}
   const old=z.edit&&s.of.find(x=>x.id===z.edit);
   if(old&&f.from<=old.from){toast('Valid-from must be after '+fmtD(old.from)+', when the correction it replaces starts.');return false;}
   const hi=(x)=>x||'9999-12-31', clash=s.of.find(p=>p.id!==z.edit&&!(hi(p.to)<f.from||hi(f.to)<p.from));
@@ -1093,12 +1093,12 @@ function alChart(s){
     <span class="muted">Example data. The real page would show this station's own readings and the manual readings a lead hydrologist entered.</span></div>`;
 }
 function alPlot(o){
-  const W=320,H=230,L=46,R=10,T=14,B=34, [x0,x1]=o.x, [y0,y1]=o.y;
+  const W=320,H=236,L=46,R=10,T=26,B=34, [x0,x1]=o.x, [y0,y1]=o.y;
   const x=v=>L+(W-L-R)*(v-x0)/(x1-x0), y=v=>T+(H-T-B)*(1-(v-y0)/(y1-y0));
   let g='';
   for(let k=0;k<=3;k++){const q=y0+(y1-y0)*k/3;g+=`<line x1="${L}" x2="${W-R}" y1="${y(q)}" y2="${y(q)}" stroke="var(--line)"/><text x="${L-6}" y="${y(q)+4}" text-anchor="end">${o.yf(q)}</text>`;}
   for(let k=0;k<=2;k++){const q=x0+(x1-x0)*k/2;g+=`<text x="${x(q)}" y="${H-18}" text-anchor="${k===0?'start':k===2?'end':'middle'}">${o.xf(q)}</text>`;}
-  return `<div class="stack"><b>${o.title}</b><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">${g}${o.body(x,y)}<text x="${(L+W-R)/2}" y="${H-3}" text-anchor="middle">${o.xl}</text><text x="${L}" y="${T-3}" style="font-size:10px">${o.yl}</text></svg></div>`;
+  return `<div class="stack"><b>${o.title}</b><svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">${g}${o.body(x,y)}<text x="${(L+W-R)/2}" y="${H-3}" text-anchor="middle">${o.xl}</text><text x="4" y="11" style="font-size:10px">${o.yl}</text></svg></div>`;
 }
 const LC_RO=()=>S.role==='Observer'||S.role==='API client';
 function lcWhy(kind){
@@ -1114,11 +1114,11 @@ const lcNote=(k)=>lcWhy(k)?`<span class="muted">${esc(lcWhy(k))}</span>`:'';
 function lcSum1(s){
   const P=alPairs(s); if(!P.pairs.length) return 'No paired readings yet.';
   const q=alFit(P);
-  return 'Automatic reads a median '+Math.abs(q.med).toFixed(2)+' m '+(q.med<0?'lower':'higher')+' than manual ('+q.n+' pairs, last '+daysBetween(P.pairs[0].d,TODAY)+' days).';
+  return 'Automatic reads a median '+Math.abs(q.med).toFixed(2)+' m '+(q.med<0?'lower':'higher')+' than manual ('+q.n+' pairs over '+daysBetween(P.pairs[0].d,P.last)+' days; last pair '+shortD(new Date(P.last+'T00:00:00').getTime())+').';
 }
 function lcCompare(s){
   const P=alPairs(s), z=S.al, fit=z&&z.id===s.id&&z.kind==='offset'?z.f.fit:'const', form=z&&z.id===s.id&&z.kind==='offset';
-  const go=form?'':`<div class="row"><button class="btn primary" data-act="al-open" data-kind="offset" type="button"${lcDis('add')}>${P.pairs.length?'Add a correction from this comparison':'Add a correction by hand'}</button>${lcNote('add')}</div>`;
+  const go=form?'':lcNote('add');
   const bad=`<span class="muted">A bad period is not a level shift: use <button class="btn link" data-act="dq-mark" data-id="${s.id}" type="button">Data quality, Mark a period</button> instead.</span>`;
   if(!P.pairs.length) return `<div class="callout info">No manual readings are paired with this automatic gauge yet, so there is nothing to compare. No manual stage import yet: the file format is still to be agreed with the data provider; an operator will load it by hand. You can still enter a correction by hand, for example from a levelling survey of the gauge zero.</div>${go}${bad}`;
   const q=alFit(P), D=P.pairs.map(p=>({d:p.d,h:p.h,m:p.m,e:+(p.h-p.m).toFixed(3)})), late=daysBetween(P.last,TODAY)-1;
@@ -1133,8 +1133,8 @@ function lcCompare(s){
       body:(x,y)=>band(x,y,y(dm),y(-dm))+`<line x1="${x(a0)}" x2="${x(a1)}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/>`+fitLine(x,y)+dots(p=>x(p.h),p=>y(p.e))}),
     tm:alPlot({title:'Difference over time',aria:'Difference automatic minus manual over time',x:[t0,t1],y:[-dm,dm],xf:shortD,yf:(v)=>sgn(v),xl:'Date of the pair',yl:'Automatic − manual (m)',
       body:(x,y)=>`<line x1="${x(t0)}" x2="${x(t1)}" y1="${y(0)}" y2="${y(0)}" stroke="var(--ink-2)" stroke-dasharray="4 3"/><path d="${D.map((p,i)=>(i?'L':'M')+x(tm(p.d)).toFixed(1)+' '+y(p.e).toFixed(1)).join('')}" fill="none" stroke="var(--line)" stroke-width="1.2"/>`+dots(p=>x(tm(p.d)),p=>y(p.e))})};
-  return `<p>${esc(lcSum1(s))} <span class="muted">Spread ±${q.sd.toFixed(2)} m, stages ${q.lo.toFixed(2)} – ${q.hi.toFixed(2)} m, readings within ±30 minutes of each other.${Math.abs(q.b)>.03?' The difference changes with stage by '+sgn(q.b,3)+' m per m.':''}</span></p>
-    ${late>14?`<div class="callout warn"><b>Manual readings arrive late.</b> Last pair: ${fmtD(P.last)} (${late} days ago).</div>`:`<span class="muted">Last pair ${fmtD(P.last)}.</span>`}
+  return `<p class="muted">Spread ±${q.sd.toFixed(2)} m, stages ${q.lo.toFixed(2)} – ${q.hi.toFixed(2)} m, readings within ±30 minutes of each other.${Math.abs(q.b)>.03?' The difference changes with stage by '+sgn(q.b,3)+' m per m.':''}</p>
+    ${late>14?`<div class="callout warn"><b>Manual readings arrive late.</b> Last pair: ${fmtD(P.last)} (${late} days ago).</div>`:''}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">${pl.sc}${pl.tm}</div>
     <div class="legend"><span><i style="background:var(--band);height:12px"></i>Checked range (stages with pairs)</span><span>- - 1:1 line / zero line</span><span class="muted">Flat line: constant offset. Steps: the gauge moved. Example data.</span></div>
     <details><summary>More: difference against stage, the pairs</summary><div class="stack">${pl.st}<p>Median difference ${sgn(q.med)} m; Theil–Sen slope ${sgn(q.b,3)} m per m of stage. Proposed: <b>${alLinOk(q)&&Math.abs(q.b)>.03?'linear ('+sgn(-q.md)+' m at '+q.mh.toFixed(2)+' m, tilt '+sgn(-q.b,3)+' m per m)':'constant ('+sgn(-q.med)+' m)'}</b>.${alLinOk(q)?'':' Linear is not proposed: it needs at least 20 pairs and 0.5 m of stage span; there are '+q.n+' pairs spanning '+(q.hi-q.lo).toFixed(2)+' m.'}</p>
@@ -1160,13 +1160,12 @@ function alForm(s){
       ${alField('Valid from','from','date')}${alField('Valid to (leave empty if still valid)','to','date')}
       <div class="field" style="max-width:260px"><label for="alf-basis">Basis</label><select id="alf-basis" data-alf="basis" data-act="alre"${d}><option value="est"${!surv?' selected':''}>Estimated from paired readings</option><option value="surv"${surv?' selected':''}>Surveyed datum (gauge zero levelled)</option></select></div>
       ${surv?alField('Surveyed by','sby','text')+alField('Survey date','sdate','date')+'<span class="muted">Surveyed datum: no checked range, and no value is held at an edge.</span>':''}
-      ${ALPROOF[s.id]?`<label class="switch"><input type="checkbox" id="alf-ack" data-alf="ack"${f.ack?' checked':''}${d}> <span>The rating reference already carries an offset of ${sgn(ALPROOF[s.id])} m. This correction is the remainder on top of it, and I understand both act on the same series.</span></label>`:''}
+      ${ALPROOF[s.id]?`<label class="switch"><input type="checkbox" id="alf-ack" data-alf="ack"${f.ack?' checked':''}${d}> <span>The rating reference already carries an offset of ${sgn(ALPROOF[s.id])} m. This correction is the remainder on top of it, and I understand both act on the same series.</span></label>${z.ackErr&&!f.ack?'<div class="callout warn">Tick the acknowledgement above before the preview can be shown.</div>':''}`:''}
       <div class="field" style="min-width:min(100%,520px)"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. compared 14 manual readings with the automatic gauge; median difference 0.18 m"${d}>${esc(f.why)}</textarea></div>`;
   const pl=z.preview?alPlan(s):null;
-  return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3><span class="tag warn">${isR?'Dashboard upload not built yet':'Server side built, screen not built yet'}</span></div>
+  return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3>${isR?'<span class="tag warn">Dashboard upload not built yet</span>':''}</div>
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">${fields}</div>
     ${!isR&&!surv&&hasP?`<span class="muted">Checked range: ${f.lo} – ${f.hi} m (stages where pairs exist).</span>`:''}
-    ${isR?`<label class="switch"><input type="checkbox" id="alf-re" data-alf="re"${f.re?' checked':''}${d}> <span>Recompute derived discharge and quality checks for the affected readings</span></label>`:''}
     ${pl?`${isR?'':alChart(s)+alQBlock(s,z.f)}${pl.err?`<div class="callout info">Typical error against the ${P.pairs.length} manual readings (mean of the absolute differences): <b>before ${pl.err.b.toFixed(2)} m, after ${pl.err.a.toFixed(2)} m</b>.</div>`:isR?'':'<div class="callout info">No manual readings to compare with, so no before and after numbers.</div>'}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
       ${isR?`<div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. CHWRR re-surveyed the cross-section in October">${esc(f.why)}</textarea></div>`:''}
       <div class="field" style="max-width:320px"><label for="alf-who">${isR?'Lead hydrologist approving':'Entered by'} (a label, not a login)</label><input id="alf-who" data-alf="who" type="text" value="${esc(f.who)}"></div>
@@ -1191,7 +1190,7 @@ function rdPanel(s){
       <button class="btn primary" data-act="rd-do" type="button"${dis(ok)}>Save correction</button></div>
     ${rows?`<div class="scroll"><table><thead><tr><th>Reading</th><th>Raw</th><th>Corrected</th><th>Why, who</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}</div>`;
 }
-const STATE={estimated:['Estimated','info','Our evidence from paired readings. Applied after a person accepts the preview.'],confirmed:['Confirmed','ok','Approved by CHWRR.']};
+const STATE={estimated:['Estimated','info','Our evidence from paired readings. Applied after a person accepts the preview.'],confirmed:['Confirmed (proposed)','ok','Proposed state: who may confirm a correction is an open question for CHWRR (see Open questions).']};
 function rtReview(s,p){
   const t=p.rtv==null?null:s.rt.find(r=>r.v===p.rtv);
   if(!t) return {k:'none',pill:['Not recorded','idle'],line:'Derived against rating table: not recorded (this correction was made before the table was kept with it).'};
@@ -1202,7 +1201,7 @@ function rtReview(s,p){
 function appliedLegend(){
   return `<details data-lcf="1"><summary>How states work</summary><div class="stack">
     <table><tbody><tr><td><span class="pill info">Estimated</span></td><td>Our evidence from paired readings, or a levelling survey. In force once a person accepts the preview and saves: it is applied to the stored level series.</td></tr>
-    <tr><td><span class="pill ok">Confirmed</span></td><td>Approved by CHWRR, with name, role and date. <span class="tag warn">Proposed, not planned</span> No confirm route exists yet; who confirms is a question for CHWRR.</td></tr>
+    <tr><td><span class="pill ok">Confirmed (proposed)</span></td><td>Proposed state: who may confirm a correction is an open question for CHWRR (see Open questions). <span class="tag warn">Proposed, not planned</span> No confirm route exists.</td></tr>
     <tr><td><span class="pill idle">Ended</span></td><td>No longer in force. The record stays in the history. Ending is the undo.</td></tr></tbody></table>
     <span class="muted">Raw readings are always kept; a correction is a visible layer over them. A shift above 1 m shows a caution and never blocks saving (4 m is the limit). Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span></div></details>`;
 }
@@ -1211,23 +1210,23 @@ function lcSteps(s){
   const def={1:!inF.length&&!form,2:!!form,3:inF.length>0&&!form,4:false};
   const op=(n)=>n===2&&form?true:(n in o?o[n]:def[n]);
   const built='<span class="tag warn">Server side built, screen not built yet</span>';
-  const step=(n,title,sum,tags,body)=>`<details class="stp" data-lc="${n}"${op(n)?' open':''}><summary class="lcsum"><span class="stepn">${n}</span><span class="lcmain"><b>${title}</b><span class="muted">${esc(sum)}</span></span><span class="lctags">${tags}</span></summary><div class="stack">${body}</div></details>`;
+  const step=(n,title,sum,tags,body,act)=>`<details class="stp" data-lc="${n}"${op(n)?' open':''}><summary class="lcsum"><span class="stepn">${n}</span><span class="lcmain"><b>${title}</b><span class="muted">${esc(sum)}</span>${act||''}</span><span class="lctags">${tags}</span></summary><div class="stack">${body}</div></details>`;
   const rows=s.of.slice().reverse().map(p=>{
     const st=STATE[p.state], rv=rtReview(s,p), isEnd=p.to&&p.to<TODAY;
-    const acts=isEnd?'<span class="pill idle">Ended</span>':`<span class="row"><button class="btn small" data-act="al-end" data-id="${p.id}" type="button"${lcDis('end')}>End</button><button class="btn small" data-act="al-open" data-kind="offset" data-edit="${p.id}" type="button"${lcDis('add')}>Replace</button>${p.state!=='confirmed'?`<button class="btn small" data-act="cf-do" data-id="${p.id}" type="button"${lcDis('confirm')}>Confirm</button>`:''}</span>`;
-    return `<tr class="${isEnd?'muted':''}"><td>${fmtD(p.from)} – ${p.to?fmtD(p.to):'open-ended'}${Math.abs(p.c0)>1?'<div style="font-size:.76rem;color:var(--warn)"><b>Large shift: check the gauge zero.</b> Saved anyway.</div>':''}</td><td class="num"><b>${sgn(p.c0)} m</b>${p.k?'<div class="muted" style="font-size:.76rem">tilts '+sgn(p.k,3)+' m per m</div>':''}</td><td><span class="pill ${st[1]}">${st[0]}</span></td>
-      <td class="muted">${esc(p.why)}<br><small>${esc(p.who)} · ${esc(p.when)}</small></td><td>${rv.k==='none'?'<span class="pill idle">Not recorded</span>':'v'+p.rtv+' <span class="pill '+rv.pill[1]+'">'+rv.pill[0]+'</span>'}</td><td>${acts}</td></tr>`;}).join('');
-  const reasons=[...new Set(['add','end','confirm'].map(lcWhy).filter(Boolean))];
+    const acts=isEnd?'<span class="pill idle">Ended</span>':`<span class="row"><button class="btn small" data-act="al-end" data-id="${p.id}" type="button"${lcDis('end')}>End</button><button class="btn small" data-act="al-open" data-kind="offset" data-edit="${p.id}" type="button"${lcDis('add')}>Replace</button>${p.state!=='confirmed'?`<button class="btn small" data-act="cf-do" data-id="${p.id}" type="button"${lcDis('confirm')}>Confirm (proposed)</button>`:''}</span>`;
+    return `<tr class="${isEnd?'muted':''}"><td>${fmtD(p.from)} – ${p.to?fmtD(p.to):'open-ended'}${!isEnd&&Math.abs(p.c0)>1?'<div style="font-size:.76rem;color:var(--warn)"><b>Large shift: check the gauge zero.</b> Saved anyway.</div>':''}</td><td class="num"><b>${sgn(p.c0)} m</b>${p.k?'<div class="muted" style="font-size:.76rem">tilts '+sgn(p.k,3)+' m per m</div>':''}</td><td><span class="pill ${st[1]}">${st[0]}</span></td>
+      <td class="muted">${esc(p.why)}<br><small>${esc(p.who)} · ${esc(p.when)}</small></td><td>${isEnd?'<span class="muted">–</span>':rv.k==='none'?'<span class="pill idle">Not recorded</span>':'v'+p.rtv+' <span class="pill '+rv.pill[1]+'">'+rv.pill[0]+'</span>'}</td><td>${acts}</td></tr>`;}).join('');
+  const reasons=[LC_RO()?lcWhy('add'):S.role==='Administrator'?'Administrators can end any correction. They cannot add, replace or confirm one: they hold no data or forecast-approval rights.':lcWhy('confirm')].filter(Boolean);
   const s3=`${rows?`<div class="scroll"><table><thead><tr><th>Valid</th><th class="r">Shift</th><th>State</th><th>Why, who</th><th>Rating table</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="callout info">No correction recorded. Automatic readings are used as they arrive.</div>'}
     ${reasons.map(r=>`<span class="muted">${esc(r)}</span>`).join('')}
     <span class="muted">Raw readings are always kept. A correction is never edited: End it (the undo; it stays in the history) or Replace it (end and add in one save). Published data and forecasts already issued are not rewritten. <button class="btn link" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Rating tables</button></span>`;
-  const s4=`<div class="row between"><span>Forecasts use corrected data: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small${s.corrOn?'':' primary'}" data-act="corr-on" type="button"${lcDis('use')}>${s.corrOn?'Switch off for forecasts':'Use corrected data in forecasts'}</button></div>${lcNote('use')}
+  const s4=`<div class="callout warn"><b>Demonstration only.</b> This switch is planned (M6b) and cannot be used yet.</div><div class="row between"><span>Forecasts use corrected data: <span class="pill ${s.corrOn?'ok':'idle'}">${s.corrOn?'On':'Off'}</span></span><button class="btn small" data-act="corr-on" type="button"${lcDis('use')}>${s.corrOn?'Switch off for forecasts':'Use corrected data in forecasts'}</button></div>
     <span class="muted">This changes the water level the forecast model receives, from now on. It does not change raw readings, published data or forecasts already issued. Alerts stay on the raw sensor level until CHWRR confirms which scale the warning levels use.</span>
     <div class="field" style="max-width:360px"><label for="trainsrc">Training source for this station <span class="tag warn">Planned (M6c), needs owner decision</span></label><select id="trainsrc" disabled title="Not available yet"><option>Manual-converted discharge</option></select></div>`;
-  return step(1,'Compare automatic and manual gauge',lcSum1(s),built,lcCompare(s))
+  return step(1,'Compare automatic and manual gauge',lcSum1(s),built,lcCompare(s),form?'':`<span><button class="btn small primary" data-act="al-open" data-kind="offset" type="button"${lcDis('add')}>${alPairs(s).pairs.length?'Add a correction from this comparison':'Add a correction by hand'}</button></span>`)
     +step(2,'Add or replace a correction',form?(S.al.preview?'Preview shown, nothing saved yet.':'Form open, nothing saved yet.'):'Nothing in progress.',built,(form?alForm(s):'<span class="muted">Start from step 1, or replace a correction in step 3. You will see a preview before anything is saved.</span>')+lcNote('add')+'<span class="muted">Saving is off until sign-in is switched on.</span>')
     +step(3,'In force now, and history',inF.length+' in force'+(inF.length?' ('+[...new Set(inF.map(p=>p.state))].join(', ')+')':'')+', '+ended+' ended.',built+'<span class="tag warn">Confirm: Proposed, not planned. Waits for CHWRR to say who confirms</span>',s3)
-    +step(4,'Use in forecasts','Forecasts use corrected data: '+(s.corrOn?'ON':'OFF')+'.','<span class="tag warn">Planned (M6b), not ready. Waits for the CHWRR answer on their data management system</span>',s4);
+    +step(4,'Use in forecasts','Forecasts use corrected data: '+(s.corrOn?'ON':'OFF')+'.'+(lcWhy('use')?' '+lcWhy('use'):''),'<span class="tag warn">Planned (M6b), not ready. Waits for the CHWRR answer on their data management system</span>',s4);
 }
 function lcOpenQ(){
   return `<details data-lcf="2"><summary>Open questions for CHWRR</summary><ol class="list" style="padding-left:20px">
@@ -1554,7 +1553,7 @@ function alerts(){
 function admin(){
   const cw=can('withdraw'), ce=can('endany'), cu=can('urevoke');
   const open=S.stations.flatMap(s=>s.of.filter(o=>!o.to).map(o=>({s,o})));
-  const orows=open.map(({s,o})=>`<tr><td class="sname"><b>${esc(s.name)}</b><span class="muted">${esc(s.river)}</span></td><td>${fmtD(o.from)} – open-ended</td><td class="num r">${sgn(o.c0)} m</td><td><span class="pill ${o.state==='confirmed'?'ok':'info'}">${o.state==='confirmed'?'Confirmed':'Estimated'}</span></td><td class="muted">${esc(o.why)}</td><td><button class="btn small" data-act="adm-end" data-id="${s.id}" data-cid="${o.id}" type="button"${dis(ce)}>End this correction</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No open corrections.</td></tr>';
+  const orows=open.map(({s,o})=>`<tr><td class="sname"><b>${esc(s.name)}</b><span class="muted">${esc(s.river)}</span></td><td>${fmtD(o.from)} – open-ended</td><td class="num r">${sgn(o.c0)} m</td><td><span class="pill ${o.state==='confirmed'?'ok':'info'}">${o.state==='confirmed'?'Confirmed (proposed)':'Estimated'}</span></td><td class="muted">${esc(o.why)}</td><td><button class="btn small" data-act="adm-end" data-id="${s.id}" data-cid="${o.id}" type="button"${dis(ce)}>End this correction</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No open corrections.</td></tr>';
   const prows=S.pub.map(p=>`<tr><td class="sname"><b>${esc(byId(p.st).name)}</b><span class="muted">${esc(byId(p.st).river)}</span></td><td>${esc(p.t)}</td><td><span class="pill ${p.state==='Published'?'ok':'idle'}">${p.state}</span></td><td>${p.state==='Published'?`<button class="btn small danger" data-act="adm-wd-open" data-id="${p.id}" type="button"${dis(cw)}>Withdraw…</button>`:'<span class="muted">Kept in the record</span>'}</td></tr>`).join('');
   const wd=S.wd?`<div class="callout warn stack"><b>Withdraw the forecast for ${esc(byId(S.pub.find(x=>x.id===S.wd.id).st).name)}?</b><span>It stops being served to the flow map and the API. The forecast itself is kept in the record.</span><div class="field"><label for="wdwhy">Reason (kept with the record)</label><textarea id="wdwhy" rows="2" placeholder="e.g. input data later found wrong"></textarea></div><div class="row"><button class="btn danger" data-act="adm-wd-do" type="button">Withdraw the forecast</button><button class="btn" data-act="adm-wd-cancel" type="button">Cancel</button></div></div>`:'';
   const why=(u)=>u.role==='Administrator'?'An Administrator cannot act on themselves or on another Administrator':'';
@@ -1764,7 +1763,7 @@ document.addEventListener('click',e=>{
       if(!isFinite(v)){toast('Enter the corrected value.');break;} if(why.length<8){toast('Please give a reason (a short sentence).');break;}
       (s.rdc=s.rdc||[]).push({t:r.t,raw:r.raw,val:v.toFixed(2),why,who:nameNow(),when:dayNow()}); S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what:'Single reading corrected: '+r.t+', '+r.raw+' → '+v.toFixed(2)+' m',why}); render(); toast('Reading flagged as corrected. The raw reading stays stored.'); break; }
     case 'cf-do': { const s=byId(S.focus), p=s.of.find(x=>x.id===id); if(lcWhy('confirm')){toast(lcWhy('confirm'));break;}
-      p.state='confirmed'; p.conf={who:nameNow(),role:S.role,when:dayNow()}; const what='Level correction from '+fmtD(p.from)+' confirmed'; s.last=what+' just now'; S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what,why:'Approved for CHWRR'}); render(); toast(what+' by '+nameNow()+', '+S.role+'.'); break; }
+      p.state='confirmed'; p.conf={who:nameNow(),role:S.role,when:dayNow()}; const what='Concept only: confirming is proposed, not planned (correction from '+fmtD(p.from)+')'; s.last=what+' just now'; S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what,why:'Concept only'}); render(); toast('Concept only: confirming is proposed, not planned.'); break; }
     case 'corr-on': { if(lcWhy('use')){toast(lcWhy('use'));break;} const s=byId(S.focus); s.corrOn=!s.corrOn; const what=s.corrOn?'Corrections activated for forecasts':'Corrections switched off for forecasts'; s.last=what+' just now'; S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what,why:''}); render(); toast(what+' at '+s.name+' (concept).'); break; }
     case 'dqtab': S.dqTab=el.dataset.t; render(); break;
     case 'dq-mark': mkForm().st=id; S.dqTab='marks'; go('dq'); break;
