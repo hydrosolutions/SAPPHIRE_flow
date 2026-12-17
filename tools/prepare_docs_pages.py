@@ -8,6 +8,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 PUBLIC_FILES = (
     "api-reference.html",
+    "configuration-reference.html",
     "forecast-evaluation.html",
     "forecast-inputs.html",
     "forecast-models.html",
