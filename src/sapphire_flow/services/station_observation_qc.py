@@ -10,6 +10,7 @@ is the only guard against drift.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
 from sapphire_flow.services.qc import Stage1QualityChecker, resolve_selection
@@ -19,16 +20,30 @@ from sapphire_flow.services.qc_datum import (
     obs_skipped_rules,
     shift_observations_for_water_level_datum,
 )
+from sapphire_flow.services.station_qc_overrides import (
+    resolve_configured_station_qc,
+)
+from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.enums import QcStatus
+from sapphire_flow.types.ids import ObservationId
+from sapphire_flow.types.observation import Observation
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping, Sequence
+    from uuid import UUID
 
-    from sapphire_flow.protocols.stores import ClimBaselineStore, ObservationStore
+    from sapphire_flow.protocols.stores import (
+        ClimBaselineStore,
+        ObservationStore,
+        TenantStore,
+    )
+    from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.domain import QcFlag, QcRuleSet, StationQcOverride
-    from sapphire_flow.types.ids import ObservationId, StationId
-    from sapphire_flow.types.observation import Observation
+    from sapphire_flow.types.ids import StationId
+    from sapphire_flow.types.observation import RawObservation
+    from sapphire_flow.types.station import StationConfig
 
+QC_CONTEXT = timedelta(hours=2)
 DATUM_SKIP_VERSION_SUFFIX = "-datum-skip"
 USABLE_STATUSES: frozenset[QcStatus] = frozenset(
     {QcStatus.QC_PASSED, QcStatus.QC_UNCHECKED}
@@ -203,3 +218,76 @@ def run_stage1_qc(
         baseline_ran=bool(baselines),
         statuses=statuses,
     )
+
+
+def qc_loaded_observations(
+    *,
+    station: StationConfig,
+    parameter: str,
+    raws: Sequence[RawObservation],
+    first: UtcDatetime,
+    last: UtcDatetime,
+    datum: float | None,
+    observations: ObservationStore | None,
+    baselines: ClimBaselineStore,
+    qc_rules: QcRuleSet,
+    tenants: TenantStore,
+    clock: Callable[[], UtcDatetime],
+    new_id: Callable[[], UUID],
+    context: Sequence[Observation] = (),
+) -> tuple[Stage1QcReport, list[Observation]]:
+    """Stage 1 QC over a load: its rows plus a `QC_CONTEXT` lead-in before `first`.
+
+    With a store the rows were already stored: they and their neighbours are read
+    back through the QC-context reader and their verdicts are written. With
+    ``observations=None`` the rows are judged in memory as RAW (plus `context`,
+    already-stored readings that only serve as neighbours) and nothing is written.
+    Returns the report and every observation it covered.
+    """
+    window_end = ensure_utc(last + timedelta(microseconds=1))
+    window_start = ensure_utc(first - QC_CONTEXT)
+    qc_store: ObservationStore | None = None
+    if observations is not None:
+        qc_store = observations.qc_context_reader()
+        all_obs = qc_store.fetch_observations(
+            station.id, parameter, window_start, window_end
+        )
+        loaded = {(r.timestamp, r.source) for r in raws}
+        target_ids = frozenset(
+            o.id for o in all_obs if (o.timestamp, o.source) in loaded
+        )
+    else:
+        loaded_obs = [
+            Observation(
+                id=ObservationId(new_id()),
+                station_id=r.station_id,
+                timestamp=r.timestamp,
+                parameter=r.parameter,
+                value=r.value,
+                source=r.source,
+                rating_curve_id=r.rating_curve_id,
+                rating_curve_correction_version=r.rating_curve_correction_version,
+                qc_status=QcStatus.RAW,
+                qc_flags=[],
+                qc_rule_version=None,
+                created_at=clock(),
+            )
+            for r in raws
+        ]
+        all_obs = sorted(
+            [*context, *loaded_obs], key=lambda o: (o.timestamp, o.source.value)
+        )
+        target_ids = frozenset(o.id for o in loaded_obs)
+    report = run_stage1_qc(
+        all_obs,
+        qc_store,
+        baselines,
+        station.id,
+        parameter,
+        qc_rules,
+        station_networks={station.id: station.network},
+        datum=datum,
+        overrides=resolve_configured_station_qc([station], qc_rules, tenants).overrides,
+        target_ids=target_ids,
+    )
+    return report, all_obs

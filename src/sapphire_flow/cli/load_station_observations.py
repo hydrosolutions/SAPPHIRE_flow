@@ -40,10 +40,7 @@ from sapphire_flow.services.station_observation_qc import (
     DATUM_SKIP_VERSION_SUFFIX,
     USABLE_STATUSES,
     Stage1QcReport,
-    run_stage1_qc,
-)
-from sapphire_flow.services.station_qc_overrides import (
-    resolve_configured_station_qc,
+    qc_loaded_observations,
 )
 from sapphire_flow.services.station_rating import (
     derive_discharge,
@@ -72,8 +69,7 @@ from sapphire_flow.types.enums import (
     QcStatus,
     WaterLevelGaugeType,
 )
-from sapphire_flow.types.ids import ObservationId, RatingCurveId
-from sapphire_flow.types.observation import Observation
+from sapphire_flow.types.ids import RatingCurveId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
@@ -89,13 +85,11 @@ if TYPE_CHECKING:
     )
     from sapphire_flow.types.datetime import UtcDatetime
     from sapphire_flow.types.domain import QcRuleSet
-    from sapphire_flow.types.observation import RawObservation
+    from sapphire_flow.types.observation import Observation, RawObservation
     from sapphire_flow.types.rating_curve import RatingCurve
     from sapphire_flow.types.station import StationConfig
 
 log = structlog.get_logger(__name__)
-
-_QC_CONTEXT = timedelta(hours=2)
 
 EXIT_OK, EXIT_USAGE, EXIT_REFUSED = 0, 2, 3
 
@@ -305,48 +299,19 @@ def _qc_after_store(
     clock: Callable[[], UtcDatetime],
     new_id: Callable[[], UUID],
 ) -> int:
-    window_end = ensure_utc(last + timedelta(microseconds=1))
-    window_start = ensure_utc(first - _QC_CONTEXT)
-    qc_store: ObservationStore | None = None
-    if args.apply:
-        qc_store = observations.qc_context_reader()
-        all_obs = qc_store.fetch_observations(
-            station.id, parameter, window_start, window_end
-        )
-        loaded = {(r.timestamp, r.source) for r in raws}
-        target_ids = frozenset(
-            o.id for o in all_obs if (o.timestamp, o.source) in loaded
-        )
-    else:
-        all_obs = [
-            Observation(
-                id=ObservationId(new_id()),
-                station_id=r.station_id,
-                timestamp=r.timestamp,
-                parameter=r.parameter,
-                value=r.value,
-                source=r.source,
-                rating_curve_id=r.rating_curve_id,
-                rating_curve_correction_version=r.rating_curve_correction_version,
-                qc_status=QcStatus.RAW,
-                qc_flags=[],
-                qc_rule_version=None,
-                created_at=clock(),
-            )
-            for r in raws
-        ]
-        target_ids = frozenset(o.id for o in all_obs)
-    report = run_stage1_qc(
-        all_obs,
-        qc_store,
-        baselines,
-        station.id,
-        parameter,
-        qc_rules,
-        station_networks={station.id: station.network},
+    report, all_obs = qc_loaded_observations(
+        station=station,
+        parameter=parameter,
+        raws=raws,
+        first=first,
+        last=last,
         datum=datum,
-        overrides=resolve_configured_station_qc([station], qc_rules, tenants).overrides,
-        target_ids=target_ids,
+        observations=observations if args.apply else None,
+        baselines=baselines,
+        qc_rules=qc_rules,
+        tenants=tenants,
+        clock=clock,
+        new_id=new_id,
     )
     local_zone = ZoneInfo(station.timezone)
     end = args.as_of or last.astimezone(local_zone).date()

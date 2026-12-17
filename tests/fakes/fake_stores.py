@@ -118,6 +118,7 @@ from sapphire_flow.types.observation import (  # noqa: TC001
     ArchivedObservationValue,
     Observation,
     RawObservation,
+    RawObservationWriteResult,
 )
 from sapphire_flow.types.observation_history import HistoryRead, HistoryReading
 from sapphire_flow.types.observation_read import (
@@ -570,10 +571,16 @@ class FakeObservationStore:
     def store_raw_observations(
         self, observations: list[RawObservation]
     ) -> list[ObservationId]:
+        return list(self.store_raw_observations_detailed(observations).written_ids)
+
+    def store_raw_observations_detailed(
+        self, observations: list[RawObservation]
+    ) -> RawObservationWriteResult:
         deduped = _dedupe_raw_observations(observations)
         by_natural_key = self._natural_key_index()
         self._check_delivery_collisions(deduped, by_natural_key)
-        ids = []
+        inserted: list[ObservationId] = []
+        updated: list[ObservationId] = []
         for raw in deduped:
             existing = by_natural_key.get(self._natural_key(raw))
             if existing is not None:
@@ -599,7 +606,7 @@ class FakeObservationStore:
                 previous = self._observations.get(existing.id)
                 self._observations[existing.id] = stored
                 self._replace_index_entry(by_natural_key, stored, previous)
-                ids.append(existing.id)
+                updated.append(existing.id)
                 continue
 
             oid = ObservationId(uuid4())
@@ -620,8 +627,12 @@ class FakeObservationStore:
             )
             self._observations[oid] = obs
             self._replace_index_entry(by_natural_key, obs, None)
-            ids.append(oid)
-        return ids
+            inserted.append(oid)
+        return RawObservationWriteResult(
+            written_ids=tuple([*inserted, *updated]),
+            inserted_ids=tuple(inserted),
+            updated_ids=tuple(updated),
+        )
 
     def update_qc(
         self,

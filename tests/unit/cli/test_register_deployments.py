@@ -55,6 +55,8 @@ DEPLOYMENT_NAMES = {
     "import-model-artifact",
     # Plan 805 A5a: the sub-daily shadow cycle, inert until its cron is set.
     "forecast-cycle-shadow",
+    # Plan 805 A10c: the BAFU hourly gap fill, inert until its cron is set.
+    "fill-bafu-hourly-gaps",
 }
 
 # ---------------------------------------------------------------------------
@@ -110,6 +112,8 @@ class TestBuildSpecs:
                 "ingest-operational-era5-history",
                 "backup-database",
                 "collect-bafu-observations",
+                # Plan 805 A10c: downloads from BAFU and writes observations.
+                "fill-bafu-hourly-gaps",
             ):
                 continue
             assert spec.work_pool_name == "default"
@@ -140,9 +144,10 @@ class TestBuildSpecs:
         # Plan 071 adds weather-history ingest; Plan 111 adds the BAFU
         # forecast collector; Plan 136 adds the BAFU observation collector;
         # Plan 146 adds the recap-reanalysis snow ingest; Plan 157 adds the
-        # external-artifact import path; Plan 805 A5a adds the shadow cycle.
+        # external-artifact import path; Plan 805 A5a adds the shadow cycle and
+        # A10c the BAFU hourly gap fill.
         specs = _build_specs()
-        assert len(specs) == 16
+        assert len(specs) == 17
         assert {s.deployment_name for s in specs} == DEPLOYMENT_NAMES
 
     def test_import_model_artifact_is_manual_and_on_the_default_pool(self) -> None:
@@ -565,7 +570,7 @@ class TestRegisterAll:
 
 _NEPAL_SKIP = (
     "collect-bafu-forecasts,collect-bafu-observations,"
-    "ingest-operational-era5-history,forecast-cycle-shadow"
+    "ingest-operational-era5-history,forecast-cycle-shadow,fill-bafu-hourly-gaps"
 )
 
 
@@ -1484,3 +1489,78 @@ class TestMainHelp:
         assert exit_info.value.code == 0
         assert "register_deployments" in capsys.readouterr().out
         register.assert_not_called()
+
+
+class TestFillBafuHourlyGapsDeployment:
+    def by_name(self, env: dict[str, str]) -> dict[str, DeploymentSpec]:
+        return {s.deployment_name: s for s in _build_specs(env)}
+
+    def test_default_is_registered_but_unscheduled(self) -> None:
+        spec = self.by_name({})["fill-bafu-hourly-gaps"]
+        assert spec.cron is None
+        assert spec.flow_module == "sapphire_flow.flows.fill_bafu_hourly_gaps"
+        assert spec.concurrency_limit == 1
+        assert spec.work_pool_name == INGEST_POOL
+
+    @pytest.mark.parametrize("raw", ["", "   "])
+    def test_blank_cron_stays_unscheduled(self, raw: str) -> None:
+        env = {"SCHEDULE_FILL_BAFU_HOURLY_GAPS": raw}
+        assert self.by_name(env)["fill-bafu-hourly-gaps"].cron is None
+
+    def test_valid_cron_is_accepted(self) -> None:
+        env = {"SCHEDULE_FILL_BAFU_HOURLY_GAPS": " 15 1,7,13,19 * * * "}
+        assert self.by_name(env)["fill-bafu-hourly-gaps"].cron == "15 1,7,13,19 * * *"
+
+    @pytest.mark.parametrize("raw", ["not a cron", "61 * * * *"])
+    def test_invalid_cron_fails_naming_the_variable(self, raw: str) -> None:
+        with pytest.raises(ValueError, match="SCHEDULE_FILL_BAFU_HOURLY_GAPS"):
+            _build_specs({"SCHEDULE_FILL_BAFU_HOURLY_GAPS": raw})
+
+    @pytest.mark.asyncio
+    async def test_invalid_cron_registers_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("SAPPHIRE_SKIP_DEPLOYMENTS", raising=False)
+        monkeypatch.delenv("SAPPHIRE_ONLY_DEPLOYMENTS", raising=False)
+        monkeypatch.setenv("SCHEDULE_FILL_BAFU_HOURLY_GAPS", "61 * * * *")
+        with (
+            patch("prefect.client.orchestration.get_client") as get_client,
+            patch(
+                "sapphire_flow.cli.register_deployments._register_one", AsyncMock()
+            ) as register,
+            pytest.raises(ValueError, match="SCHEDULE_FILL_BAFU_HOURLY_GAPS"),
+        ):
+            await register_all()
+        get_client.assert_not_called()
+        register.assert_not_called()
+
+    def test_the_shadow_cron_is_independent(self) -> None:
+        env = {"SCHEDULE_FORECAST_CYCLE_SHADOW": SHADOW_ACTIVATION_CRON}
+        specs = self.by_name(env)
+        assert specs["forecast-cycle-shadow"].cron == SHADOW_ACTIVATION_CRON
+        assert specs["fill-bafu-hourly-gaps"].cron is None
+
+    def test_nepal_overlay_skips_it(self) -> None:
+        import yaml
+
+        overlay = yaml.safe_load(
+            (
+                Path(__file__).resolve().parents[3] / "docker-compose.nepal-cloud.yml"
+            ).read_text()
+        )
+        skip = overlay["services"]["init"]["environment"]["SAPPHIRE_SKIP_DEPLOYMENTS"]
+        names = {
+            s.deployment_name for s in _build_specs({"SAPPHIRE_SKIP_DEPLOYMENTS": skip})
+        }
+        assert "fill-bafu-hourly-gaps" not in names
+
+    def test_compose_forwards_an_empty_default(self) -> None:
+        import yaml
+
+        compose = yaml.safe_load(
+            (Path(__file__).resolve().parents[3] / "docker-compose.yml").read_text()
+        )
+        env = compose["services"]["init"]["environment"]
+        assert env["SCHEDULE_FILL_BAFU_HOURLY_GAPS"] == (
+            "${SCHEDULE_FILL_BAFU_HOURLY_GAPS:-}"
+        )
