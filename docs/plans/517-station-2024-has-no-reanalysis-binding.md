@@ -236,6 +236,10 @@ member is accepted into a **future-only** group; one where a group with no assig
 
 ## Dependency graph
 
+## Update 2026-12-17 (BAFU sub-daily evaluation, Plan 805)
+
+Read-only finding on the mini: gauge 2024 (Branson basin, 3727.9 km2) is the only one of the 187 stations without a `reanalysis` binding, and the cause is the basin polygon: `ST_IsValid` is false ("Ring Self-intersection [7.20127964026713 46.1757792259881]"). `ST_MakeValid` repairs it to one MultiPolygon, area 3727.2359 km2 against 3727.9 (under 0.02 % change); tested read-only, nothing written. Effect: the shadow sub-daily model (Plan 805) fails this gauge alone with `inputs_unavailable` / `past_weather`; the other 39 of 40 BAFU gauges are bound, with MeteoSwiss daily forcing to 2026-11-30 (rhiresd) and 2026-12-15 (the others). No tool edits a basin (no `make_valid` in the repo): the repair needs a reviewed, audited one-off or a T4-style single-station operation, then `scripts/backfill_meteoswiss_history.py --bind-only` (fleet-wide, idempotent; its `--dry-run` only prints arguments) and the `ingest-weather-history` deployment with a 215-day window (to reach 2026-05-20; not dry-run, window parameter unconfirmed). Owner 2026-12-17: leave 2024 failing alone in the evaluation and fold the repair into this plan, not a one-off script. Priority stays low unless the sub-daily model leaves shadow use with 2024 in scope.
+
 ```json
 {
   "phases": [
