@@ -46,7 +46,7 @@
     # public routes in tests/unit/deploy/test_compose_nepal_cloud.py.
     @public_read {
         method GET
-        path_regexp ^/api/v1/(health|stations|observations/latest|qc/rules|forecast-lab/snapshot|forecasts/[^/]+|forecasts/[^/]+/rating-input-history|networks/[^/]+/overview|stations/[^/]+|stations/[^/]+/(observations|observation-history|forecasts|evaluation-forecasts|skill|skill-options|review-options|review-series|skill-diagrams|skill-generations/[^/]+/threshold-context))$
+        path_regexp ^/api/v1/(health|stations|observations/latest|qc/rules|forecast-lab/snapshot|forecasts/[^/]+|forecasts/[^/]+/rating-input-history|forecast-publications|networks/[^/]+/overview|stations/[^/]+|stations/[^/]+/(observations|observation-history|forecasts|forecasts/latest-published|forecast-publications|evaluation-forecasts|skill|skill-options|review-options|review-series|skill-diagrams|skill-generations/[^/]+/threshold-context))$
     }
     handle @public_read {
         reverse_proxy api:8000
