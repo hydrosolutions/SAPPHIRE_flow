@@ -79,12 +79,17 @@ MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
         "Prove integration shard partition",
         "Run Swiss overview performance gate",
     ),
-    "integration (mid)": (
+    "integration (rest)": (
         "Checkout exact source",
         "Set SCM version override for editable root installs",
         "Run integration tests",
     ),
-    "integration (rest)": (
+    "integration (rest2)": (
+        "Checkout exact source",
+        "Set SCM version override for editable root installs",
+        "Run integration tests",
+    ),
+    "integration (rest3)": (
         "Checkout exact source",
         "Set SCM version override for editable root installs",
         "Run integration tests",
@@ -124,7 +129,7 @@ MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
 
 # Reviewed workflow bytes bind names to actual commands, action pins and inputs.
 # Update only with the workflow and the producer inventory drift tests.
-WORKFLOW_SHA256 = "d4a14771026357b4880a4245b18c638e41a77c64d1dd2dfa524e58865212dc98"
+WORKFLOW_SHA256 = "9c9f20ad1e227a4ba2f187a0d8cccf0dcbd58f7121b169422913ecbe482fb91d"
 
 
 def require_workflow(root: Path) -> None:

@@ -1,8 +1,12 @@
 """Integration-suite shard definitions for the CI matrix.
 
 The CI workflow runs one matrix leg per shard here, so this module is the
-single source of truth for integration pytest paths. The ``rest`` shard is a
-computed catch-all: ``tests/integration`` minus the curated heavy paths.
+single source of truth for integration pytest paths. The curated ``heavy``
+group is listed by hand; every other test file is spread over the hashed
+``rest`` legs by a stable hash of its path, so a new file needs no curation and
+lands in one of the legs by construction. To add a leg, append its id to
+``CATCH_ALL_SHARD_IDS`` and to the ``shard:`` matrix in ci.yml (one line each);
+about a fifth of the files change leg when K grows, so re-measure then.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ import argparse
 import re
 import subprocess
 import sys
+import zlib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +26,12 @@ if TYPE_CHECKING:
 
 INTEGRATION_ROOT = "tests/integration"
 LIVE_ROOT = "tests/integration/live"
-CATCH_ALL_SHARD_ID = "rest"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# Hashed catch-all legs. The salt was picked from measured per-file JUnit seconds
+# (2026-12-18, 5 main runs) so today's split is within ~2% of equal; any salt is
+# correct, only the balance of the current files changes.
+CATCH_ALL_SHARD_IDS = ("rest", "rest2", "rest3")
+CATCH_ALL_HASH_SALT = "40"
 COMMON_SELECTED_ARGS = (f"--ignore={LIVE_ROOT}", "-m", "not slow and not timing")
 ALL_NON_LIVE_ARGS = ("--override-ini", "addopts=", f"--ignore={LIVE_ROOT}")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
@@ -45,42 +55,8 @@ NAMED_GROUPS: NamedGroups = (
             # Append timing-led moves to preserve the existing heavy-file order.
             "tests/integration/store/test_daily_forecast_one_shot_runner.py",
             "tests/integration/store/test_swiss_overview.py",
-            # Rebalance 2026-11-12 (CI run 43242338889): heavy carries ~190 s of
-            # fixed job overhead, rest ~90 s; the pair added then (~113 s) evened
-            # the legs out. test_native_selected_weather.py moved to mid 2026-11-27.
+            # Heavy carries ~190 s of fixed job overhead (the other legs ~90 s).
             "tests/integration/db/test_bounded_qc_serialization.py",
-        ),
-    ),
-    (
-        "mid",
-        (
-            # Rebalance 2026-11-25 (CI runs 45607849353, 45613021117, 45640371082,
-            # 45663947921): third leg; the 16 largest former-rest files plus two
-            # files moved out of heavy. Rebalance by JUnit, never per PR.
-            "tests/integration/db/test_migration_forecast_publication_data_use.py",
-            "tests/integration/db/test_migration_0039_basin_static_provenance.py",
-            "tests/integration/db/test_bafu_guard_regressions.py",
-            "tests/integration/db/test_migration_0033_camels_retire.py",
-            "tests/integration/db/test_forecast_lineage_historical.py",
-            "tests/integration/db/test_forecast_lineage_roles.py",
-            "tests/integration/db/test_provisional_discharge_roles.py",
-            "tests/integration/db/test_migration_provisional_discharge.py",
-            "tests/integration/db/test_bafu_claude_followups.py",
-            "tests/integration/db/test_operator_role.py",
-            "tests/integration/store/test_daily_forecast_flow.py",
-            "tests/integration/store/test_forecast_rating_history.py",
-            "tests/integration/store/test_network_overview_performance.py",
-            "tests/integration/store/test_station_history.py",
-            "tests/integration/store/test_daily_forecast_one_shot_runtime.py",
-            "tests/integration/store/test_observation_unit_readers.py",
-            "tests/integration/api/test_network_overview.py",
-            "tests/integration/api/test_tables_protected_storage.py",
-            # Rebalance 2026-11-27 (CI runs 45849489945, 45856427809, 45859995371,
-            # 45860032700, 45863448451, 45881088768, 45885372768; median JUnit
-            # test seconds heavy 759, rest 711, mid 595): heavy carries ~50 s more
-            # fixed overhead, so this 98 s file moves heavy -> mid (expect heavy
-            # ~661, mid ~693, rest ~711).
-            "tests/integration/api/test_native_selected_weather.py",
         ),
     ),
 )
@@ -124,13 +100,49 @@ def _validate_curated_file_path(path: str, *, repo_root: Path) -> None:
         raise ValueError(f"curated path {path!r} is not an existing file")
 
 
-def build_shards(named_groups: NamedGroups = NAMED_GROUPS) -> tuple[Shard, ...]:
+def catch_all_shard_index(path: str, *, legs: int = len(CATCH_ALL_SHARD_IDS)) -> int:
+    return zlib.crc32(f"{CATCH_ALL_HASH_SALT}:{path}".encode()) % legs
+
+
+def discover_catch_all_files(
+    claimed: Iterable[str], *, repo_root: Path = REPO_ROOT
+) -> tuple[str, ...]:
+    root = repo_root / INTEGRATION_ROOT
+    found = {
+        path.relative_to(repo_root).as_posix()
+        for pattern in ("test_*.py", "*_test.py")
+        for path in root.rglob(pattern)
+    }
+    return tuple(
+        sorted(
+            path
+            for path in found - set(claimed)
+            if not path.startswith(f"{LIVE_ROOT}/")
+        )
+    )
+
+
+def build_shards(
+    named_groups: NamedGroups = NAMED_GROUPS,
+    *,
+    repo_root: Path = REPO_ROOT,
+    catch_all_ids: tuple[str, ...] = CATCH_ALL_SHARD_IDS,
+) -> tuple[Shard, ...]:
     named = tuple(Shard(id=shard_id, paths=paths) for shard_id, paths in named_groups)
     claimed = tuple(path for shard in named for path in shard.paths)
-    return (
-        *named,
-        Shard(id=CATCH_ALL_SHARD_ID, paths=(INTEGRATION_ROOT,), ignores=claimed),
+    files = discover_catch_all_files(claimed, repo_root=repo_root)
+    hashed = tuple(
+        Shard(
+            id=shard_id,
+            paths=tuple(
+                path
+                for path in files
+                if catch_all_shard_index(path, legs=len(catch_all_ids)) == index
+            ),
+        )
+        for index, shard_id in enumerate(catch_all_ids)
     )
+    return (*named, *hashed)
 
 
 GROUPS = build_shards()
@@ -138,8 +150,7 @@ SHARDS = tuple(group for group in GROUPS if group.id != "performance")
 SHARD_IDS = tuple(shard.id for shard in SHARDS)
 EXECUTION_GROUPS: dict[str, tuple[str, ...]] = {
     "heavy": ("performance", "heavy"),
-    "mid": ("mid",),
-    "rest": ("rest",),
+    **{shard_id: (shard_id,) for shard_id in CATCH_ALL_SHARD_IDS},
 }
 STRESS_NODE = (
     "tests/integration/store/test_swiss_overview.py::"

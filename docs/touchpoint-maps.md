@@ -3056,7 +3056,7 @@ Snapshot parsing and latest-observation defaults are unchanged.
 ## CI performance and hosted-runner capacity touchpoint
 
 Changes to integration selection must preserve public `heavy`/`mid`/`rest` jobs, private
-`integration-heavy`/`integration-mid`/`integration-rest` gates (and the staging-release
+`integration-heavy`/`integration-rest`/`integration-rest2`/`integration-rest3` gates (and the staging-release
 `GATE_NAMES` inventory), and exactly-once coverage. Keep the
 production node
 `tests/integration/store/test_swiss_overview_performance.py::TestSwissOverviewPerformance::test_134_station_bounded_reads`
