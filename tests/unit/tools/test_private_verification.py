@@ -503,8 +503,9 @@ class TestCLI:
             "lint",
             "unit-rest",
             "integration-heavy",
-            "integration-mid",
             "integration-rest",
+            "integration-rest2",
+            "integration-rest3",
             "build-image-and-scan",
         ],
     )

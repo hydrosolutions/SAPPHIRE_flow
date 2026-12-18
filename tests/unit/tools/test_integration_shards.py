@@ -13,7 +13,7 @@ from tools import integration_shards
 from tools.integration_shards import (
     ALL_NON_LIVE_ARGS,
     BENCHMARK_NODES,
-    CATCH_ALL_SHARD_ID,
+    CATCH_ALL_SHARD_IDS,
     COMMON_SELECTED_ARGS,
     EXECUTION_GROUPS,
     GROUPS,
@@ -25,6 +25,7 @@ from tools.integration_shards import (
     Shard,
     all_non_live_args,
     build_shards,
+    catch_all_shard_index,
     check_count_partition,
     check_native_partition,
     check_partition,
@@ -57,24 +58,37 @@ _GROUP_NODES = {
     group_id: tuple(_node(path) for path in paths) for group_id, paths in NAMED_GROUPS
 }
 _CURATED_NODES = tuple(node for nodes in _GROUP_NODES.values() for node in nodes)
-_REST_NODE = "tests/integration/api/test_access_token_auth.py::test_auth"
+_REST_NODES = {
+    shard_id: f"tests/integration/api/test_leg_{shard_id}.py::test_leg"
+    for shard_id in CATCH_ALL_SHARD_IDS
+}
+_REST_NODE = _REST_NODES["rest"]
 _SLOW_ONLY_NODE = "tests/integration/test_e2e_pipeline.py::test_slow"
 
 _SELECTED_FIXTURE = {
-    (INTEGRATION_ROOT, *COMMON_SELECTED_ARGS): (*_CURATED_NODES, _REST_NODE),
+    (INTEGRATION_ROOT, *COMMON_SELECTED_ARGS): (
+        *_CURATED_NODES,
+        *_REST_NODES.values(),
+    ),
     selected_args(GROUP_BY_ID["performance"]): _GROUP_NODES["performance"],
     selected_args(GROUP_BY_ID["heavy"]): _GROUP_NODES["heavy"],
-    selected_args(GROUP_BY_ID["mid"]): _GROUP_NODES["mid"],
-    selected_args(GROUP_BY_ID["rest"]): (_REST_NODE,),
     (*ALL_NON_LIVE_ARGS, INTEGRATION_ROOT): (
         *_CURATED_NODES,
-        _REST_NODE,
+        *_REST_NODES.values(),
         _SLOW_ONLY_NODE,
     ),
     all_non_live_args(GROUP_BY_ID["performance"]): _GROUP_NODES["performance"],
     all_non_live_args(GROUP_BY_ID["heavy"]): _GROUP_NODES["heavy"],
-    all_non_live_args(GROUP_BY_ID["mid"]): _GROUP_NODES["mid"],
-    all_non_live_args(GROUP_BY_ID["rest"]): (_REST_NODE, _SLOW_ONLY_NODE),
+    **{
+        selected_args(GROUP_BY_ID[shard_id]): (node,)
+        for shard_id, node in _REST_NODES.items()
+    },
+    **{
+        all_non_live_args(GROUP_BY_ID[shard_id]): (
+            (node, _SLOW_ONLY_NODE) if shard_id == "rest" else (node,)
+        )
+        for shard_id, node in _REST_NODES.items()
+    },
 }
 
 
@@ -119,47 +133,45 @@ def _fake_collector(
 
 
 class TestIntegrationShardDefinitions:
-    def test_the_catch_all_shard_is_computed_not_listed(self) -> None:
-        shards = build_shards(
-            (("heavy", ("tests/integration/db/test_operator_role.py",)),)
-        )
+    def test_catch_all_legs_hash_every_unclaimed_file_into_exactly_one_leg(
+        self,
+    ) -> None:
+        claimed = set(_CURATED_FILES)
+        discovered = {
+            path.relative_to(_REPO_ROOT).as_posix()
+            for path in (_REPO_ROOT / INTEGRATION_ROOT).rglob("test_*.py")
+            if "/live/" not in path.as_posix()
+        } - claimed
+        legs = [GROUP_BY_ID[shard_id] for shard_id in CATCH_ALL_SHARD_IDS]
+        listed = [path for leg in legs for path in leg.paths]
 
-        assert [shard.id for shard in shards] == ["heavy", CATCH_ALL_SHARD_ID]
-        assert shards[-1].paths == (INTEGRATION_ROOT,)
-        assert shards[-1].ignores == ("tests/integration/db/test_operator_role.py",)
+        assert sorted(listed) == sorted(discovered)
+        assert all(leg.ignores == () for leg in legs)
 
-    def test_the_catch_all_ignores_every_named_heavy_path(self) -> None:
-        claimed = tuple(path for _, paths in NAMED_GROUPS for path in paths)
+    def test_a_new_file_lands_in_a_deterministic_leg_and_files_spread(
+        self, tmp_path: Path
+    ) -> None:
+        paths = [f"{INTEGRATION_ROOT}/api/test_new_{n}.py" for n in range(60)]
+        for path in paths:
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text("def test_x():\n    assert True\n")
+        heavy = (("heavy", (paths[0],)),)
 
-        assert SHARDS[-1].id == CATCH_ALL_SHARD_ID
-        assert SHARDS[-1].ignores == claimed
+        first = build_shards(heavy, repo_root=tmp_path)
+        again = build_shards(heavy, repo_root=tmp_path)
+        sizes = [len(shard.paths) for shard in first[1:]]
 
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "tests/integration/services/test_skill_data_use_isolation.py",
-        ],
-    )
-    def test_expensive_isolation_tests_run_only_in_heavy(self, path: str) -> None:
-        shards = {shard.id: shard for shard in SHARDS}
+        assert first == again
+        assert paths[0] not in {p for shard in first[1:] for p in shard.paths}
+        assert [shard.id for shard in first] == ["heavy", *CATCH_ALL_SHARD_IDS]
+        assert sum(sizes) == len(paths) - 1
+        assert max(sizes) - min(sizes) <= len(paths) // 3
 
-        assert path in shards["heavy"].paths
-        assert path in shards["rest"].ignores
+    def test_the_leg_index_depends_only_on_the_path(self) -> None:
+        path = "tests/integration/api/test_x.py"
 
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "tests/integration/store/test_observation_unit_readers.py",
-            "tests/integration/db/test_operator_role.py",
-            "tests/integration/store/test_network_overview_performance.py",
-        ],
-    )
-    def test_rebalanced_files_run_only_in_mid(self, path: str) -> None:
-        shards = {shard.id: shard for shard in SHARDS}
-
-        assert path in shards["mid"].paths
-        assert path not in shards["heavy"].paths
-        assert path in shards["rest"].ignores
+        assert catch_all_shard_index(path) == catch_all_shard_index(path)
+        assert 0 <= catch_all_shard_index(path, legs=5) < 5
 
     def test_curated_files_are_each_claimed_by_exactly_one_group(self) -> None:
         assert len(_CURATED_FILES) == len(set(_CURATED_FILES))
@@ -176,21 +188,19 @@ class TestIntegrationShardDefinitions:
         shards = {shard.id: shard for shard in SHARDS}
 
         assert path in shards["heavy"].paths
-        assert path in shards["rest"].ignores
+        assert all(path not in shard.paths for shard in SHARDS[1:])
 
-    def test_shard_ids_are_heavy_mid_and_rest(self) -> None:
-        assert SHARD_IDS == ("heavy", "mid", "rest")
+    def test_shard_ids_are_heavy_then_the_hashed_legs(self) -> None:
+        assert ("heavy", *CATCH_ALL_SHARD_IDS) == SHARD_IDS
         assert tuple(group.id for group in GROUPS) == (
             "performance",
             "heavy",
-            "mid",
-            "rest",
+            *CATCH_ALL_SHARD_IDS,
         )
-        assert EXECUTION_GROUPS == {
+        assert {
             "heavy": ("performance", "heavy"),
-            "mid": ("mid",),
-            "rest": ("rest",),
-        }
+            **{shard_id: (shard_id,) for shard_id in CATCH_ALL_SHARD_IDS},
+        } == EXECUTION_GROUPS
 
     def test_pytest_args_scope_a_shard_to_its_paths(self) -> None:
         shard = Shard(
@@ -301,7 +311,8 @@ class TestInjectedPartitionProof:
 
         assert message == (
             "integration shards partition selected nodes and all non-live files: "
-            "30 selected nodes, 31 non-live files"
+            f"{len(_CURATED_NODES) + len(_REST_NODES)} selected nodes, "
+            f"{len(_CURATED_NODES) + len(_REST_NODES) + 1} non-live files"
         )
 
     def test_duplicate_node_inside_a_shard_fails_through_public_proof(self) -> None:
@@ -352,13 +363,13 @@ class TestInjectedPartitionProof:
                 repo_root=_REPO_ROOT,
                 collector=_fake_collector,
             )
-            for group_id in ("performance", "heavy", "mid")
+            for group_id in ("performance", "heavy")
         }
 
         report = check_partition(shard_items=listed_only, all_items=selected_nodes)
 
         assert not report.is_exhaustive_partition
-        assert report.missing == frozenset({_REST_NODE})
+        assert report.missing == frozenset(_REST_NODES.values())
 
     def test_all_non_live_files_include_slow_only_catch_all_file(self) -> None:
         files = collect_files(
@@ -383,7 +394,7 @@ class TestInjectedPartitionProof:
         all_mark_calls = [
             args for args in seen_args if args[:2] == ALL_NON_LIVE_ARGS[:2]
         ]
-        assert len(all_mark_calls) == 5
+        assert len(all_mark_calls) == len(GROUPS) + 1
 
     def test_performance_group_must_select_exactly_one_node(self) -> None:
         extra = (
@@ -436,7 +447,7 @@ class TestCuratedPathValidation:
     ) -> None:
         selected = tuple(
             node
-            for group_id in ("performance", "heavy", "mid")
+            for group_id in ("performance", "heavy")
             for node in _fake_collector(
                 selected_args(GROUP_BY_ID[group_id]), repo_root=_REPO_ROOT
             )
@@ -449,7 +460,7 @@ class TestCuratedPathValidation:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         path = "tests/integration/db/test_missing.py"
-        shards = build_shards((("heavy", (path,)),))
+        shards = build_shards((("heavy", (path,)),), catch_all_ids=("rest",))
         monkeypatch.setattr(integration_shards, "GROUPS", shards)
         monkeypatch.setattr(integration_shards, "NAMED_GROUPS", (("heavy", (path,)),))
 
@@ -464,7 +475,7 @@ class TestCuratedPathValidation:
         path = "tests/integration/live/test_live.py"
         (tmp_path / path).parent.mkdir(parents=True)
         (tmp_path / path).write_text("def test_live():\n    assert True\n")
-        shards = build_shards((("heavy", (path,)),))
+        shards = build_shards((("heavy", (path,)),), catch_all_ids=("rest",))
         monkeypatch.setattr(integration_shards, "GROUPS", shards)
         monkeypatch.setattr(integration_shards, "NAMED_GROUPS", (("heavy", (path,)),))
 
@@ -481,7 +492,7 @@ class TestCuratedPathValidation:
         for path in (selected, empty):
             (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / path).write_text("def test_placeholder():\n    assert True\n")
-        shards = build_shards((("heavy", (selected, empty)),))
+        shards = build_shards((("heavy", (selected, empty)),), catch_all_ids=("rest",))
         monkeypatch.setattr(integration_shards, "GROUPS", shards)
         monkeypatch.setattr(
             integration_shards, "NAMED_GROUPS", (("heavy", (selected, empty)),)
@@ -501,7 +512,9 @@ class TestCuratedPathValidation:
         for path in (selected, slow_only):
             (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / path).write_text("def test_placeholder():\n    assert True\n")
-        shards = build_shards((("heavy", (selected, slow_only)),))
+        shards = build_shards(
+            (("heavy", (selected, slow_only)),), catch_all_ids=("rest",)
+        )
         monkeypatch.setattr(integration_shards, "GROUPS", shards)
         monkeypatch.setattr(
             integration_shards, "NAMED_GROUPS", (("heavy", (selected, slow_only)),)
