@@ -2011,7 +2011,7 @@ what follows is what I verified, not a complete remediation plan.)*
 | 2 | **No shared canonicalisation layer.** Variable renaming, unit conversion and **precipitation de-accumulation** are adapter-PRIVATE if-chains (`adapters/meteoswiss_nwp.py:157-177`). `types/forcing_schema.py` declares the canonical units but has **ZERO consumers** | grep: no consumers |
 | 3 | **`ForcingResolution` has only `DAILY`** (`types/forcing_schema.py:25-26`) — the one place the forcing contract is written down **cannot express the 3-hourly product v1 promises** | read |
 | 4 | **A provider assumption lives in `types/`, not an adapter**: `HORIZON_CEILING_FLOORS` pins 5 steps because "5 = MeteoSwiss ICON-CH2-EPS's 120 h" — the comment itself says *"This 5 is a PROVIDER assumption, not a modelling judgement"* | `types/ids.py:63-72` |
-| 5 | **The grid extractor OVERWRITES the CRS instead of reading it**: `.rio.write_crs("EPSG:4326")` (`exact_extract_grid_extractor.py:98`). A projected or rotated-pole grid is **silently mis-georeferenced**, surfacing later as "polygon(s) outside grid extent". No regridding exists anywhere in the repo | read |
+| 5 | **The grid extractor OVERWRITES the CRS instead of reading it**: `.rio.write_crs("EPSG:4326")` (`ExactExtractGridExtractor.extract`, `exact_extract_grid_extractor.py`). A projected or rotated-pole grid is **silently mis-georeferenced**, surfacing later as "polygon(s) outside grid extent". No regridding exists anywhere in the repo | read |
 
 ### the highest-risk item is #2, and it is the one that fails SILENTLY
 
