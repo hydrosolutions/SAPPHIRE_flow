@@ -609,6 +609,17 @@ gates.
   scope, ALSO FIX #1)
 - sources: observation store, reanalysis (`HybridForcingSource`), NWP store +
   `GridExtractor` (basin-average, runs at flow level), basin store, model-state store
+- ICON basin means (`preprocessing/mesh_basin_extractor.py::MeshBasinExtractor`, Plan 809):
+  one stations-by-cells indicator matrix applied per slab of valid_times (`slab_steps`,
+  default 8), float64 sum and count, unweighted mean over finite cells. Must not change:
+  the mean is unweighted over cell centres inside the outline with NaN skipped, NaN where
+  a station has no finite cell; a member is dropped only when it is NaN in EVERY parameter
+  and at EVERY valid_time; every out-of-extent station is raised once in one
+  `ExtractionError`; rows ordered (parameter, member, valid_time); `extraction.started` /
+  `extraction.completed` / `extraction.station_skipped` / `extraction.member_skipped` events
+  and fields. Never write into the input grid (it is the shared lazy cube). Verify:
+  `tests/unit/preprocessing/test_mesh_basin_extractor.py` (float64 per-station oracle, slab
+  bound, mutation-checked)
 - weather-source binding lookup goes through the role-scoped `StationStore` accessors
   (Plan 115a) — `fetch_forecast_binding` (exactly one FORECAST binding, else
   `ConfigurationError`) and `fetch_reanalysis_bindings` (0..n REANALYSIS bindings, no
