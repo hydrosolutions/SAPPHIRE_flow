@@ -185,6 +185,9 @@ class TestNepalCaddyfile:
             "/api/v1/forecast-lab/snapshot",
             "/api/v1/networks/nepal/overview",
             "/api/v1/observations/latest",
+            "/api/v1/forecast-publications",
+            "/api/v1/stations/S1/forecasts/latest-published",
+            "/api/v1/stations/S1/forecast-publications",
         ],
     )
     def test_public_list_admits_read_route(self, path: str) -> None:
@@ -213,9 +216,6 @@ class TestNepalCaddyfile:
             "/api/v1/admin/publications",
             "/api/v1/alerts/A1/acknowledge",
             "/api/v1/alerts",
-            "/api/v1/forecast-publications",
-            "/api/v1/stations/S1/forecasts/latest-published",
-            "/api/v1/stations/S1/forecast-publications",
             "/api/v1/swiss/overview",
             "/api/v1/stations/S1/../level-correction/records",
             "/API/v1/stations",
