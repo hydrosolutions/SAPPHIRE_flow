@@ -278,7 +278,7 @@ def _assert_land_coverage(
     cell's footprint — half a grid-step wide/tall around its centre), not
     cell-CENTRE containment. ``ExactExtractGridExtractor`` runs
     ``exact_extract(..., ops=["mean"])`` (coverage-weighted over intersecting
-    cells,`exact_extract_grid_extractor.py:121-134`) and only reports
+    cells, ``ExactExtractGridExtractor._series_means``) and only reports
     out-of-extent when EVERY value is NaN — a basin smaller than one grid
     cell (~11 km at ERA5-Land's 0.1 deg., the ordinary small-Swiss-catchment
     case) still intersects at least one cell and gets a real, coverage-

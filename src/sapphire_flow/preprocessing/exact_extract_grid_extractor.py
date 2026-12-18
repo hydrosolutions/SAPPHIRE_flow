@@ -45,7 +45,7 @@ def _to_utc_datetime(vt: Any) -> UtcDatetime:
 
 # Valid_times (bands) passed to one exact_extract call. exactextract computes the
 # polygon coverage once per call, so a month of daily slices costs about one slice
-# plus the cheap per-band sums; the cap bounds the memory of a long backfill range.
+# plus the cheap per-band sums; the cap bounds the size of one call's output.
 _DEFAULT_BAND_CHUNK = 31
 
 

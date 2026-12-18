@@ -452,6 +452,10 @@ class TestTimeBandsEqualPerSliceExtraction:
         grid = _field_grid(n_times=6).chunk({"valid_time": 2})
         _assert_same_as_per_slice(grid, band_chunk=4)
 
+    def test_empty_time_range_matches(self) -> None:
+        # A read with no data in range reaches the extractor with zero valid_times.
+        _assert_same_as_per_slice(_field_grid(n_times=3).isel(valid_time=slice(0, 0)))
+
     def test_member_that_is_all_nan_is_dropped_like_before(self) -> None:
         grid = _field_grid(n_times=3)
         grid["precipitation"][1] = np.nan
