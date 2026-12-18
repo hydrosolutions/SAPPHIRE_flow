@@ -43,7 +43,18 @@ def _to_utc_datetime(vt: Any) -> UtcDatetime:
     return ensure_utc(ts.to_pydatetime())  # type: ignore[arg-type]
 
 
+# Valid_times (bands) passed to one exact_extract call. exactextract computes the
+# polygon coverage once per call, so a month of daily slices costs about one slice
+# plus the cheap per-band sums; the cap bounds the memory of a long backfill range.
+_DEFAULT_BAND_CHUNK = 31
+
+
 class ExactExtractGridExtractor:
+    def __init__(self, band_chunk: int = _DEFAULT_BAND_CHUNK) -> None:
+        if band_chunk < 1:
+            raise ValueError(f"band_chunk must be >= 1, got {band_chunk}")
+        self._band_chunk = band_chunk
+
     def extract(
         self,
         grid: xr.Dataset,
@@ -109,29 +120,23 @@ class ExactExtractGridExtractor:
             cfg.station_id: [] for cfg in valid_configs
         }
 
+        vt_utcs = [_to_utc_datetime(vt) for vt in valid_times]
+
         for param in parameters:
             for member_val in members:
-                for vt in valid_times:
-                    # Slice to 2D (latitude, longitude)
-                    sel_kwargs: dict[str, Any] = {"valid_time": vt}
-                    if has_member_dim:
-                        sel_kwargs["member"] = member_val
-                    da_slice = grid[param].sel(**sel_kwargs)  # type: ignore[reportUnknownMemberType]
+                da_member = grid[param]
+                if has_member_dim:
+                    da_member = da_member.sel(member=member_val)  # type: ignore[reportUnknownMemberType]
+                means = self._series_means(da_member, gdf)  # (polygon, valid_time)
 
-                    extracted = cast(
-                        "pd.DataFrame",
-                        exact_extract(da_slice, gdf, ops=["mean"], output="pandas"),
-                    )
-
-                    vt_utc = _to_utc_datetime(vt)
-
+                for t_pos, vt_utc in enumerate(vt_utcs):
                     for row_idx, cfg in enumerate(valid_configs):
                         rows_by_station[cfg.station_id].append(
                             {
                                 "valid_time": vt_utc,
                                 "parameter": param,
                                 "member_id": int(member_val),
-                                "value": float(extracted.iloc[row_idx]["mean"]),  # type: ignore[reportUnknownArgumentType]
+                                "value": float(means[row_idx, t_pos]),
                             }
                         )
 
@@ -193,3 +198,48 @@ class ExactExtractGridExtractor:
             stations_skipped=skipped,
         )
         return output
+
+    def _series_means(
+        self, da: xr.DataArray, polygons: gpd.GeoDataFrame
+    ) -> np.ndarray[Any, Any]:
+        # Polygon x valid_time means; valid_times go to exact_extract as bands,
+        # at most `band_chunk` per call.
+        da = da.transpose("valid_time", "latitude", "longitude")
+        n_times = da.sizes["valid_time"]
+        if n_times == 0:
+            return np.empty((len(polygons), 0), dtype=np.float64)
+        chunks = [
+            self._band_means(
+                da.isel(valid_time=slice(start, start + self._band_chunk)), polygons
+            )
+            for start in range(0, n_times, self._band_chunk)
+        ]
+        return np.concatenate(chunks, axis=1)
+
+    @staticmethod
+    def _band_means(
+        bands: xr.DataArray, polygons: gpd.GeoDataFrame
+    ) -> np.ndarray[Any, Any]:
+        # One exact_extract call over (valid_time, latitude, longitude). exactextract
+        # names the columns band_N_mean for several bands but plain "mean" for one,
+        # so read them by position (band order = valid_time order). exactextract
+        # also selects each band BY LABEL, which fails for tz-aware or duplicate
+        # times, so the call sees plain positions.
+        positions = np.arange(bands.sizes["valid_time"])
+        extracted = cast(
+            "pd.DataFrame",
+            exact_extract(
+                bands.assign_coords(valid_time=positions),  # type: ignore[reportUnknownMemberType]
+                polygons,
+                ops=["mean"],
+                output="pandas",
+            ),
+        )
+        means = extracted.to_numpy(dtype=np.float64)  # type: ignore[reportUnknownMemberType]
+        expected = (len(polygons), bands.sizes["valid_time"])
+        if means.shape != expected:
+            raise ExtractionError(
+                f"exact_extract returned shape {means.shape}, expected {expected} "
+                f"(columns {list(extracted.columns)})"  # type: ignore[reportUnknownArgumentType]
+            )
+        return means

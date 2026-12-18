@@ -163,9 +163,18 @@ fake transports, including encoded key echoes and locally invalid HRU names.
   `meteoswiss_open_data_reanalysis.py` uses (not the not-yet-built seam), so it is consistent with
   today's convention but does not reduce F1's risk — worth the owner's attention before a THIRD
   source (e.g. IMERG/M-A5b) is added.
-  Also: `exact_extract_grid_extractor.py:98` **overwrites** the CRS (`.rio.write_crs`) instead of
-  reading it, so a non-4326 grid is silently mis-georeferenced; and `adapters/__init__.py` is empty —
-  there is no registry to extend.
+  Also: `ExactExtractGridExtractor.extract` (`preprocessing/exact_extract_grid_extractor.py`)
+  **overwrites** the CRS (`.rio.write_crs`) instead of reading it, so a non-4326 grid is silently
+  mis-georeferenced; and `adapters/__init__.py` is empty — there is no registry to extend.
+  ⚠️ **Plan 809 T2 — reanalysis extraction passes valid_times as bands.** `ExactExtractGridExtractor`
+  hands exactextract up to `band_chunk` (default 31) valid_times per call as one
+  `(valid_time, latitude, longitude)` array, once per parameter and member (exactextract takes one
+  non-spatial dim, so the member loop stays outside). Must not change: `ops=["mean"]` (area
+  weighted), row order (parameter, member, valid_time), result equal to the per-slice path.
+  exactextract 0.3.0 names the result columns `band_N_mean` for several bands but plain `mean` for one,
+  so the result is read by POSITION; it also selects each band by label, so the call is given
+  integer positions as `valid_time` (tz-aware/duplicate times fail otherwise). Verify:
+  `tests/unit/preprocessing/test_exact_extract_grid_extractor.py` (per-slice oracle, exact equality).
 - **Forecast cycle / assignment selection** — cycle phase sequence, assignment
   resolution / priority / fallback, STATION vs GROUP dispatch, combination modes,
   alerting / persistence attach points.
