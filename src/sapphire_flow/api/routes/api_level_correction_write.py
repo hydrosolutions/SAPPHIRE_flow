@@ -39,6 +39,7 @@ from sapphire_flow.api.level_correction_records import (
 from sapphire_flow.api.level_correction_write import (
     AddCorrectionRequest,
     ChangeResult,
+    ConfirmMode,
     CorrectionProposal,
     EndCorrectionRequest,
     PreviewDigest,
@@ -205,6 +206,18 @@ def _paired(record: LevelCorrection, curves: Sequence[RatingCurve]) -> LevelCorr
     )
 
 
+def _confirmed(
+    record: LevelCorrection,
+    body: AddCorrectionRequest,
+    *,
+    person: str,
+    now: UtcDatetime,
+) -> LevelCorrection:
+    match body.confirm_mode:
+        case ConfirmMode.CONFIRMED_NOW:
+            return dataclasses.replace(record, confirmed_by=person, confirmed_at=now)
+
+
 def _write(
     engine: sa.Engine, sid: StationId, action: Callable[[sa.Connection], T]
 ) -> T:
@@ -296,6 +309,8 @@ def _add_audit(
         now,
         {
             "requested_by": record.requested_by,
+            "confirm_mode": body.confirm_mode.value,
+            "confirmed_by": record.confirmed_by or "",
             "reason": record.reason,
             "acknowledge_offset_zero": str(body.acknowledge_offset_zero).lower(),
             "preview_digest": body.preview_digest,
@@ -362,10 +377,13 @@ def add_level_correction(
     now: datetime = Depends(get_observation_clock),
 ) -> LevelCorrectionRecord:
     sid = _correcting_station(station_id, principal, conn)
-    record = _record_from(body, sid, person=_person(principal, conn), now=now)
+    person = _person(principal, conn)
+    record = _record_from(body, sid, person=person, now=now)
     curves = _read_curves(conn, sid)
     _verified(conn, record, body, curves)
-    record = _paired(record, curves)
+    record = _confirmed(
+        _paired(record, curves), body, person=person, now=ensure_utc(now)
+    )
 
     def action(wconn: sa.Connection) -> None:
         PgLevelCorrectionStore(wconn).add(record)
@@ -452,8 +470,8 @@ def change_level_correction(
     record = _record_from(body, sid, person=person, now=now)
     curves = _read_curves(conn, sid)
     _verified(conn, record, body, curves)
-    record = _paired(record, curves)
     stamp = ensure_utc(now)
+    record = _confirmed(_paired(record, curves), body, person=person, now=stamp)
     if record.valid_from < stamp and record.method != "linear_time":
         raise HTTPException(
             status_code=422,

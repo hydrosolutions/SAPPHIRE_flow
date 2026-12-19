@@ -488,6 +488,69 @@ class TestAdd:
         assert audit[0].detail["acknowledge_offset_zero"] == "true"
         assert audit[0].detail["reason"] == "Gauge zero moved after the flood"
 
+    def test_it_is_written_already_confirmed_and_both_people_are_audited(
+        self, env: Env, session: Session
+    ) -> None:
+        response = _add(session, env.s447, _body())
+        assert response.status_code == 201, response.text
+        record = response.json()
+        assert record["confirmed_by"] == "Hydro Logist"
+        assert datetime.fromisoformat(record["confirmed_at"]) == NOW
+        stored = env.rows(
+            "SELECT confirmed_by, confirmed_at FROM level_corrections WHERE id = :i",
+            i=UUID(record["id"]),
+        )
+        assert [tuple(r) for r in stored] == [("Hydro Logist", NOW)]
+        (audit,) = env.rows(
+            "SELECT detail FROM audit_log "
+            "WHERE event_type = 'level_correction_added' AND target_id = :t",
+            t=record["id"],
+        )
+        assert audit.detail["requested_by"] == "Hydro Logist"
+        assert audit.detail["confirmed_by"] == "Hydro Logist"
+        assert audit.detail["confirm_mode"] == "confirmed_now"
+
+    def test_an_explicit_confirmed_now_equals_the_default(
+        self, env: Env, session: Session
+    ) -> None:
+        digest = _preview(session, env.s447, _body())
+        response = _add(
+            session, env.s447, _body(confirm_mode="confirmed_now"), digest=digest
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["confirmed_by"] == "Hydro Logist"
+
+    def test_the_preview_does_not_accept_the_mode(
+        self, env: Env, session: Session
+    ) -> None:
+        response = session.client.post(
+            BASE.format(sid=env.s447) + "/preview",
+            json=_body(confirm_mode="confirmed_now"),
+        )
+        assert response.status_code == 422
+
+    def test_an_unknown_mode_is_refused_and_draft_is_not_offered(
+        self, env: Env, session: Session
+    ) -> None:
+        digest = _preview(session, env.s447, _body())
+        for mode in ("draft", "nonsense"):
+            response = session.client.post(
+                BASE.format(sid=env.s447),
+                json=_body(confirm_mode=mode)
+                | {"preview_digest": digest, "acknowledge_offset_zero": True},
+            )
+            assert response.status_code == 422, mode
+        assert env.rows("SELECT 1 FROM level_corrections") == []
+
+    def test_the_mode_does_not_change_the_preview_digest(
+        self, env: Env, session: Session
+    ) -> None:
+        plain = _preview(session, env.s447, _body())
+        again = _add(
+            session, env.s447, _body(confirm_mode="confirmed_now"), digest=plain
+        )
+        assert again.status_code == 201, again.text
+
     def test_a_blank_reason_is_refused(self, env: Env, session: Session) -> None:
         body = _body(reason="")
         response = session.client.post(
@@ -1044,6 +1107,9 @@ class TestChange:
         payload = response.json()
         assert payload["ended"]["valid_to"] == payload["created"]["valid_from"]
         assert payload["created"]["offset_m"] == 0.05
+        assert payload["created"]["confirmed_by"] == "Hydro Logist"
+        assert datetime.fromisoformat(payload["created"]["confirmed_at"]) == NOW
+        assert payload["ended"]["confirmed_by"] == "Hydro Logist"
 
     def test_a_change_that_would_end_the_old_record_in_the_past_is_refused(
         self, env: Env, session: Session

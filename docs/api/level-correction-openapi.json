@@ -16,6 +16,10 @@
             "title": "Basis",
             "type": "string"
           },
+          "confirm_mode": {
+            "$ref": "#/components/schemas/ConfirmMode",
+            "default": "confirmed_now"
+          },
           "fit_end": {
             "anyOf": [
               {
@@ -249,6 +253,13 @@
         ],
         "title": "ChangeResult",
         "type": "object"
+      },
+      "ConfirmMode": {
+        "enum": [
+          "confirmed_now"
+        ],
+        "title": "ConfirmMode",
+        "type": "string"
       },
       "CorrectionProposal": {
         "additionalProperties": false,
