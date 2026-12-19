@@ -19,11 +19,13 @@ from sapphire_flow.services.operational_inputs import (
     assemble_station_operational_inputs,
     build_superset_requirements,
     load_warm_up_state,
+    station_cycle_past_target_gaps,
 )
 from sapphire_flow.types.basin import Basin
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 from sapphire_flow.types.enums import (
     EnsembleMode,
+    PastTargetGaps,
     SpatialRepresentation,
     StaticNaming,
     WarmUpSource,
@@ -2344,3 +2346,173 @@ def test_standard_daily_group_missing_discharge_reaches_fi_gate(
     )
     issues = model.assess_group_inputs(group)
     assert bool(issues) == (3 - len(observed_days) > tolerance)
+
+
+# --- Plan 810: daily station inputs keep a regular grid with explicit nulls ---
+
+_DAILY = timedelta(days=1)
+_GAP_ISSUE = _utc(2026, 1, 20, 6)  # a non-midnight cycle, as in production
+_GAP_LOOKBACK = 7
+
+
+def _daily_reqs(lookback: int = _GAP_LOOKBACK) -> ModelDataRequirements:
+    return ModelDataRequirements(
+        target_parameters=frozenset({"discharge"}),
+        past_dynamic_features=frozenset(),
+        future_dynamic_features=frozenset(),
+        static_features=frozenset(),
+        supported_time_steps=frozenset({_DAILY}),
+        lookback_steps=lookback,
+        forecast_horizon_steps=5,
+        spatial_input_type=SpatialRepresentation.POINT,
+    )
+
+
+def _day(age: int) -> UtcDatetime:
+    """UTC midnight of the complete day ``age`` days before the issue day."""
+    return ensure_utc(_utc(2026, 1, 20) - timedelta(days=age))
+
+
+def _daily_mean(age: int) -> float:
+    return 10.0 * age
+
+
+def _seed_days(
+    obs_store: FakeObservationStore, sid: StationId, ages: list[int]
+) -> None:
+    """Two readings per listed day whose mean is ``_daily_mean(age)``."""
+    obs_store.store_observations(
+        [
+            make_observation(
+                station_id=sid,
+                parameter="discharge",
+                timestamp=ensure_utc(_day(age) + timedelta(hours=hour)),
+                value=_daily_mean(age) + offset,
+                rng=random.Random(age * 100 + hour),
+            )
+            for age in ages
+            for hour, offset in ((6, -1.0), (18, 1.0))
+        ]
+    )
+
+
+def _assemble_daily(
+    ages_present: list[int],
+    *,
+    gaps: PastTargetGaps | None = None,
+    lookback: int = _GAP_LOOKBACK,
+):
+    sid = StationId(uuid4())
+    station_store, basin_store, obs_store, nwp_store, state_store, reanalysis = (
+        _make_stores_and_sources(sid, with_obs=False, with_nwp=False)
+    )
+    _seed_days(obs_store, sid, ages_present)
+    extra = {} if gaps is None else {"past_target_gaps": gaps}
+    return assemble_station_operational_inputs(
+        station_id=sid,
+        model=_make_model(),
+        model_id=_MODEL_ID,
+        issue_time=_GAP_ISSUE,
+        cycle_time=_GAP_ISSUE,
+        nwp_source=_NWP_SOURCE,
+        forcing_source=reanalysis,
+        weather_forecast_store=nwp_store,
+        obs_store=obs_store,
+        station_store=station_store,
+        basin_store=basin_store,
+        model_state_store=state_store,
+        clock=lambda: _GAP_ISSUE,
+        forecast_horizon_steps=5,
+        time_step=_DAILY,
+        requirements_override=_daily_reqs(lookback),
+        **extra,
+    )
+
+
+def _missing_ages(ages_missing: set[int]) -> list[int]:
+    return [age for age in range(1, _GAP_LOOKBACK + 1) if age not in ages_missing]
+
+
+class TestKeepNullPastTargetGaps:
+    """Plan 810 N1-N3: the operational station assembler can keep a regular
+    daily grid with null rows instead of skipping the station; it never fills."""
+
+    @pytest.mark.parametrize(
+        "missing",
+        [
+            pytest.param({4, 5}, id="interior-two-day-hole-2433-shape"),
+            pytest.param({1}, id="newest-day"),
+            pytest.param({1, 2, 3}, id="three-trailing"),
+            pytest.param({1, 2, 3, 4}, id="four-trailing"),
+            pytest.param({7}, id="oldest-day"),
+        ],
+    )
+    def test_gap_keeps_regular_grid_with_null_rows_and_never_fills(
+        self, missing: set[int]
+    ) -> None:
+        result = _assemble_daily(_missing_ages(missing), gaps=PastTargetGaps.KEEP_NULL)
+
+        assert result is not None
+        frame = result[0].data.past_targets
+        assert frame["timestamp"].to_list() == [
+            _day(age) for age in range(_GAP_LOOKBACK, 0, -1)
+        ]
+        by_day = dict(
+            zip(frame["timestamp"].to_list(), frame["discharge"].to_list(), strict=True)
+        )
+        assert {_day(age) for age in missing} == {
+            day for day, value in by_day.items() if value is None
+        }
+        # N1: the present days are exactly the daily aggregates of the stored
+        # readings; nothing was interpolated or carried forward.
+        assert {day: value for day, value in by_day.items() if value is not None} == {
+            _day(age): _daily_mean(age) for age in _missing_ages(missing)
+        }
+
+    def test_default_policy_still_refuses_an_interior_hole(self) -> None:
+        assert _assemble_daily(_missing_ages({4, 5})) is None
+
+    def test_explicit_refuse_returns_none_for_an_interior_hole(self) -> None:
+        assert (
+            _assemble_daily(_missing_ages({4, 5}), gaps=PastTargetGaps.REFUSE) is None
+        )
+
+    def test_gapless_frame_is_identical_under_both_policies(self) -> None:
+        kept = _assemble_daily(_missing_ages(set()), gaps=PastTargetGaps.KEEP_NULL)
+        strict = _assemble_daily(_missing_ages(set()), gaps=PastTargetGaps.REFUSE)
+
+        assert kept is not None
+        assert strict is not None
+        assert kept[0].data.past_targets.equals(strict[0].data.past_targets)
+        assert kept[0].data.past_targets.schema == strict[0].data.past_targets.schema
+
+    def test_an_empty_frame_stays_empty(self) -> None:
+        result = _assemble_daily([], gaps=PastTargetGaps.KEEP_NULL)
+
+        assert result is not None
+        assert result[0].data.past_targets.is_empty()
+
+    def test_a_longer_lookback_gets_leading_nulls_beyond_the_observed_days(
+        self,
+    ) -> None:
+        result = _assemble_daily(
+            _missing_ages(set()), gaps=PastTargetGaps.KEEP_NULL, lookback=10
+        )
+
+        assert result is not None
+        frame = result[0].data.past_targets
+        assert frame.height == 10
+        assert frame["discharge"].null_count() == 3
+        assert frame["discharge"].head(3).null_count() == 3
+
+
+class TestStationCyclePastTargetGapsPolicy:
+    def test_daily_step_keeps_null_rows(self) -> None:
+        assert (
+            station_cycle_past_target_gaps(timedelta(days=1))
+            is PastTargetGaps.KEEP_NULL
+        )
+
+    @pytest.mark.parametrize("step", [timedelta(hours=1), timedelta(hours=6)])
+    def test_sub_daily_steps_keep_the_strict_skip(self, step: timedelta) -> None:
+        assert station_cycle_past_target_gaps(step) is PastTargetGaps.REFUSE

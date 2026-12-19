@@ -8,6 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from sapphire_flow.exceptions import InsufficientObservationsError
 from sapphire_flow.models.linear_regression_daily import LinearRegressionDaily
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.ids import StationId
@@ -234,3 +235,45 @@ class TestLinearRegressionDaily:
             .to_list()
         )
         assert actual_times == expected_times
+
+
+class TestPredictWithMissingLags:
+    """Plan 810 N4: a null in any of the 7 lags is refused, never forecast on."""
+
+    @staticmethod
+    def _with_null_at(position: int) -> StationModelInputs:
+        inputs = _make_predict_inputs(n_past=10)
+        past = inputs.data.past_targets.with_columns(
+            pl.when(pl.int_range(pl.len()) == position)
+            .then(None)
+            .otherwise(pl.col("discharge"))
+            .alias("discharge")
+        )
+        return StationModelInputs(
+            station_id=inputs.station_id,
+            data=StationInputData(
+                past_targets=past,
+                past_dynamic=inputs.data.past_dynamic,
+                future_dynamic=inputs.data.future_dynamic,
+                static=None,
+            ),
+            issue_time=inputs.issue_time,
+            forecast_horizon_steps=inputs.forecast_horizon_steps,
+            time_step=inputs.time_step,
+        )
+
+    @pytest.mark.parametrize("position", [3, 9])
+    def test_refuses_when_a_lag_is_null(self, position: int) -> None:
+        model = LinearRegressionDaily()
+        artifact = model.train(_make_training_data(), {}, random.Random(10))
+
+        with pytest.raises(InsufficientObservationsError, match="lags"):
+            model.predict(artifact, self._with_null_at(position), random.Random(10))
+
+    def test_ignores_a_null_older_than_the_lag_window(self) -> None:
+        model = LinearRegressionDaily()
+        artifact = model.train(_make_training_data(), {}, random.Random(10))
+
+        result, _ = model.predict(artifact, self._with_null_at(2), random.Random(10))
+
+        assert "discharge" in result

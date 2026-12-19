@@ -282,3 +282,91 @@ class TestCustomSpread:
             return float(vals["value"].max() - vals["value"].min())  # type: ignore[operator]
 
         assert total_spread(result_narrow) < total_spread(result_wide)
+
+
+def _gap_inputs(values: list[float | None]) -> StationModelInputs:
+    """A daily past_targets frame with explicit null rows (Plan 810)."""
+    base = datetime(2020, 2, 1, tzinfo=UTC)
+    ts = [ensure_utc(base + timedelta(days=i)) for i in range(len(values))]
+    return StationModelInputs(
+        station_id=_STATION_ID,
+        data=StationInputData(
+            past_targets=pl.DataFrame(
+                {"timestamp": ts, "discharge": pl.Series(values, dtype=pl.Float64)}
+            ),
+            past_dynamic=pl.DataFrame({"timestamp": ts}),
+            future_dynamic=pl.DataFrame({"timestamp": ts}),
+            static=None,
+        ),
+        # Far from the last row on purpose: age must come from the null rows.
+        issue_time=ensure_utc(base + timedelta(days=60)),
+        forecast_horizon_steps=5,
+        time_step=_STEP,
+    )
+
+
+def _step1_spread(result: dict) -> float:
+    ensemble = result["discharge"]
+    first = ensemble.values["valid_time"].min()
+    sub = ensemble.values.filter(pl.col("valid_time") == first)
+    return float(sub["value"].max() - sub["value"].min()) / 0.9 / 2
+
+
+def _median(result: dict) -> float:
+    values = result["discharge"].values
+    return float(values.filter(pl.col("quantile") == 0.5)["value"][0])
+
+
+class TestPredictWithMissingDays:
+    @pytest.mark.parametrize("age", [0, 1, 2, 3])
+    def test_uses_newest_value_and_widens_spread_by_its_age(
+        self, artifact: PersistenceArtifact, age: int
+    ) -> None:
+        values: list[float | None] = [50.0, 60.0, 70.0, 80.0, 90.0, 95.0, 100.0]
+        values[len(values) - age :] = [None] * age
+        newest = next(v for v in reversed(values) if v is not None)
+
+        result, _ = PersistenceFallbackModel().predict(
+            artifact, _gap_inputs(values), _RNG
+        )
+
+        assert _median(result) == pytest.approx(newest)
+        assert _step1_spread(result) == pytest.approx(abs(newest) * 0.05 * (1 + age))
+
+    def test_interior_hole_with_newest_day_present_has_age_zero(
+        self, artifact: PersistenceArtifact
+    ) -> None:
+        values: list[float | None] = [50.0, 60.0, None, None, 90.0, 95.0, 100.0]
+
+        result, _ = PersistenceFallbackModel().predict(
+            artifact, _gap_inputs(values), _RNG
+        )
+
+        assert _median(result) == pytest.approx(100.0)
+        assert _step1_spread(result) == pytest.approx(100.0 * 0.05)
+
+    def test_refuses_when_newest_value_is_more_than_three_days_old(
+        self, artifact: PersistenceArtifact
+    ) -> None:
+        values: list[float | None] = [50.0, 60.0, 70.0, 80.0, None, None, None, None]
+
+        with pytest.raises(InsufficientObservationsError, match="steps old"):
+            PersistenceFallbackModel().predict(artifact, _gap_inputs(values), _RNG)
+
+    def test_nan_counts_as_missing_like_null(
+        self, artifact: PersistenceArtifact
+    ) -> None:
+        values: list[float | None] = [50.0, 60.0, 70.0, 80.0, 90.0, 100.0, float("nan")]
+
+        result, _ = PersistenceFallbackModel().predict(
+            artifact, _gap_inputs(values), _RNG
+        )
+
+        assert _median(result) == pytest.approx(100.0)
+        assert _step1_spread(result) == pytest.approx(100.0 * 0.05 * 2)
+
+    def test_refuses_when_every_row_is_missing(
+        self, artifact: PersistenceArtifact
+    ) -> None:
+        with pytest.raises(InsufficientObservationsError, match="no usable"):
+            PersistenceFallbackModel().predict(artifact, _gap_inputs([None] * 7), _RNG)

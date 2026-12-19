@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from datetime import timedelta
-from typing import TYPE_CHECKING
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, cast
+
+import polars as pl
 
 from sapphire_flow.services.training_data import (
     expected_past_buckets,
@@ -19,8 +21,6 @@ from sapphire_flow.types.weather_gap_v2 import WeatherGapFillV2
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
-
-    import polars as pl
 
     from sapphire_flow.config.deployment import InputQualityConfig
     from sapphire_flow.types.datetime import UtcDatetime
@@ -219,6 +219,7 @@ def assess_past_forcing_gaps(
     time_step: timedelta,
     recent_steps: int,
     grid: TimeGrid | None = None,
+    category: InputQualityCategory = InputQualityCategory.FORCING,
 ) -> InputQualityFlag | None:
     """Label gaps in one past-forcing series. NEVER refuses.
 
@@ -233,7 +234,7 @@ def assess_past_forcing_gaps(
     explain for no gain, and a per-model declaration would need an FI contract
     change first (no model declares this today).
 
-    Returns ``None`` when nothing is missing. Judging VALUES is not this
+    Returns ``None`` when nothing is missing. Refusing on values is not this
     function's job — that is `max_nan`'s, per the T0 specification.
     """
     if not missing:
@@ -250,7 +251,7 @@ def assess_past_forcing_gaps(
         shown = ", ".join(str(slot) for slot in recent[:3])
         more = f" (+{len(recent) - 3} more)" if len(recent) > 3 else ""
         return InputQualityFlag(
-            category=InputQualityCategory.FORCING,
+            category=category,
             level=InputQualityLevel.DEGRADED,
             detail=(
                 f"'{series}' missing {len(recent)} of the {recent_steps} most "
@@ -260,13 +261,33 @@ def assess_past_forcing_gaps(
         )
 
     return InputQualityFlag(
-        category=InputQualityCategory.FORCING,
+        category=category,
         level=InputQualityLevel.PARTIAL,
         detail=(
             f"'{series}' missing {len(missing)} of {len(expected)} past steps, "
             f"none within the {recent_steps} most recent"
         ),
     )
+
+
+def _unusable_buckets(
+    df: pl.DataFrame, column: str, expected: Sequence[UtcDatetime]
+) -> list[UtcDatetime]:
+    """Which of `expected` have no usable value for `column`: the row is absent,
+    or its value is null or non-finite (Plan 810). Unlike `missing_buckets`
+    (membership only) this sees the explicit null rows that the daily station
+    assembler keeps on the grid."""
+    if not expected:
+        return []
+    if column not in df.columns or "timestamp" not in df.columns:
+        return list(expected)
+    usable = {
+        ensure_utc(cast("datetime", ts))
+        for ts in df.filter(
+            pl.col(column).cast(pl.Float64, strict=False).is_finite().fill_null(False)
+        )["timestamp"].to_list()
+    }
+    return [slot for slot in expected if slot not in usable]
 
 
 def past_forcing_flags(
@@ -280,8 +301,15 @@ def past_forcing_flags(
     declared_lookbacks: Mapping[str, int] | None = None,
     filled: Sequence[WeatherGapFill | WeatherGapFillV2] = (),
     grid: TimeGrid | None = None,
+    category: InputQualityCategory = InputQualityCategory.FORCING,
 ) -> list[InputQualityFlag]:
-    """One flag per declared past-forcing series that has gaps (Plan 239 T1b).
+    """One flag per declared past series that has gaps (Plan 239 T1b).
+
+    Plan 810: also labels past TARGET series (pass the target frame as
+    ``past_dynamic`` and ``category=OBSERVATION``). For OBSERVATION a gap is a
+    missing VALUE (absent row, null or non-finite), so the null rows the daily
+    station assembler keeps on the grid are seen. The default FORCING category
+    keeps the membership (absent-row) test exactly as before.
 
     Per-SERIES, not per-frame: the T0 specification is explicit that a model
     declaring unequal lookbacks (7-day target, 45-day precipitation, 14-day
@@ -300,6 +328,11 @@ def past_forcing_flags(
     if lookback_steps <= 0:
         return []
     declared = declared_lookbacks or {}
+    find_gaps = (
+        _unusable_buckets
+        if category is InputQualityCategory.OBSERVATION
+        else missing_buckets
+    )
     # One `expected` set per DISTINCT window, not per series — a model with 20
     # features on one window should not rebuild the same bucket list 20 times.
     expected_by_window: dict[int, Sequence[UtcDatetime]] = {}
@@ -319,7 +352,7 @@ def past_forcing_flags(
             expected=expected,
             missing=[
                 stamp
-                for stamp in missing_buckets(past_dynamic, series, expected)
+                for stamp in find_gaps(past_dynamic, series, expected)
                 if (series, stamp)
                 not in {
                     (
@@ -332,6 +365,7 @@ def past_forcing_flags(
             anchor=anchor,
             time_step=time_step,
             recent_steps=recent_steps,
+            category=category,
         )
         if flag is not None:
             flags.append(flag)

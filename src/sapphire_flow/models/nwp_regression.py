@@ -150,6 +150,9 @@ class _NwpRegressionBase:
     # with-lags variant this equals the lag window used as features; for the
     # weather-only variant it is the minimal 1 step (target-only, no feature).
     _declared_lookback: int = 1
+    # NaNs tolerated in that target history before SAP3's pre-predict gate
+    # refuses. 0 for models that read it as lag features.
+    _target_max_nan: int = 0
     _model_name: str = "nwp-regression-base"
 
     def _extra_past_known(self) -> dict[str, dict[str, PastKnownVariable]]:
@@ -202,7 +205,7 @@ class _NwpRegressionBase:
             _PRODUCT_OBS: {
                 _TARGET: PastKnownVariable(
                     lookback=self._declared_lookback,
-                    max_nan=0,
+                    max_nan=self._target_max_nan,
                     unit=Unit.M3_PER_S,
                 )
             },
@@ -580,11 +583,13 @@ class NwpRainfallRunoff(_NwpRegressionBase):
 
     Declares the training TARGET (obs/discharge, lookback=1) so the fit target is
     delivered at train time; uses no discharge feature and ignores past discharge
-    at predict.
+    at predict. Because predict never reads it, a missing newest observation is
+    tolerated (``max_nan=1``, Plan 810): this is the gap-tolerant NWP model.
     """
 
     _n_lags = 0
     _declared_lookback = 1
+    _target_max_nan = 1
     _model_name = "nwp_rainfall_runoff"
 
 

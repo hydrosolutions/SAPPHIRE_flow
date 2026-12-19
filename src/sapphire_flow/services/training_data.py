@@ -252,6 +252,36 @@ def missing_buckets(
     return [slot for slot in expected if slot not in present]
 
 
+def reindex_to_expected_buckets(
+    df: pl.DataFrame, expected: Sequence[UtcDatetime]
+) -> pl.DataFrame:
+    """Left-join ``df`` onto the regular ``expected`` grid (Plan 810).
+
+    A missing bucket becomes a null row; no value is ever filled, interpolated
+    or carried forward. Columns, order and timestamp dtype are preserved, so a
+    gapless frame comes back unchanged. An empty frame stays empty. A row off
+    the expected grid is a malformed frame: it raises ``ConfigurationError``
+    (the assembler's cadence-skip channel) rather than being dropped into a
+    silent run of nulls.
+    """
+    if df.is_empty() or "timestamp" not in df.columns or not expected:
+        return df
+    grid = pl.DataFrame(
+        {
+            "timestamp": pl.Series("timestamp", list(expected)).cast(
+                df.schema["timestamp"]
+            )
+        }
+    )
+    off_grid = df.join(grid, on="timestamp", how="anti")
+    if not off_grid.is_empty():
+        raise ConfigurationError(
+            f"{off_grid.height} past-target row(s) lie off the expected "
+            f"time grid, first at {off_grid['timestamp'][0]}"
+        )
+    return grid.join(df, on="timestamp", how="left").select(df.columns)
+
+
 def floor_to_time_step(instant: UtcDatetime, time_step: timedelta) -> UtcDatetime:
     """The UTC-calendar bucket boundary at or before ``instant`` (Plan 228
     D4): buckets are whole multiples of ``time_step`` since the Unix epoch

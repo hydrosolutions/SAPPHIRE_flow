@@ -4562,6 +4562,7 @@ def run_forecast_cycle_flow(
         from sapphire_flow.services.operational_inputs import (
             assemble_station_operational_inputs,
             build_superset_requirements,
+            station_cycle_past_target_gaps,
         )
         from sapphire_flow.services.run_group_forecast import (
             GroupStatePolicy,
@@ -4915,6 +4916,10 @@ def run_forecast_cycle_flow(
                     # ``first_model`` -- ``superset_reqs.static_features`` is
                     # already the union across ``assigned_models``.
                     static_naming_models=assigned_models,
+                    # Plan 810: a hole in the daily observations keeps a null
+                    # row so each model refuses or forecasts on its own terms;
+                    # sub-daily keeps the strict skip.
+                    past_target_gaps=station_cycle_past_target_gaps(time_step),
                 )
             except Exception as exc:
                 log.warning("forecast_cycle.input_assembly_failed", error=str(exc))
