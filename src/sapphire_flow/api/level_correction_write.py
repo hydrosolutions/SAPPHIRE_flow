@@ -6,6 +6,7 @@ request never names one."""
 from __future__ import annotations
 
 from datetime import date, datetime
+from enum import Enum
 from typing import Literal
 from uuid import uuid4
 
@@ -80,7 +81,14 @@ class PreviewDigest(BaseModel):
     """The rating table the correction would be paired with if saved now."""
 
 
+class ConfirmMode(Enum):
+    CONFIRMED_NOW = "confirmed_now"
+
+
 class AddCorrectionRequest(CorrectionProposal):
+    confirm_mode: ConfirmMode = ConfirmMode.CONFIRMED_NOW
+    """The record is written already confirmed (confirmed_by = the signed-in
+    person, confirmed_at = the server clock). Not part of the preview digest."""
     preview_digest: str = Field(min_length=64, max_length=64)
     acknowledge_offset_zero: bool
     """Required. True says the feed offset of the station is zero although no

@@ -1526,7 +1526,7 @@ cannot tell which person wrote, so `requested_by` and the audit actor come from 
 says `attribution: application_asserted`. Every write route requires a signed-in person (`require_human_principal`) plus the
 `correct` station grant (and `review`); per-station grants are application-level, the database enforces tenant `chwrr`
 only. `acknowledge_offset_zero` is required on add and change; it is honoured only where no confirmed feed offset is
-recorded, and the audit row records it. The bootstrap ends writer sessions first, then (under `lock_timeout` 2 s) sets
+recorded, and the audit row records it. Add and change take `confirm_mode` (only `confirmed_now`, the default; the preview refuses the field and its digest does not cover it): the record is inserted already confirmed (`confirmed_by` = the signed-in person, `confirmed_at` = server clock), which the existing INSERT grant and guards already admit; no second-person rule is enforced in the MVP, and the audit row names both the author (`requested_by`) and the confirmer (`confirmed_by`). The bootstrap ends writer sessions first, then (under `lock_timeout` 2 s) sets
 NOLOGIN and clears the password, then sweeps again, and unlinks any large object the role owns (as for the operator); it
 also revokes any role that holds membership in the writer. The pool waits at most 5 s for a connection, and a pool timeout
 or a database connection failure answers 503. The downgrade of `0112` also sets the writer NOLOGIN, clears its password
