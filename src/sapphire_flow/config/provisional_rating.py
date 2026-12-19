@@ -52,6 +52,7 @@ class NativeRatingBinding:
     native_level_phase: timedelta = timedelta(0)
     accepted_source_periods: tuple[HistoricalSourcePeriod, ...] = ()
     dated_backfill: bool = False
+    level_extrapolation_above_m: float | None = None
 
     @property
     def native_level_grid(self) -> TimeGrid | None:
@@ -121,6 +122,7 @@ class ProvisionalRatingConfig(BaseModel):
     station_admission: Literal["operational_only", "onboarding_evaluation"] = (
         "operational_only"
     )
+    level_extrapolation_above_m: float | None = Field(default=None, ge=0, le=1000)
 
     @model_validator(mode="after")
     def validate_binding(self) -> Self:
@@ -231,6 +233,7 @@ class ProvisionalRatingConfig(BaseModel):
             else None,
             native_level_phase=timedelta(minutes=self.native_level_phase_minutes),
             accepted_source_periods=source_periods,
+            level_extrapolation_above_m=self.level_extrapolation_above_m,
         )
 
 

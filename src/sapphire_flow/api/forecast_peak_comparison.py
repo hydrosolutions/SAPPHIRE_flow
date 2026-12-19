@@ -167,7 +167,7 @@ def _peak_validity(peak: ForecastPeak, curve: RatingCurve) -> PeakCurveValidity 
     return "valid"
 
 
-def _binding_reason(
+def binding_reason(
     binding: NativeRatingBinding,
     station: StationConfig,
     forecast: OperationalForecast,
@@ -293,6 +293,23 @@ def _convert_peak(
     )
 
 
+def matching_bindings(
+    bindings: Sequence[NativeRatingBinding],
+    station: StationConfig | None,
+    forecast: OperationalForecast,
+) -> list[NativeRatingBinding]:
+    return [
+        binding
+        for binding in bindings
+        if (
+            binding.station_id == forecast.station_id
+            and forecast.model_id in binding.model_ids
+            and station is not None
+            and binding.tenant_id == station.tenant_id
+        )
+    ]
+
+
 class ForecastPeakReader:
     def __init__(
         self,
@@ -305,16 +322,7 @@ class ForecastPeakReader:
 
     def read(self, forecast: OperationalForecast) -> PeakWaterLevelComparisonResponse:
         station = self.stores["station_store"].fetch_station(forecast.station_id)
-        matches = [
-            binding
-            for binding in self.bindings
-            if (
-                binding.station_id == forecast.station_id
-                and forecast.model_id in binding.model_ids
-                and station is not None
-                and binding.tenant_id == station.tenant_id
-            )
-        ]
+        matches = matching_bindings(self.bindings, station, forecast)
         reason: ComparisonReason | None = "reference_not_configured"
         curve: RatingCurve | None = None
         reference: RatingReferenceEvidence | None = None
@@ -328,7 +336,7 @@ class ForecastPeakReader:
             curve = store.fetch_curve_by_id(
                 forecast.station_id, reference.rating_curve_id
             )
-            reason = _binding_reason(binding, station, forecast, curve, self.as_of)
+            reason = binding_reason(binding, station, forecast, curve, self.as_of)
             if curve is not None:
                 try:
                     converter = RatingConverter.from_curve(curve)

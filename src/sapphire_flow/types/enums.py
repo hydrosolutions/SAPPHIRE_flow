@@ -471,6 +471,11 @@ class ProvisionalIfsTailMode(Enum):
     CONTROL_3H = "control_3h"
 
 
+class LevelForecastMode(Enum):
+    OFF = "off"
+    ON = "on"
+
+
 class PastTargetGaps(Enum):
     """What operational input assembly does with a missing past-target bucket.
 

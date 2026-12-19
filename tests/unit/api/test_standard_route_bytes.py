@@ -71,4 +71,6 @@ class TestStandardRouteByteCompatibility:
         actual = standard_route_bytes()
         for purpose in ("omitted", "explicit"):
             key = f"{name}_{purpose}"
-            assert actual[key] == baseline[key]
+            # The additive level_forecast key (null while the mode is off) is the
+            # only difference; every other byte is unchanged.
+            assert actual[key].replace('"level_forecast":null,', "") == baseline[key]

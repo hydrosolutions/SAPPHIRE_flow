@@ -2696,6 +2696,17 @@
             "title": "Issued At",
             "type": "string"
           },
+          "level_forecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelForecastResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Forecast water level on the sensor scale, derived at read time from the stored discharge quantiles and the rating table valid at issue. Null unless level_forecast_mode is on and a level can be described. The model input is not corrected yet; not for warning decisions."
+          },
           "model_artifact_id": {
             "anyOf": [
               {
@@ -4542,6 +4553,319 @@
           "threshold_basis"
         ],
         "title": "LegacyThresholdContextPayload",
+        "type": "object"
+      },
+      "LevelCorrectionInfoResponse": {
+        "properties": {
+          "checked_range_top_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Range Top M"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "offset_m": {
+            "title": "Offset M",
+            "type": "number"
+          },
+          "used_for_model_input": {
+            "const": false,
+            "default": false,
+            "title": "Used For Model Input",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "offset_m",
+          "checked_range_top_m",
+          "confirmed_at"
+        ],
+        "title": "LevelCorrectionInfoResponse",
+        "type": "object"
+      },
+      "LevelForecastResponse": {
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "basis": {
+            "const": "daily_mean_discharge_equivalent",
+            "default": "daily_mean_discharge_equivalent",
+            "title": "Basis",
+            "type": "string"
+          },
+          "beyond_limit_notice": {
+            "default": "outside the configured range",
+            "title": "Beyond Limit Notice",
+            "type": "string"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelCorrectionInfoResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extrapolated": {
+            "default": false,
+            "description": "Any shown level is above or below the table.",
+            "title": "Extrapolated",
+            "type": "boolean"
+          },
+          "extrapolated_notice": {
+            "default": "EXTRAPOLATED: this level is above or below the rating table and is not measured; treat it with very low confidence.",
+            "title": "Extrapolated Notice",
+            "type": "string"
+          },
+          "extrapolation_above_top_m": {
+            "title": "Extrapolation Above Top M",
+            "type": "number"
+          },
+          "extrapolation_below_bottom_discharge_fraction": {
+            "title": "Extrapolation Below Bottom Discharge Fraction",
+            "type": "number"
+          },
+          "gauge_offset_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gauge Offset M"
+          },
+          "input_correction": {
+            "const": "not_corrected_yet",
+            "default": "not_corrected_yet",
+            "title": "Input Correction",
+            "type": "string"
+          },
+          "level_scale": {
+            "const": "sensor",
+            "default": "sensor",
+            "title": "Level Scale",
+            "type": "string"
+          },
+          "level_unit": {
+            "const": "m",
+            "default": "m",
+            "title": "Level Unit",
+            "type": "string"
+          },
+          "levels": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/LevelPointResponse"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Levels",
+            "type": "object"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "scale_accuracy": {
+            "const": "up_to_correction_size",
+            "default": "up_to_correction_size",
+            "title": "Scale Accuracy",
+            "type": "string"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelTableResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reference_not_configured",
+                  "reference_ambiguous",
+                  "reference_scope_mismatch",
+                  "reference_from_future",
+                  "curve_missing",
+                  "curve_changed",
+                  "invalid_curve",
+                  "unsupported_interpolation",
+                  "curve_not_yet_valid"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "dated_selection",
+                  "curve_expired_at_issue",
+                  "member_forecast"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          },
+          "use": {
+            "const": "not_for_warning_decisions",
+            "default": "not_for_warning_decisions",
+            "title": "Use",
+            "type": "string"
+          },
+          "valid_times": {
+            "default": [],
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Valid Times",
+            "type": "array"
+          }
+        },
+        "required": [
+          "availability",
+          "extrapolation_above_top_m",
+          "extrapolation_below_bottom_discharge_fraction"
+        ],
+        "title": "LevelForecastResponse",
+        "type": "object"
+      },
+      "LevelPointResponse": {
+        "properties": {
+          "above_paired_range": {
+            "default": false,
+            "title": "Above Paired Range",
+            "type": "boolean"
+          },
+          "level_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level M"
+          },
+          "metres_above_table_top": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metres Above Table Top"
+          },
+          "status": {
+            "enum": [
+              "in_range",
+              "extrapolated_above",
+              "extrapolated_below",
+              "beyond_limit",
+              "ambiguous_plateau",
+              "table_expired",
+              "not_convertible",
+              "member_not_available"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level_m",
+          "status"
+        ],
+        "title": "LevelPointResponse",
+        "type": "object"
+      },
+      "LevelTableResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "valid_from",
+          "valid_to"
+        ],
+        "title": "LevelTableResponse",
         "type": "object"
       },
       "ManualGaugeCheckResponse": {
@@ -6718,6 +7042,17 @@
             "format": "date-time",
             "title": "Issued At",
             "type": "string"
+          },
+          "level_forecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelForecastResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Forecast water level on the sensor scale, derived at read time from the stored discharge quantiles and the rating table valid at issue. Null unless level_forecast_mode is on and a level can be described. The model input is not corrected yet; not for warning decisions."
           },
           "model_artifact_id": {
             "anyOf": [
@@ -11737,7 +12072,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.25"
+    "version": "3.26"
   },
   "openapi": "3.1.0",
   "paths": {
