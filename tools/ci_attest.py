@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib.util
 import json
@@ -19,6 +20,23 @@ if TYPE_CHECKING:
 
 class AttestationError(ValueError):
     pass
+
+
+def _integration_leg_ids() -> tuple[str, ...]:
+    # One source of truth for the hashed integration legs: the literal
+    # CATCH_ALL_SHARD_IDS in tools/integration_shards.py, read without importing
+    # it (importing builds the shards from tests/, which these tools do not need).
+    tree = ast.parse(Path(__file__).with_name("integration_shards.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "CATCH_ALL_SHARD_IDS"
+            for t in node.targets
+        ):
+            return tuple(ast.literal_eval(node.value))
+    raise AttestationError("integration shard ids unavailable")
+
+
+INTEGRATION_LEGS = _integration_leg_ids()
 
 
 MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
@@ -79,21 +97,14 @@ MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
         "Prove integration shard partition",
         "Run Swiss overview performance gate",
     ),
-    "integration (rest)": (
-        "Checkout exact source",
-        "Set SCM version override for editable root installs",
-        "Run integration tests",
-    ),
-    "integration (rest2)": (
-        "Checkout exact source",
-        "Set SCM version override for editable root installs",
-        "Run integration tests",
-    ),
-    "integration (rest3)": (
-        "Checkout exact source",
-        "Set SCM version override for editable root installs",
-        "Run integration tests",
-    ),
+    **{
+        f"integration ({leg})": (
+            "Checkout exact source",
+            "Set SCM version override for editable root installs",
+            "Run integration tests",
+        )
+        for leg in INTEGRATION_LEGS
+    },
     "integration": ("Require all integration shards to pass",),
     "build-image-and-scan": (
         "Checkout exact source",
@@ -129,7 +140,7 @@ MANDATORY_STEPS: dict[str, tuple[str, ...]] = {
 
 # Reviewed workflow bytes bind names to actual commands, action pins and inputs.
 # Update only with the workflow and the producer inventory drift tests.
-WORKFLOW_SHA256 = "9c9f20ad1e227a4ba2f187a0d8cccf0dcbd58f7121b169422913ecbe482fb91d"
+WORKFLOW_SHA256 = "663d79ba5ae1ec552c1ad0b121345856218c29e3bdff10b0bfa8fcc42ac0e04f"
 
 
 def require_workflow(root: Path) -> None:

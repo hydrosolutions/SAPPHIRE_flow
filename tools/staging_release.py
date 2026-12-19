@@ -56,6 +56,7 @@ SOURCE_FILES = (
     "tools/qualify_image_exporter.py",
     "tools/private_verification.py",
     "tools/private_verification_gates.sh",
+    "tools/integration_shards.py",
     "tools/release_identity.py",
     "tools/image_identity_probe.py",
     "src/sapphire_flow/ops/image_archive.py",

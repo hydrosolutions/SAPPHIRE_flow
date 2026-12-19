@@ -806,7 +806,7 @@ uv run pytest tests/unit/ -n auto --cov=src/sapphire_flow --cov-report=term-miss
 set -euo pipefail
 PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args heavy)"
 uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing"
-for shard in rest rest2 rest3; do  # the hashed legs; ids are CATCH_ALL_SHARD_IDS
+for shard in rest rest2 rest3 rest4; do  # the hashed legs; ids are CATCH_ALL_SHARD_IDS
   PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args "$shard")"
   uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing"
 done
@@ -910,17 +910,28 @@ moved from `heavy` to `mid` to offset heavy's fixed proof and gate overhead;
 run ids and numbers are in the dated comment in `tools/integration_shards.py`.
 
 On 2026-12-18 the curated `mid` group was dissolved and the catch-all split
-into `rest`, `rest2` and `rest3` by `crc32("<salt>:<path>") % 3`. Measured median
-JUnit test seconds over five main runs (50242891999, 50073957402, 50071186034,
-50061950041, 50050786837): heavy 593, mid 926, rest 1104; job wall-clock was
-`rest` 1138-1599 s, `mid` 788-1030 s, `heavy` 724-1014 s. The salt was chosen so
-the pooled mid+rest files split 684/670/677 s. To add a leg: append its id to
-`CATCH_ALL_SHARD_IDS`, to the `shard:` matrix in ci.yml, to the gate lists in
-`tools/private_verification.py`, `tools/staging_release_transfer.py`,
-`tools/ci_attest.py` (job steps; refresh `WORKFLOW_SHA256`) and the case label in
-`tools/private_verification_gates.sh`; tests fail until they agree. About a fifth
-of the files change leg when K grows, so re-measure after adding a leg. If one
-leg drifts, change `CATCH_ALL_HASH_SALT` (any value is correct) after measuring.
+into hashed `rest*` legs by `crc32("<salt>:<path>") % K`. On 2026-12-19 a fourth
+hashed leg (`rest4`) was added and the largest curated heavy file
+(`test_daily_forecast_one_shot_runner.py`, about 136 s) moved into the hash pool.
+The salt (`CATCH_ALL_HASH_SALT`) was searched on the median per-file JUnit
+seconds of ten main runs so the four legs hold 545/546/554/550 s of test time
+against heavy's 470 s; with the measured fixed overhead (heavy ~190 s, others
+~95 s) the predicted legs are all about 11 minutes.
+
+**Adding an integration leg** (for example `rest5`), three steps:
+
+1. Append the id to `CATCH_ALL_SHARD_IDS` in `tools/integration_shards.py`. The
+   private-verification gates, the staging-release gate names and the `ci_attest`
+   job inventory read that tuple, and the shell case label matches `rest[0-9]*`.
+2. Append the id to the `shard:` line of the `integration-shard` matrix in ci.yml.
+3. Run `uv run python tools/refresh_workflow_hash.py`, which rewrites the pinned
+   `WORKFLOW_SHA256` in `tools/ci_attest.py` (the pin stays; only the command
+   refreshes it).
+
+`tests/unit/tools` fails with a message naming the file to fix if the matrix or
+the shell label disagrees. About a fifth of the files change leg when K grows, so
+re-measure and optionally change `CATCH_ALL_HASH_SALT` (any value is correct;
+pick the one that balances the measured per-file seconds).
 
 All shards remain serial internally, with unchanged filters and timeouts.
 The computed catch-all and native collection proof retain every selected test
@@ -1004,7 +1015,7 @@ Two workflow-level properties of `ci.yml` that the table below does not carry, b
 
 - **Every job sets `timeout-minutes`** — `scope` 5, `lint` 20, `unit` 40 (per shard), `unit-coverage` 15, `wheel-only-guard` 15, `integration-shard` 30 (per shard), aggregate `integration` 2, `build-image-and-scan` 80, and `aquacast-release-image-proof` 35. A hung job therefore fails on its own rather than occupying a runner until GitHub's six-hour default expires.
 - **The `unit` job is a four-leg SHARD MATRIX** with `fail-fast: false` — see § The unit-suite shard matrix below.
-- **The `integration-shard` job is a four-leg SHARD MATRIX** (`heavy`, `rest`, `rest2`, `rest3`) with `fail-fast: false`. `heavy` first runs the selectable `performance` group in a fresh pytest process, then its sustained main group; it is the only curated group. Every other non-live test file is assigned to one of the hashed `rest*` legs by a stable hash of its path (`CATCH_ALL_SHARD_IDS` in `tools/integration_shards.py`), so a newly added integration file spreads over the legs with no curation. The `integration` job is a tiny aggregate that preserves the required check context and fails unless all integration shards succeed.
+- **The `integration-shard` job is a five-leg SHARD MATRIX** (`heavy`, `rest`, `rest2`, `rest3`, `rest4`) with `fail-fast: false`. `heavy` first runs the selectable `performance` group in a fresh pytest process, then its sustained main group; it is the only curated group. Every other non-live test file is assigned to one of the hashed `rest*` legs by a stable hash of its path (`CATCH_ALL_SHARD_IDS` in `tools/integration_shards.py`), so a newly added integration file spreads over the legs with no curation. The `integration` job is a tiny aggregate that preserves the required check context and fails unless all integration shards succeed.
 - **A workflow-level `concurrency` group** (`${{ github.workflow }}-${{ github.ref }}`) with `cancel-in-progress` enabled **on pull requests only**. Pushing again to a PR branch cancels the superseded run; pushes to `main` are never cancelled, because every commit landing there is a distinct state someone may need a verdict on.
 
 <!-- Extended by Plan 070 §C1 — two new columns + per-run-step rows. -->
@@ -1048,7 +1059,7 @@ Two workflow-level properties of `ci.yml` that the table below does not carry, b
 | 3 | `integration-shard` | `uv run python tools/integration_shards.py --check-partition` in the `heavy` matrix leg | current checkout and native pytest collection | Same command after `uv sync --frozen` | No |
 | 3 | `integration-shard` | `Run Swiss overview performance gate` — the `heavy` leg runs the selectable `performance` group alone with the standard non-live/non-slow filters and a distinct JUnit file; `timeout-minutes: 3` | native partition proof and integration setup | Run the exact production benchmark node with postgres | No (but requires postgres) |
 | 3 | `integration-shard` | `Upload failed Swiss overview performance evidence` (`uses: actions/upload-artifact`, one literal runner-temp JSON, `retention-days: 7`, `if-no-files-found: error`, `continue-on-error: true`, `timeout-minutes: 1`) | failed, non-cancelled `overview_performance` step in `heavy` | n/a — the local JSON remains at the configured output path | Yes — bounded failure diagnostic; upload failure cannot replace or hide the pytest failure |
-| 3 | `integration-shard` | `PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args <shard>)"` followed by `uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing" --junitxml ...` (four parallel CI jobs, one each for `heavy`, `rest`, `rest2` and `rest3`; pytest remains serial inside each job; live-API tests belong to the nightly, not the PR path) | performance gate first in `heavy`; no extra process in the `rest*` legs | Run each shard command separately; each needs postgres service + system deps | No (but requires postgres) |
+| 3 | `integration-shard` | `PYTEST_ARGS="$(uv run python tools/integration_shards.py --pytest-args <shard>)"` followed by `uv run pytest ${PYTEST_ARGS} --ignore=tests/integration/live -v -m "not slow and not timing" --junitxml ...` (five parallel CI jobs, one each for `heavy` and the hashed `rest*` legs; pytest remains serial inside each job; live-API tests belong to the nightly, not the PR path) | performance gate first in `heavy`; no extra process in the `rest*` legs | Run each shard command separately; each needs postgres service + system deps | No (but requires postgres) |
 | 3 | `integration-shard` | `Run timing tests (non-blocking)` — runs the shard's own `@pytest.mark.timing` tests (`-m "timing and not slow"`); any failure becomes a `::warning::` annotation plus a step-summary block listing the failed tests, and the step always exits 0 (`timeout-minutes: 3`, pytest wrapped in `timeout --kill-after=5 120`; a timeout or any non-zero exit except 5 is also only a warning) | `Run integration tests` | `uv run pytest <shard args> -m "timing and not slow"` | No (but requires postgres) |
 | 3 | `integration-shard` | `Upload integration JUnit durations` (`uses: actions/upload-artifact`, unique `integration-junit-<shard>` names, `retention-days: 14`, `if: ${{ !cancelled() }}`) | integration pytest | n/a — bounded diagnostic artifact upload only | Yes — Actions artifact service |
 | 3 | `integration` | Aggregate verdict: fail unless `needs.integration-shard.result == 'success'` | `integration-shard` | n/a — local equivalent is all three shard commands passing | Yes — preserves the existing required check context |
@@ -2317,7 +2328,7 @@ killed before delivery supplies no report or snapshots.
 | `unit` | All four existing `tools/unit_shards.py` partitions, `-n auto`, Aquacast extra and exact shim-node pass proof; scripts-shard sequential ordering regression; sysmon configuration/core proof; coverage and JUnit. No degraded private coverage. |
 | `unit-coverage` | Require all four successful shards and nonempty files; combine with `--keep`; whole-suite report, still informational/no new threshold. |
 | `wheel-only-guard` | Separate environment; no-build/no-cache guard before the existing ForecastInterface/recap exception reinstall. No new exception. |
-| `integration-shard` | Gate names `integration-heavy`, `integration-rest`, `integration-rest2`, `integration-rest3`, native partition proof, unchanged live/slow exclusions and a fresh pinned PostGIS container per shard. `integration-heavy` runs the selectable performance group first in its own pytest process and JUnit, then heavy; the `rest*` legs run their groups only. |
+| `integration-shard` | Gate names `integration-heavy` and `integration-<leg>` for each id in `CATCH_ALL_SHARD_IDS`, native partition proof, unchanged live/slow exclusions and a fresh pinned PostGIS container per shard. `integration-heavy` runs the selectable performance group first in its own pytest process and JUnit, then heavy; the `rest*` legs run their groups only. |
 | `integration` | Explicit fail-closed dependency assertion over all three integration results; a failed/missing shard blocks the aggregate. |
 | `build-image-and-scan` | Actual default amd64 build/load, curated operator-script smoke, Trivy JSON/envelope/table gate and private SARIF, Syft/valid CycloneDX, existing immutable-image identity/resource/optional-dependency probes and entrypoint/venv isolation; mandatory twice-clean deployment smoke with sentinel and separately retained component outcome. |
 | `aquacast-release-image-proof` | Actual Aquacast amd64 build/load and existing identity/shim/import/entrypoint/isolation proof, without missing-token degradation. Also applies the same private scan/SBOM gates to this variant. |

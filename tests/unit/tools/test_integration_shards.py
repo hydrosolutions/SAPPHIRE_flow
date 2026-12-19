@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -180,7 +181,6 @@ class TestIntegrationShardDefinitions:
     @pytest.mark.parametrize(
         "path",
         [
-            "tests/integration/store/test_daily_forecast_one_shot_runner.py",
             "tests/integration/store/test_swiss_overview.py",
         ],
     )
@@ -590,7 +590,12 @@ class TestCiWorkflowIntegrationMatrix:
     def test_the_matrix_lists_exactly_the_defined_shards(self) -> None:
         matrix = _workflow()["jobs"][_SHARD_JOB]["strategy"]["matrix"]["shard"]
 
-        assert tuple(matrix) == SHARD_IDS
+        assert tuple(matrix) == SHARD_IDS, (
+            "ci.yml integration-shard matrix must equal SHARD_IDS "
+            f"from tools/integration_shards.py; matrix is {matrix}, expected "
+            f"{list(SHARD_IDS)}. Edit the `shard:` line in ci.yml, then run "
+            "`uv run python tools/refresh_workflow_hash.py`."
+        )
 
     def test_one_shard_failing_does_not_cancel_the_other(self) -> None:
         assert _workflow()["jobs"][_SHARD_JOB]["strategy"]["fail-fast"] is False
@@ -652,9 +657,22 @@ class TestCiWorkflowIntegrationMatrix:
         self,
     ) -> None:
         script = _PRIVATE_PATH.read_text()
-        label = "|".join(f"integration-{shard}" for shard in SHARD_IDS) + ")"
+        label = "integration-heavy|integration-rest|integration-rest[0-9]*)"
 
         assert f'\n  {label}\n    shard="${{1#integration-}}"\n' in script
+        patterns = label.removesuffix(")").split("|")
+        unmatched = [
+            shard
+            for shard in SHARD_IDS
+            if not any(
+                fnmatch.fnmatchcase(f"integration-{shard}", pattern)
+                for pattern in patterns
+            )
+        ]
+        assert not unmatched, (
+            f"shard ids {unmatched} are not matched by the case label in "
+            "tools/private_verification_gates.sh; widen the pattern there"
+        )
 
     def test_private_performance_runs_inside_heavy_arm_before_main_with_exact_filters(
         self,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import fcntl
 import gzip
 import hashlib
@@ -53,11 +54,30 @@ RUNTIME_FILES = (
     "docker/bootstrap-roles.sql",
     "config/overlays/nepal-cloud.toml",
 )
+
+
 # The sender's gate inventory (tools/staging_release.py builds envelopes from
 # it). The receiver does not check gate names: CI jobs can be added, split or
 # renamed without a receiver upgrade. It accepts any well-formed inventory in
 # which every reported gate passed (or, for ci-reuse, was reused from exactly
 # the admitted CI run); a failed or blocked gate still refuses a release.
+def _integration_leg_ids() -> tuple[str, ...]:
+    # One source of truth for the hashed integration legs: the literal
+    # CATCH_ALL_SHARD_IDS in tools/integration_shards.py, read without importing
+    # it (importing builds the shards from tests/, which these tools do not need).
+    tree = ast.parse(Path(__file__).with_name("integration_shards.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "CATCH_ALL_SHARD_IDS"
+            for t in node.targets
+        ):
+            return tuple(ast.literal_eval(node.value))
+    raise ValueError("integration shard ids unavailable")
+
+
+INTEGRATION_LEGS = _integration_leg_ids()
+
+
 GATE_NAMES = (
     "lint",
     "unit-scripts",
@@ -67,9 +87,7 @@ GATE_NAMES = (
     "unit-coverage",
     "wheel-only-guard",
     "integration-heavy",
-    "integration-rest",
-    "integration-rest2",
-    "integration-rest3",
+    *("integration-" + leg for leg in INTEGRATION_LEGS),
     "integration",
     "build-image-and-scan",
     "aquacast-release-image-proof",

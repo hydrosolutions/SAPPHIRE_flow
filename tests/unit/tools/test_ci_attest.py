@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tools import integration_shards
+
 ROOT = Path(__file__).resolve().parents[3]
+MANDATORY_JOBS = 10 + len(
+    integration_shards.SHARD_IDS
+)  # fixed jobs + one per integration leg
 spec = importlib.util.spec_from_file_location(
     "ci_attest_test", ROOT / "tools/ci_attest.py"
 )
@@ -38,7 +43,9 @@ def full_jobs() -> list[dict]:
 
 class TestMandatoryPredicates:
     def test_complete_same_attempt_qualifies(self, full_jobs: list[dict]) -> None:
-        assert len(attest.qualified_jobs(full_jobs, run_id=1, attempt=2)) == 14
+        assert (
+            len(attest.qualified_jobs(full_jobs, run_id=1, attempt=2)) == MANDATORY_JOBS
+        )
 
     @pytest.mark.parametrize(
         "conclusion", ["skipped", "neutral", "failure", "cancelled", "timed_out"]
@@ -71,7 +78,8 @@ class TestMandatoryPredicates:
             "steps": [],
         }
         assert (
-            len(attest.qualified_jobs([scope, *full_jobs], run_id=1, attempt=2)) == 14
+            len(attest.qualified_jobs([scope, *full_jobs], run_id=1, attempt=2))
+            == MANDATORY_JOBS
         )
         assert attest.qualified_jobs([scope], run_id=1, attempt=2) is None
 
@@ -104,7 +112,7 @@ class TestMandatoryPredicates:
         with pytest.raises(attest.AttestationError, match="unknown_job_attempt"):
             attest.qualified_jobs(full_jobs, run_id=1, attempt=2)
 
-    @pytest.mark.parametrize("index", range(14))
+    @pytest.mark.parametrize("index", range(MANDATORY_JOBS))
     def test_every_mandatory_leg_is_required(
         self, full_jobs: list[dict], index: int
     ) -> None:
@@ -289,7 +297,7 @@ class TestProducerExecution:
         assert document["checkout"] == attest.commit_facts(
             root, environment["GITHUB_SHA"], 10
         )
-        assert len(document["mandatory_jobs"]) == 14
+        assert len(document["mandatory_jobs"]) == MANDATORY_JOBS
         assert outputs.read_text() == "qualified=true\n"
         assert "GH_TOKEN" not in os.environ
         assert calls == [
