@@ -15,7 +15,7 @@ from sapphire_flow.api.forecast_level import (
     LevelPointResponse,
     LevelTableResponse,
 )
-from sapphire_flow.api.routes.forecasts import _level_block
+from sapphire_flow.api.routes.forecasts import level_block
 from sapphire_flow.types.enums import LevelForecastMode
 from tests.unit.api._level_render_ctx import T1, T2, base_context
 
@@ -185,6 +185,6 @@ class TestUnavailable:
 
 
 class TestHtmlRouteHelper:
-    def test_level_block_is_none_without_a_query_when_mode_off(self) -> None:
+    def testlevel_block_is_none_without_a_query_when_mode_off(self) -> None:
         reader = ForecastLevelReader(mode=LevelForecastMode.OFF, stores={}, bindings=())
-        assert _level_block(None, reader, "x", "standard") is None  # pyright: ignore[reportArgumentType]
+        assert level_block(None, reader, "x", "standard") is None  # pyright: ignore[reportArgumentType]

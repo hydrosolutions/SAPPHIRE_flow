@@ -148,23 +148,21 @@ def forecast_detail(
         {
             "forecast": forecast,
             "values": values,
-            "level": _level_block(conn, level_reader, forecast_id, data_use),
+            "level": level_block(conn, level_reader, forecast_id, data_use),
             "active_nav": "forecasts",
             "data_use": data_use,
         },
     )
 
 
-def _level_block(
+def level_block(
     conn: sa.Connection,
     reader: ForecastLevelReader,
     forecast_id: str,
     data_use: Literal["standard", "provisional_rating"],
 ) -> LevelForecastResponse | None:
     """The same read-time block the API serves; None (no extra query) when off."""
-    if not isinstance(reader, ForecastLevelReader) or reader.mode is not (
-        LevelForecastMode.ON
-    ):
+    if reader.mode is not LevelForecastMode.ON:
         return None
     store = PgForecastStore(conn, data_use=ForecastDataUse(data_use))
     forecast = store.fetch_forecast(ForecastId(UUID(forecast_id)))
