@@ -948,7 +948,7 @@ function alSetFit(s,fit){ Object.assign(S.al.f,{fit},fit==='hand'?{}:alProposal(
 const slope=(s)=>Math.max(5,Math.round(s.area/55));
 const curRt=(s)=>s.rt.find(r=>r.to===null)||null;
 const curOf=(s)=>s.of.filter(p=>p.from<=TODAY&&(!p.to||p.to>=TODAY));
-const alPerm=()=>can('onboard')||can('approve');
+const alPerm=()=>can('confirm');
 function alOpen(s,kind,edit){
   const p=edit?s.of.find(x=>x.id===edit):null, P=alPairs(s), hasP=P.pairs.length>0;
   const f=kind==='rating'?{file:'rating_'+code(s)+'_2026-11.csv',from:TODAY,interp:'log-linear',re:false,why:'',who:nameNow()}
@@ -1114,7 +1114,7 @@ function lcSum1(s){
 function lcCompare(s){
   const P=alPairs(s), z=S.al, fit=z&&z.id===s.id&&z.kind==='offset'?z.f.fit:'const', form=z&&z.id===s.id&&z.kind==='offset';
   const go=form?'':lcNote('add');
-  const up=`<button class="btn link" data-act="mr-go" data-id="${s.id}" type="button">Upload manual readings</button>`;
+  const up=`<button class="btn link" data-act="mr-go" data-id="${s.id}" type="button">Upload manual readings (file)</button>`;
   const bad=`<span class="muted">${up} · A bad period is not a level shift: use <button class="btn link" data-act="dq-mark" data-id="${s.id}" type="button">Data quality, Mark a period</button> instead.</span>`;
   if(!P.pairs.length) return `<div class="callout info">No manual readings are paired with this automatic gauge yet, so there is nothing to compare. Manual readings can be uploaded from Data quality (proposed, not built yet); until then an operator loads them by hand. You can still enter a correction by hand, for example from a levelling survey of the gauge zero.</div>${go}${bad}`;
   const q=alFit(P), D=P.pairs.map(p=>({d:p.d,h:p.h,m:p.m,e:+(p.h-p.m).toFixed(3)})), late=daysBetween(P.last,TODAY)-1;
@@ -1169,7 +1169,7 @@ function alForm(s){
       <span class="muted">Saving is off until sign-in is switched on.</span>
       ${ok||!isR?'':`<div class="callout info">You are viewing as ${S.role}. Only a lead hydrologist applies it, because it changes discharge and alerts.</div>`}
       <div class="row"><button class="btn primary" data-act="al-do" type="button"${ok?'':` disabled title="${esc(isR?'Your role cannot do this':lcWhy('add')||'Your role cannot do this')}"`}>${isR?'Apply':'Accept the preview and save'}</button><button class="btn" data-act="al-back" type="button">Back</button></div>`
-      :`<div class="row"><button class="btn primary" data-act="al-preview" type="button">Preview what will happen</button><button class="btn" data-act="al-cancel" type="button">Cancel</button></div>`}
+      :`<div class="row"><button class="btn primary" data-act="al-preview" type="button"${ok?'':' disabled title="Your role cannot do this"'}>Preview what will happen</button><button class="btn" data-act="al-cancel" type="button">Cancel</button></div>`}
     </div>`;
 }
 function rdList(s){
@@ -1317,15 +1317,15 @@ function impRows(){
 }
 const TPL={
   manual:{file:'manual_readings_template.csv',text:'station_code,date,time,stage_m,note\nNP-0101,2026-12-01,08:15,2.41,staff gauge read by observer\nNP-0101,2026-12-02,08:20,2.38,\nNP-0107,2026-12-01,09:05,1.87,after rain\n',
-    rules:['One row per reading: station_code, date (YYYY-MM-DD), time (HH:MM, Nepal local time), stage_m, note (optional).','stage_m is the manual gauge level in metres, with a decimal point (2.41, not 2,41).','No two rows with the same station and timestamp.','UTF-8 CSV with a header row, one or more stations, at most 8 MB.']},
+    rules:['One row per reading: station_code, date (YYYY-MM-DD), time (HH:MM, Nepal local time), stage_m, note (optional).','stage_m is the manual gauge level in metres, with a decimal point (2.41, not 2,41).','No two rows with the same station and timestamp.','One station per file; station_code must match the station chosen above. UTF-8 CSV with a header row, at most 8 MB (the importer limit).']},
   rating:{file:'rating_table_template.csv',text:'stage_m,discharge_m3s\n0.50,0.8\n1.00,4.2\n1.50,11.6\n2.00,24.0\n',
-    rules:['Two columns: stage_m (metres) and discharge_m3s (cubic metres per second), with a decimal point.','Stage strictly increasing, discharge never decreasing.','One station per file. The valid-from date is entered in the form, not in the file.','UTF-8 CSV with a header row, at most 8 MB.']}};
+    rules:['Two columns: stage_m (metres) and discharge_m3s (cubic metres per second), with a decimal point.','Stage strictly increasing, discharge never decreasing.','One station per file. The valid-from date is entered in the form, not in the file.','UTF-8 CSV with a header row, at most 8 MB (the importer limit).']}};
 function saveBlob(x){ const u=URL.createObjectURL(new Blob([x.text],{type:'text/csv'})), a=document.createElement('a'); a.href=u; a.download=x.file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); toast('Template downloaded: '+x.file); }
 function uploadAid(k){
   const x=TPL[k];
   return `<div class="stepbox stack"><div class="row between"><b>What the file must contain</b><span class="row"><span class="tag warn">Not built yet in the dashboard</span><button class="btn small" data-act="tpl" data-k="${k}" type="button">Download template (${x.file})</button></span></div>
     <ul class="list">${x.rules.map(r=>`<li>${r}</li>`).join('')}</ul>
-    <span class="muted">Today an operator imports the CHWRR delivery layout from the command line. This CSV template is the proposed dashboard format and needs the importer to accept it.</span></div>`;
+    <span class="muted">Today an operator imports the CHWRR delivery layout from the command line. The command-line importers do not read this CSV. This template is the proposed dashboard format and needs the importer to accept it.</span></div>`;
 }
 function dqReadings(){
   const z=S.mr, s=byId(S.focus), can_=can('correct'), done=z.saved===s.id;
@@ -1335,7 +1335,7 @@ function dqReadings(){
     <p class="muted">Readings taken by hand at the staff gauge. They are paired with the automatic gauge on Level corrections. The check comes first and changes nothing; the file is saved only after you accept it.</p>
     <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">${stPicker()}
       <div class="field"><label for="mr-file">File (CSV)</label><input id="mr-file" type="file" accept=".csv,text/csv" data-act="mrfile"${can_?'':' disabled'}></div>
-      <button class="btn primary" data-act="mr-check" type="button"${dis(can_)}>Check the file (dry run)</button></div>
+      <button class="btn primary" data-act="mr-check" type="button" disabled title="${can_?'Choose a file first':'Your role cannot do this'}">Check the file (dry run)</button></div>
     ${can_?'':'<div class="callout info">You are viewing as '+esc(S.role)+'. Uploading follows the right to add level corrections: a hydrologist or lead hydrologist does it. You can still download the template and see earlier imports.</div>'}
     ${uploadAid('manual')}
     ${z.ran?`<div class="callout info"><b>Dry run: nothing was saved.</b> File ${esc(fname)} for ${esc(s.name)}: 12 rows read, 9 new, 2 already recorded (duplicates), 1 rejected.</div>
@@ -1357,7 +1357,7 @@ function dqImport(){
       <div class="row"><button class="btn primary" data-act="imp-do" type="button"${n&&can('confirm')?'':' disabled'}>Import the ${n} rows that can be added</button>${can('confirm')?'':'<span class="muted">A lead hydrologist imports, after the check.</span>'}<span class="muted">Conflicts are never overwritten: end the old correction first, then check again.</span></div>`:''}</div></div>`;
 }
 function dq(){
-  const tab=S.dqTab, tabs=[['marks','Mark periods'],['readings','Import manual readings'],['import','Import corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
+  const tab=S.dqTab, tabs=[['marks','Mark periods'],['readings','Import manual readings'],['import','Import level corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
   return `<div class="page-head"><div><div class="eyebrow">Data quality <span class="tag warn">Concept, screen not built yet</span></div><h1>Is the data fit to forecast with?</h1>
     <p class="muted">A separate, simple place for the hydrologist on duty: mark values you do not trust, correct the level when the gauge reads wrongly. The forecast system only ever receives the checked series. What arrived overnight is on the Morning check.</p></div></div>
     <div class="tabs" role="tablist">${tabs}</div>
@@ -1791,7 +1791,6 @@ document.addEventListener('click',e=>{
       S.marks.push({id:'m'+(S.marks.length+1)+'-'+hex4(),st:z.st,series:z.series,from:z.from,to:z.to,kind:z.kind,use:z.use,why,who:nameNow(),when:dayNow(),lifted:null}); S.audit.push({sid:z.st,t:stamp(),who:nameNow(),what:MKKIND[z.kind]+': '+fmtD(z.from)+' – '+fmtD(z.to)+' ('+MKUSE[z.use]+')',why}); z.why=''; render(); toast(z.kind==='exclude'?'Saved. The forecast will see a gap there. Nothing was deleted.':'Saved. The values stay in use and carry the flag.'); break; }
     case 'mk-lift': { const m=S.marks.find(x=>x.id===id); m.lifted=dayNow(); S.audit.push({sid:m.st,t:stamp(),who:nameNow(),what:'Mark lifted: '+fmtD(m.from)+' – '+fmtD(m.to),why:''}); render(); toast('Mark lifted. The record is kept.'); break; }
     case 'tpl': { const x=TPL[el.dataset.k]; if(window.claude&&window.claude.use){ window.claude.use('downloads').then(dl=>{ if(dl) return dl.save({filename:x.file,data:x.text}).then(()=>toast('Template downloaded: '+x.file)); return saveBlob(x); }).catch(()=>toast('Download was not saved.')); break; } saveBlob(x); break; }
-    case 'tpl-old': { const x=TPL[el.dataset.k], u=URL.createObjectURL(new Blob([x.text],{type:'text/csv'})), a=document.createElement('a'); a.href=u; a.download=x.file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); toast('Template downloaded: '+x.file); break; }
     case 'mr-check': S.mr.ran=true; S.mr.saved=null; render(); toast('Dry run done. Nothing was saved.'); break;
     case 'mr-do': { const s=byId(S.focus); S.mrImp.push({f:S.mr.file||'manual_'+s.id+'_example.csv',st:s.id,n:9,from:'2026-12-01',to:'2026-12-14',who:myName(),when:dayNow()}); S.mr.saved=s.id; render(); toast('Mock: 9 readings saved. Nothing is really stored.'); break; }
     case 'mr-go': S.focus=id; S.dqTab='readings'; S.mr.ran=false; S.mr.saved=null; go('dq'); break;
@@ -1870,11 +1869,11 @@ document.addEventListener('click',e=>{const sm=e.target.closest('details[data-lc
 document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr[data-act],g[data-act]')){e.preventDefault();e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));} });
 document.addEventListener('change',e=>{
   const el=e.target, a=el.dataset.act;
-  if(a==='role'){S.role=el.value;render();toast('Now viewing as '+el.value+'.');}
+  if(a==='role'){S.role=el.value;if(S.al&&!can(S.al.kind==='rating'?'confirm':'correct'))S.al=null;render();toast('Now viewing as '+el.value+'.');}
   else if(a==='alfit'){alSetFit(byId(S.focus),el.value);render();}
   else if(a==='alre'){render();}
   else if(a==='trainsrc'){byId(S.focus).train=el.value;toast('Training source set to '+(el.value==='auto'?'corrected automatic':'manual-converted')+' (concept).');}
-  else if(a==='mrfile'){S.mr.file=(el.files[0]||{}).name||'';}
+  else if(a==='mrfile'){S.mr.file=(el.files[0]||{}).name||'';const b=$('[data-act=mr-check]');b.disabled=!el.files.length;b.title=el.files.length?'':'Choose a file first';}
   else if(a==='wstation'){S.focus=el.value;S.viewStep=null;S.tab=null;S.pz=null;S.al=null;S.mr.ran=false;S.mr.saved=null;render();}
   else if(el.dataset.mk&&(el.tagName==='SELECT'||el.type==='radio')){mkForm()[el.dataset.mk]=el.value;render();}
   else if(a==='perm'){S.perms[el.dataset.role][el.dataset.perm]=el.checked?1:0;render();}
