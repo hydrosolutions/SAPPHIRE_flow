@@ -8,6 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from sapphire_flow.api.deps import get_stores
+from sapphire_flow.api.forecast_level import (
+    ForecastLevelReader,
+    get_forecast_level_reader,
+)
 from sapphire_flow.api.forecast_peak_comparison import (
     ForecastPeakReader,
     get_forecast_peak_reader,
@@ -165,6 +169,7 @@ def _detail_with_weather(
     *,
     thresholds: Sequence[StationThreshold],
     comparison: ForecastPeakReader | None = None,
+    level_reader: ForecastLevelReader | None = None,
 ) -> ForecastDetail:
     from sapphire_flow.api.weather_evidence import read_weather_summary
 
@@ -184,6 +189,7 @@ def _detail_with_weather(
             "peak_water_level_comparison": comparison.read(forecast)
             if comparison
             else None,
+            "level_forecast": level_reader.read(forecast) if level_reader else None,
         }
     )
 
@@ -202,7 +208,12 @@ def get_forecast(
     provisional: ProvisionalForecastReader = Depends(get_provisional_reader),
     rating_comparison: Literal["provisional_rating"] | None = Query(None),
     peak_reader: ForecastPeakReader = Depends(get_forecast_peak_reader),
+    level_reader: ForecastLevelReader | None = Depends(get_forecast_level_reader),
 ) -> ForecastDetail | JSONResponse:
+    # A direct (non-FastAPI) call leaves the Depends marker in place: no block.
+    level_reader = (
+        level_reader if isinstance(level_reader, ForecastLevelReader) else None
+    )
     comparison = None
     if rating_comparison == "provisional_rating":
         require_provisional_role(principal)
@@ -236,6 +247,7 @@ def get_forecast(
             peak_water_level_comparison=comparison.read(forecast)
             if comparison
             else None,
+            level_forecast=level_reader.read(forecast) if level_reader else None,
         )
         return JSONResponse(content=response.model_dump(mode="json"))
     fid = ForecastId(UUID(forecast_id))
@@ -256,6 +268,7 @@ def get_forecast(
             load_model_display_names(stores.get("model_store"), [forecast.model_id]),
             thresholds=stores["station_store"].fetch_thresholds(forecast.station_id),
             comparison=comparison,
+            level_reader=level_reader,
         )
     tenant_id = station_tenant_id(stores, forecast.station_id)
     if not gate.active(tenant_id):
@@ -265,6 +278,7 @@ def get_forecast(
             load_model_display_names(stores.get("model_store"), [forecast.model_id]),
             thresholds=stores["station_store"].fetch_thresholds(forecast.station_id),
             comparison=comparison,
+            level_reader=level_reader,
         )
     pub = require_publication_store(stores)
     pub.lock_read_snapshot()
@@ -288,4 +302,5 @@ def get_forecast(
         load_model_display_names(stores.get("model_store"), [forecast.model_id]),
         thresholds=stores["station_store"].fetch_thresholds(forecast.station_id),
         comparison=comparison,
+        level_reader=level_reader,
     ).model_copy(update=metadata)

@@ -605,3 +605,69 @@ class TestProvisionalSharedRouteAcceptance:
             value for value in calls[0][1].values() if isinstance(value, (list, tuple))
         ]
         assert any({str(value) for value in batch} == expected for batch in id_batches)
+
+
+class TestProvisionalLevelBlock:
+    def test_block_is_additive_and_follows_the_binding(
+        self, native_read_case: tuple
+    ) -> None:
+        from dataclasses import replace as _replace
+
+        from sapphire_flow.api.deps import get_stores
+        from sapphire_flow.api.forecast_level import (
+            ForecastLevelReader,
+            get_forecast_level_reader,
+        )
+        from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
+        from sapphire_flow.types.enums import LevelForecastMode
+        from sapphire_flow.types.rating_reference import curve_snapshot
+        from tests.unit.api.test_forecast_peak_comparison import setup_reader
+
+        conn, client, native, _, _ = native_read_case
+        conn.execute(sa.text("RESET ROLE"))
+        curve = PgRatingCurveStore(conn).fetch_all_curves_for_station(
+            native.station_id
+        )[0]
+        tenant = conn.scalar(
+            sa.select(stations.c.tenant_id).where(stations.c.id == native.station_id)
+        )
+        code = conn.scalar(
+            sa.select(stations.c.code).where(stations.c.id == native.station_id)
+        )
+        _, template, _ = setup_reader()
+        binding = _replace(
+            template,
+            station_id=native.station_id,
+            tenant_id=tenant,
+            station_code=code,
+            model_ids=frozenset({native.model_id}),
+            reference=_replace(
+                template.reference,
+                station_id=native.station_id,
+                tenant_id=tenant,
+                rating_curve_id=curve.id,
+                curve=curve_snapshot(curve),
+                offset_m=0.0,
+                verified_at=native.issued_at - timedelta(days=1),
+            ),
+        )
+        conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+        path = f"/api/v1/forecasts/{native.id}?data_use=provisional_rating"
+        bodies = []
+        for mode in (LevelForecastMode.OFF, LevelForecastMode.ON):
+            app.dependency_overrides[get_forecast_level_reader] = lambda mode=mode: (
+                ForecastLevelReader(
+                    mode=mode, stores=get_stores(conn, None), bindings=(binding,)
+                )
+            )
+            response = client.get(path)
+            assert response.status_code == 200, response.text
+            bodies.append(response.json())
+        off, on = bodies
+        assert off.pop("level_forecast") is None
+        block = on.pop("level_forecast")
+        assert on == off
+        assert block is not None
+        # The stored native forecast is member-based: no level, stated reason.
+        assert block["unavailable_reason"] == "member_forecast"
+        assert block["levels"] == {}

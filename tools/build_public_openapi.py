@@ -34,6 +34,7 @@ DROP_PROPERTIES = {
             "forecast_status",
             "forecast_version",
             "peak_water_level_comparison",
+            "level_forecast",
         }
     ),
     "ForecastSummary": frozenset(

@@ -42,6 +42,7 @@ from sapphire_flow.types.domain import (
     SkillInterpretationScheme,
 )
 from sapphire_flow.types.enums import (
+    LevelForecastMode,
     ModelCombinationStrategy,
     ProvisionalIfsTailMode,
     ThresholdDirection,
@@ -195,6 +196,12 @@ class DeploymentConfig(BaseModel):
     swiss_observation_history: bool = False
     provisional_ratings: tuple[ProvisionalRatingConfig, ...] = ()
     provisional_ifs_tail_mode: ProvisionalIfsTailMode = ProvisionalIfsTailMode.DISABLED
+    level_forecast_mode: LevelForecastMode = LevelForecastMode.OFF
+    # Forecast level beyond the rating table (read-time block): metres shown above
+    # the top, and the share of the bottom discharge shown below. A station's
+    # provisional_ratings binding may override the metres.
+    level_extrapolation_above_m: float = Field(default=50.0, ge=0, le=1000)
+    level_extrapolation_below_fraction: float = Field(default=0.5, ge=0, le=1)
     evaluation_forecasts: EvaluationForecastsConfig | None = None
     daily_evaluation: DailyEvaluationConfig | None = None
     # Plan 805 A8a: models that run only when named in `model_ids`; the default

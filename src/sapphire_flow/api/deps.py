@@ -95,6 +95,7 @@ def get_stores(
     from sapphire_flow.store.historical_forcing_store import (
         PgHistoricalForcingStore,
     )
+    from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
     from sapphire_flow.store.model_artifact_provenance import PgArtifactProvenanceStore
     from sapphire_flow.store.model_artifact_store import PgModelArtifactStore
     from sapphire_flow.store.model_store import PgModelStore
@@ -112,6 +113,7 @@ def get_stores(
     return {
         "station_store": PgStationStore(conn),
         "rating_curve_store": PgRatingCurveStore(conn),
+        "level_correction_store": PgLevelCorrectionStore(conn),
         "obs_store": PgObservationStore(conn),
         "forcing_store": PgHistoricalForcingStore(conn),
         "baseline_store": PgClimBaselineStore(conn),

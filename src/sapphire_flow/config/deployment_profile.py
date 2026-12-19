@@ -601,6 +601,9 @@ NEUTRAL_DEFAULT_FIELDS = frozenset(
         "enable_forecast_alerts",
         "enable_observation_alerts",
         "enable_pipeline_alerts",
+        "level_forecast_mode",
+        "level_extrapolation_above_m",
+        "level_extrapolation_below_fraction",
     }
 )
 
@@ -623,6 +626,9 @@ _PREVIEW_FIELDS = (
     "available_past_only_nwp_parameters",
     "nwp_cycle_min_age_minutes",
     "threshold_check_mode",
+    "level_forecast_mode",
+    "level_extrapolation_above_m",
+    "level_extrapolation_below_fraction",
     "operational_weather.route",
     "operational_weather.automatic_issue_timezone",
 )
@@ -763,6 +769,7 @@ def _safe_setting_value(field: str, value: object) -> str | int | float | bool |
         "calendar": {"gregorian", "bikram_sambat"},
         "reanalysis_source": {"single", "hybrid", "era5_land", "recap_era5_land"},
         "threshold_check_mode": {"raw", "published", "both"},
+        "level_forecast_mode": {"off", "on"},
         "operational_weather.route": {"stored_reanalysis", "recap_combined"},
         "onboarding.data_source": {"camels-ch", "dhm"},
         "adapters.river_stations.type": {"hydro_scraper", "dhm"},
@@ -1460,7 +1467,11 @@ def evaluate_deployment_profile(
             provenance.extend(
                 _setting(
                     field,
-                    DeploymentConfig.model_fields[field].default,
+                    getattr(
+                        DeploymentConfig.model_fields[field].default,
+                        "value",
+                        DeploymentConfig.model_fields[field].default,
+                    ),
                     trace,
                     supplied_names,
                 )

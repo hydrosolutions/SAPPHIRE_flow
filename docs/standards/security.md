@@ -1538,7 +1538,7 @@ role; (2) the `check_human_publish_grant` replacement reads grants after taking 
 the default READ COMMITTED isolation that every grant writer here uses (no grant path sets REPEATABLE READ); a caller that
 opened its own REPEATABLE READ transaction could see a stale snapshot, so do not change grants that way.
 
-**Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern.
+**Level corrections (Plan 545 M1, migration `0104`).** `level_corrections` follows the manual-stage pattern. The forecast detail `level_forecast` block (Phase 1 M5-lite) reads `level_corrections` and the rating curves with the API role's existing SELECT grants; it adds no grant or migration.
 The operator holds `SELECT`/`INSERT` plus `UPDATE (valid_to, ended_by, ended_at, end_reason)` only (inside the
 `operator_guard_ok` block), no `DELETE`, no sequence (uuid key). Migration `0104` adds row triggers
 `trg_level_corrections_operator_guard_insert`/`_update` (`SECURITY INVOKER`, `WHEN (session_user =

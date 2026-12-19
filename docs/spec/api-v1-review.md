@@ -828,6 +828,42 @@ for declared-period data and directs callers to review-series.
 
 Declared `evaluation_context` additionally retains `source_periods` (the canonical native input/verification source catalogue) and `source_periods_sha256`. Native period labels, sampling, stored-label shifts, input displacements and evidence survive independently of the canonical comparison label. Source qualifications with identical numerical scores remain distinct.
 
+## Forecast level block `level_forecast` (contract 3.26)
+
+Both forecast detail responses (standard and provisional; the same viewers as each
+response's discharge) carry an additive `level_forecast` key. It is null unless the
+deployment sets `level_forecast_mode = "on"` (`off` by default) and a configured
+provisional-rating binding matches the forecast's station and model; every other
+field is unchanged. With the mode on and a matching binding the block is either
+`available` (per quantile and valid time: `level_m`, `status`, metres above the table
+top, `above_paired_range`) or `unavailable` with a stated `unavailable_reason`.
+
+Phase 1 formula: `level = R^-1(Q) - e` on the SENSOR scale, with `R` the table the
+binding names (read by id, valid at the issue time, unchanged since the reference
+was verified) and `e` the binding's gauge offset (0 for an owner-assumed same zero).
+The model input is not corrected yet, so a confirmed level correction in force at
+issue is shown as information only (`correction`, never applied). No level is shown
+for: an ambiguous binding, a dated-selection binding, a missing, changed, expired or
+not yet valid table, a non-linear table, or member forecasts (`member_forecast`:
+"level not available for member forecasts"). A station with no matching binding gets
+no block.
+
+Facts that hold for the whole response are stated once at block level, for the
+frontend to show in one place: `basis` (`daily_mean_discharge_equivalent`),
+`input_correction` (`not_corrected_yet`), `level_scale` (`sensor`), `scale_accuracy`
+(`up_to_correction_size`), `use` (`not_for_warning_decisions`), the table (id,
+version, validity), `gauge_offset_m`, the limits used and the notice texts. Per value
+only what differs is carried: `status` (`in_range`, `extrapolated_above`,
+`extrapolated_below`, `beyond_limit`, ...), metres above the table top and
+`above_paired_range`. Every `extrapolated_*` value is EXTRAPOLATED (block flag
+`extrapolated`, `extrapolated_notice`); a `beyond_limit` value has no level
+(`beyond_limit_notice`: "outside the configured range").
+
+Limits (deployment config): `level_extrapolation_above_m` (default 50.0 m above the
+table top; a `provisional_ratings` binding may override it per station with the same
+key) and `level_extrapolation_below_fraction` (default 0.5 of the bottom discharge).
+The block is omitted from the public contract.
+
 ## Provisional peak water-level comparison (contract 3.13)
 
 Reviewers/admins may request

@@ -793,6 +793,9 @@ class TestGenericDefaults:
             "enable_forecast_alerts",
             "enable_observation_alerts",
             "enable_pipeline_alerts",
+            "level_forecast_mode",
+            "level_extrapolation_above_m",
+            "level_extrapolation_below_fraction",
         }
         assert expected == NEUTRAL_DEFAULT_FIELDS
         result = evaluate_deployment_profile(
@@ -920,7 +923,8 @@ class TestGenericDefaults:
         }
         assert set(neutral) == NEUTRAL_DEFAULT_FIELDS
         for field, setting in neutral.items():
-            assert setting.value == DeploymentConfig.model_fields[field].default
+            default = DeploymentConfig.model_fields[field].default
+            assert setting.value == getattr(default, "value", default)
             assert setting.source == f"DeploymentConfig.{field}"
         assert evaluated.summary is EvaluationSummary.FAIL
 

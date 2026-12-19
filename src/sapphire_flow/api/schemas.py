@@ -5,6 +5,7 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, field_validator
 
+from sapphire_flow.api.forecast_level import LevelForecastResponse  # noqa: TC001
 from sapphire_flow.api.forecast_peak_comparison import (
     PeakWaterLevelComparisonResponse,  # noqa: TC001
 )
@@ -303,6 +304,15 @@ class EnsembleResponse(BaseModel):
 
 
 class _ForecastDetailFields(BaseModel):
+    level_forecast: LevelForecastResponse | None = Field(
+        default=None,
+        description=(
+            "Forecast water level on the sensor scale, derived at read time from "
+            "the stored discharge quantiles and the rating table valid at issue. "
+            "Null unless level_forecast_mode is on and a level can be described. "
+            "The model input is not corrected yet; not for warning decisions."
+        ),
+    )
     peak_water_level_comparison: PeakWaterLevelComparisonResponse | None = Field(
         default=None,
         description=(
