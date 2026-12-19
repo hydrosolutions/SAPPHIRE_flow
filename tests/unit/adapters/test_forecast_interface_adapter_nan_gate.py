@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -17,6 +18,7 @@ from sapphire_flow.types.model import (
     GroupModelInputs,
     StationInputData,
     StationModelInputs,
+    StationTrainingData,
 )
 
 if TYPE_CHECKING:
@@ -1062,3 +1064,137 @@ def test_group_input_assessment_reports_typed_nan_exclusion_without_predict() ->
         (_SID_A, GroupMemberInputReason.NAN_TOLERANCE_EXCEEDED)
     ]
     assert model.predict_inputs is None
+
+
+class _TrainRecordingFIModel(RecordingFIForecastModel):
+    """Records what train and retrain are handed (the shared input builders)."""
+
+    def __init__(self, result: fi_boundary.ModelResult) -> None:
+        super().__init__(result)
+        self.train_inputs: fi_boundary.ModelInputs | None = None
+        self.retrain_inputs: fi_boundary.ModelInputs | None = None
+
+    def train(
+        self,
+        inputs: fi_boundary.ModelInputs,
+        *,
+        config: object,
+        rng: random.Random,
+    ) -> object:
+        self.train_inputs = inputs
+        return object()
+
+    def retrain(
+        self,
+        base_artifact: object,
+        inputs: fi_boundary.ModelInputs,
+        *,
+        config: object,
+        rng: random.Random,
+    ) -> object:
+        self.retrain_inputs = inputs
+        return object()
+
+
+def _past_discharge_series(model_inputs: fi_boundary.ModelInputs) -> pl.DataFrame:
+    station = model_inputs.stations[fi_boundary._STATION_SCOPE_KEY]
+    dynamic = station.dynamic[_STEP].data[fi_boundary.FISpatialRepresentation.POINT]
+    return dynamic.past_known["obs"]["discharge"].data
+
+
+def _seven_day_past(discharge: list[object]) -> StationInputData:
+    base = _station_input_data()
+    return StationInputData(
+        past_targets=_time_frame(
+            {"timestamp": _timestamps(*range(len(discharge))), "discharge": discharge}
+        ),
+        past_dynamic=base.past_dynamic,
+        future_dynamic=base.future_dynamic,
+        static=None,
+    )
+
+
+# The requirement declares discharge lookback=3 with max_nan=2. The legacy
+# superset frame is sized to the longest lookback among the co-assigned models.
+_OLD_HOLE = [None, None, None, None, 10.0, 11.0, 12.0]
+
+
+class TestPredictJudgesAndDeliversOnlyTheDeclaredTargetLookback:
+    """Plan 810 T2: a null outside a model's own declared window must neither
+    refuse it nor reach it; train and retrain keep the full series."""
+
+    def test_nulls_older_than_the_window_do_not_refuse_and_are_not_delivered(
+        self,
+    ) -> None:
+        adapter, model = _adapter(
+            _success_result({"station": {"discharge": _success_variable()}})
+        )
+
+        adapter.predict(
+            object(),
+            _station_model_inputs(_seven_day_past(list(_OLD_HOLE))),
+            random.Random(1),
+        )
+
+        assert model.predict_inputs is not None
+        delivered = _past_discharge_series(model.predict_inputs)
+        assert delivered["discharge"].to_list() == [10.0, 11.0, 12.0]
+
+    def test_nulls_inside_the_window_still_exceed_the_tolerance(self) -> None:
+        adapter, _ = _adapter(
+            _success_result({"station": {"discharge": _success_variable()}})
+        )
+        data = _seven_day_past([1.0, 2.0, 3.0, 4.0, None, None, None])
+
+        with pytest.raises(ModelOutputError, match="past_known.discharge"):
+            adapter.predict(object(), _station_model_inputs(data), random.Random(1))
+
+    def test_evidence_records_the_same_window_the_model_receives(self) -> None:
+        adapter, _ = _adapter(
+            _success_result({"station": {"discharge": _success_variable()}})
+        )
+
+        evidence = adapter.evidence_inputs(
+            _station_model_inputs(_seven_day_past(list(_OLD_HOLE)))
+        )
+
+        assert _past_discharge_series(evidence)["discharge"].to_list() == [
+            10.0,
+            11.0,
+            12.0,
+        ]
+
+    def test_per_track_route_is_not_sliced(self) -> None:
+        adapter, _ = _adapter(
+            _success_result({"station": {"discharge": _success_variable()}})
+        )
+        inputs = replace(
+            _station_model_inputs(_seven_day_past(list(_OLD_HOLE))),
+            forcing_route=ForcingRoute.PER_TRACK,
+        )
+
+        with pytest.raises(ModelOutputError, match="past_known.discharge"):
+            adapter.predict(object(), inputs, random.Random(1))
+
+    def test_train_and_retrain_still_deliver_the_full_series(self) -> None:
+        model = _TrainRecordingFIModel(
+            _success_result({"station": {"discharge": _success_variable()}})
+        )
+        adapter = fi_boundary.ForecastInterfaceAdapter(model)
+        wide = _seven_day_past([float(i) for i in range(7)])
+        training = StationTrainingData(
+            past_targets=wide.past_targets,
+            past_dynamic=wide.past_dynamic,
+            future_dynamic=wide.future_dynamic,
+            static=None,
+            time_step=_STEP,
+            val_start=None,
+        )
+
+        adapter.train(training, {}, random.Random(1))
+        adapter.retrain(object(), training, {}, random.Random(1))
+
+        assert model.train_inputs is not None
+        assert model.retrain_inputs is not None
+        for delivered in (model.train_inputs, model.retrain_inputs):
+            assert _past_discharge_series(delivered).height == 7

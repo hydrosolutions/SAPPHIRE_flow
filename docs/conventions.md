@@ -579,7 +579,7 @@ priorities to existing assignments (upsert).
 |----------|-----------|-----------|
 | 10–30 | Skill models (NWP regression, seasonal precip/runoff regression — Plan 129, NWP rainfall-runoff, linear regression) | Weather-driven / conceptual; alert-selection primary |
 | 50 | `DEFAULT_PRIORITY` (unlisted models) | Neutral tier — outranks fallbacks, below tuned skill models |
-| 90 | `PersistenceFallbackModel` | Guaranteed last-resort; excluded from combination |
+| 90 | `PersistenceFallbackModel` | Guaranteed last-resort; excluded from combination. Uses its newest observation only if at most 3 trailing days are missing (`PERSISTENCE_MAX_STALE_STEPS`, Plan 810) and widens its spread by that age; older than that it refuses and climatology answers |
 | 100 | `ClimatologyFallbackModel` | Absolute last-resort; excluded from combination |
 
 - Config: `[model_priorities]` in `config.toml`, parsed at the Pydantic boundary

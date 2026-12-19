@@ -10,6 +10,7 @@ import polars as pl
 import structlog
 from sklearn.linear_model import Ridge
 
+from sapphire_flow.exceptions import InsufficientObservationsError
 from sapphire_flow.types.enums import ArtifactScope, SpatialRepresentation
 from sapphire_flow.types.model import ModelDataRequirements
 
@@ -40,13 +41,23 @@ class LinearRegressionArtifact:
 
 
 def _extract_discharge(past_targets: pl.DataFrame) -> np.ndarray:
+    if past_targets.is_empty() or "discharge" not in past_targets.columns:
+        raise InsufficientObservationsError(
+            "linear_regression_daily requires discharge observations"
+        )
     sorted_df = past_targets.sort("timestamp")
     tail = sorted_df.tail(_LOOKBACK)
     if len(tail) < _LOOKBACK:
         raise ValueError(
             f"Insufficient lookback: need {_LOOKBACK} rows, got {len(tail)}"
         )
-    return tail["discharge"].to_numpy()
+    lags = tail["discharge"].cast(pl.Float64).to_numpy()
+    if not np.isfinite(lags).all():
+        raise InsufficientObservationsError(
+            f"linear_regression_daily needs all {_LOOKBACK} lags; "
+            f"{int((~np.isfinite(lags)).sum())} missing"
+        )
+    return lags
 
 
 class LinearRegressionDaily:

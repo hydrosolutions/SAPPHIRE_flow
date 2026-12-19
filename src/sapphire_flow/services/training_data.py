@@ -252,6 +252,27 @@ def missing_buckets(
     return [slot for slot in expected if slot not in present]
 
 
+def reindex_to_expected_buckets(
+    df: pl.DataFrame, expected: Sequence[UtcDatetime]
+) -> pl.DataFrame:
+    """Left-join ``df`` onto the regular ``expected`` grid (Plan 810).
+
+    A missing bucket becomes a null row; no value is ever filled, interpolated
+    or carried forward. Columns, order and timestamp dtype are preserved, so a
+    gapless frame comes back unchanged. An empty frame stays empty.
+    """
+    if df.is_empty() or "timestamp" not in df.columns or not expected:
+        return df
+    grid = pl.DataFrame(
+        {
+            "timestamp": pl.Series("timestamp", list(expected)).cast(
+                df.schema["timestamp"]
+            )
+        }
+    )
+    return grid.join(df, on="timestamp", how="left").select(df.columns)
+
+
 def floor_to_time_step(instant: UtcDatetime, time_step: timedelta) -> UtcDatetime:
     """The UTC-calendar bucket boundary at or before ``instant`` (Plan 228
     D4): buckets are whole multiples of ``time_step`` since the Unix epoch

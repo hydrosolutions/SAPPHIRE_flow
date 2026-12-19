@@ -521,3 +521,78 @@ class TestPerSeriesLookback:
             omit=None, declared={"precipitation": 999, "temperature": 999}
         )
         assert flagged == set()
+
+
+class TestPastTargetGapFlag:
+    """Plan 810 N5: gaps in the declared past TARGET window are labelled
+    OBSERVATION by VALUE, so the explicit null rows kept on the grid count."""
+
+    DAY = timedelta(days=1)
+    ANCHOR = ensure_utc(datetime(2026, 1, 10, 6, tzinfo=UTC))
+
+    def _flags(
+        self,
+        values: list[float | None],
+        *,
+        lookback: int = 7,
+        declared: dict[str, int] | None = None,
+    ) -> list[InputQualityFlag]:
+        # `values` are the delivered rows, oldest to newest, on the regular grid.
+        buckets = expected_past_buckets(self.ANCHOR, self.DAY, len(values))
+        frame = pl.DataFrame(
+            {"timestamp": buckets, "discharge": pl.Series(values, dtype=pl.Float64)}
+        )
+        return past_forcing_flags(
+            past_dynamic=frame,
+            features=["discharge"],
+            anchor=self.ANCHOR,
+            time_step=self.DAY,
+            lookback_steps=lookback,
+            recent_steps=2,
+            declared_lookbacks=declared,
+            category=InputQualityCategory.OBSERVATION,
+        )
+
+    def test_a_null_in_the_newest_two_days_is_degraded_observation(self) -> None:
+        [flag] = self._flags([1.0] * 6 + [None])
+
+        assert flag.category is InputQualityCategory.OBSERVATION
+        assert flag.level is InputQualityLevel.DEGRADED
+
+    def test_the_second_newest_day_is_still_degraded(self) -> None:
+        [flag] = self._flags([1.0] * 5 + [None, 1.0])
+
+        assert flag.level is InputQualityLevel.DEGRADED
+
+    def test_an_older_null_is_partial(self) -> None:
+        [flag] = self._flags([1.0, 1.0, None, None, 1.0, 1.0, 1.0])
+
+        assert flag.level is InputQualityLevel.PARTIAL
+
+    def test_a_non_finite_value_counts_as_missing(self) -> None:
+        [flag] = self._flags([1.0] * 6 + [float("nan")])
+
+        assert flag.level is InputQualityLevel.DEGRADED
+
+    def test_a_complete_window_gives_no_flag(self) -> None:
+        assert self._flags([1.0] * 7) == []
+
+    def test_a_gap_older_than_the_models_own_lookback_is_not_reported(self) -> None:
+        values = [None, None, None, None, 1.0, 1.0, 1.0]
+
+        assert self._flags(values, declared={"discharge": 3}) == []
+
+    def test_a_forcing_null_value_is_labelled_forcing_by_default(self) -> None:
+        buckets = expected_past_buckets(self.ANCHOR, self.DAY, 3)
+        frame = pl.DataFrame({"timestamp": buckets, "precipitation": [1.0, 1.0, None]})
+
+        [flag] = past_forcing_flags(
+            past_dynamic=frame,
+            features=["precipitation"],
+            anchor=self.ANCHOR,
+            time_step=self.DAY,
+            lookback_steps=3,
+            recent_steps=2,
+        )
+
+        assert flag.category is InputQualityCategory.FORCING

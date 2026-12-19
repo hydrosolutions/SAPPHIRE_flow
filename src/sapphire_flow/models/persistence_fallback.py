@@ -27,6 +27,10 @@ log = structlog.get_logger(__name__)
 
 PERSISTENCE_QUANTILE_LEVELS = [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
 
+# Plan 810 D3: the newest observation is used when it is at most this many steps
+# older than the newest delivered row. A pragmatic bound, not a calibration.
+PERSISTENCE_MAX_STALE_STEPS = 3
+
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class PersistenceArtifact:
@@ -74,7 +78,7 @@ class PersistenceFallbackModel:
         from sapphire_flow.types.ensemble import ForecastEnsemble
 
         art: PersistenceArtifact = artifact
-        past_targets = inputs.data.past_targets.sort("timestamp")
+        past_targets = inputs.data.past_targets
         horizon = inputs.forecast_horizon_steps
 
         ensembles: dict[str, ForecastEnsemble] = {}
@@ -85,12 +89,31 @@ class PersistenceFallbackModel:
                     "persistence_fallback requires at least one observation "
                     f"for {param!r}"
                 )
-            last_value = past_targets[param][-1]
+            # Missing days are null rows on the grid (Plan 810). Age is the
+            # count of trailing missing rows, never derived from issue_time.
+            series = past_targets.sort("timestamp")[param].cast(pl.Float64)
+            usable = (series.is_not_null() & series.is_finite()).fill_null(False)
+            usable_rows = usable.arg_true()
+            if usable_rows.is_empty():
+                raise InsufficientObservationsError(
+                    f"persistence_fallback found no usable observation for {param!r}"
+                )
+            stale_steps = len(series) - 1 - int(usable_rows[-1])
+            if stale_steps > PERSISTENCE_MAX_STALE_STEPS:
+                raise InsufficientObservationsError(
+                    f"persistence_fallback: newest observation for {param!r} is "
+                    f"{stale_steps} steps old (limit {PERSISTENCE_MAX_STALE_STEPS})"
+                )
+            last_value = float(series[int(usable_rows[-1])])
 
             rows: list[dict[str, Any]] = []
             for step in range(horizon):
                 valid_time = inputs.issue_time + (step + 1) * inputs.time_step
-                spread = abs(last_value) * self.spread_pct_per_step * (step + 1)
+                spread = (
+                    abs(last_value)
+                    * self.spread_pct_per_step
+                    * (step + 1 + stale_steps)
+                )
                 for q in PERSISTENCE_QUANTILE_LEVELS:
                     rows.append(
                         {
