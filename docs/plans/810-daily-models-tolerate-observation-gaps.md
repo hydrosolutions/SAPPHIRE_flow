@@ -7,7 +7,7 @@ scope: Daily per-station forecast path only. A hole in the runoff observations m
 depends_on: []
 blocks: []
 related: [228, 239, 261, 805]
-open_decisions: [D2, D3]
+open_decisions: []   # D2 and D3 accepted by the owner 2026-12-19
 risk: medium   # touches input assembly of every daily forecast; no-gap output must stay byte-identical (tested)
 source: Owner 2026-12-19: "we do not fill any runoff or water level observation gaps. what we need is models that tolerate observation gaps so we can still produce a forecast, even at reduced quality because of missing inputs. we need a pragmatic solution." Trigger: station 2433 (Allaman), no discharge 2026-12-14 01:40 to 12-16 08:20 UTC.
 ---
