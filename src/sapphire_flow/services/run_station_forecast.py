@@ -51,6 +51,7 @@ from sapphire_flow.types.enums import (
     EnsembleMode,
     ForecastDataUse,
     ForecastStatus,
+    InputQualityCategory,
     QcStatus,
     WarmUpSource,
 )
@@ -559,6 +560,20 @@ def _run_single_model(
         recent_steps=config.input_quality.forcing_recent_steps,
         declared_lookbacks=dict(model.data_requirements.declared_lookbacks),
     )
+    # Plan 810: the same labelling for gaps in the model's declared past
+    # TARGET window (the daily station path keeps explicit null rows there). A
+    # label, never a refusal; a model that refuses its window says so itself in
+    # its own PREDICT_FAILED record.
+    observation_gap_flags = past_forcing_flags(
+        past_dynamic=context.inputs.data.past_targets,
+        features=model.data_requirements.target_parameters,
+        anchor=context.inputs.issue_time,
+        time_step=context.inputs.time_step,
+        lookback_steps=model.data_requirements.lookback_steps,
+        recent_steps=config.input_quality.forcing_recent_steps,
+        declared_lookbacks=dict(model.data_requirements.declared_lookbacks),
+        category=InputQualityCategory.OBSERVATION,
+    )
 
     ensemble_member_states: list[bytes | None] | None = None
     rng_state = rng.getstate()
@@ -785,6 +800,7 @@ def _run_single_model(
     input_quality_flags = (
         *input_quality_flags,
         *forcing_flags,
+        *observation_gap_flags,
         *selected_weather_quality_flags(
             context.inputs.source_evidence, issue_time=context.inputs.issue_time
         ),

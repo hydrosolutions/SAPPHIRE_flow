@@ -471,6 +471,18 @@ class ProvisionalIfsTailMode(Enum):
     CONTROL_3H = "control_3h"
 
 
+class PastTargetGaps(Enum):
+    """What operational input assembly does with a missing past-target bucket.
+
+    ``REFUSE`` is the strict default (hindcast, group and rating paths): a hole
+    skips the station. ``KEEP_NULL`` (daily station cycle only, Plan 810) keeps
+    the grid regular with a null row; nothing is filled and each model decides.
+    """
+
+    REFUSE = "refuse"
+    KEEP_NULL = "keep_null"
+
+
 class ForcingProvenance(Enum):
     NWP_DIRECT = "nwp_direct"
     OBSERVED = "observed"

@@ -20,7 +20,9 @@ from sapphire_flow.services.input_quality import (
 )
 from sapphire_flow.services.training_data import (
     aligned_lookback_bounds,
+    expected_past_buckets,
     floor_to_time_step,
+    reindex_to_expected_buckets,
     resample_to_time_step,
     resolved_aggregation_methods,
     validate_time_step_cadence,
@@ -33,6 +35,7 @@ from sapphire_flow.types.enums import (
     ForcingRoute,
     FutureWeatherPolicy,
     ObservationQcCoverage,
+    PastTargetGaps,
     ProvisionalIfsTailMode,
     QcStatus,
     WarmUpSource,
@@ -1217,6 +1220,16 @@ def _normalize_standard_discharge(
     )
 
 
+def station_cycle_past_target_gaps(time_step: timedelta) -> PastTargetGaps:
+    """Plan 810 N2: only the daily station cycle keeps null rows for missing
+    days; sub-daily keeps the strict skip (Plan 805 owns its own bound)."""
+    return (
+        PastTargetGaps.KEEP_NULL
+        if time_step == timedelta(days=1)
+        else PastTargetGaps.REFUSE
+    )
+
+
 def assemble_station_operational_inputs(
     station_id: StationId,
     model: StationForecastModel | GroupForecastModel,
@@ -1239,6 +1252,7 @@ def assemble_station_operational_inputs(
     rating_inputs: NativeRatingInputs | None = None,
     provisional_ifs_tail_mode: ProvisionalIfsTailMode = ProvisionalIfsTailMode.DISABLED,
     selected_weather: AssignmentWeatherInputs | None = None,
+    past_target_gaps: PastTargetGaps = PastTargetGaps.REFUSE,
 ) -> tuple[StationModelInputs, OperationalInputMetadata] | None:
     if selected_weather is not None:
         from sapphire_flow.types.operational_weather import FutureWeatherUse
@@ -1645,6 +1659,17 @@ def assemble_station_operational_inputs(
                 start=past_targets_start,
                 end=past_targets_end,
                 grid=declared_grid.grid if declared_grid is not None else None,
+            )
+        elif (
+            past_target_gaps is PastTargetGaps.KEEP_NULL
+            and declared_grid is None
+            and rating_inputs is None
+        ):
+            # Plan 810: keep the grid regular with null rows; each model
+            # decides what a missing day means. Nothing is filled.
+            past_targets = reindex_to_expected_buckets(
+                past_targets,
+                expected_past_buckets(issue_time, time_step, target_lookback_steps),
             )
         # The shared cadence guard reads integer durations as microseconds.
         # Exact daily alignment above makes this validation-only cast lossless.

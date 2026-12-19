@@ -1552,7 +1552,54 @@ class ForecastInterfaceAdapter:
             return self._model_inputs_from_group_data(
                 inputs, station_ids=serviceable_station_ids
             )
-        return self._model_inputs_from_data(inputs)
+        return self._model_inputs_from_data(
+            self._within_declared_target_lookback(inputs)
+        )
+
+    def _within_declared_target_lookback(
+        self, inputs: StationModelInputs
+    ) -> StationModelInputs:
+        """Plan 810: cut ``past_targets`` to the newest ``lookback`` rows the
+        model declares, so the ``max_nan`` gate counts, and the model receives,
+        only the window it asked for. The legacy superset frame is sized to the
+        longest lookback among the station's co-assigned models; without the cut
+        a null outside a model's own window refuses (or reaches) a model that
+        never reads it.
+
+        Predict-time only: the shared builders behind ``train`` and ``retrain``
+        must keep delivering the full series. PER_TRACK and declared-grid inputs
+        are already assembled per assignment and are left alone.
+        """
+        if (
+            inputs.forcing_route is not ForcingRoute.LEGACY_SUPERSET
+            or inputs.time_grid is not None
+        ):
+            return inputs
+        spatial = self._model.input_requirement.dynamic.get(inputs.time_step)
+        past_targets = inputs.data.past_targets
+        if (
+            spatial is None
+            or len(spatial.data) != 1
+            or "timestamp" not in past_targets.columns
+        ):
+            return inputs
+        spec = next(iter(spatial.data.values()))
+        past_dynamic = inputs.data.past_dynamic
+        lookbacks = [
+            variable.lookback
+            for variables in spec.past_known.values()
+            for name, variable in variables.items()
+            if name in past_targets.columns and name not in past_dynamic.columns
+        ]
+        if not lookbacks:
+            return inputs
+        return replace(
+            inputs,
+            data=replace(
+                inputs.data,
+                past_targets=past_targets.sort("timestamp").tail(max(lookbacks)),
+            ),
+        )
 
     def predict(
         self,
@@ -1573,6 +1620,7 @@ class ForecastInterfaceAdapter:
         self._assert_deliverable_dynamic_branches()
         self._validate_artifact_grid(artifact)
         self._input_grid(inputs.time_grid, inputs.time_step)
+        inputs = self._within_declared_target_lookback(inputs)
 
         over_tolerance = self._variables_over_nan_tolerance(
             past_targets=inputs.data.past_targets,
