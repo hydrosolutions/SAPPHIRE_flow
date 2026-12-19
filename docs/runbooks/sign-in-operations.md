@@ -430,8 +430,12 @@ From OUTSIDE the tailnet (any normal network, Tailscale off):
 - [ ] BEFORE activation, IPv6: the sign-in host admits the Docker range 172.16.0.0/12, so check from
       outside that the public address cannot reach it by an unexpected path: `curl -6 -k --resolve
       <sign-in host>:443:[<host public IPv6>] https://<sign-in host>/realms/sapphire/.well-known/openid-configuration`
-      must NOT return 200. If the host has no public IPv6, record that; otherwise publish the
-      Caddy ports on IPv4 only or confirm the source address Caddy logs is the real visitor's.
+      must NOT return the sign-in document. An EMPTY 200 (0 bytes, no JSON) on port 443 is Caddy's
+      answer when the Host name matches no site there (reproduced 2026-12-18 with the tailnet name
+      and the final Caddyfile); it exposes nothing, so check the body size, not only the code. The
+      same request to port 8443 on the public address must be refused or time out, because that
+      port is published on the Tailscale address only. If the host has no public IPv6, record that;
+      otherwise publish the Caddy ports on IPv4 only or confirm the source address Caddy logs is the real visitor's.
 - [ ] The sign-in host, board host and private-API host names do not answer (404 or no connection)
       even with the correct Host name sent to the public address.
 - [ ] After a read request with a bearer key and a query value, the Caddy log
