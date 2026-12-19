@@ -68,6 +68,10 @@ _NON_FORECAST_INPUT_CONFIG_FIELDS = {
     "delivered_data_provider",
     "backup",
     "shadow_model_ids",
+    # Read-time level display only; never a forecast input.
+    "level_forecast_mode",
+    "level_extrapolation_above_m",
+    "level_extrapolation_below_fraction",
 }
 
 
