@@ -292,7 +292,7 @@ class TestConversionSiteClassifier:
 
     def test_corrected_sites_take_an_explicit_correction(self) -> None:
         corrected = [key for key, (kind, _) in SITES.items() if kind == "corrected"]
-        assert len(corrected) == 4
+        assert len(corrected) == 6
         for file, function in corrected:
             assert "correction" in function_parameters(file, function), function
 
