@@ -8,6 +8,8 @@ from typing import Any, Literal
 import pytest
 import yaml
 
+from tools import integration_shards
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 JOB = "aquacast-release-image-proof"
@@ -510,7 +512,7 @@ def test_aquacast_scan_cache_stays_outside_checked_source(tmp_path: Path) -> Non
     ("job", "shards"),
     [
         ("unit", ["scripts", "services", "adapters-flows", "rest"]),
-        ("integration-shard", ["heavy", "rest", "rest2", "rest3"]),
+        ("integration-shard", list(integration_shards.SHARD_IDS)),
     ],
 )
 def test_source_test_matrices_use_stable_runner_with_all_shards(

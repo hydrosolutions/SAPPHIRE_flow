@@ -382,6 +382,9 @@ def cli_fixture(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     (root / "tools/private_verification.py").write_bytes(
         (ROOT / "tools/private_verification.py").read_bytes()
     )
+    (root / "tools/integration_shards.py").write_bytes(
+        (ROOT / "tools/integration_shards.py").read_bytes()
+    )
     (root / "tools/private_verification_gates.sh").write_text(
         'printf "PRIVATE_CANARY %s\n" "$1"\n'
         'printf "PRIVATE_CANARY summary\n" >> "$GITHUB_STEP_SUMMARY"\n'
@@ -503,9 +506,7 @@ class TestCLI:
             "lint",
             "unit-rest",
             "integration-heavy",
-            "integration-rest",
-            "integration-rest2",
-            "integration-rest3",
+            *("integration-" + leg for leg in integration_shards.CATCH_ALL_SHARD_IDS),
             "build-image-and-scan",
         ],
     )

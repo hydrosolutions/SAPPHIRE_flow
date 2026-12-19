@@ -7,6 +7,7 @@ group is listed by hand; every other test file is spread over the hashed
 lands in one of the legs by construction. To add a leg, append its id to
 ``CATCH_ALL_SHARD_IDS`` and to the ``shard:`` matrix in ci.yml (one line each);
 about a fifth of the files change leg when K grows, so re-measure then.
+Steps: docs/standards/cicd.md (Adding an integration leg).
 """
 
 from __future__ import annotations
@@ -27,11 +28,11 @@ if TYPE_CHECKING:
 INTEGRATION_ROOT = "tests/integration"
 LIVE_ROOT = "tests/integration/live"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Hashed catch-all legs. The salt was picked from measured per-file JUnit seconds
-# (2026-12-18, 5 main runs) so today's split is within ~2% of equal; any salt is
-# correct, only the balance of the current files changes.
-CATCH_ALL_SHARD_IDS = ("rest", "rest2", "rest3")
-CATCH_ALL_HASH_SALT = "40"
+# Hashed catch-all legs. The salt was picked from the median per-file JUnit seconds
+# of 10 main runs (2026-12-19) so today's split is within ~2% of equal; any salt
+# is correct, only the balance of the current files changes.
+CATCH_ALL_SHARD_IDS = ("rest", "rest2", "rest3", "rest4")
+CATCH_ALL_HASH_SALT = "969"
 COMMON_SELECTED_ARGS = (f"--ignore={LIVE_ROOT}", "-m", "not slow and not timing")
 ALL_NON_LIVE_ARGS = ("--override-ini", "addopts=", f"--ignore={LIVE_ROOT}")
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
@@ -52,8 +53,6 @@ NAMED_GROUPS: NamedGroups = (
             "tests/integration/flows/test_train_models_warm_start_pg.py",
             "tests/integration/ops/test_protected_evidence_restore.py",
             "tests/integration/services/test_skill_data_use_isolation.py",
-            # Append timing-led moves to preserve the existing heavy-file order.
-            "tests/integration/store/test_daily_forecast_one_shot_runner.py",
             "tests/integration/store/test_swiss_overview.py",
             # Heavy carries ~190 s of fixed job overhead (the other legs ~90 s).
             "tests/integration/db/test_bounded_qc_serialization.py",

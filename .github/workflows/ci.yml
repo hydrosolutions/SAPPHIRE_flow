@@ -763,7 +763,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [heavy, rest, rest2, rest3]  # = SHARD_IDS in tools/integration_shards.py (a unit test enforces it)
+        shard: [heavy, rest, rest2, rest3, rest4]  # = SHARD_IDS in tools/integration_shards.py (a unit test enforces it)
     timeout-minutes: 30
     services:
       postgres:

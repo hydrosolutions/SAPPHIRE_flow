@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import gzip
 import hashlib
 import io
@@ -106,6 +107,23 @@ def require_admission(raw: str, actual: Binding) -> None:
         raise VerificationError("admission does not match this source and attempt")
 
 
+def _integration_leg_ids() -> tuple[str, ...]:
+    # One source of truth for the hashed integration legs: the literal
+    # CATCH_ALL_SHARD_IDS in tools/integration_shards.py, read without importing
+    # it (importing builds the shards from tests/, which these tools do not need).
+    tree = ast.parse(Path(__file__).with_name("integration_shards.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "CATCH_ALL_SHARD_IDS"
+            for t in node.targets
+        ):
+            return tuple(ast.literal_eval(node.value))
+    raise VerificationError("integration shard ids unavailable")
+
+
+INTEGRATION_LEGS = _integration_leg_ids()
+
+
 @dataclass(frozen=True, kw_only=True, slots=True)
 class Gate:
     name: str
@@ -126,17 +144,16 @@ GATES = (
     ),
     Gate(name="wheel-only-guard", timeout_seconds=900),
     Gate(name="integration-heavy", timeout_seconds=1500),
-    Gate(name="integration-rest", timeout_seconds=1500),
-    Gate(name="integration-rest2", timeout_seconds=1500),
-    Gate(name="integration-rest3", timeout_seconds=1500),
+    *(
+        Gate(name="integration-" + leg, timeout_seconds=1500)
+        for leg in INTEGRATION_LEGS
+    ),
     Gate(
         name="integration",
         timeout_seconds=120,
         needs=(
             "integration-heavy",
-            "integration-rest",
-            "integration-rest2",
-            "integration-rest3",
+            *("integration-" + leg for leg in INTEGRATION_LEGS),
         ),
     ),
     Gate(name="build-image-and-scan", timeout_seconds=4800),
@@ -151,9 +168,7 @@ CI_JOB_GATES: dict[str, tuple[str, ...]] = {
     "wheel-only-guard": ("wheel-only-guard",),
     "integration-shard": (
         "integration-heavy",
-        "integration-rest",
-        "integration-rest2",
-        "integration-rest3",
+        *("integration-" + leg for leg in INTEGRATION_LEGS),
     ),
     "integration": ("integration",),
     "build-image-and-scan": ("build-image-and-scan",),
@@ -440,6 +455,7 @@ def execute(root: Path, work: Path, env: Mapping[str, str]) -> None:
             ".github/workflows/private-verification.yml",
             "tools/private_verification.py",
             "tools/private_verification_gates.sh",
+            "tools/integration_shards.py",
         )
     }
     (evidence / "source-files.json").write_text(json.dumps(source_hashes) + "\n")
