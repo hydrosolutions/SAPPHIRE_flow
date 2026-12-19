@@ -1,6 +1,6 @@
 ---
 status: READY
-ready_scope: M1 only (pure level-chain core: no database, no wiring, no grants). Independently reviewed at 81db0128c on 2026-12-19 (four review rounds). M2 onward is NOT READY: two text fixes from the last review (the confirm route cannot call the reconcile; M8 must set the flag before the reconcile) and owner questions 1-6 and 8-14 must be settled first.
+ready_scope: M1 (pure level-chain core) and Phase 1: M2-lite (confirmed_now on add/change, no migration), M5-lite (read-time level block, precondition: the Nepal lookup rule), M6-lite (thresholds on both scales, display only), M7 (dashboard labels). Independently reviewed (six rounds, last at ac043bb3d on 2026-12-19) and trimmed to display-first for the MVP (owner decision 2026-12-19). Phase 2 (full M2, M3a-c, M4, M8, frozen thresholds) is DEFERRED and NOT READY.
 created: 2026-12-19
 parent: docs/plans/2026-12-10-level-correction-stage2.md
 related: docs/plans/2026-12-09-level-correction-alignment.md, docs/plans/2026-12-12-level-correction-time-linear.md, docs/plans/2026-12-09-local-human-sign-in.md
@@ -9,7 +9,7 @@ scope: Chain from automatic gauge level to a corrected, labelled FORECAST WATER 
 
 # Level correction: the full chain, forecast water level and thresholds
 
-Plan status: READY for M1 only (see `ready_scope`). Implementation agents may build M1 and nothing else; M2 onward stays DRAFT until re-reviewed.
+Plan status: READY for M1 and Phase 1 (see `ready_scope`). Implementation agents may build those milestones and nothing in the Phase 2 appendix.
 Facts were checked on `origin/main` at `9c9db539b` (2026-12-19). The analyst report in the scratchpad was the map; every line number below was re-read.
 Note: `AGENTS.md` cites `docs/workflow.md`, which does not exist in the tree. The review rules used here are those in `AGENTS.md` and the Stage 2 plan's "protected change" convention.
 
@@ -192,7 +192,7 @@ Exit gates: unit and route tests, full suite, one independent review.
 
 ### M5-lite. Level block at read time (size M, risk low-medium: API only, no migration)
 
-Block `level_forecast` on BOTH forecast detail responses (standard `ForecastDetail`, provisional `ProvisionalForecastDetail`; same viewers as the discharge of each). Present only when `level_forecast_mode` (`DeploymentConfig`, Enum `LevelForecastMode` `off`/`on`, default `off`; read by the API; `config/deployment_profile.py` has several field lists to check, not only one: `NEUTRAL_DEFAULT_FIELDS` (`:597`), `_PREVIEW_FIELDS` (`:607`), `_EXPLICIT_AGENCY_FIELDS` (`:663`) and the `model_fields` check (`:1005`); add the field wherever a test requires it) is `on`, the station has a rating table valid at `issued_at` (`fetch_curve_at`), and a usable binding. Otherwise no block, or `unavailable` with the reason.
+Block `level_forecast` on BOTH forecast detail responses (standard `ForecastDetail`, provisional `ProvisionalForecastDetail`; same viewers as the discharge of each). Present only when `level_forecast_mode` (`DeploymentConfig`, Enum `LevelForecastMode` `off`/`on`, default `off`; read by the API; `config/deployment_profile.py` has several field lists to check, not only one: `NEUTRAL_DEFAULT_FIELDS` (`:597`), `_PREVIEW_FIELDS` (`:607`), `_EXPLICIT_AGENCY_FIELDS` (`:663`) and the `model_fields` check (`:1005`); add the field wherever a test requires it) is `on`, the station has a rating table valid at `issued_at` (per the lookup rule below), and a usable binding. Otherwise no block, or `unavailable` with the reason.
 
 Lookup rule (a PRECONDITION to start M5-lite; verify against `api/forecast_peak_comparison.py:~301-345` and `_binding_reason`): the table and the offset do NOT come from the database alone. They come from the matching configured `provisional_ratings` binding (same station, tenant and model). Take the binding's `reference.rating_curve_id` curve with `fetch_curve_by_id` (NOT `fetch_curve_at`, which excludes dated-only curves), check it is valid at the issue timestamp, and take `e` from that binding's reference (0 for an owner-assumed same zero, else its `offset_m`). Show NO level, with a reason, when the binding is ambiguous or missing, when `dated_selection` is set on the binding (the curve then varies per reading, which this path does not model), when the curve is missing or changed or not valid at issue; reuse `_binding_reason` for the scope, future, missing and changed cases. Standard (Swiss) stations have no binding: no block. Per valid time and stored quantile: `level = R^-1(Q) - e` (honest formula above) through M1 with no correction; statuses and labels from M1 (`extrapolated` with metres over the table top and the EXTRAPOLATED banner flag, `beyond_limit`, `ambiguous_plateau`, `uncorrected`); fixed labels `model_input_not_corrected_yet` and `level_equivalent_of_daily_mean_discharge` and "not for warning decisions"; table id, version and validity; the confirmed correction in force at issue (id, method, offset, checked range top) as information, and `above_paired_range` when the frame level exceeds that top. Member forecasts say "level not available for member forecasts". `peak_water_level_comparison` and every existing field are untouched. The new `level_forecast` field adds a null key to every response even when the mode is off, so the committed API contract file is regenerated in this PR.
 Tests: GOLDEN: with the mode `off`, and with it `on`, every existing response field is byte-identical to today (compare serialised responses with the `level_forecast` key removed); block values equal the worked example; both response types and the viewer gate; no table, no reference, expired table, extrapolated, beyond limit, plateau; correction shown but never changes the level; unconfirmed record ignored.
@@ -279,7 +279,7 @@ Rollback: deactivate per station (inputs return to today's numbers after a recon
 - Putting level rows into the forecast tables, forecast QC of levels, converting individual ensemble members, sub-daily levels.
 - Changing the forward (level to discharge) extrapolation: it stays unbounded as today and is reported as a finding.
 - Per-lead-time correction changes inside one forecast.
-- Phase 1 specifically: no correction applied to model input, no migration, no change to `change`, no second-person rule, no frozen context, no activation switch beyond `level_forecast_mode`, no worker reader.
+- Phase 1 specifically: no correction applied to model input, no migration, no change to the behaviour of the `change` endpoint (it only accepts the same `confirm_mode` field), no second-person rule, no frozen context, no activation switch beyond `level_forecast_mode`, no worker reader.
 
 ### What would reopen M6c and M6d
 
