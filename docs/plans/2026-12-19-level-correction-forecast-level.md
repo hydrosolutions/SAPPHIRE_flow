@@ -17,16 +17,18 @@ Note: `AGENTS.md` cites `docs/workflow.md`, which does not exist in the tree. Th
 
 For each operational station, produce this chain, with each step labelled and never silent:
 
-1. Take the automatic sensor level and apply the confirmed offset correction that was in force (this puts it on the manual-gauge frame the rating tables use).
+1. MOOT-ISH in Phase 1: who may confirm is plain logged (the person who saves a record can confirm it; both names are stored). Recommendation for Phase 2: another person with Correct-data, one setting.
 2. Rating table: level to discharge.
-3. Models forecast discharge (unchanged).
+3. MOOT in Phase 1 (no model input change, no reconcile). Reopens with Phase 2.
 4. Rating table (the one in force at issue time): forecast discharge back to level.
 5. Remove the correction again (exact inverse of step 1), landing back on the AUTOMATIC SENSOR scale.
-6. Compare with the warning and danger thresholds, which are on the sensor scale. Display only.
+6. Phase 1 shows the checked-range top of stage-based corrections only; time-linear and surveyed records show "paired range unknown". Acceptable? Recommendation: yes.
 
 CHWRR sees a water-level forecast next to the discharge forecast. With no confirmed correction, every existing output stays exactly as today.
 
 ## Plain-language summary (for the hydrologist)
+
+- Phase 1 (build first): show a water-level forecast next to the discharge forecast, on the sensor scale, honestly labelled "model input not corrected yet", because today the model input does not use the correction. The confirmed correction is shown as information. Phase 2 (deferred) corrects the input and removes the correction on the return trip.
 
 - The sensor and the staff gauge can differ by a few centimetres, and the difference can change with stage or drift with time. A "correction" says by how much. The rating table belongs to the staff gauge, so the sensor level is corrected first, then rated.
 - The models forecast discharge, trained on the manual (CHWRR) discharge. We do not change that. We only make the live input resemble it more closely.
@@ -94,6 +96,8 @@ Owner answer 5 in the Stage 2 plan ("every drift needs an end date") stays: a `l
 
 ## Design decisions
 
+Phase 1 note (owner decision 2026-12-19): D1 (frozen context row), D2 (correction frozen at issue), D5 (activation, context row) and D6 (confirm rule on user ids) describe Phase 2. Phase 1 derives the level at read time from the table valid at the issue timestamp and does not apply the correction (see "The honest catch"). D3 and D4 apply to both phases.
+
 ### D1. Where the level forecast lives
 
 | | A. Compute in the forecast cycle, store the level rows | B. Store a small frozen "level context" at issue; derive the level at read time from the stored discharge |
@@ -141,7 +145,31 @@ New `DeploymentConfig` field `level_forecast_mode` (an Enum `LevelForecastMode` 
 
 New `DeploymentConfig` field `level_correction_confirm_rule` (Enum `ConfirmRule`, same loading and profile lists as above, read by the API confirm route; there is no deployment-config table in the database): `other_correct_holder` (default recommendation) or `any_correct_holder`. The rule is enforced by comparing USER IDS, so M2 adds `requested_by_user_id`, `confirmed_by_user_id` (and `ended_by_user_id`) columns next to the display names. Confirm needs the Correct-data capability. Whether an administrator may confirm, and whether an already-ended record may be confirmed, are owner questions; default in the code is no to both. Legacy rows (NULL user ids) are unconfirmed and inert after M2; under `other_correct_holder` a legacy row cannot be confirmed by its (unknown) author, so the simplest rule is: legacy rows are re-entered, not confirmed (Open question 11).
 
-## Milestones (small PRs, in order)
+## Phase 1: display-first MVP (build first; owner decision 2026-12-19)
+
+Scope: ONE test station, a read-time water-level block next to the discharge forecast, thresholds on both scales, labels. No migration if it can be avoided (none is needed, see M2-lite). Nothing that exists today changes: no forecast, no derived discharge, no model input, no evidence, no grant. Rollback is one setting.
+
+### The honest catch (read this first)
+
+Today the model INPUT discharge is built from the RAW sensor level plus the station's fixed gauge offset `e` (0 for an owner-assumed same zero, otherwise the proof's `offset_m`): `rating_derived.py:178-195` computes `R(x_sensor + e)` with no correction (`correction` is never passed). The correction is NOT in the input yet. The forecast discharge therefore lives in "sensor level + e through the rating table" space, and the plain way back lands exactly on the sensor scale:
+
+    level_on_sensor_scale = R^-1(Q_forecast) - e          (R = the table valid at issue)
+
+The correction must NOT be removed again on the way back, because it was never put in on the way in. Removing it anyway would shift every displayed level by the correction (a hidden error equal to a few centimetres, more for stage-linear corrections at high stage).
+
+Worked example (linear table: 2.00 m = 100 m3/s, 2.50 m = 160 m3/s; e = 0.05 m; confirmed correction +0.03 m, not in the input):
+- Sensor reads 2.10 m. Input today: R(2.10 + 0.05) = R(2.15) = 100 + (0.15/0.50) x 60 = 118 m3/s.
+- Model forecasts 130 m3/s. R^-1(130) = 2.00 + (30/60) x 0.50 = 2.25 m. Minus e: 2.20 m on the sensor scale. This is Phase 1's number.
+- Wrong (removing a correction that was never added): 2.25 - 0.03 - 0.05 = 2.17 m, 3 cm too low.
+- Later full chain (input corrected, Phase 2): input R(2.15 + 0.03) = R(2.18) = 121.6; a consistent forecast of 133.6 gives R^-1 = 2.28; remove the correction: 2.25; minus e: 2.20 m. Same sensor scale, but now the discharge the model saw is the corrected, manual-like one.
+
+So in Phase 1 the confirmed correction does NOT change the displayed level. It is shown as information ("a confirmed correction of +0.03 m is in force and is not yet used for the model input") with its id, and it supplies the "above paired range" information (frame level above the record's checked range top). Every level carries the label MODEL INPUT NOT CORRECTED YET. The correction only starts to matter when Phase 2 corrects the input; then the return trip removes it (M1's `forecast_level` already takes the correction as an argument: Phase 1 passes none, Phase 2 passes the frozen record, so Phase 2 slots in without rework; which forecasts had a corrected input is recorded by the Phase 2 context row, and until that exists every forecast is treated as uncorrected-input).
+
+What Phase 1 does NOT do: apply corrections to model input, enforce a second confirmer, freeze the table or thresholds at issue, or give a tamper-evident level display. The table at issue is looked up at read time from the stored validity dates (label: table id and version; reproducible unless a table is edited retroactively; accepted for the MVP). Where the Nepal reference proof is bound to a different table than the one valid at issue, the level is not shown (discharge only, reason shown), because `e` belongs to the proof's table.
+
+Phase 1 milestones and order: M1 (READY, unchanged, below), M2-lite, M5-lite, M6-lite, M7. First visible result for CHWRR: M1 + M5-lite + M7.
+
+## Milestones (small PRs; Phase 1 first, Phase 2 deferred)
 
 Risk key: HIGH = touches SECURITY DEFINER functions, grants, migrations, the forecast cycle, or evidence fingerprints. Each PR gets one independent reviewer with the relevant expertise; HIGH reviewers must know Postgres roles and grants. The owner approves every PR. Each PR bumps the patch version and updates affected docs (security standard for grants).
 
@@ -152,7 +180,44 @@ Also maps threshold conversion failures to `threshold_not_convertible` and `Leve
 Tests (`tests/unit/test_level_chain.py`): round trip for constant, stage-linear (slopes +0.2 and -0.2, big offsets into the 4 m clamp, inside and outside the checked range) and time-linear (start, middle, end, and just after the end, which must be reported as uncorrected, never silently identity); hypothesis tests of strict monotonicity of g; forward-versus-level threshold equivalence with plateaus asserted as the documented exception; D4 cases (exactly top + 1.0 m, rising and plateau top segment, bottom discharge 0, LOG_LINEAR); unconfirmed record ignored.
 Exit gates: unit tests, ruff, pyright.
 
-### M2. Confirm step, user ids, paired range, succession rules: one migration (size M, risk HIGH: migration, protected table, grants)
+### M2-lite. Confirmed means confirmed_at and confirmed_by are set (size S, risk low-medium, NO migration)
+
+What blocks a later confirm today: the 0112 guard refuses every UPDATE that is not "end an open record" (`0112:47-53`) and the writer's column UPDATE grant is only `valid_to, ended_by, ended_at, end_reason` (`bootstrap-roles.sql:1382`). So an after-the-fact confirm needs a migration (guard text plus a two-column grant): that is Phase 2.
+Smaller route that needs none: the INSERT grant on `level_corrections` is whole-row (`:1380`), the INSERT guard branch checks only `ended_at`, tenant, isolation and overlap, and the table check is only `(confirmed_by IS NULL) = (confirmed_at IS NULL)` (0104:170). So the existing add and change routes can write a record ALREADY confirmed. New request field `confirm_mode` (Enum `ConfirmMode`: `draft`, `confirmed_now`; default `draft`). `confirmed_now` sets `confirmed_by` = the signed-in person's display name and `confirmed_at` = now at insert. A `draft` stays inert (it cannot be confirmed later in Phase 1: end it and add it again). `change` is left untouched (it still ends the predecessor at once; with `confirmed_now` on the successor that is the "end old, add new, confirm new" sequence done in one step). The "different person" rule is relaxed: `requested_by` and `confirmed_by` are both stored and logged in the audit row; the rule is a Phase 2 setting.
+Readers: a correction counts only when `confirmed_at IS NOT NULL` (and `<= issue time` for a forecast display); all existing records have NULL, so all are inert until re-entered with `confirmed_now`.
+Tests: draft stays inert; `confirmed_now` writes both columns and the audit row names both people; old records inert; add and change tests unchanged; the preview digest check still passes with the new field (check whether the digest covers the request body).
+Exit gates: unit and route tests, full suite, one independent review.
+
+### M5-lite. Level block at read time (size M, risk low-medium: API only, no migration)
+
+Block `level_forecast` on BOTH forecast detail responses (standard `ForecastDetail`, provisional `ProvisionalForecastDetail`; same viewers as the discharge of each). Present only when `level_forecast_mode` (`DeploymentConfig`, Enum `LevelForecastMode` `off`/`on`, default `off`, profile field lists updated; read by the API) is `on`, the station has a rating table valid at `issued_at` (`fetch_curve_at`), and, on the Nepal path, a reference proof bound to that table. Otherwise no block, or `unavailable` with the reason. Per valid time and stored quantile: `level = R^-1(Q) - e` (honest formula above) through M1 with no correction; statuses and labels from M1 (`extrapolated` with metres over the table top and the EXTRAPOLATED banner flag, `beyond_limit`, `ambiguous_plateau`, `uncorrected`); fixed labels `model_input_not_corrected_yet` and `level_equivalent_of_daily_mean_discharge` and "not for warning decisions"; table id, version and validity; the confirmed correction in force at issue (id, method, offset, checked range top) as information, and `above_paired_range` when the frame level exceeds that top. Member forecasts say "level not available for member forecasts". `peak_water_level_comparison` and every existing field are untouched.
+Tests: GOLDEN: with the mode `off`, and with it `on`, every existing response field is byte-identical to today (compare serialised responses with the new block removed); block values equal the worked example; both response types and the viewer gate; no table, no reference, expired table, extrapolated, beyond limit, plateau; correction shown but never changes the level; unconfirmed record ignored.
+Exit gates: contract file regenerated, full suite, one independent review.
+
+### M6-lite. Thresholds on both scales, display only (size S, risk low)
+
+Using the CURRENT stored thresholds (the existing exceedance display also uses current ones; state the basis in text): a sensor-scale level threshold T is converted forward, `Q_T = R(T + e)` (no correction, consistent with the uncorrected input; equivalent to the level route, with the plateau, outside-table and equality exceptions of D3), and a discharge threshold is shown with its level equivalent. Both scales side by side, exceedance of the displayed quantiles, `thresholds_disagree` when they disagree, `threshold_not_convertible` where M1 says so, "not for warning decisions". Alert code untouched.
+Tests: golden (existing exceedance unchanged); conversion equals M1; disagreement flag.
+Exit gates: full suite, one independent review.
+
+### M7. Dashboard labels (size S-M, risk low)
+
+Both forecast views show discharge and level. Badges: `UNCORRECTED` / `MODEL INPUT NOT CORRECTED YET` on every level, `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner, dotted line, also as text in the table, not colour alone), `BEYOND LIMIT` (level omitted, reason), `LEVEL EQUIVALENT OF DAILY MEAN DISCHARGE`, table version and correction id in the caption, thresholds on both scales with "not for warning decisions".
+Tests: template tests per label, fixture screenshot. Exit gates: UI tests, one review (a hydrologist reads the labels).
+
+### Phase 1 rollout and rollback
+
+Enable `level_forecast_mode` on for one test station's deployment on staging; a hydrologist re-enters one correction with `confirmed_now` and checks the numbers against the worked-example formula by hand. Rollback: set `level_forecast_mode` off (the block disappears; nothing else was changed, nothing to undo).
+
+## Phase 2 (DEFERRED, not READY): the full chain with corrected model input
+
+Nothing in this appendix may be built until the owner has seen the Phase 1 display and the trigger named below is met. It is the detailed design from the review rounds, kept so Phase 2 slots in without rework. The Phase 1 text above overrides D1, D2, D5 and D6 and the earlier milestone numbering wherever they differ.
+
+Triggers that reopen Phase 2: (a) CHWRR confirms that the displayed levels are useful and asks for the model input to use the correction (reopens M3a, M3b, M3c, M4, M8 together); (b) more than one person must confirm, or user-level accountability is wanted (reopens full M2); (c) a published level display must be reproducible after table or threshold edits (reopens M4 and frozen thresholds).
+
+Fix recorded for the deferred reconcile design (second MVP review): the "reconcile needed" audit row written by the confirm route or the M8 command CANNOT be read by the worker (`sapphire_worker` has INSERT only on `audit_log`, `bootstrap-roles.sql:~769`, and the log is append-only with no done marker). Replace it by relying on the ingest flow's rolling `reconciliation_days` window (`flows/ingest_observations.py:~205`, `flows/native_ingest.py:~195`) for corrections that start inside the window, and the explicit backfill path as a runbook step for older starts (a past-start drift correction older than the window). Wherever the text below says "records reconcile needed", read this instead. Turning `change` into "add draft only" breaks existing tests and flows; in Phase 1 `change` is untouched, and it stays untouched until Phase 2 decides.
+
+### M2 (full). Confirm step, user ids, paired range, succession rules: one migration (size M, risk HIGH: migration, protected table, grants)
 
 One migration (next after 0114) so the protected table is touched once:
 - Columns `requested_by_user_id`, `confirmed_by_user_id`, `ended_by_user_id` (nullable; legacy rows NULL) and `paired_max_stage_m` (nullable; for `constant`/`linear` estimated read as `range_max_m`; optional for `linear_time` and surveyed; absent shows "paired range unknown"). Not added to frozen evidence, so `level_correction_validate`/`apply` are untouched.
@@ -188,35 +253,19 @@ Table and rules as in D5, gated by `level_forecast_mode`. Worker INSERT only (a 
 Tests: row exists for on and off stations when enabled, none when disabled; byte-identical evidence and everything else; retry writes once; both cycle paths.
 Exit gates: full suite, migration up/down, one HIGH review.
 
-### M5. Level forecast at read time (size M, risk medium: API only)
+### Full M5 and M6 (after Phase 2)
 
-Block `level_forecast` on BOTH forecast detail responses: standard `ForecastDetail` and `ProvisionalForecastDetail`. Who sees it: the same principals that see the discharge of that response (the provisional one stays behind `require_provisional_role`); Open question 9 asks whether CHWRR users need more. Per valid time and quantile: sensor-scale level, `LevelStatus`, labels `uncorrected`, `above_paired_range`, `extrapolated` with metres over the table top, `beyond_limit`, `ambiguous_plateau`, `daily_mean_equivalent`, plus `correction_id`, `rating_table_id`, `rating_table_version`, validity dates, `correction_held_from_issue_time`, "not for warning decisions". Computed from stored discharge quantiles and the context row only; no row means "level context not recorded"; a member forecast says "level not available for member forecasts". Present only when `level_forecast_mode` is `on`. `peak_water_level_comparison` untouched.
-Tests: golden (old fields byte-identical); reproducibility (same level after the correction is ended or a new table appears); each label; both responses and the role gate; non-constant methods end to end.
-Exit gates: contract file regenerated, full suite, one independent review.
-
-### M6. Threshold comparison, display only (size S, risk medium)
-
-Uses the thresholds FROZEN in forecast evidence at issue (an edited threshold must not change an old forecast's display). The existing exceedance display uses CURRENT thresholds ("not a historical effective date"), so each display states its basis in text; the page can show both and they may differ because of that, not only because of conversion. Shows each threshold on both scales, the existing discharge exceedance, the level-route exceedance for displayed quantiles, `thresholds_disagree`, and "not for warning decisions". Alert code, `enable_forecast_alerts` and the observation checker are not touched; observed levels stay raw sensor level.
-Tests: golden (existing exceedance unchanged); conversion equals M1; disagreement flag; frozen thresholds used.
-Exit gates: full suite, one independent review.
-
-### M7. Dashboard (size M, risk low)
-
-Both forecast views show discharge and level. Badges: `UNCORRECTED` (grey), `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner, dotted line, text in the table too, not colour alone), `BEYOND LIMIT` (level omitted, says why), `LEVEL EQUIVALENT OF DAILY MEAN DISCHARGE`, table version and correction id in the caption, thresholds on the sensor scale with "not for warning decisions".
-Tests: template tests per label; fixture screenshot. Exit gates: UI tests, one review (a hydrologist reads the labels).
+The Phase 1 level block and threshold display (M5-lite, M6-lite) become the full versions once Phase 2 lands: the block reads the frozen M4 context row (table id and hash, frozen correction, whether the input was corrected, so the return trip removes the correction only for forecasts whose input had it), thresholds come from the evidence frozen at issue, and the block is present only where the context row exists.
 
 ### M8. Activation, rollout, rollback (size S, risk HIGH: sets the flag that changes forecasts)
 
 CLI `activate-level-correction` (dry run default, `--apply`, audit, tenant check) runs in this order: dry run, then sets `level_correction_active` as `sapphire_worker` (the only role that can UPDATE `stations`; operator has INSERT only), then records "reconcile needed" for the station; the worker's next ingest run performs the reconcile (a reconcile before the flag would apply nothing, because the M3a reader filters on the flag inside the function; no bypass argument is added). The first forecast after activation may precede the reconcile and lack days; this is accepted by Open question 3 (recommendation: yes, with the gap shown), and the command reports days still missing; refuses unless a confirmed record exists and the table and reference resolve, and the 1 m caution was shown; `--deactivate` restores today's behaviour. Runbook for the hydrologist.
 Tests: refused without a confirmed record; deactivate restores golden output. Exit gates: full suite; rehearsal on staging with one station.
 
-## Rollout order and rollback
+## Phase 2 rollout and rollback (deferred)
 
-1. M1. 2. M2 (confirm, ids; no effect on forecasts). 3. M3a (reader only). 4. M3b and M3c with every station off: outputs identical. 5. M4 with `level_forecast_mode` on in Nepal staging only. 6. M5, M6, M7: levels appear, labelled. 7. M8: one station on staging; a hydrologist confirms one record (starting after confirm time), activates; reconcile runs; compare the next two cycles with the previous. 8. Further stations one at a time.
-
-Rollback: deactivate per station. After deactivation the next recompute writes new UNCORRECTED rows (old corrected rows stay stored with their record ids; new fingerprints), so inputs return to today's numbers after a reconcile. Whole feature: all switches false and `level_forecast_mode` off; the new table and columns are additive and can stay.
-
-Transition caution (corrected): switching on is NOT limited to readings captured afterwards. See M3b: the window is re-fingerprinted from the record's start, so the reconcile after activation is mandatory.
+1. M2 full. 2. M3a (reader only). 3. M3b and M3c with every station off: outputs identical. 4. M4 with `level_forecast_mode` on in Nepal staging. 5. Full M5, M6. 6. M8: one station on staging; a hydrologist confirms one record, activates; the ingest reconciliation window (or the backfill runbook step) picks up the history; compare the next two cycles. 7. Further stations one at a time.
+Rollback: deactivate per station (inputs return to today's numbers after a reconcile; stored derived rows keep their record ids; recompute writes new UNCORRECTED rows). Whole feature: all switches off. Switching on is NOT limited to readings captured afterwards: the window is re-fingerprinted from the record's start, so the reconcile is mandatory.
 
 ## What stays out (non-goals)
 
@@ -226,6 +275,7 @@ Transition caution (corrected): switching on is NOT limited to readings captured
 - Putting level rows into the forecast tables, forecast QC of levels, converting individual ensemble members, sub-daily levels.
 - Changing the forward (level to discharge) extrapolation: it stays unbounded as today and is reported as a finding.
 - Per-lead-time correction changes inside one forecast.
+- Phase 1 specifically: no correction applied to model input, no migration, no change to `change`, no second-person rule, no frozen context, no activation switch beyond `level_forecast_mode`, no worker reader.
 
 ### What would reopen M6c and M6d
 
@@ -240,6 +290,7 @@ M6c (train on corrected automatic discharge) and M6d (recompute history when a c
 5. Training and live input stay slightly different (training is manual, input is corrected automatic). Intended; measured, not hidden.
 6. The old peak comparison and the new level block could show different numbers. Documented; peak comparison is opt-in and carries its own label.
 7. Rating table changes after a correction was worked out: warned, not blocked.
+8a. Phase 1: a reader may take the level to be corrected. Mitigated by the label on every value and the worked example in this plan.
 8. Missing `docs/workflow.md` means the review rules in this plan are quoted from `AGENTS.md`.
 
 ## Decisions already made by the owner and CHWRR (2026-12-19, not reopened)
@@ -248,7 +299,7 @@ Thresholds are on the automatic sensor scale; offsets are per station; CHWRR wan
 
 ## Open questions for the owner
 
-Already decided in this plan (not questions): a draft successor does NOT end a confirmed predecessor; the old one applies until the new one is confirmed.
+Phase 2 rule (not a question): a draft successor does NOT end a confirmed predecessor. New in Phase 1 (decision, not a question): the level shown is on the sensor scale, correction not removed, labelled "model input not corrected yet".
 
 1. Who confirms a correction? Recommendation: a lead hydrologist other than the person who saved it. There is no "lead" role yet, only Correct-data, so the first version enforces "another person with Correct data"; one setting relaxes it to "anyone with Correct data" if the team is too small.
 2. After a time-linear correction ends and nothing newer exists, hold the last value or show "uncorrected"? Recommendation: uncorrected and labelled.
@@ -259,8 +310,8 @@ Already decided in this plan (not questions): a draft successor does NOT end a c
 7. DECIDED (owner, 2026-12-19, option A): time-linear (drift) corrections may start in the past, constant and stage-linear must start in the future; confirming a past-start drift correction triggers the reconcile and shows the gap labelled. Not a question any more.
 8. The level shown is the equivalent of the DAILY MEAN discharge and understates peaks against sensor thresholds. Acceptable with a clear label? Recommendation: yes.
 9. Who sees the level block on the provisional (Nepal) endpoint? Recommendation: the same people who see its discharge.
-10. May an administrator confirm, and may an already-ended record be confirmed? Recommendation: no to both.
-11. Existing correction records have no recorded author id. Recommendation: treat them as drafts that must be re-entered, not confirmed by anyone.
+10. MOOT in Phase 1 (no confirm update path). Phase 2: recommend no to both.
+11. MOOT in Phase 1: all existing records have no confirmation and are inert until re-entered with `confirmed_now`.
 12. Show level forecasts only for Nepal (setting `level_forecast_mode`), leaving Swiss responses exactly as today? Recommendation: yes.
-13. The exceedance display uses current thresholds, the new level display uses thresholds frozen at issue, and when stored discharge threshold and converted level threshold disagree neither governs. Acceptable for a test phase? Recommendation: yes, shown with labels.
+13. Phase 1 uses current thresholds on both scales and shows both; neither governs when they disagree. Acceptable? Recommendation: yes. Frozen thresholds are Phase 2.
 14. Retire the old peak comparison later? Recommendation: after CHWRR has used the new block.
