@@ -36,6 +36,27 @@ SITES: dict[tuple[str, str], tuple[Kind, str]] = {
         "corrected",
         "peak water-level inverse, from the frozen record",
     ),
+    # Forecast-level chain (plan 2026-12-19 M1): pure, takes the correction explicitly.
+    ("services/level_chain.py", "forecast_level"): (
+        "corrected",
+        "forecast discharge to sensor-scale level; removes the correction (full chain)",
+    ),
+    ("services/level_chain.py", "threshold_to_discharge"): (
+        "corrected",
+        "sensor-scale threshold to discharge; applies the correction (full chain)",
+    ),
+    ("services/level_chain.py", "_invert"): (
+        "exempt",
+        "table inverse inside forecast_level; the correction is handled there",
+    ),
+    ("services/level_chain.py", "_extrapolate_above"): (
+        "exempt",
+        "bounded table-end extension inside forecast_level",
+    ),
+    ("services/level_chain.py", "_extrapolate_below"): (
+        "exempt",
+        "bounded table-end extension inside forecast_level",
+    ),
     # Exempt: no stage-to-discharge conversion of a measured level series.
     ("api/forecast_peak_comparison.py", "ForecastPeakReader.read"): (
         "exempt",
@@ -138,6 +159,11 @@ PINNED_USES: dict[tuple[str, str], int] = {
     ("api/forecast_peak_comparison.py", "_convert_peak"): 2,
     ("api/rated_threshold_skills.py", "evaluation_response"): 2,
     ("cli/import_dhm_delivery.py", "build_delivery_curves"): 1,
+    ("services/level_chain.py", "_extrapolate_above"): 3,
+    ("services/level_chain.py", "_extrapolate_below"): 3,
+    ("services/level_chain.py", "_invert"): 2,
+    ("services/level_chain.py", "forecast_level"): 1,
+    ("services/level_chain.py", "threshold_to_discharge"): 1,
     ("services/level_correction_diagnosis.py", "compare_with_reference"): 2,
     ("services/level_correction_diagnosis.py", "effect_table"): 3,
     ("services/provisional_discharge.py", "convert_reference_discharge"): 2,
@@ -266,7 +292,7 @@ class TestConversionSiteClassifier:
 
     def test_corrected_sites_take_an_explicit_correction(self) -> None:
         corrected = [key for key, (kind, _) in SITES.items() if kind == "corrected"]
-        assert len(corrected) == 4
+        assert len(corrected) == 6
         for file, function in corrected:
             assert "correction" in function_parameters(file, function), function
 
