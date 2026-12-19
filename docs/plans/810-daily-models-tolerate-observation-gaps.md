@@ -80,6 +80,17 @@ Read-only replay with the real assembler, real models and the cycle's own per-st
 - **Cycle timing:** the scheduled 2026-12-19 12:00 UTC run (12:00:00 to 12:12:06) ran on the OLD image; the 18:00 UTC cycle is the first on the new code. Not yet observed.
 - **Open:** the first real cycles on the new image (does 2433 appear with nwp_rainfall_runoff and persistence forecasts; counts of degraded OBSERVATION flags; stored evidence/hash changes for short-window models are expected once). Not verified: storage, evidence capture, the `degraded_only` API filter on real rows, group and provisional-rating call sites. Side findings: 2488's stored 12-01 production forecasts show nwp_regression and linear_regression_daily forecasting where the replay on both images refuses (the data then was slightly shorter; not investigated); two stale Prefect runs from 2026-09-09 and 2026-11-11 are still in state Running (unrelated).
 
+### First scheduled cycle on the new code (2026-12-19 18:00 UTC = 19:00 CET, recorded 20:05 CET)
+
+Read-only from worker logs and stored forecasts on the mini (image dev-9fc5150c).
+- **Run:** forecast cycle 18:00:04 to 18:12:53 UTC (773 s), health degraded, 183 stations attempted, 179 succeeded, 0 failed, 688 forecasts stored (climatology 178, persistence 171, linear_regression_daily 135, nwp_rainfall_runoff 129, nwp_regression 75; all labelled degraded, which includes the cold-start flag). 179 stations have a current forecast.
+- **Four deactivated stations (2116, 2392, 2615, 2623):** each logs `forecast_cycle.no_assignments` (debug), no `station_dark`, none counted as failed (183 attempted, 179 succeeded, 4 without assignments).
+- **Station 2433:** forecasts from nwp_rainfall_runoff, persistence_fallback and climatology_fallback; nwp_regression refused by the `max_nan` gate and linear_regression_daily refused ("needs all 7 lags; 1 missing"); no `cadence_mismatch_skip`, no `station_dark`. Matches the T5 replay. Its observation label is the qc_unchecked one (DEGRADED), not a missing-day label, because the newest day is present.
+- **Missing-day labels in this cycle:** 12 stored forecasts at 9 stations carry the new "missing N of the newest steps" OBSERVATION flag.
+- **Other log lines:** 26 `predict_failed` (expected lag-model / nwp_regression refusals), 9 `qc_failed`, 7 `no_observations` plus 7 `forecast_evidence.capture_failed` at stations with no discharge data, 70 `no_active_artifact` for nwp_regression, 40 `alert.suppressed_fallback_only`; `nwp.cycle_fallback_used` (resolved 12Z from the 18Z slot) is by design. Not compared with the previous image's counts beyond the earlier figures (178 succeeded, 4 failed at 06Z on the old image).
+- **Ingest:** 5-minute runs complete normally (18:55 and 19:00 UTC).
+- **Not verified:** the 30-day re-measurement after deploy (needs ~30 days of cycles), the degraded-only API filter on real rows, the hindcast loosening.
+
 ## Gate
 
 ruff, pyright ratchet, the full unit suite (assembler is shared by station and group paths, adapter by every FI model), the T5 forecast-cycle test, mutation checks above recorded in the PR, one independent review (numerics + FI contract), owner merges, deploy to the mini only after the merge, T5 recorded.
