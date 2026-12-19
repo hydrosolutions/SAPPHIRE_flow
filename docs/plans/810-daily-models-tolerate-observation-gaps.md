@@ -1,5 +1,5 @@
 ---
-status: DRAFT   # the orchestrator sets READY after one independent review; the planning agent never does
+status: READY   # set by the orchestrator 2026-12-19 after one independent review (round 1 NEEDS FIXES folded; round 2 NEEDS FIXES folded; round 3 READY-WORTHY at b2c67a34d). Implementation reminder from the reviewer: the predict-site slice of past_targets must be applied before BOTH the gate and _model_inputs_from_data use the frame.
 created: 2026-12-19
 plan: 810
 title: Daily models tolerate observation gaps — keep the grid regular with explicit nulls, let each model decide, label the forecast
