@@ -281,6 +281,24 @@ The Phase 1 level block and threshold display (M5-lite, M6-lite) become the full
 CLI `activate-level-correction` (dry run default, `--apply`, audit, tenant check) runs in this order: dry run, then sets `level_correction_active` as `sapphire_worker` (the only role that can UPDATE `stations`; operator has INSERT only), then records "reconcile needed" for the station; the worker's next ingest run performs the reconcile (a reconcile before the flag would apply nothing, because the M3a reader filters on the flag inside the function; no bypass argument is added). The first forecast after activation may precede the reconcile and lack days; this is accepted by Open question 3 (recommendation: yes, with the gap shown), and the command reports days still missing; refuses unless a confirmed record exists and the table and reference resolve, and the 1 m caution was shown; `--deactivate` restores today's behaviour. Runbook for the hydrologist.
 Tests: refused without a confirmed record; deactivate restores golden output. Exit gates: full suite; rehearsal on staging with one station.
 
+### Phase 2 ordered sequence (soft target end of January 2027)
+
+| Step | What | Size | Risk | Needs from the owner |
+|---|---|---|---|---|
+| 1 | M2 full: confirm after the fact, user ids, succession rules, one migration | M | HIGH | Question 1 (who confirms); question 10 (administrator, ended records) |
+| 2 | M3a: worker reader and grants, including the held drift value for `hold_last` | M | HIGH | None new |
+| 3 | M3b: live derive wiring (the input correction) and reconcile | L | HIGH | Question 3 (first forecast after switch-on may lack days) |
+| 4 | M3c: provisional store wiring | S | HIGH | None new |
+| 5 | M4: frozen context row (records whether the input was corrected) | M | HIGH | None new |
+| 6 | Full M5 and M6 on the context row (the return trip removes the correction only where the input had it; frozen thresholds) | M | medium | None new |
+| 7 | M8: activation on one station, then more | S | HIGH | Which station goes first |
+Steps 2 and 1 can run in parallel; 3 needs 2; 5 needs 3 and 4; 6 needs 5; 7 needs all. Each HIGH step gets one independent reviewer who knows database roles and grants. Rollback per step as in the Phase 2 rollout text.
+
+The three questions that matter for Phase 2, in plain language:
+- Question 1, who confirms a correction after the fact? In Phase 1 the person who saves it confirms it. For Phase 2, recommendation: a second person (a hydrologist other than the one who saved it), with one setting that relaxes this if the team is too small.
+- Question 3, switching a station on re-calculates recent discharge from the correction's start date; until that finishes, the first forecast after switch-on may lack some days. Is that acceptable? Recommendation: yes, run the recalculation before the next forecast and show the gap.
+- Question 10, may an administrator confirm, and may a record that has already ended be confirmed? Recommendation: no to both.
+
 ## Phase 2 rollout and rollback (deferred)
 
 1. M2 full. 2. M3a (reader only). 3. M3b and M3c with every station off: outputs identical. 4. M4 with `level_forecast_mode` on in Nepal staging. 5. Full M5, M6. 6. M8: one station on staging; a hydrologist confirms one record, activates; the ingest reconciliation window (or the backfill runbook step) picks up the history; compare the next two cycles. 7. Further stations one at a time.
@@ -291,12 +309,12 @@ Rollback: deactivate per station (inputs return to today's numbers after a recon
 The owner's statement (2026-12-19): the work is not complete unless the back-transformation from discharge to water level is complete as well. So this work is DONE only when the back-transformation (forecast discharge to level on the sensor scale, with labels, limits, thresholds and the dashboard) is delivered AND verified end to end on a real test station.
 - Phase 1 delivers it with the model input not corrected (M1, M2-lite, M5-lite, M6-lite, M7, the activation list, and one station verified against the worked-example formula).
 - The full chain (Phase 2: input corrected, the return trip removes the correction) is tracked as the remaining step. Phase 2 milestones required for "complete" in that sense: M2 full (second-person confirm and succession rules, if the agency wants them), M3a (worker reader, including the held drift value for `hold_last`), M3b (live derive wiring and reconcile = the input correction), M3c (provisional store), M4 (frozen context row, which also records whether the input was corrected), the full M5 and M6 on that context, and M8 (activation). Their triggers are listed at the top of the Phase 2 appendix.
-- OWNER QUESTION (not decided here): is Phase 1 enough to call the work complete, or only the full chain? Recommendation: call Phase 1 complete for the MVP test (the level is delivered and honestly labelled), and keep Phase 2 as a tracked follow-up until the agency has evaluated the display.
+- DECIDED (owner, 2026-12-19): Phase 1 verified end to end on one real test station counts as COMPLETE for the MVP. The full chain (Phase 2) is the tracked remaining step with a SOFT TARGET of end of January 2027 (decided on 2026-12-19).
 
 ## Tracked follow-ups (must not be dropped)
 
 1. Bound or label the LIVE level-to-discharge conversion (owner decision 2026-12-19, former question 5). Today `rating_derived.py:195` extrapolates above and below the table without a limit, `provisional_discharge.py:141` rejects out-of-range levels, `station_rating.py:183` clamps. Stub: `docs/plans/2026-12-19-bound-live-level-to-discharge-conversion.md`. Trigger: after the agency has evaluated the Phase 1 display, or earlier if an extrapolated input drives a forecast. It must decide: the agency's behaviour above (and below) the table, and whether the model input gets a label or a bound.
-2. The Phase 2 chain (corrected input, return trip removes the correction): see Definition of done and the Phase 2 appendix triggers.
+2. The Phase 2 chain (corrected input, return trip removes the correction): SOFT TARGET end of January 2027 (set 2026-12-19). Ordered sequence and what it needs from the owner: see the Phase 2 appendix. Triggers: Definition of done and the Phase 2 appendix.
 3. Whether the agency's table export marks rows it already extrapolated (question 15).
 
 ## What stays out (non-goals)
@@ -333,7 +351,7 @@ Thresholds are on the automatic sensor scale; offsets are per station; the partn
 
 Phase 2 rule (not a question): a draft successor does NOT end a confirmed predecessor. New in Phase 1 (decision, not a question): the level shown is on the sensor scale, correction not removed, labelled "model input not corrected yet".
 
-1. DECIDED for the MVP (owner, 2026-12-19): who confirms is for the partner agency to decide; the expectation is that a hydrologist confirms. Phase 1 has no second-person rule; the per-deployment rule stays a Phase 2 setting. Not a question any more.
+1. DECIDED for the MVP (owner, 2026-12-19; the Phase 2 rule is restated as a question in the Phase 2 sequence): who confirms is for the partner agency to decide; the expectation is that a hydrologist confirms. Phase 1 has no second-person rule; the per-deployment rule stays a Phase 2 setting. Not a question any more.
 2. DECIDED (owner, 2026-12-19): after a time-linear correction ends with nothing newer, the administrator configures what is shown: `uncorrected` (default, labelled) or `hold_last` (keep applying the last drift value, labelled "last drift value held"); a host-level deployment setting for now. Not a question any more.
 3. Switch-on needs a recalculation of the look-back window (the plan now makes it mandatory, run by the activation command). Acceptable that the first forecast after activation may lack some days if the recalculation is not finished? Recommendation: yes, run it before the next forecast and show the gap.
 4. DECIDED (owner, 2026-12-19): the limit above the table is configurable, default 50 m for now, set per river by the partner agency later; below the table a configurable fraction of the bottom discharge (default 0.5); everything beyond the table is labelled EXTRAPOLATED, beyond the limit no level ("outside the configured range"). Not a question any more.
