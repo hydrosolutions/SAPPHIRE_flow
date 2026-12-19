@@ -16,6 +16,7 @@ from sapphire_flow.types.pipeline import PipelineHealthRecord
 from tests.unit.services.scoreboard.frames import at, forecast, shadow_table, truth
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 OBS = [1.0, 1.0, 1.0, 1.0, 20.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
@@ -665,6 +666,90 @@ class TestShadowSap3Merge:
                     "--sap3-model-id", self.MODEL_ID,
                 ]
             )  # fmt: skip
+
+
+class TestExtractSap3ExcludesShadowModels:
+    """Plan 805 A5e: `extract sap3` leaves out `shadow_model_ids` unless
+    `--model-id` names one (the DB read faked)."""
+
+    DAILY = "daily_model"
+    SHADOW = "cmal_global_subdaily_pt"
+
+    @pytest.fixture
+    def models_in_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[..., set[str]]:
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+
+        from sapphire_flow.config import deployment
+        from sapphire_flow.db import engine
+        from sapphire_flow.services.forecast_lab import db_sources
+        from sapphire_flow.types.enums import EnsembleRepresentation
+
+        def stored(model_id: str) -> SimpleNamespace:
+            values = pl.DataFrame(
+                {
+                    "valid_time": [ensure_utc(at(10))],
+                    "quantile": [0.5],
+                    "value": [1.0],
+                }
+            ).with_columns(pl.col("valid_time").cast(pl.Datetime("us", "UTC")))
+            return SimpleNamespace(
+                station_id="s1",
+                model_id=model_id,
+                issued_at=ensure_utc(at(9)),
+                representation=EnsembleRepresentation.QUANTILES,
+                ensemble=SimpleNamespace(values=values),
+            )
+
+        forecasts = [stored(self.DAILY), stored(self.SHADOW)]
+        stores = SimpleNamespace(
+            forecast_store=SimpleNamespace(
+                fetch_forecasts_in_range=lambda *_a, **_k: forecasts
+            )
+        )
+        monkeypatch.setattr(
+            engine,
+            "create_engine_from_env",
+            lambda: SimpleNamespace(connect=nullcontext),
+        )
+        monkeypatch.setattr(scoreboard, "_db_stores", lambda _conn: stores)
+        monkeypatch.setattr(
+            db_sources,
+            "fetch_eligible_stations",
+            lambda _stores: [SimpleNamespace(id="s1", code="A")],
+        )
+        monkeypatch.setattr(
+            deployment,
+            "load_config",
+            lambda *_a: SimpleNamespace(shadow_model_ids=frozenset({self.SHADOW})),
+        )
+
+        def run(*extra: str) -> set[str]:
+            out = tmp_path / "sap3.parquet"
+            scoreboard.main(
+                ["extract", "sap3", "--start", "2026-01-01", "--end", "2026-02-01",
+                 "--output", str(out), *extra]
+            )  # fmt: skip
+            return set(pl.read_parquet(out)["model"].to_list())
+
+        return run
+
+    def test_unfiltered_extract_has_no_shadow_rows(
+        self, models_in_output: Callable[..., set[str]]
+    ) -> None:
+        assert models_in_output() == {self.DAILY}
+
+    def test_naming_the_shadow_model_returns_it(
+        self, models_in_output: Callable[..., set[str]]
+    ) -> None:
+        assert models_in_output("--model-id", self.SHADOW) == {self.SHADOW}
+
+    def test_naming_the_daily_model_returns_only_it(
+        self, models_in_output: Callable[..., set[str]]
+    ) -> None:
+        assert models_in_output("--model-id", self.DAILY) == {self.DAILY}
 
 
 class TestHourlyFilesCommand:

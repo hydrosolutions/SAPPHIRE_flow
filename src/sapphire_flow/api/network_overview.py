@@ -571,6 +571,8 @@ class NetworkOverviewReader:
         return missing
 
     def _assignments(self, ids: list[StationId]) -> set[tuple[StationId, ModelId]]:
+        # Plan 805 A5e / D5: shadow (evaluation-only) models are not shown here;
+        # the header query and the absence rows both start from this set.
         direct = sa.select(
             model_assignments.c.station_id, model_assignments.c.model_id
         ).where(
@@ -591,7 +593,14 @@ class NetworkOverviewReader:
             )
         )
         rows = self.conn.execute(direct.union(grouped).limit(MAX_ASSIGNMENTS + 1)).all()
-        result = {(StationId(row[0]), ModelId(row[1])) for row in rows}
+        shadow: frozenset[ModelId] = (
+            self.config.shadow_model_ids if self.config is not None else frozenset()
+        )
+        result = {
+            (StationId(row[0]), ModelId(row[1]))
+            for row in rows
+            if ModelId(row[1]) not in shadow
+        }
         if len(result) > MAX_ASSIGNMENTS:
             raise ValueError("overview assignment admission exceeded")
         return result

@@ -313,6 +313,77 @@ class TestExplicitSelectionRunsOnlyTheShadowModel:
             )
 
 
+class TestShadowEnsemblesNeverReachTheAlertStep:
+    """Plan 805 A5e: an evaluation-only model is never alert-checked, in an
+    all-shadow run or a mixed one; a run without shadow models is unchanged."""
+
+    @pytest.fixture
+    def alerted(self, monkeypatch: pytest.MonkeyPatch) -> list[set[ModelId]]:
+        from sapphire_flow.services import alert_checker
+        from sapphire_flow.types.enums import AlertEligibility
+
+        calls: list[set[ModelId]] = []
+
+        def record(*, all_ensembles: dict, **_: object) -> None:
+            calls.append({m for per in all_ensembles.values() for m in per})
+
+        monkeypatch.setattr(alert_checker, "check_station_alerts", record)
+        monkeypatch.setattr(
+            rfc,
+            "_model_alert_eligibility",
+            lambda *_a: AlertEligibility.SKILL_FORECAST,
+        )
+        return calls
+
+    def test_all_shadow_run_skips_the_alert_step(
+        self, walk_back: _WalkBackFetch, alerted: list[set[ModelId]]
+    ) -> None:
+        stores, *_ = _seed_shadow_and_daily()
+
+        result = _run(
+            stores,
+            config=_make_config(
+                shadow_model_ids=[str(_SHADOW_ID)], enable_forecast_alerts=True
+            ),
+            models=_both_models(),
+            model_ids=[str(_SHADOW_ID)],
+        )
+
+        assert _group_rows(stores) != []
+        assert alerted == []
+        assert result.alerts_checked is False
+
+    def test_mixed_run_alerts_on_the_daily_model_only(
+        self, alerted: list[set[ModelId]]
+    ) -> None:
+        stores, *_ = _seed_shadow_and_daily()
+
+        _run(
+            stores,
+            config=_make_config(
+                shadow_model_ids=[str(_SHADOW_ID)], enable_forecast_alerts=True
+            ),
+            models=_both_models(),
+            model_ids=[str(_SHADOW_ID), str(_DAILY_MODEL_ID)],
+        )
+
+        assert _group_rows(stores) != []
+        assert alerted == [{_DAILY_MODEL_ID}]
+
+    def test_run_without_shadow_models_alerts_on_every_model(
+        self, alerted: list[set[ModelId]]
+    ) -> None:
+        stores, *_ = _seed_shadow_and_daily()
+
+        _run(
+            stores,
+            config=_make_config(enable_forecast_alerts=True),
+            models=_both_models(),
+        )
+
+        assert alerted == [{_DAILY_MODEL_ID, _SHADOW_ID}]
+
+
 _HEARTBEATS = (
     PipelineCheckType.FORECAST_FRESHNESS,
     PipelineCheckType.FORECAST_STATION_DARK,
