@@ -208,7 +208,7 @@ Exit gates: full suite, one independent review.
 
 ### M7. Dashboard labels (size S-M, risk low)
 
-Both forecast views get a viewer control with three choices: water level, discharge, or both (default: both when the level block is present; when the switch is off or the block is absent the control is not shown and the page is exactly as today). Badges: `UNCORRECTED` / `MODEL INPUT NOT CORRECTED YET` on every level, `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner, dotted line, also as text in the table, not colour alone), `BEYOND LIMIT` (level omitted, reason), `LEVEL EQUIVALENT OF DAILY MEAN DISCHARGE`, table version and correction id in the caption, thresholds on both scales with "not for warning decisions".
+The level block is visible to exactly the same people and keys as the discharge of the same response (owner decision 2026-12-19, former question 9; no separate permission, no extra gate in the dashboard). Both forecast views get a viewer control with three choices: water level, discharge, or both (default: both when the level block is present; when the switch is off or the block is absent the control is not shown and the page is exactly as today). Badges: `UNCORRECTED` / `MODEL INPUT NOT CORRECTED YET` on every level, `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner, dotted line, also as text in the table, not colour alone), `BEYOND LIMIT` (level omitted, reason), `LEVEL EQUIVALENT OF DAILY MEAN DISCHARGE`, table version and correction id in the caption, thresholds on both scales with "not for warning decisions".
 Tests: template tests per label and per view choice (level only, discharge only, both, block absent), fixture screenshot. Exit gates: UI tests, one review (a hydrologist reads the labels).
 
 ### Phase 1 rollout and rollback
@@ -317,7 +317,7 @@ Phase 2 rule (not a question): a draft successor does NOT end a confirmed predec
 6. Is "paired range unknown" acceptable for time-linear and surveyed corrections? Recommendation: yes; ask hydrologists to enter the highest paired stage when known.
 7. DECIDED (owner, 2026-12-19, option A): time-linear (drift) corrections may start in the past, constant and stage-linear must start in the future; confirming a past-start drift correction triggers the reconcile and shows the gap labelled. Not a question any more.
 8. The level shown is the equivalent of the DAILY MEAN discharge and understates peaks against sensor thresholds. Acceptable with a clear label? Recommendation: yes.
-9. Who sees the level block on the provisional (Nepal) endpoint? Recommendation: the same people who see its discharge.
+9. DECIDED (owner, 2026-12-19): the level block is visible to exactly the same people and keys who see the discharge on that endpoint, in both detail responses; no separate permission. Not a question any more.
 10. MOOT in Phase 1 (no confirm update path). Phase 2: recommend no to both.
 11. MOOT in Phase 1: all existing records have no confirmation and are inert until re-entered with `confirmed_now`.
 12. DECIDED (owner, 2026-12-19): levels are shown per deployment behind the switch `level_forecast_mode` (off by default; on for Nepal). For Nepal the viewer can show water level, discharge, or both. Not a question any more.
