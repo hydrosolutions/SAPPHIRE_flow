@@ -3884,3 +3884,7 @@ selectors, skill reference lookup and generation manifests together. Preserve
 ordinary defaults, strict-as-of conversion gating, exact native capture identity,
 and API station/artifact authorization. See
 [operator parameters](operations/nepal-skill-evaluation.md#provisional-native-evaluation).
+
+### Forecast detail page level labels (plan 2026-12-19 M7)
+
+`api/routes/forecasts.py::forecast_detail` passes the same `ForecastLevelReader` block as the JSON API to `api/templates/forecasts/detail.html` (partial `_level_section.html`): one notice, a three-way level/discharge/both control, per-value text badges. With no block the page is byte-identical (golden `tests/unit/api/golden/forecast_detail_no_level.html`). Re-run `tests/unit/api/test_forecast_detail_level_labels.py` and `tests/integration/api/test_dashboard_forecasts.py`. M6-lite follow-up slots into `_level_section.html` (see the comments there).

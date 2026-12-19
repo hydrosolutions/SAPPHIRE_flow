@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forecast 11111...</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+  <style>
+    nav ul { list-style: none; display: flex; gap: 1rem; margin: 0; padding: 0; }
+    nav a { text-decoration: none; }
+    nav a.active { font-weight: bold; border-bottom: 2px solid var(--pico-primary-color); }
+    .table-container { overflow-x: auto; }
+    table { font-size: 0.85rem; }
+    td, th { white-space: nowrap; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+    .card { border: 1px solid var(--pico-muted-border-color); border-radius: 8px; padding: 1rem; }
+    .card h3 { margin-top: 0; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; }
+    .muted { color: var(--pico-muted-color); font-size: 0.85rem; }
+    .badge { display: inline-block; padding: 0.15em 0.5em; border-radius: 4px; font-size: 0.8rem; }
+    .badge-green { background: #d4edda; color: #155724; }
+    .badge-yellow { background: #fff3cd; color: #856404; }
+    .badge-red { background: #f8d7da; color: #721c24; }
+    .badge-blue { background: #cce5ff; color: #004085; }
+  </style>
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul>
+        <li><strong>SAPPHIRE Flow</strong></li>
+      </ul>
+      <ul>
+        <li><a href="/" >Dashboard</a></li>
+        <li><a href="/stations/" >Stations</a></li>
+        <li><a href="/forecasts/" class="active">Forecasts</a></li>
+        <li><a href="/models/" >Models</a></li>
+        <li><a href="/health/detail/" >Health</a></li>
+        <li><a href="/observations/" >Coverage</a></li>
+        <li><a href="/tables/" >Tables</a></li>
+        <li><a href="http://localhost:4200" target="_blank">Prefect UI &#8599;</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container">
+
+<h2>Forecast Detail</h2>
+
+
+
+
+<div class="card" style="margin-bottom:2rem;">
+  <table>
+    <tr><td><strong>ID</strong></td><td>11111111-2222-3333-4444-555555555555</td></tr>
+    <tr><td><strong>Station</strong></td><td><a href="/stations/aaaaaaaa-0000-0000-0000-000000000001/">aaaaaaaa-0000-0000-0000-000000000001</a></td></tr>
+    <tr>
+      <td><strong>Model</strong></td>
+      <td>
+        m1
+        <span class="badge badge-blue">skill</span>
+      </td>
+    </tr>
+    <tr><td><strong>Parameter</strong></td><td>discharge</td></tr>
+    <tr><td><strong>Issued At</strong></td><td>2026-12-19T00:00:00+00:00</td></tr>
+    <tr><td><strong>Status</strong></td><td>active</td></tr>
+    <tr><td><strong>Representation</strong></td><td>quantiles</td></tr>
+    <tr><td><strong>QC Status</strong></td><td>ok</td></tr>
+    <tr><td><strong>Horizon Hours</strong></td><td>48</td></tr>
+  </table>
+</div>
+
+
+<h3>Ensemble Chart</h3>
+<div id="ensemble-chart" style="height:400px;"></div>
+
+<h3>Values (2 points)</h3>
+<div class="table-container">
+<table>
+  <thead>
+    <tr>
+      <th>Lead Time (h)</th>
+      <th>Member / Quantile</th>
+      <th>Value</th>
+    </tr>
+  </thead>
+  <tbody>
+
+    <tr>
+      <td>24</td>
+      <td>0</td>
+      <td>12.500</td>
+    </tr>
+
+    <tr>
+      <td>48</td>
+      <td>0</td>
+      <td>13.000</td>
+    </tr>
+
+
+  </tbody>
+</table>
+</div>
+
+<script>
+const OBS_WINDOW_DAYS = 7;
+fetch("/api/v1/forecasts/11111111-2222-3333-4444-555555555555/data.json?data_use=standard")
+  .then(r => r.json())
+  .then(data => {
+    const traces = [];
+    if (data.representation === "members" && data.members) {
+      const memberKeys = Object.keys(data.members);
+      memberKeys.forEach((m, i) => {
+        const series = data.members[m];
+        traces.push({
+          x: series.valid_times,
+          y: series.values,
+          mode: "lines",
+          name: "Member " + m,
+          line: {width: 1, color: `hsl(${(i * 360 / memberKeys.length)}, 70%, 50%)`},
+          opacity: 0.6,
+        });
+      });
+    } else if (data.representation === "quantiles" && data.quantiles) {
+      const qKeys = Object.keys(data.quantiles).sort((a, b) => parseFloat(a) - parseFloat(b));
+      qKeys.forEach(q => {
+        const series = data.quantiles[q];
+        const isMedian = parseFloat(q) === 0.5;
+        traces.push({
+          x: series.valid_times,
+          y: series.values,
+          mode: "lines",
+          name: "Q" + q,
+          line: {width: isMedian ? 2 : 1, dash: isMedian ? "solid" : "dash"},
+        });
+      });
+    }
+
+    if (!data.units) {
+      console.warn("data.json returned no units for forecast 11111111-2222-3333-4444-555555555555; falling back to parameter name");
+    }
+    const layout = {
+      title: "discharge — quantiles",
+      xaxis: {type: "date", title: "Valid time (UTC)"},
+      yaxis: {title: data.units || "discharge"},
+      margin: {t: 40, r: 20},
+    };
+
+    // Observation overlay: anchor the window on the authoritative issue time
+    // (top-level data.issued_at), NOT valid_times[0] which is 1–24h after issue.
+    const anchor = data.issued_at ? Date.parse(data.issued_at) : NaN;
+    if (isNaN(anchor)) {
+      Plotly.newPlot("ensemble-chart", traces, layout);
+      return;
+    }
+    const end = new Date(anchor).toISOString();
+    const start = new Date(anchor - OBS_WINDOW_DAYS * 86400000).toISOString();
+    const obsUrl = "/api/v1/stations/aaaaaaaa-0000-0000-0000-000000000001/observations.json"
+      + "?parameter=discharge"
+      + "&start=" + encodeURIComponent(start)
+      + "&end=" + encodeURIComponent(end);
+    fetch(obsUrl)
+      .then(r => { if (!r.ok) return null; return r.json(); })
+      .then(obs => {
+        if (obs && obs.timestamps && obs.timestamps.length > 0) {
+          traces.push({
+            x: obs.timestamps,
+            y: obs.values,
+            mode: "lines+markers",
+            name: "Observed",
+          });
+        }
+        Plotly.newPlot("ensemble-chart", traces, layout);
+      })
+      .catch(() => Plotly.newPlot("ensemble-chart", traces, layout));
+  });
+</script>
+
+
+  </main>
+  <footer class="container">
+    <small class="muted">SAPPHIRE Flow Developer Dashboard</small>
+  </footer>
+</body>
+</html>

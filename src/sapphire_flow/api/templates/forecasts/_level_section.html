@@ -1,0 +1,117 @@
+{# Level section (plan 2026-12-19 M7). The block-level descriptor is stated ONCE
+   in the notice below; per-value badges only for what differs per value. Every
+   label is text, never colour alone. Follow-up slots (M6-lite): "level-thresholds". #}
+<style>
+  .level-banner { background:#b00020; color:#fff; font-size:1.4rem; font-weight:700; padding:1rem; border:4px solid #5c0010; border-radius:6px; margin:1rem 0; }
+  .level-notice { border-left:6px solid #004085; background:#eef4fb; padding:0.75rem 1rem; margin:1rem 0; }
+  .level-cell-extrapolated { border:2px dotted #b00020; background:#fdecee; }
+  .level-tag { display:inline-block; padding:0.1em 0.4em; border-radius:4px; font-size:0.75rem; font-weight:700; border:1px solid currentColor; }
+  .level-tag-extrapolated { background:#b00020; color:#fff; }
+  .level-tag-info { background:#fff3cd; color:#856404; }
+  .level-tag-neutral { background:#f2f2f2; color:#333; }
+  .level-panels { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+</style>
+{% set l = level %}
+{% set reasons = {
+  "reference_not_configured": "no rating reference is configured for this station",
+  "reference_ambiguous": "more than one rating reference matches this station",
+  "reference_scope_mismatch": "the rating reference does not match this forecast",
+  "reference_from_future": "the rating reference starts after this forecast was issued",
+  "curve_missing": "the rating table is missing",
+  "curve_changed": "the rating table changed since it was configured",
+  "invalid_curve": "the rating table is not valid",
+  "unsupported_interpolation": "the rating table interpolation is not supported",
+  "curve_not_yet_valid": "the rating table was not yet valid at issue",
+  "curve_expired_at_issue": "the rating table had expired at issue",
+  "dated_selection": "the rating table varies per reading, which this view does not model",
+  "member_forecast": "level not available for member forecasts",
+} %}
+<section id="level-section" aria-labelledby="level-heading">
+<h3 id="level-heading">Water level (derived from discharge)</h3>
+
+<fieldset id="level-view-control" role="radiogroup" aria-label="Choose what to show">
+  <legend>Show</legend>
+  <label><input type="radio" name="level-view" value="level"> Water level</label>
+  <label><input type="radio" name="level-view" value="discharge"> Discharge</label>
+  <label><input type="radio" name="level-view" value="both" checked> Both</label>
+</fieldset>
+
+<div id="level-view">
+<div class="level-notice" role="note" id="level-notice">
+  <strong>Read this first.</strong>
+  Levels are the level equivalent of the <em>daily mean discharge</em> forecast.
+  They are on the <em>sensor scale</em>, accurate only up to the size of the
+  gauge correction. The model input is <strong>not corrected yet</strong>.
+  <strong>Not for warning decisions.</strong>
+  {% if l.table %}Rating table {{ l.table.id }}, version {{ l.table.version }}, valid from {{ l.table.valid_from }}{% if l.table.valid_to %} to {{ l.table.valid_to }}{% else %}, no end date{% endif %}.{% endif %}
+  Extrapolation limits: {{ l.extrapolation_above_top_m }} m above the table top,
+  {{ l.extrapolation_below_bottom_discharge_fraction }} of the lowest tabulated
+  discharge below the table bottom; beyond these no level is shown.
+</div>
+
+{% if l.availability != "available" %}
+<p id="level-unavailable"><span class="level-tag level-tag-neutral">NO LEVEL</span>
+  {{ l.notice or reasons.get(l.unavailable_reason, l.unavailable_reason) }}</p>
+{% else %}
+{% if l.extrapolated %}
+<div class="level-banner" role="alert" id="level-extrapolated-banner">EXTRAPOLATED &mdash; {{ l.extrapolated_notice }}</div>
+{% endif %}
+
+<p class="muted" id="level-correction-caption">
+{% if l.correction %}
+  Correction {{ l.correction.id }} ({{ l.correction.method }}, {{ "%.3f" | format(l.correction.offset_m) }} m{% if l.correction.checked_range_top_m is not none %}, checked up to {{ "%.2f" | format(l.correction.checked_range_top_m) }} m{% endif %}):
+  <span class="level-tag level-tag-info">INFORMATION ONLY</span> not applied to the model input.
+{% else %}
+  No confirmed correction in force at issue.
+{% endif %}
+</p>
+
+<div class="table-container">
+<table id="level-table">
+  <caption>Water level (m, sensor scale) by valid time and quantile</caption>
+  <thead>
+    <tr><th scope="col">Valid time (UTC)</th>
+    {% for q in l.levels %}<th scope="col">Q{{ q }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+  {% for t in l.valid_times %}
+  {% set i = loop.index0 %}
+  <tr>
+    <th scope="row">{{ t }}</th>
+    {% for q, points in l.levels.items() %}
+    {% set p = points[i] %}
+    <td{% if p.status in ["extrapolated_above", "extrapolated_below"] %} class="level-cell-extrapolated"{% endif %}>
+      {% if p.level_m is not none %}{{ "%.2f" | format(p.level_m) }} m{% endif %}
+      {% if p.status == "extrapolated_above" %}<span class="level-tag level-tag-extrapolated">EXTRAPOLATED{% if p.metres_above_table_top is not none %} +{{ "%.2f" | format(p.metres_above_table_top) }} m above table top{% endif %}</span>
+      {% elif p.status == "extrapolated_below" %}<span class="level-tag level-tag-extrapolated">EXTRAPOLATED below table bottom</span>
+      {% elif p.status == "beyond_limit" %}<span class="level-tag level-tag-neutral">no level: {{ l.beyond_limit_notice }}</span>
+      {% elif p.status == "ambiguous_plateau" %}<span class="level-tag level-tag-neutral">no level: ambiguous (flat part of the table)</span>
+      {% elif p.status == "table_expired" %}<span class="level-tag level-tag-neutral">no level: table expired</span>
+      {% elif p.status == "not_convertible" %}<span class="level-tag level-tag-neutral">no level: not convertible</span>
+      {% elif p.status == "member_not_available" %}<span class="level-tag level-tag-neutral">level not available for member forecasts</span>
+      {% endif %}
+      {% if p.above_paired_range %}<span class="level-tag level-tag-info">ABOVE PAIRED RANGE</span>{% endif %}
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{# M6-lite follow-up: render <div class="level-panels" id="level-thresholds"> here with the
+   two labelled panels and the paired_range not_evaluated and correction-ambiguous badges. #}
+{% endif %}
+</div>
+</section>
+<script>
+(function () {
+  const level = document.getElementById("level-view");
+  const discharge = document.getElementById("discharge-view");
+  function apply(v) {
+    level.hidden = v === "discharge";
+    if (discharge) discharge.hidden = v === "level";
+  }
+  document.querySelectorAll('input[name="level-view"]').forEach(r =>
+    r.addEventListener("change", e => apply(e.target.value)));
+})();
+</script>
