@@ -543,6 +543,10 @@ parameters and job variables like `forecast-cycle` and carries the same forecast
 overlay, but always restores `model_ids` (without it the deployment would run the
 whole daily cycle). The Nepal overlay skips it.
 
+Shadow models never reach the alert step (the flow drops `shadow_model_ids` from the
+ensembles before alert partitioning, also in a mixed run), and the network overview hides
+them (Plan 805 A5e).
+
 Concurrency 1 is per deployment, so the daily and shadow runs can overlap, and the
 NWP scratch sweep (`adapters/meteoswiss_nwp.py`, `fetch_forecasts`) deletes other
 cycles' directories, and the active cycle's too when `cleanup_scratch_on_fetch` is on
