@@ -4640,6 +4640,22 @@
               }
             ]
           },
+          "correction_ambiguous": {
+            "default": false,
+            "title": "Correction Ambiguous",
+            "type": "boolean"
+          },
+          "correction_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction Note"
+          },
           "extrapolated": {
             "default": false,
             "description": "Any shown level is above or below the table.",
@@ -4726,6 +4742,30 @@
               }
             ]
           },
+          "thresholds": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LevelThresholdResponse"
+            },
+            "title": "Thresholds",
+            "type": "array"
+          },
+          "thresholds_basis": {
+            "const": "current_thresholds",
+            "default": "current_thresholds",
+            "title": "Thresholds Basis",
+            "type": "string"
+          },
+          "thresholds_disagree": {
+            "default": false,
+            "title": "Thresholds Disagree",
+            "type": "boolean"
+          },
+          "thresholds_notice": {
+            "default": "Current thresholds (not frozen at issue), shown on both scales; the two results can disagree and neither governs. Not for warning decisions.",
+            "title": "Thresholds Notice",
+            "type": "string"
+          },
           "unavailable_reason": {
             "anyOf": [
               {
@@ -4809,6 +4849,24 @@
             ],
             "title": "Metres Above Table Top"
           },
+          "paired_range": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inside",
+                  "above",
+                  "below",
+                  "not_evaluated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Frame level against the correction's checked range: inside, above, below, or not_evaluated (time-linear and surveyed corrections, never inside). Null when no correction is in force or no level is shown.",
+            "title": "Paired Range"
+          },
           "status": {
             "enum": [
               "in_range",
@@ -4866,6 +4924,105 @@
           "valid_to"
         ],
         "title": "LevelTableResponse",
+        "type": "object"
+      },
+      "LevelThresholdResponse": {
+        "properties": {
+          "conversion_status": {
+            "enum": [
+              "in_range",
+              "extrapolated_above",
+              "extrapolated_below",
+              "beyond_limit",
+              "ambiguous_plateau",
+              "table_expired",
+              "not_convertible",
+              "member_not_available"
+            ],
+            "title": "Conversion Status",
+            "type": "string"
+          },
+          "danger_level": {
+            "title": "Danger Level",
+            "type": "string"
+          },
+          "discharge_m3s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discharge M3S"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "level_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level M"
+          },
+          "parameter": {
+            "enum": [
+              "discharge",
+              "water_level"
+            ],
+            "title": "Parameter",
+            "type": "string"
+          },
+          "points": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ThresholdPointResponse"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Points",
+            "type": "object"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thresholds_disagree": {
+            "default": false,
+            "title": "Thresholds Disagree",
+            "type": "boolean"
+          },
+          "units": {
+            "enum": [
+              "m",
+              "m3/s"
+            ],
+            "title": "Units",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "danger_level",
+          "source",
+          "parameter",
+          "value",
+          "units",
+          "conversion_status"
+        ],
+        "title": "LevelThresholdResponse",
         "type": "object"
       },
       "ManualGaugeCheckResponse": {
@@ -11718,6 +11875,39 @@
         "title": "ThresholdMaximumResponse",
         "type": "object"
       },
+      "ThresholdPointResponse": {
+        "properties": {
+          "discharge_exceeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discharge Exceeded"
+          },
+          "level_exceeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Exceeded"
+          },
+          "thresholds_disagree": {
+            "default": false,
+            "title": "Thresholds Disagree",
+            "type": "boolean"
+          }
+        },
+        "title": "ThresholdPointResponse",
+        "type": "object"
+      },
       "ThresholdReferenceBasis": {
         "enum": [
           "verified_common_zero",
@@ -12072,7 +12262,7 @@
   "info": {
     "description": "The subset of /api/v1 the flow map reads (Plan 402). Not served \u2014 openapi_url stays None on the live app; this is a committed, drift-tested static artefact. Bearer auth is added explicitly below: the live routes read the Authorization header from the raw Request, so FastAPI's own generator sees no security scheme.",
     "title": "SAPPHIRE Flow \u2014 flow map contract",
-    "version": "3.26"
+    "version": "3.27"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -24,10 +24,12 @@ from sapphire_flow.store.level_correction_store import PgLevelCorrectionStore
 from sapphire_flow.store.rating_curve_store import PgRatingCurveStore
 from sapphire_flow.store.station_store import PgStationStore
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import StationThreshold
 from sapphire_flow.types.enums import (
     AccessTokenRole,
     InterpolationMethod,
     LevelForecastMode,
+    ThresholdSource,
 )
 from sapphire_flow.types.ids import (
     AccessTokenId,
@@ -231,6 +233,46 @@ class TestStandardDetailLevelBlock:
         assert block["levels"]["0.99"][0]["status"] == "extrapolated_above"
         assert block["correction"]["offset_m"] == 0.03
         assert block["correction"]["used_for_model_input"] is False
+        assert block["levels"]["0.5"][0]["paired_range"] == "inside"
+        assert block["levels"]["0.99"][0]["paired_range"] == "above"
+        assert block["thresholds"] == []
+
+    def test_thresholds_on_both_scales_from_real_stores(
+        self, client: TestClient, db_connection: sa.Connection
+    ) -> None:
+        register_tenants(db_connection)
+        sid, model_id, curve = _seed(db_connection, TENANT)
+        forecast_id = _forecast(db_connection, sid, model_id)
+        PgStationStore(db_connection).store_thresholds(
+            [
+                StationThreshold(
+                    station_id=sid,
+                    danger_level="High",
+                    parameter="water_level",
+                    value=1.75,
+                    source=ThresholdSource.AUTHORITY,
+                    created_at=_T,
+                    updated_at=_T,
+                )
+            ]
+        )
+        _use_reader(
+            db_connection,
+            LevelForecastMode.ON,
+            _binding(sid, model_id, curve, TENANT),
+        )
+        response = client.get(f"/api/v1/forecasts/{forecast_id}")
+        assert response.status_code == 200, response.text
+        block = response.json()["level_forecast"]
+        (item,) = block["thresholds"]
+        assert item["discharge_m3s"] == pytest.approx(50.0)
+        point = item["points"]["0.75"][0]
+        assert point == {
+            "discharge_exceeded": True,
+            "level_exceeded": True,
+            "thresholds_disagree": False,
+        }
+        assert block["thresholds_disagree"] is False
 
     def test_station_without_binding_has_no_block(
         self, client: TestClient, db_connection: sa.Connection
