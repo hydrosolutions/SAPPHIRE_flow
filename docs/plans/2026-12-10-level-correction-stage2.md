@@ -8,6 +8,8 @@ related: docs/plans/2026-12-09-local-human-sign-in.md
 
 # Level correction, Stage 2: review, suggest, enter, apply
 
+> Pointer (2026-12-19): the live-use chain (confirm, worker reader, forecast water level, thresholds) is planned in [2026-12-19-level-correction-forecast-level.md](2026-12-19-level-correction-forecast-level.md). It narrows and replaces M6b; M6c and M6d are shelved for the MVP.
+
 Design. READY scope is limited to M2-read, M4a, M6a (merged) and M2-write (reviewed 2026-12-15); no agent may implement any other milestone. The sign-in plan is READY and its M2-M4 are merged; the correction-writing login (R5) is an M2-write exit item. Corrections are not enabled until sign-in M5 (staging activation) plus R5. Note: "M5" means different things in three plans (sign-in M5 = staging activation; alignment-plan M5 = recompute; this plan's old M5, manual reading entry, is superseded). M6a changes the live capture guard and a SECURITY DEFINER function: its implementation needs independent Claude + Codex patch reviews and the owner approves the PR. Stage 1 (manual stage table,
 CHWRR reference discharge table, `level_corrections` table with the pure apply
 function, read-only diagnosis endpoint) is merged. Stage 2 makes corrections
