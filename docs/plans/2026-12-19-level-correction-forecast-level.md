@@ -26,14 +26,14 @@ For each operational station, produce this chain, with each step labelled and ne
 
 Phase 1 (build first) shows steps 4 and 6 only on the sensor scale WITHOUT steps 1 and 5, because the model input does not use the correction yet (see Phase 1, "The honest catch"); the full chain is Phase 2.
 
-CHWRR sees a water-level forecast next to the discharge forecast. With no confirmed correction, every existing output stays exactly as today.
+The partner agency sees a water-level forecast next to the discharge forecast. With no confirmed correction, every existing output stays exactly as today.
 
 ## Plain-language summary (for the hydrologist)
 
 - Phase 1 (build first): show a water-level forecast next to the discharge forecast, on the sensor scale, honestly labelled "model input not corrected yet", because today the model input does not use the correction. The confirmed correction is shown as information. Phase 2 (deferred) corrects the input and removes the correction on the return trip.
 
 - The sensor and the staff gauge can differ by a few centimetres, and the difference can change with stage or drift with time. A "correction" says by how much. The rating table belongs to the staff gauge, so the sensor level is corrected first, then rated.
-- The models forecast discharge, trained on the manual (CHWRR) discharge. We do not change that. We only make the live input resemble it more closely.
+- The models forecast discharge, trained on the manual (agency) discharge. We do not change that. We only make the live input resemble it more closely.
 - Phase 2: to show a level forecast we run the table backwards and then take the correction off again, so the level is on the same scale as the sensor and the thresholds. Phase 1: the table is run backwards and only the fixed gauge offset is taken off, because the correction is not in the model input yet; the correction is information only.
 - Only CONFIRMED corrections count. Phase 1: a record is confirmed when it is saved with `confirmed_now` (the person who saves it, logged); Phase 2 adds a separate second-person confirm step.
 - A correction without an end date stays in force until a newer one is added. Phase 2: a forecast uses the correction and the rating table that were in force when it was issued, for its whole length, and says which ones. Phase 1: the table valid at issue is shown with its version, the correction in force at issue is shown as information.
@@ -90,7 +90,7 @@ CHWRR sees a water-level forecast next to the discharge forecast. With no confir
 |---|---|
 | M6a (evidence, guards, seam) | Merged. Unchanged. This plan relies on it. |
 | M6b (apply in live paths behind activation, worker reader) | NARROWED and REPLACED by M3 below (worker reader, activation gate, wiring, table-mismatch warning) and M4 (level context row), plus M2 (confirm, user ids) which M6b assumed. The "route the frozen record into the peak inverse" item is replaced by the new read-time chain (M5); the old peak comparison is left as is. |
-| M6c (training source) | SHELVED. Training stays on the manual/CHWRR discharge. |
+| M6c (training source) | SHELVED. Training stays on the manual agency discharge. |
 | M6d (recompute, archive key) | SHELVED. See "What would reopen M6c and M6d". |
 | M2-write, M2c, M2d | Merged, unchanged. M2 below adds one confirm route and one rule to the same write side. |
 
@@ -169,7 +169,7 @@ So in Phase 1 the confirmed correction does NOT change the displayed level. It i
 
 What Phase 1 does NOT do: apply corrections to model input, enforce a second confirmer, freeze the table or thresholds at issue, or give a tamper-evident level display. The table at issue is looked up at read time from the stored validity dates (label: table id and version; reproducible unless a table is edited retroactively; accepted for the MVP). Where the Nepal reference proof is bound to a different table than the one valid at issue, the level is not shown (discharge only, reason shown), because `e` belongs to the proof's table.
 
-Phase 1 milestones and order: M1 (READY, unchanged, below), M2-lite, M5-lite, M6-lite, M7. First visible result for CHWRR: M1 + M5-lite + M7.
+Phase 1 milestones and order: M1 (READY, unchanged, below), M2-lite, M5-lite, M6-lite, M7. First visible result for the partner agency: M1 + M5-lite + M7.
 
 ## Milestones (small PRs; Phase 1 first, Phase 2 deferred)
 
@@ -217,7 +217,7 @@ Enable `level_forecast_mode` on for one test station's deployment on staging; a 
 
 Nothing in this appendix may be built until the owner has seen the Phase 1 display and the trigger named below is met. It is the detailed design from the review rounds, kept so Phase 2 slots in without rework. The Phase 1 text above overrides D1, D2, D5 and D6 and the earlier milestone numbering wherever they differ.
 
-Triggers that reopen Phase 2: (a) CHWRR confirms that the displayed levels are useful and asks for the model input to use the correction (reopens M3a, M3b, M3c, M4, M8 together); (b) more than one person must confirm, or user-level accountability is wanted (reopens full M2); (c) a published level display must be reproducible after table or threshold edits (reopens M4 and frozen thresholds).
+Triggers that reopen Phase 2: (a) the partner agency confirms that the displayed levels are useful and asks for the model input to use the correction (reopens M3a, M3b, M3c, M4, M8 together); (b) more than one person must confirm, or user-level accountability is wanted (reopens full M2); (c) a published level display must be reproducible after table or threshold edits (reopens M4 and frozen thresholds).
 
 Fix recorded for the deferred reconcile design (second MVP review): the "reconcile needed" audit row written by the confirm route or the M8 command CANNOT be read by the worker (`sapphire_worker` has INSERT only on `audit_log`, `bootstrap-roles.sql:~769`, and the log is append-only with no done marker). Replace it by relying on the ingest flow's rolling `reconciliation_days` window (`flows/ingest_observations.py:~205`, `flows/native_ingest.py:~195`) for corrections that start inside the window, and the explicit backfill path as a runbook step for older starts (a past-start drift correction older than the window). Wherever the text below says "records reconcile needed", read this instead. Turning `change` into "add draft only" breaks existing tests and flows; in Phase 1 `change` is untouched, and it stays untouched until Phase 2 decides.
 
@@ -283,7 +283,7 @@ Rollback: deactivate per station (inputs return to today's numbers after a recon
 
 ### What would reopen M6c and M6d
 
-M6c (train on corrected automatic discharge) and M6d (recompute history when a correction changes) reopen only if (a) CHWRR cannot supply manual discharge for a station (so the only training series is the calculated one), or (b) the measured gap between the corrected live input and the manual series stays larger than the model's own error for a full season, or (c) the owner wants forecasts to be consistent with a corrected archive. Until then the aim is only that the corrected live input approaches what the models were trained on. M2 and M3 do not close that door (records, ids and evidence are kept).
+M6c (train on corrected automatic discharge) and M6d (recompute history when a correction changes) reopen only if (a) the agency cannot supply manual discharge for a station (so the only training series is the calculated one), or (b) the measured gap between the corrected live input and the manual series stays larger than the model's own error for a full season, or (c) the owner wants forecasts to be consistent with a corrected archive. Until then the aim is only that the corrected live input approaches what the models were trained on. M2 and M3 do not close that door (records, ids and evidence are kept).
 
 ## Risks
 
@@ -297,9 +297,9 @@ M6c (train on corrected automatic discharge) and M6d (recompute history when a c
 8a. Phase 1: a reader may take the level to be corrected. Mitigated by the label on every value and the worked example in this plan.
 8. Missing `docs/workflow.md` means the review rules in this plan are quoted from `AGENTS.md`.
 
-## Decisions already made by the owner and CHWRR (2026-12-19, not reopened)
+## Decisions already made by the owner and the partner agency (2026-12-19, not reopened)
 
-Thresholds are on the automatic sensor scale; offsets are per station; CHWRR wants non-constant offsets and water-level forecasts shown next to discharge; a correction with no end date applies until a newer one; Phase 2: the forecast uses the correction and the rating table in force at issue, for its whole length (Phase 1 shows the table at issue and the correction as information); only confirmed corrections apply; above the table the level is shown with a very prominent EXTRAPOLATED label; alerts are off and forecasts are not used for alerting; observed levels stay on the raw sensor scale; training stays on the manual/CHWRR discharge; constant and stage-linear corrections must start in the future, time-linear (drift) corrections may start in the past and are followed by a reconcile with the gap shown (decided 2026-12-19, former question 7).
+Thresholds are on the automatic sensor scale; offsets are per station; the partner agency wants non-constant offsets and water-level forecasts shown next to discharge; a correction with no end date applies until a newer one; Phase 2: the forecast uses the correction and the rating table in force at issue, for its whole length (Phase 1 shows the table at issue and the correction as information); only confirmed corrections apply; above the table the level is shown with a very prominent EXTRAPOLATED label; alerts are off and forecasts are not used for alerting; observed levels stay on the raw sensor scale; training stays on the manual agency discharge; constant and stage-linear corrections must start in the future, time-linear (drift) corrections may start in the past and are followed by a reconcile with the gap shown (decided 2026-12-19, former question 7).
 
 ## Open questions for the owner
 
@@ -318,4 +318,4 @@ Phase 2 rule (not a question): a draft successor does NOT end a confirmed predec
 11. MOOT in Phase 1: all existing records have no confirmation and are inert until re-entered with `confirmed_now`.
 12. Show level forecasts only for Nepal (setting `level_forecast_mode`), leaving Swiss responses exactly as today? Recommendation: yes.
 13. Phase 1 uses current thresholds on both scales and shows both; neither governs when they disagree. Acceptable? Recommendation: yes. Frozen thresholds are Phase 2.
-14. Retire the old peak comparison later? Recommendation: after CHWRR has used the new block.
+14. Retire the old peak comparison later? Recommendation: after the partner agency has used the new block.
