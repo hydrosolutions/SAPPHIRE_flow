@@ -214,6 +214,7 @@ Tests: template tests per label and per view choice (level only, discharge only,
 ### Phase 1 rollout and rollback
 
 Enable `level_forecast_mode` on for one test station's deployment on staging; a hydrologist re-enters one correction with `confirmed_now` and checks the numbers against the worked-example formula by hand. Rollback: set `level_forecast_mode` off (the block disappears; nothing else was changed, nothing to undo).
+Runbook note (owner decision 2026-12-19, former question 11): before switching on, list the station's unconfirmed records, re-enter each through the normal add route (it confirms on write), then end the old unconfirmed ones; until re-entered the level block ignores them.
 
 ## Phase 2 (DEFERRED, not READY): the full chain with corrected model input
 
@@ -319,7 +320,7 @@ Phase 2 rule (not a question): a draft successor does NOT end a confirmed predec
 8. DECIDED (owner, 2026-12-19): the level shown is the equivalent of the daily mean discharge. The backend carries no per-value label; the level block has one block-level `basis` descriptor and the frontend states it once at one location. Not a question any more.
 9. DECIDED (owner, 2026-12-19): the level block is visible to exactly the same people and keys who see the discharge on that endpoint, in both detail responses; no separate permission. Not a question any more.
 10. MOOT in Phase 1 (no confirm update path). Phase 2: recommend no to both.
-11. MOOT in Phase 1: all existing records have no confirmation and are inert until re-entered with `confirmed_now`.
+11. DECIDED (owner, 2026-12-19): old corrections without a confirmation are NOT bulk-confirmed; they are re-entered through the normal add route (which confirms on write), and the level block ignores them until then. Not a question any more.
 12. DECIDED (owner, 2026-12-19): levels are shown per deployment behind the switch `level_forecast_mode` (off by default; on for Nepal). For Nepal the viewer can show water level, discharge, or both. Not a question any more.
 13. Phase 1 uses current thresholds on both scales and shows both; neither governs when they disagree. Acceptable? Recommendation: yes. Frozen thresholds are Phase 2.
 14. Retire the old peak comparison later? Recommendation: after the partner agency has used the new block.
