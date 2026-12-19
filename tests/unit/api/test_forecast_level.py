@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,7 +13,9 @@ from sapphire_flow.api.forecast_level import (
     DEFAULT_LEVEL_LIMITS,
     ForecastLevelReader,
     LevelForecastResponse,
+    LevelPointResponse,
     get_forecast_level_reader,
+    threshold_point,
 )
 from sapphire_flow.api.provisional_forecasts import (
     ProvisionalHeader,
@@ -23,10 +25,12 @@ from sapphire_flow.api.provisional_forecasts import (
 from sapphire_flow.api.publication_gate import PublicationGate, get_publication_gate
 from sapphire_flow.services.level_chain import LevelStatus
 from sapphire_flow.types.datetime import ensure_utc
+from sapphire_flow.types.domain import StationThreshold
 from sapphire_flow.types.enums import (
     EnsembleRepresentation,
     InterpolationMethod,
     LevelForecastMode,
+    ThresholdSource,
 )
 from sapphire_flow.types.ids import LevelCorrectionId
 from sapphire_flow.types.level_correction import LevelCorrection
@@ -85,6 +89,31 @@ def level_reader(
         binding,
         curves,
     )
+
+
+def threshold(
+    value: float,
+    *,
+    parameter: Literal["discharge", "water_level"] = "water_level",
+    level: str = "High",
+) -> StationThreshold:
+    return StationThreshold(
+        station_id=STATION,
+        danger_level=level,
+        parameter=parameter,
+        value=value,
+        source=ThresholdSource.AUTHORITY,
+        created_at=AT,
+        updated_at=AT,
+    )
+
+
+def reader_with(
+    thresholds: list[StationThreshold], records: list[LevelCorrection] | None = None
+) -> ForecastLevelReader:
+    reader, _, _ = level_reader(records=records)
+    reader.stores["station_store"].store_thresholds(thresholds)
+    return reader
 
 
 def read(reader: ForecastLevelReader, values: list[list[float]] = VALUES) -> Any:
@@ -190,6 +219,161 @@ class TestCorrectionIsInformationOnly:
         # frame level of the 100 m3/s quantile is 3.25 m, above the 2.0 m range top
         assert flags["0.99"] is True
         assert flags["0.5"] is False
+
+
+class TestPairedRange:
+    def test_inside_and_above_for_a_stage_range_correction(self) -> None:
+        block = read(level_reader(records=[correction()])[0])
+        assert block.levels["0.5"][0].paired_range == "inside"
+        assert block.levels["0.99"][0].paired_range == "above"
+        assert block.levels["0.99"][0].above_paired_range is True
+
+    def test_no_range_value_when_no_level_or_no_correction(self) -> None:
+        with_correction = read(level_reader(records=[correction()])[0])
+        assert with_correction.levels["0.01"][0].paired_range is None
+        assert read(level_reader()[0]).levels["0.5"][0].paired_range is None
+
+    def test_time_linear_correction_is_not_evaluated(self) -> None:
+        drift = replace(
+            correction(),
+            method="linear_time",
+            range_min_m=None,
+            range_max_m=None,
+            valid_to=ensure_utc(AT + timedelta(days=30)),
+            offset_end_m=0.06,
+            fit_start=None,
+            fit_end=None,
+            basis="surveyed_datum",
+            surveyed_by="s",
+            survey_date=AT.date(),
+        )
+        block = read(level_reader(records=[drift])[0])
+        ranges = {p[0].paired_range for p in block.levels.values() if p[0].level_m}
+        assert ranges == {"not_evaluated"}
+
+    def test_surveyed_correction_is_not_evaluated(self) -> None:
+        surveyed = replace(
+            correction(),
+            basis="surveyed_datum",
+            surveyed_by="s",
+            survey_date=AT.date(),
+            fit_start=None,
+            fit_end=None,
+            range_min_m=None,
+            range_max_m=None,
+        )
+        block = read(level_reader(records=[surveyed])[0])
+        assert block.levels["0.99"][0].paired_range == "not_evaluated"
+
+
+class TestCorrectionAmbiguous:
+    def test_two_overlapping_confirmed_corrections_are_flagged(self) -> None:
+        block = read(level_reader(records=[correction(), correction(offset=0.05)])[0])
+        assert block.correction is None
+        assert block.correction_ambiguous is True
+        assert block.correction_note is not None
+        assert "correction ambiguous" in block.correction_note
+        assert block.levels["0.5"][0].level_m == 1.75
+
+    def test_single_correction_is_not_ambiguous(self) -> None:
+        block = read(level_reader(records=[correction()])[0])
+        assert block.correction_ambiguous is False
+        assert block.correction_note is None
+
+
+class TestThresholdsOnBothScales:
+    def test_level_threshold_is_converted_forward_and_compared_on_both(self) -> None:
+        # T = 1.75 m sensor scale: R(1.75 + 0.25) = R(2.0) = 50 m3/s.
+        block = read(reader_with([threshold(1.75)]))
+        (item,) = block.thresholds
+        assert (item.parameter, item.units, item.value) == ("water_level", "m", 1.75)
+        assert item.level_m == 1.75
+        assert item.discharge_m3s == pytest.approx(50.0)
+        assert item.conversion_status == "in_range"
+        # quantile 0.75 -> 60 m3/s (2.25 m), 0.5 -> 50 m3/s (1.75 m: not strictly over)
+        high, median = item.points["0.75"][0], item.points["0.5"][0]
+        assert (high.discharge_exceeded, high.level_exceeded) == (True, True)
+        assert (median.discharge_exceeded, median.level_exceeded) == (False, False)
+        assert block.thresholds_disagree is False
+
+    def test_discharge_threshold_shows_its_level_equivalent(self) -> None:
+        block = read(reader_with([threshold(50.0, parameter="discharge")]))
+        (item,) = block.thresholds
+        assert item.units == "m3/s"
+        assert item.discharge_m3s == 50.0
+        assert item.level_m == pytest.approx(1.75)
+        assert item.points["0.75"][0].level_exceeded is True
+
+    def test_value_without_a_level_is_not_evaluated_on_the_level_scale(self) -> None:
+        block = read(reader_with([threshold(1.75)]))
+        (item,) = block.thresholds
+        below = item.points["0.01"][0]  # 1 m3/s: beyond the configured limit
+        assert below.level_exceeded is None
+        assert below.discharge_exceeded is False
+        assert below.thresholds_disagree is False
+
+    def test_nonfinite_threshold_is_not_convertible(self) -> None:
+        block = read(reader_with([threshold(float("inf"))]))
+        (item,) = block.thresholds
+        assert item.conversion_status == "not_convertible"
+        assert item.discharge_m3s is None
+        assert item.points["0.5"][0].discharge_exceeded is None
+
+    def test_negative_extrapolated_discharge_is_not_convertible(self) -> None:
+        block = read(reader_with([threshold(-100.0)]))
+        assert block.thresholds[0].conversion_status == "not_convertible"
+
+    def test_thresholds_are_sorted_and_listed_once_each(self) -> None:
+        block = read(
+            reader_with([threshold(3.0, level="Warning"), threshold(2.0, level="High")])
+        )
+        assert [t.danger_level for t in block.thresholds] == ["High", "Warning"]
+
+    def test_no_thresholds_gives_an_empty_list(self) -> None:
+        block = read(level_reader()[0])
+        assert block.thresholds == []
+        assert block.thresholds_disagree is False
+
+    def test_block_states_basis_and_that_neither_scale_governs(self) -> None:
+        block = read(level_reader()[0])
+        assert block.thresholds_basis == "current_thresholds"
+        assert block.use == "not_for_warning_decisions"
+        assert "neither governs" in block.thresholds_notice
+
+    def test_unavailable_block_has_no_thresholds(self) -> None:
+        reader, _, curves = level_reader()
+        curves.curve = None
+        block = reader.read(forecast(VALUES))
+        assert block is not None
+        assert block.availability == "unavailable"
+        assert block.thresholds == []
+
+
+class TestThresholdDisagreement:
+    def _point(self, level: float | None) -> LevelPointResponse:
+        return LevelPointResponse(
+            level_m=level, status="in_range" if level is not None else "beyond_limit"
+        )
+
+    def test_flag_is_set_when_the_two_scales_differ(self) -> None:
+        point = threshold_point(60.0, self._point(1.0), 50.0, 1.75)
+        assert (point.discharge_exceeded, point.level_exceeded) == (True, False)
+        assert point.thresholds_disagree is True
+
+    def test_flag_is_clear_when_they_agree_or_one_is_unknown(self) -> None:
+        agree = threshold_point(60.0, self._point(2.0), 50.0, 1.75)
+        unknown = threshold_point(60.0, self._point(None), 50.0, 1.75)
+        assert agree.thresholds_disagree is False
+        assert unknown.thresholds_disagree is False
+
+    def test_equal_values_are_not_exceeded(self) -> None:
+        point = threshold_point(50.0, self._point(1.75), 50.0, 1.75)
+        assert (point.discharge_exceeded, point.level_exceeded) == (False, False)
+
+    def test_block_flag_is_the_or_of_the_threshold_flags(self) -> None:
+        block = read(reader_with([threshold(1.75)]))
+        item = block.thresholds[0]
+        assert block.thresholds_disagree == item.thresholds_disagree
 
 
 class TestLookupRule:
@@ -351,8 +535,12 @@ class TestDetailRoutesGolden:
         mode: LevelForecastMode,
         original: Any,
         row: dict[str, Any],
+        thresholds: list[StationThreshold] | None = None,
     ) -> dict[str, Any]:
         reader, binding, _ = level_reader(mode)
+        if thresholds:
+            reader.stores["station_store"].store_thresholds(thresholds)
+            fake_stores["station_store"].store_thresholds(thresholds)
         source = forecast(VALUES)
         item = replace(
             original,
@@ -401,8 +589,72 @@ class TestDetailRoutesGolden:
         response = client.get(f"/api/v1/forecasts/{item.id}")
         assert _body(response)["level_forecast"] is None
 
+    def test_old_peak_comparison_is_unchanged_by_the_new_thresholds(
+        self, client: Any, fake_stores: dict[str, Any]
+    ) -> None:
+        original, row, _ = case()
+        limits = [threshold(1.75), threshold(50.0, parameter="discharge", level="Q")]
+        off = self._provisional(
+            client, fake_stores, LevelForecastMode.OFF, original, row, limits
+        )
+        on = self._provisional(
+            client, fake_stores, LevelForecastMode.ON, original, row, limits
+        )
+        assert len(on["level_forecast"]["thresholds"]) == 2
+        assert on["peak_water_level_comparison"] == off["peak_water_level_comparison"]
+        off.pop("level_forecast")
+        on.pop("level_forecast")
+        assert json.dumps(on, sort_keys=True) == json.dumps(off, sort_keys=True)
+
 
 class TestConfiguration:
+    def test_reader_from_a_real_deployment_config_reads_a_level_block(self) -> None:
+        from dataclasses import asdict
+
+        from sapphire_flow.config.deployment import DeploymentConfig
+        from sapphire_flow.config.provisional_rating import ProvisionalRatingConfig
+        from sapphire_flow.types.rating_reference import canonical_content
+
+        peak, binding, _ = setup_reader()
+        station = peak.stores["station_store"].fetch_station(STATION)
+        config = DeploymentConfig(
+            max_retention_days=3650,
+            level_forecast_mode=LevelForecastMode.ON,
+            level_extrapolation_above_m=0.1,
+            provisional_ratings=(
+                ProvisionalRatingConfig(
+                    tenant_id=station.tenant_id,
+                    station_id=STATION,
+                    station_code=station.code,
+                    model_ids=tuple(str(m) for m in binding.model_ids),
+                    reference_content=canonical_content(asdict(binding.reference)),
+                    reconciliation_days=7,
+                    custody_start=ensure_utc(AT - timedelta(days=30)),
+                    custody_end=ensure_utc(AT + timedelta(days=30)),
+                    custody_reference="fixture custody",
+                ),
+            ),
+        )
+        reader = get_forecast_level_reader(
+            {**peak.stores, "level_correction_store": CorrectionStore([])}, config
+        )
+        assert [b.station_id for b in reader.bindings] == [STATION]
+        block = read(reader)
+        assert block.availability == "available"
+        assert block.levels["0.5"][0].level_m == 1.75
+        # 0.25 m over the table top exceeds the configured 0.1 m limit
+        assert block.extrapolation_above_top_m == 0.1
+        assert block.levels["0.99"][0].status == "beyond_limit"
+
+    def test_mode_off_deployment_config_wires_no_bindings(self) -> None:
+        from sapphire_flow.config.deployment import DeploymentConfig
+
+        reader = get_forecast_level_reader(
+            {}, DeploymentConfig(max_retention_days=3650)
+        )
+        assert reader.mode is LevelForecastMode.OFF
+        assert reader.bindings == ()
+
     def test_deployment_defaults(self) -> None:
         from sapphire_flow.config.deployment import DeploymentConfig
 

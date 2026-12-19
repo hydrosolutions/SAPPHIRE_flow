@@ -8,6 +8,7 @@ model input is not corrected yet, so the correction is information only.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
 from datetime import datetime
@@ -31,11 +32,15 @@ from sapphire_flow.services.level_chain import (
     ExtrapolationLimits,
     ForecastLevel,
     InputCorrection,
+    LevelStatus,
     correction_in_force,
     forecast_level,
+    threshold_to_discharge,
 )
+from sapphire_flow.types.domain import StationThreshold
 from sapphire_flow.types.enums import EnsembleRepresentation, LevelForecastMode
 from sapphire_flow.types.forecast import OperationalForecast
+from sapphire_flow.types.level_correction import RangeFlag
 from sapphire_flow.types.rating_curve import RatingCurve
 from sapphire_flow.types.rating_reference import OwnerAssumedZeroReference
 
@@ -57,6 +62,26 @@ LevelPointStatus = Literal[
     "not_convertible",
     "member_not_available",
 ]
+PairedRange = Literal["inside", "above", "below", "not_evaluated"]
+ThresholdConversionStatus = Literal[
+    "in_range",
+    "extrapolated_above",
+    "extrapolated_below",
+    "beyond_limit",
+    "ambiguous_plateau",
+    "table_expired",
+    "not_convertible",
+    "member_not_available",
+]
+LEVEL_TOLERANCE_M = 1e-12
+THRESHOLDS_NOTICE = (
+    "Current thresholds (not frozen at issue), shown on both scales; the two "
+    "results can disagree and neither governs. Not for warning decisions."
+)
+CORRECTION_AMBIGUOUS_NOTICE = (
+    "correction ambiguous: two confirmed corrections cover the issue time, "
+    "so none is shown"
+)
 EXTRAPOLATED_NOTICE = (
     "EXTRAPOLATED: this level is above or below the rating table and is not "
     "measured; treat it with very low confidence."
@@ -70,6 +95,34 @@ class LevelPointResponse(BaseModel):
     status: LevelPointStatus
     metres_above_table_top: float | None = None
     above_paired_range: bool = False
+    paired_range: PairedRange | None = Field(
+        default=None,
+        description=(
+            "Frame level against the correction's checked range: inside, above, "
+            "below, or not_evaluated (time-linear and surveyed corrections, never "
+            "inside). Null when no correction is in force or no level is shown."
+        ),
+    )
+
+
+class ThresholdPointResponse(BaseModel):
+    discharge_exceeded: bool | None = None
+    level_exceeded: bool | None = None
+    thresholds_disagree: bool = False
+
+
+class LevelThresholdResponse(BaseModel):
+    key: str
+    danger_level: str
+    source: str
+    parameter: Literal["discharge", "water_level"]
+    value: float
+    units: Literal["m", "m3/s"]
+    level_m: float | None = None
+    discharge_m3s: float | None = None
+    conversion_status: ThresholdConversionStatus
+    thresholds_disagree: bool = False
+    points: dict[str, list[ThresholdPointResponse]] = {}
 
 
 class LevelTableResponse(BaseModel):
@@ -108,6 +161,12 @@ class LevelForecastResponse(BaseModel):
     table: LevelTableResponse | None = None
     gauge_offset_m: float | None = None
     correction: LevelCorrectionInfoResponse | None = None
+    correction_ambiguous: bool = False
+    correction_note: str | None = None
+    thresholds_basis: Literal["current_thresholds"] = "current_thresholds"
+    thresholds_notice: str = THRESHOLDS_NOTICE
+    thresholds_disagree: bool = False
+    thresholds: list[LevelThresholdResponse] = []
     extrapolation_above_top_m: float
     extrapolation_below_bottom_discharge_fraction: float
     valid_times: list[datetime] = []
@@ -173,6 +232,120 @@ def _point(
         status=result.status.value,  # pyright: ignore[reportArgumentType]
         metres_above_table_top=result.metres_above_table_top,
         above_paired_range=result.above_paired_range,
+        paired_range=_paired_range(correction, level, gauge_offset_m, at),
+    )
+
+
+_PAIRED_RANGE: dict[RangeFlag, PairedRange] = {
+    RangeFlag.WITHIN: "inside",
+    RangeFlag.ABOVE: "above",
+    RangeFlag.BELOW: "below",
+}
+
+
+def _paired_range(
+    correction: AnyCorrection | None,
+    level_m: float | None,
+    gauge_offset_m: float,
+    at: datetime,
+) -> PairedRange | None:
+    if correction is None or level_m is None or not correction.covers(at):
+        return None
+    if (
+        correction.method == "linear_time"
+        or getattr(correction, "basis", None) == "surveyed_datum"
+        or correction.range_max_m is None
+    ):
+        return "not_evaluated"
+    flag = correction.residual_at(level_m + gauge_offset_m, at)[1]
+    return _PAIRED_RANGE[flag]
+
+
+def _exceeds(value: float | None, threshold: float | None, tol: float) -> bool | None:
+    if value is None or threshold is None or not math.isfinite(value):
+        return None
+    return value - threshold > tol
+
+
+def _threshold(
+    threshold: StationThreshold,
+    *,
+    series: dict[str, list[float]],
+    levels: dict[str, list[LevelPointResponse]],
+    curve: RatingCurve,
+    gauge_offset_m: float,
+    at: datetime,
+    limits: ExtrapolationLimits,
+) -> LevelThresholdResponse:
+    status: LevelStatus
+    level_m: float | None
+    discharge: float | None
+    if not math.isfinite(threshold.value):
+        status, level_m, discharge = LevelStatus.NOT_CONVERTIBLE, None, None
+    elif threshold.parameter == "water_level":
+        forward = threshold_to_discharge(
+            threshold.value,
+            curve=curve,
+            gauge_offset_m=gauge_offset_m,
+            correction=None,
+            at=at,
+            input_correction=InputCorrection.NOT_CORRECTED,
+        )
+        status, level_m, discharge = forward.status, threshold.value, forward.discharge
+    else:
+        inverse = forecast_level(
+            threshold.value,
+            curve=curve,
+            gauge_offset_m=gauge_offset_m,
+            correction=None,
+            at=at,
+            input_correction=InputCorrection.NOT_CORRECTED,
+            limits=limits,
+        )
+        status, level_m, discharge = inverse.status, inverse.level_m, threshold.value
+    points = {
+        key: [
+            threshold_point(q, point, discharge, level_m)
+            for q, point in zip(series[key], levels[key], strict=True)
+        ]
+        for key in series
+    }
+    return LevelThresholdResponse(
+        key=json.dumps(
+            [threshold.parameter, threshold.danger_level, threshold.source.value],
+            separators=(",", ":"),
+        ),
+        danger_level=threshold.danger_level,
+        source=threshold.source.value,
+        parameter=threshold.parameter,
+        value=threshold.value,
+        units="m" if threshold.parameter == "water_level" else "m3/s",
+        level_m=level_m,
+        discharge_m3s=discharge,
+        conversion_status=status.value,  # pyright: ignore[reportArgumentType]
+        thresholds_disagree=any(
+            p.thresholds_disagree for ps in points.values() for p in ps
+        ),
+        points=points,
+    )
+
+
+def threshold_point(
+    discharge_value: float,
+    point: LevelPointResponse,
+    threshold_discharge: float | None,
+    threshold_level: float | None,
+) -> ThresholdPointResponse:
+    in_discharge = _exceeds(discharge_value, threshold_discharge, 0.0)
+    in_level = _exceeds(point.level_m, threshold_level, LEVEL_TOLERANCE_M)
+    return ThresholdPointResponse(
+        discharge_exceeded=in_discharge,
+        level_exceeded=in_level,
+        thresholds_disagree=(
+            in_discharge is not None
+            and in_level is not None
+            and in_discharge != in_level
+        ),
     )
 
 
@@ -266,7 +439,7 @@ class ForecastLevelReader:
             if isinstance(reference, OwnerAssumedZeroReference)
             else reference.offset_m
         )
-        correction = self._correction_in_force(forecast)
+        correction, ambiguous = self._correction_in_force(forecast)
         valid_times, series = _quantile_series(forecast.ensemble.values)
         levels = {
             key: [
@@ -287,12 +460,31 @@ class ForecastLevelReader:
             for points in levels.values()
             for point in points
         )
+        thresholds = [
+            _threshold(
+                threshold,
+                series=series,
+                levels=levels,
+                curve=curve,
+                gauge_offset_m=gauge_offset,
+                at=at,
+                limits=limits,
+            )
+            for threshold in sorted(
+                self.stores["station_store"].fetch_thresholds(forecast.station_id),
+                key=lambda t: (t.danger_level, t.parameter, t.source.value),
+            )
+        ]
         return LevelForecastResponse(
             availability="available",
             extrapolated=extrapolated,
             table=_table(curve),
             gauge_offset_m=gauge_offset,
             correction=_correction_info(correction),
+            correction_ambiguous=ambiguous,
+            correction_note=CORRECTION_AMBIGUOUS_NOTICE if ambiguous else None,
+            thresholds=thresholds,
+            thresholds_disagree=any(t.thresholds_disagree for t in thresholds),
             extrapolation_above_top_m=limits.above_top_m,
             extrapolation_below_bottom_discharge_fraction=(
                 limits.below_bottom_discharge_fraction
@@ -303,16 +495,19 @@ class ForecastLevelReader:
 
     def _correction_in_force(
         self, forecast: OperationalForecast
-    ) -> AnyCorrection | None:
+    ) -> tuple[AnyCorrection | None, bool]:
         store = self.stores.get("level_correction_store")
         if store is None:
-            return None
+            return None, False
         try:
-            return correction_in_force(
-                store.fetch_for_station(forecast.station_id), forecast.issued_at
+            return (
+                correction_in_force(
+                    store.fetch_for_station(forecast.station_id), forecast.issued_at
+                ),
+                False,
             )
         except ValueError:
-            return None
+            return None, True
 
 
 def get_forecast_level_reader(

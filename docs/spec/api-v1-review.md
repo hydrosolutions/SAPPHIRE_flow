@@ -828,7 +828,7 @@ for declared-period data and directs callers to review-series.
 
 Declared `evaluation_context` additionally retains `source_periods` (the canonical native input/verification source catalogue) and `source_periods_sha256`. Native period labels, sampling, stored-label shifts, input displacements and evidence survive independently of the canonical comparison label. Source qualifications with identical numerical scores remain distinct.
 
-## Forecast level block `level_forecast` (contract 3.26)
+## Forecast level block `level_forecast` (contract 3.26; thresholds and paired range 3.27)
 
 Both forecast detail responses (standard and provisional; the same viewers as each
 response's discharge) carry an additive `level_forecast` key. It is null unless the
@@ -863,6 +863,27 @@ Limits (deployment config): `level_extrapolation_above_m` (default 50.0 m above 
 table top; a `provisional_ratings` binding may override it per station with the same
 key) and `level_extrapolation_below_fraction` (default 0.5 of the bottom discharge).
 The block is omitted from the public contract.
+
+Contract 3.27 (additive) adds, inside the same block and under the same gating:
+
+- Per value `paired_range`: `inside`, `above`, `below` or `not_evaluated` (time-linear
+  and surveyed corrections; never to be shown as inside), null when no correction is
+  in force or no level is shown. `above_paired_range` is kept unchanged (true exactly
+  when `paired_range` is `above`).
+- `correction_ambiguous` and `correction_note` ("correction ambiguous ..."): set when
+  two confirmed corrections cover the issue time; no correction is shown then.
+- `thresholds` (display only, `thresholds_basis` = `current_thresholds`, not frozen at
+  issue; `thresholds_notice`; `thresholds_disagree` for any disagreement). One entry per
+  stored threshold: `key`, `danger_level`, `source`, `parameter` (`water_level` is on
+  the sensor scale, or `discharge`), `value`, `units`, and both equivalents `level_m`
+  and `discharge_m3s`. A level threshold `T` is converted forward, `Q_T = R(T + e)`; a
+  discharge threshold is converted back, `R^-1(Q) - e`. `conversion_status` uses the
+  level statuses (`not_convertible`, `extrapolated_above`, ...). `points` maps each
+  quantile to a list aligned with `valid_times` of `{discharge_exceeded,
+  level_exceeded, thresholds_disagree}` (strictly greater than; null when that scale
+  cannot be evaluated; `thresholds_disagree` only when both are known and differ).
+  Neither result governs; the block's `use` stays `not_for_warning_decisions`. The
+  old `peak_water_level_comparison` is unchanged.
 
 ## Provisional peak water-level comparison (contract 3.13)
 
