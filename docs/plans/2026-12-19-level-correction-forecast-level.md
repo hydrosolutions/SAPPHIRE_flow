@@ -145,7 +145,7 @@ New `DeploymentConfig` field `level_forecast_mode` (an Enum `LevelForecastMode` 
 
 ### D6. Who may confirm (one configurable line)
 
-New `DeploymentConfig` field `level_correction_confirm_rule` (Enum `ConfirmRule`, same loading and profile lists as above, read by the API confirm route; there is no deployment-config table in the database): `other_correct_holder` (default recommendation) or `any_correct_holder`. The rule is enforced by comparing USER IDS, so M2 adds `requested_by_user_id`, `confirmed_by_user_id` (and `ended_by_user_id`) columns next to the display names. Confirm needs the Correct-data capability. Whether an administrator may confirm, and whether an already-ended record may be confirmed, are owner questions; default in the code is no to both. Legacy rows (NULL user ids) are unconfirmed and inert after M2; under `other_correct_holder` a legacy row cannot be confirmed by its (unknown) author, so the simplest rule is: legacy rows are re-entered, not confirmed (Open question 11).
+New `DeploymentConfig` field `level_correction_confirm_rule` (Enum `ConfirmRule`, same loading and profile lists as above, read by the API confirm route; there is no deployment-config table in the database): `two_person` (DEFAULT: a second person confirms and the author cannot confirm their own record) or `one_person` (relaxed; set to `one_person` for the 2027 test phase; the partner agency chooses). The rule is enforced by comparing USER IDS, so M2 adds `requested_by_user_id`, `confirmed_by_user_id` (and `ended_by_user_id`) columns next to the display names. Confirm needs the Correct-data capability. An Administrator may NOT confirm, and an already-ended record may NOT be confirmed (re-enter it); decided 2026-12-19 (former question 10). Legacy rows (NULL user ids) are unconfirmed and inert after M2; under `two_person` a legacy row cannot be confirmed by its (unknown) author, so the simplest rule is: legacy rows are re-entered, not confirmed (Open question 11).
 
 ## Phase 1: display-first MVP (build first; owner decision 2026-12-19)
 
@@ -285,19 +285,17 @@ Tests: refused without a confirmed record; deactivate restores golden output. Ex
 
 | Step | What | Size | Risk | Needs from the owner |
 |---|---|---|---|---|
-| 1 | M2 full: confirm after the fact, user ids, succession rules, one migration | M | HIGH | Question 1 (who confirms); question 10 (administrator, ended records) |
+| 1 | M2 full: confirm after the fact, user ids, succession rules, one migration; rule `two_person` by default, `one_person` for the 2027 test | M | HIGH | Nothing open (decided: former questions 1 and 10) |
 | 2 | M3a: worker reader and grants, including the held drift value for `hold_last` | M | HIGH | None new |
-| 3 | M3b: live derive wiring (the input correction) and reconcile | L | HIGH | Question 3 (first forecast after switch-on may lack days) |
+| 3 | M3b: live derive wiring (the input correction) and reconcile | L | HIGH | Nothing open (decided: the first forecast after switch-on may lack days until the recalculation finishes, gap shown labelled; former question 3) |
 | 4 | M3c: provisional store wiring | S | HIGH | None new |
 | 5 | M4: frozen context row (records whether the input was corrected) | M | HIGH | None new |
 | 6 | Full M5 and M6 on the context row (the return trip removes the correction only where the input had it; frozen thresholds) | M | medium | None new |
-| 7 | M8: activation on one station, then more | S | HIGH | Which station goes first |
+| 7 | M8: activation on one station, then more | S | HIGH | The one open question: which station goes first (recommendation: the station with the most confirmed corrections and a proof-bound table) |
 Steps 2 and 1 can run in parallel; 3 needs 2; 5 needs 3 and 4; 6 needs 5; 7 needs all. Each HIGH step gets one independent reviewer who knows database roles and grants. Rollback per step as in the Phase 2 rollout text.
 
-The three questions that matter for Phase 2, in plain language:
-- Question 1, who confirms a correction after the fact? In Phase 1 the person who saves it confirms it. For Phase 2, recommendation: a second person (a hydrologist other than the one who saved it), with one setting that relaxes this if the team is too small.
-- Question 3, switching a station on re-calculates recent discharge from the correction's start date; until that finishes, the first forecast after switch-on may lack some days. Is that acceptable? Recommendation: yes, run the recalculation before the next forecast and show the gap.
-- Question 10, may an administrator confirm, and may a record that has already ended be confirmed? Recommendation: no to both.
+Decided for Phase 2 (owner, 2026-12-19): the default confirm rule is two persons (a second person confirms; the author cannot confirm their own record), relaxable by the deployment setting `level_correction_confirm_rule` (`one_person` | `two_person`), which is `one_person` for the 2027 test phase (a hydrologist with the correction right decides); the partner agency chooses. The first forecast after switch-on may lack some days until the recalculation finishes, with the gap shown labelled. An Administrator may not confirm, and an ended record may not be confirmed (re-enter it).
+Still open: which station goes first in M8. Recommendation: the station with the most confirmed corrections and a proof-bound table.
 
 ## Phase 2 rollout and rollback (deferred)
 
@@ -315,7 +313,7 @@ The owner's statement (2026-12-19): the work is not complete unless the back-tra
 
 1. Bound or label the LIVE level-to-discharge conversion (owner decision 2026-12-19, former question 5). Today `rating_derived.py:195` extrapolates above and below the table without a limit, `provisional_discharge.py:141` rejects out-of-range levels, `station_rating.py:183` clamps. Stub: `docs/plans/2026-12-19-bound-live-level-to-discharge-conversion.md`. Trigger: after the agency has evaluated the Phase 1 display, or earlier if an extrapolated input drives a forecast. It must decide: the agency's behaviour above (and below) the table, and whether the model input gets a label or a bound.
 2. The Phase 2 chain (corrected input, return trip removes the correction): SOFT TARGET end of January 2027 (set 2026-12-19). Ordered sequence and what it needs from the owner: see the Phase 2 appendix. Triggers: Definition of done and the Phase 2 appendix.
-3. Whether the agency's table export marks rows it already extrapolated (question 15).
+3. (Closed: question 15 decided, no agency flag needed.)
 
 ## What stays out (non-goals)
 
@@ -351,18 +349,19 @@ Thresholds are on the automatic sensor scale; offsets are per station; the partn
 
 Phase 2 rule (not a question): a draft successor does NOT end a confirmed predecessor. New in Phase 1 (decision, not a question): the level shown is on the sensor scale, correction not removed, labelled "model input not corrected yet".
 
-1. DECIDED for the MVP (owner, 2026-12-19; the Phase 2 rule is restated as a question in the Phase 2 sequence): who confirms is for the partner agency to decide; the expectation is that a hydrologist confirms. Phase 1 has no second-person rule; the per-deployment rule stays a Phase 2 setting. Not a question any more.
+1. DECIDED (owner, 2026-12-19): Phase 1 (testing during 2027): one hydrologist with the correction right decides. Phase 2 default is two persons (author cannot confirm own record), relaxable by `level_correction_confirm_rule` (`one_person` | `two_person`), set to `one_person` for the 2027 test phase; the partner agency chooses. Not a question any more.
 2. DECIDED (owner, 2026-12-19): after a time-linear correction ends with nothing newer, the administrator configures what is shown: `uncorrected` (default, labelled) or `hold_last` (keep applying the last drift value, labelled "last drift value held"); a host-level deployment setting for now. Not a question any more.
-3. Switch-on needs a recalculation of the look-back window (the plan now makes it mandatory, run by the activation command). Acceptable that the first forecast after activation may lack some days if the recalculation is not finished? Recommendation: yes, run it before the next forecast and show the gap.
+3. DECIDED (owner, 2026-12-19): accepted; the first forecast after switch-on may lack some days until the recalculation finishes, gap shown labelled. Not a question any more.
 4. DECIDED (owner, 2026-12-19): the limit above the table is configurable, default 50 m for now, set per river by the partner agency later; below the table a configurable fraction of the bottom discharge (default 0.5); everything beyond the table is labelled EXTRAPOLATED, beyond the limit no level ("outside the configured range"). Not a question any more.
 5. DECIDED (owner, 2026-12-19): bounding the live level-to-discharge conversion is a SEPARATE LATER PLAN and a known limit for now; tracked below and in the stub plan `2026-12-19-bound-live-level-to-discharge-conversion.md`. Not a question any more.
 6. DECIDED (owner, 2026-12-19): for time-linear (drift) and surveyed corrections the paired range is shown as "not evaluated for this correction type" (not "unknown"); it is its own status value (`paired_range: not_evaluated`), distinct from inside and outside the range, so a viewer never reads it as inside. Not a question any more.
 7. DECIDED (owner, 2026-12-19, option A): time-linear (drift) corrections may start in the past, constant and stage-linear must start in the future; confirming a past-start drift correction triggers the reconcile and shows the gap labelled. Not a question any more.
 8. DECIDED (owner, 2026-12-19): the level shown is the equivalent of the daily mean discharge. The backend carries no per-value label; the level block has one block-level `basis` descriptor and the frontend states it once at one location. Not a question any more.
 9. DECIDED (owner, 2026-12-19): the level block is visible to exactly the same people and keys who see the discharge on that endpoint, in both detail responses; no separate permission. Not a question any more.
-10. MOOT in Phase 1 (no confirm update path). Phase 2: recommend no to both.
+10. DECIDED (owner, 2026-12-19): an Administrator may NOT confirm; an ended record may NOT be confirmed (re-enter it). Not a question any more.
 11. DECIDED (owner, 2026-12-19): old corrections without a confirmation are NOT bulk-confirmed; they are re-entered through the normal add route (which confirms on write), and the level block ignores them until then. Not a question any more.
 12. DECIDED (owner, 2026-12-19): levels are shown per deployment behind the switch `level_forecast_mode` (off by default; on for Nepal). For Nepal the viewer can show water level, discharge, or both. Not a question any more.
 13. DECIDED (owner, 2026-12-19): M6-lite shows BOTH threshold results (the level on the sensor scale, and the threshold converted forward to discharge) and flags any disagreement visibly; neither governs; "not for warning decisions"; alerts stay off. Not a question any more.
 14. DECIDED (owner, 2026-12-19): keep the old peak comparison for now as a reference (results from it were already shown); do not retire it. Not a question any more.
-15. The partner agency has its own methods to extrapolate rating tables, and the tables it delivers may already contain extrapolated rows. Can those rows be flagged? Recommendation: ask the agency whether its table export marks extrapolated rows; until then we label only what lies beyond the table we hold, and the label says so.
+15. DECIDED (owner, 2026-12-19): no flag from the agency is needed. The system distinguishes only between the official table (what the agency provides or uploads, including any rows it extrapolated itself) and values extrapolated by the system beyond the held table; only the latter are labelled EXTRAPOLATED. Not a question any more.
+16. OPEN (the only one): which station goes first in M8 (Phase 2 activation)? Recommendation: the station with the most confirmed corrections and a proof-bound table.
