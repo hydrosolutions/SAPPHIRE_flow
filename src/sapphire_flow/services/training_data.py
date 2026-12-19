@@ -259,7 +259,10 @@ def reindex_to_expected_buckets(
 
     A missing bucket becomes a null row; no value is ever filled, interpolated
     or carried forward. Columns, order and timestamp dtype are preserved, so a
-    gapless frame comes back unchanged. An empty frame stays empty.
+    gapless frame comes back unchanged. An empty frame stays empty. A row off
+    the expected grid is a malformed frame: it raises ``ConfigurationError``
+    (the assembler's cadence-skip channel) rather than being dropped into a
+    silent run of nulls.
     """
     if df.is_empty() or "timestamp" not in df.columns or not expected:
         return df
@@ -270,6 +273,12 @@ def reindex_to_expected_buckets(
             )
         }
     )
+    off_grid = df.join(grid, on="timestamp", how="anti")
+    if not off_grid.is_empty():
+        raise ConfigurationError(
+            f"{off_grid.height} past-target row(s) lie off the expected "
+            f"time grid, first at {off_grid['timestamp'][0]}"
+        )
     return grid.join(df, on="timestamp", how="left").select(df.columns)
 
 

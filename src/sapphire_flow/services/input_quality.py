@@ -8,6 +8,7 @@ import polars as pl
 from sapphire_flow.services.training_data import (
     expected_past_buckets,
     floor_to_time_step,
+    missing_buckets,
 )
 from sapphire_flow.types.datetime import ensure_utc
 from sapphire_flow.types.domain import InputQualityFlag, aggregate_input_quality
@@ -305,9 +306,10 @@ def past_forcing_flags(
     """One flag per declared past series that has gaps (Plan 239 T1b).
 
     Plan 810: also labels past TARGET series (pass the target frame as
-    ``past_dynamic`` and ``category=OBSERVATION``). A gap is a missing VALUE
-    (absent row, null or non-finite), so the null rows the daily station
-    assembler keeps on the grid are seen.
+    ``past_dynamic`` and ``category=OBSERVATION``). For OBSERVATION a gap is a
+    missing VALUE (absent row, null or non-finite), so the null rows the daily
+    station assembler keeps on the grid are seen. The default FORCING category
+    keeps the membership (absent-row) test exactly as before.
 
     Per-SERIES, not per-frame: the T0 specification is explicit that a model
     declaring unequal lookbacks (7-day target, 45-day precipitation, 14-day
@@ -326,6 +328,11 @@ def past_forcing_flags(
     if lookback_steps <= 0:
         return []
     declared = declared_lookbacks or {}
+    find_gaps = (
+        _unusable_buckets
+        if category is InputQualityCategory.OBSERVATION
+        else missing_buckets
+    )
     # One `expected` set per DISTINCT window, not per series — a model with 20
     # features on one window should not rebuild the same bucket list 20 times.
     expected_by_window: dict[int, Sequence[UtcDatetime]] = {}
@@ -345,7 +352,7 @@ def past_forcing_flags(
             expected=expected,
             missing=[
                 stamp
-                for stamp in _unusable_buckets(past_dynamic, series, expected)
+                for stamp in find_gaps(past_dynamic, series, expected)
                 if (series, stamp)
                 not in {
                     (

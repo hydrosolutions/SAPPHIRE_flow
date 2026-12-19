@@ -2884,3 +2884,56 @@ class TestForcingGapReachesTheForecast:
             for f in forecast.input_quality_flags
             if f.category is InputQualityCategory.FORCING
         ]
+
+
+class TestObservationGapLabelIsDailyOnly:
+    """Plan 810: the OBSERVATION gap label on the declared past-target window is
+    a daily-cycle feature; a sub-daily station run gets no new flag."""
+
+    def _observation_gap_flags(self, time_step: timedelta) -> list:
+        store = FakeModelArtifactStore()
+        _seed_artifact(store, _MODEL_ID_A)
+        base = _make_inputs()
+        # No `discharge` column at all: a total gap in the target window.
+        inputs = StationModelInputs(
+            station_id=base.station_id,
+            data=base.data,
+            issue_time=base.issue_time,
+            forecast_horizon_steps=base.forecast_horizon_steps,
+            time_step=time_step,
+        )
+        result = run_all_station_forecasts(
+            station_id=_STATION_ID,
+            inputs=inputs,
+            input_metadata=_make_metadata(),
+            assignments=[_make_assignment(_MODEL_ID_A, priority=1)],
+            models={_MODEL_ID_A: FakeStationForecastModel()},  # type: ignore[dict-item]
+            artifact_store=store,
+            qc_checker=ForecastOutputQualityChecker(),  # type: ignore[arg-type]
+            qc_rules=_empty_qc_rules(),
+            qc_overrides=[],
+            baselines=[],
+            nwp_cycle_reference_time=_NOW,
+            nwp_cycle_source=NwpCycleSource.PRIMARY,
+            config=_make_config(),
+            clock=_fixed_clock(),  # type: ignore[arg-type]
+            id_gen=_sequential_id_gen(),  # type: ignore[arg-type]
+            rng=random.Random(42),
+            model_state_store=FakeModelStateStore(),
+        )
+        assert _MODEL_ID_A in result.results, result.failed_models
+        forecast = result.results[_MODEL_ID_A].forecasts[0]
+        return [
+            flag
+            for flag in forecast.input_quality_flags
+            if flag.category is InputQualityCategory.OBSERVATION
+            and "missing" in flag.detail
+        ]
+
+    def test_a_daily_run_labels_a_total_target_gap(self) -> None:
+        flags = self._observation_gap_flags(timedelta(days=1))
+
+        assert [flag.level for flag in flags] == [InputQualityLevel.DEGRADED]
+
+    def test_a_sub_daily_run_gets_no_observation_gap_flag(self) -> None:
+        assert self._observation_gap_flags(timedelta(hours=1)) == []

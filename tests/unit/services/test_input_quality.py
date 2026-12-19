@@ -582,17 +582,43 @@ class TestPastTargetGapFlag:
 
         assert self._flags(values, declared={"discharge": 3}) == []
 
-    def test_a_forcing_null_value_is_labelled_forcing_by_default(self) -> None:
+    def test_a_forcing_null_value_is_not_flagged_by_default(self) -> None:
+        # The default FORCING category keeps the membership test exactly: a
+        # present row with a null value is max_nan's business, not a label.
         buckets = expected_past_buckets(self.ANCHOR, self.DAY, 3)
         frame = pl.DataFrame({"timestamp": buckets, "precipitation": [1.0, 1.0, None]})
 
-        [flag] = past_forcing_flags(
-            past_dynamic=frame,
-            features=["precipitation"],
-            anchor=self.ANCHOR,
-            time_step=self.DAY,
-            lookback_steps=3,
-            recent_steps=2,
+        assert (
+            past_forcing_flags(
+                past_dynamic=frame,
+                features=["precipitation"],
+                anchor=self.ANCHOR,
+                time_step=self.DAY,
+                lookback_steps=3,
+                recent_steps=2,
+            )
+            == []
         )
 
-        assert flag.category is InputQualityCategory.FORCING
+    def test_an_all_null_sum_forcing_row_keeps_todays_label_on_the_group_path(
+        self,
+    ) -> None:
+        # Group forcing frames carry rows whose SUM bucket resampled to null
+        # (Plan 239 T1a); they were never labelled, and still are not.
+        buckets = expected_past_buckets(self.ANCHOR, self.DAY, 3)
+        frame = pl.DataFrame(
+            {"timestamp": buckets, "precipitation": [None, None, None]},
+            schema={"timestamp": pl.Datetime("us", "UTC"), "precipitation": pl.Float64},
+        )
+
+        assert (
+            past_forcing_flags(
+                past_dynamic=frame,
+                features=["precipitation"],
+                anchor=self.ANCHOR,
+                time_step=self.DAY,
+                lookback_steps=3,
+                recent_steps=2,
+            )
+            == []
+        )

@@ -701,7 +701,8 @@ gates.
   `PERSISTENCE_MAX_STALE_STEPS` (3) trailing missing days and widens its spread by the age;
   `linear_regression_daily` refuses any null lag; `nwp_rainfall_runoff` declares
   `max_nan=1` on its unread target; gaps are labelled `OBSERVATION` by value
-  (`past_forcing_flags(category=...)`), never a station failure. **Plan 261 narrows this, it does not retire it:** the
+  (`past_forcing_flags(category=OBSERVATION)`, daily cycle only; the default FORCING category
+  keeps the row-presence test unchanged), never a station failure. **Plan 261 narrows this, it does not retire it:** the
   operational past-forcing leg is EXTENDED at its tail with real stored NWP values
   (`fill_past_forcing_tail`, operational assemblers only, in memory, nothing persisted,
   interior holes untouched, only for `precipitation` / `temperature`

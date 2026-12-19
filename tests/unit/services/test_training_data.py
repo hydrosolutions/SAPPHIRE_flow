@@ -17,6 +17,7 @@ from sapphire_flow.services.training_data import (
     expected_past_buckets,
     floor_to_time_step,
     missing_buckets,
+    reindex_to_expected_buckets,
     resample_to_time_step,
     validate_time_step_cadence,
 )
@@ -1601,3 +1602,47 @@ class TestSumAggregationPreservesAbsence:
             aggregation_methods={"precipitation": AggregationMethod.SUM},
         )
         assert out["precipitation"][0] == pytest.approx(0.0)
+
+
+class TestReindexToExpectedBuckets:
+    """Plan 810: null rows on the regular grid, never a filled value."""
+
+    DAY = timedelta(days=1)
+    ANCHOR = ensure_utc(datetime(2026, 1, 10, tzinfo=UTC))
+
+    def _expected(self) -> list:
+        return expected_past_buckets(self.ANCHOR, self.DAY, 4)
+
+    def test_a_missing_bucket_becomes_a_null_row(self) -> None:
+        expected = self._expected()
+        frame = pl.DataFrame(
+            {
+                "timestamp": [expected[0], expected[1], expected[3]],
+                "discharge": [1.0, 2.0, 4.0],
+            }
+        )
+
+        out = reindex_to_expected_buckets(frame, expected)
+
+        assert out["timestamp"].to_list() == expected
+        assert out["discharge"].to_list() == [1.0, 2.0, None, 4.0]
+
+    def test_an_empty_frame_with_a_timestamp_column_stays_empty(self) -> None:
+        frame = pl.DataFrame(
+            {"timestamp": [], "discharge": []},
+            schema={"timestamp": pl.Datetime("us", "UTC"), "discharge": pl.Float64},
+        )
+
+        assert reindex_to_expected_buckets(frame, self._expected()).is_empty()
+
+    def test_a_row_off_the_grid_raises_instead_of_becoming_nulls(self) -> None:
+        expected = self._expected()
+        frame = pl.DataFrame(
+            {
+                "timestamp": [expected[0] + timedelta(hours=6), expected[1]],
+                "discharge": [1.0, 2.0],
+            }
+        )
+
+        with pytest.raises(ConfigurationError, match="off the expected"):
+            reindex_to_expected_buckets(frame, expected)
