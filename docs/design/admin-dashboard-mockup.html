@@ -1161,7 +1161,6 @@ function alForm(s){
   const pl=z.preview?alPlan(s):null;
   return `<div class="stepbox stack"><div class="row between"><h3>${title}</h3></div>
     <div class="row" style="flex-wrap:wrap;gap:12px;align-items:flex-end">${fields}</div>
-    ${isR?uploadAid('rating'):''}
     ${!isR&&!surv&&hasP?`<span class="muted">Checked range: ${f.lo} – ${f.hi} m (stages where pairs exist).</span>`:''}
     ${pl?`${isR?'':alChart(s)+alQBlock(s,z.f)}${pl.err?`<div class="callout info">Typical error against the ${P.pairs.length} manual readings (mean of the absolute differences): <b>before ${pl.err.b.toFixed(2)} m, after ${pl.err.a.toFixed(2)} m</b>.</div>`:isR?'':'<div class="callout info">No manual readings to compare with, so no before and after numbers.</div>'}<div class="stepbox"><h3>This would happen. Nothing is written yet.</h3><ul>${pl.items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>${pl.warn.map(t=>`<div class="callout warn">${esc(t)}</div>`).join('')}
       ${isR?`<div class="field"><label for="alf-why">Reason (kept in the history)</label><textarea id="alf-why" data-alf="why" rows="2" placeholder="e.g. CHWRR re-surveyed the cross-section in October">${esc(f.why)}</textarea></div>`:''}
@@ -1240,7 +1239,8 @@ function ratingPanel(s){
   return `<div class="panel panel-pad stack"><div class="row between"><h2>Rating tables</h2><span class="row"><span class="tag accent">Versions exist today</span><span class="tag warn">Not built yet in the dashboard</span></span></div>
       <p class="muted">Turns water level into discharge. Each table is valid for a period; a new one ends the old one on the day before it starts. Old tables and the values derived with them stay on record.</p>
       <div class="scroll"><table><thead><tr><th>Version</th><th>Valid</th><th>Source</th><th>Range</th><th>State</th></tr></thead><tbody>${rrows}</tbody></table></div>
-      <div class="row"><button class="btn primary" data-act="al-open" data-kind="rating" type="button"${dis(can_)}>Add a new rating table…</button></div>
+      <div class="row"><button class="btn primary" data-act="al-open" data-kind="rating" type="button"${dis(can_)}>Add a new rating table…</button>${can_?'':'<span class="muted">Only a lead hydrologist adds rating tables.</span>'}</div>
+      ${uploadAid('rating')}
       ${f&&f.kind==='rating'?alForm(s):''}</div>`;
 }
 function levelFlow(s){
@@ -1261,7 +1261,8 @@ function levels(){
 function ratings(){
   const s=byId(S.focus);
   return `<div class="page-head"><div><div class="eyebrow">Operational hydrology</div><h1>Rating tables</h1>
-    <p class="muted">The tables that turn water level into discharge, with their periods of validity. A new table ends the old one.</p></div>${stPicker()}</div>
+    <p class="muted">The tables that turn water level into discharge, with their periods of validity. A new table ends the old one.</p>
+    <p class="muted" style="margin-top:6px">Manual water level readings are uploaded under <button class="btn link" style="display:inline;padding:0" data-act="mr-go" data-id="${s.id}" type="button">Data quality → Import manual readings</button>.</p></div>${stPicker()}</div>
     <div class="stack">${ratingPanel(s)}
     <div class="ask"><b>For discussion</b><span>Should a lead hydrologist be asked again when a newer rating table is stored, or is the flag on the correction enough?</span></div></div>`;
 }
@@ -1337,6 +1338,7 @@ function dqReadings(){
       <div class="field"><label for="mr-file">File (CSV)</label><input id="mr-file" type="file" accept=".csv,text/csv" data-act="mrfile"${can_?'':' disabled'}></div>
       <button class="btn primary" data-act="mr-check" type="button" disabled title="${can_?'Choose a file first':'Your role cannot do this'}">Check the file (dry run)</button></div>
     ${can_?'':'<div class="callout info">You are viewing as '+esc(S.role)+'. Uploading follows the right to add level corrections: a hydrologist or lead hydrologist does it. You can still download the template and see earlier imports.</div>'}
+    <span class="muted">Rating tables are uploaded under <button class="btn link" style="display:inline;padding:0" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Rating tables</button>.</span>
     ${uploadAid('manual')}
     ${z.ran?`<div class="callout info"><b>Dry run: nothing was saved.</b> File ${esc(fname)} for ${esc(s.name)}: 12 rows read, 9 new, 2 already recorded (duplicates), 1 rejected.</div>
       <div class="scroll"><table><thead><tr><th>Line</th><th>Result</th><th>Detail</th></tr></thead><tbody><tr><td class="num">8</td><td><span class="pill bad">Rejected</span></td><td>stage_m "2,41" uses a comma: write 2.41</td></tr><tr><td class="num">4, 5</td><td><span class="pill idle">Duplicate</span></td><td>already recorded for this station and time</td></tr></tbody></table></div>
