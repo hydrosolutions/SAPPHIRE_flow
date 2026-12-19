@@ -5,7 +5,7 @@
   system and all stations (Station A.., River 1..), numbers and names are invented.
 
   Structure: one dashboard, two groups.
-  - "Operational hydrology" (Morning check, Data quality, Level corrections, Rating tables) is the
+  - "Operational hydrology" (Morning check, Data quality, Level corrections, Rating tables, Data uploads) is the
     deployment-specific group. The header switch turns it on or off (on for Nepal).
   - "Forecasting" (Overview, Models, Alerts, Station setup), plus Administration and People & roles,
     is always there and works on its own. Station setup is the onboarding process for forecasting; its
@@ -28,9 +28,10 @@
   fictional outline; no tiles, libraries or network. Open the file in a browser; the web fonts load from
   Google Fonts and fall back to system fonts offline.
 
-  2026-12-19: Data quality gets a tab "Import manual readings" (file, template download, dry run, then save, previous
-  imports), and the Rating tables form gets the same template download and format notes (one shared helper). Both are
-  tagged "Not built yet in the dashboard"; the template files are real client-side downloads of the PROPOSED CSV formats.
+  2026-12-19: new page "Data uploads" in the Operational hydrology group, holding both file uploads: manual water level
+  readings (file, dry run, then save, previous imports) and new rating tables (the form). Both show a template download
+  and the format rules (one shared helper). Both are tagged "Not built yet in the dashboard"; the template files are real
+  client-side downloads of the PROPOSED CSV formats. The Rating tables page stays the list of versions.
 -->
 <html lang="en">
 <head>
@@ -1116,7 +1117,7 @@ function lcCompare(s){
   const go=form?'':lcNote('add');
   const up=`<button class="btn link" data-act="mr-go" data-id="${s.id}" type="button">Upload manual readings (file)</button>`;
   const bad=`<span class="muted">${up} · A bad period is not a level shift: use <button class="btn link" data-act="dq-mark" data-id="${s.id}" type="button">Data quality, Mark a period</button> instead.</span>`;
-  if(!P.pairs.length) return `<div class="callout info">No manual readings are paired with this automatic gauge yet, so there is nothing to compare. Manual readings can be uploaded from Data quality (proposed, not built yet); until then an operator loads them by hand. You can still enter a correction by hand, for example from a levelling survey of the gauge zero.</div>${go}${bad}`;
+  if(!P.pairs.length) return `<div class="callout info">No manual readings are paired with this automatic gauge yet, so there is nothing to compare. Manual readings can be uploaded from <button class="btn link" style="display:inline;padding:0" data-act="mr-go" data-id="${s.id}" type="button">Data uploads</button> (proposed, not built yet); until then an operator loads them by hand. You can still enter a correction by hand, for example from a levelling survey of the gauge zero.</div>${go}${bad}`;
   const q=alFit(P), D=P.pairs.map(p=>({d:p.d,h:p.h,m:p.m,e:+(p.h-p.m).toFixed(3)})), late=daysBetween(P.last,TODAY)-1;
   const all=D.flatMap(p=>[p.h,p.m]), a0=Math.min(...all)-.1, a1=Math.max(...all)+.1, dm=Math.max(.1,Math.max(...D.map(p=>Math.abs(p.e)))*1.3);
   const tm=(iso)=>new Date(iso+'T00:00:00').getTime(), t0=tm(D[0].d)-864e5, t1=tm(P.last)+864e5, fm=(v)=>v.toFixed(2), band=(x,y,yt,yb)=>`<rect x="${x(q.lo)}" y="${yt}" width="${x(q.hi)-x(q.lo)}" height="${yb-yt}" fill="var(--band)"/>`;
@@ -1234,14 +1235,11 @@ function lcOpenQ(){
     <li>Changing or ending a past period will later recompute derived history (planned, not built). Is a dry run first the right way?</li></ol></details>`;
 }
 function ratingPanel(s){
-  const can_=alPerm(), f=S.al&&S.al.id===s.id?S.al:null;
-  const rrows=s.rt.slice().reverse().map(r=>`<tr><td><b>v${r.v}</b></td><td>${fmtD(r.from)} – ${r.to?fmtD(r.to):'open-ended'}</td><td class="muted">${esc(r.src)}</td><td class="num">${r.pts} points · ${r.lo} – ${r.hi} m</td><td><span class="pill ${r.to===null?'ok':''}">${r.to===null?'In use':'Replaced'}</span></td></tr>`).join('')||'<tr><td colspan="5" class="muted">No rating table yet. Discharge cannot be derived from level for this station.</td></tr>';
-  return `<div class="panel panel-pad stack"><div class="row between"><h2>Rating tables</h2><span class="row"><span class="tag accent">Versions exist today</span><span class="tag warn">Not built yet in the dashboard</span></span></div>
+  const rrows=s.rt.slice().reverse().map(r=>`<tr><td><b>v${r.v}</b></td><td>${fmtD(r.from)} – ${r.to?fmtD(r.to):'open-ended'}</td><td class="muted">${esc(r.src)}</td><td class="num">${r.pts} points · ${r.lo} – ${r.hi} m</td><td><span class="pill ${r.to===null?'ok':''}">${r.to===null?'In use':'Replaced'}</span></td></tr>`).join('')||'<tr><td colspan="5" class="muted">No rating table recorded.</td></tr>';
+  return `<div class="panel panel-pad stack"><div class="row between"><h2>Rating tables</h2><span class="tag accent">Versions exist today</span></div>
       <p class="muted">Turns water level into discharge. Each table is valid for a period; a new one ends the old one on the day before it starts. Old tables and the values derived with them stay on record.</p>
       <div class="scroll"><table><thead><tr><th>Version</th><th>Valid</th><th>Source</th><th>Range</th><th>State</th></tr></thead><tbody>${rrows}</tbody></table></div>
-      <div class="row"><button class="btn primary" data-act="al-open" data-kind="rating" type="button"${dis(can_)}>Add a new rating table…</button>${can_?'':'<span class="muted">Only a lead hydrologist adds rating tables.</span>'}</div>
-      ${uploadAid('rating')}
-      ${f&&f.kind==='rating'?alForm(s):''}</div>`;
+      <span class="muted">Upload a new table: <button class="btn link" style="display:inline;padding:0" data-act="mr-go" data-id="${s.id}" type="button">Data uploads</button></span></div>`;
 }
 function levelFlow(s){
   const inF=curOf(s), st=[...new Set(inF.map(p=>p.state))], stTxt=st.length===1?st[0]:inF.filter(p=>p.state==='estimated').length+' estimated, '+inF.filter(p=>p.state==='confirmed').length+' confirmed';
@@ -1261,8 +1259,7 @@ function levels(){
 function ratings(){
   const s=byId(S.focus);
   return `<div class="page-head"><div><div class="eyebrow">Operational hydrology</div><h1>Rating tables</h1>
-    <p class="muted">The tables that turn water level into discharge, with their periods of validity. A new table ends the old one.</p>
-    <p class="muted" style="margin-top:6px">Manual water level readings are uploaded under <button class="btn link" style="display:inline;padding:0" data-act="mr-go" data-id="${s.id}" type="button">Data quality → Import manual readings</button>.</p></div>${stPicker()}</div>
+    <p class="muted">The tables that turn water level into discharge, with their periods of validity. A new table ends the old one.</p></div>${stPicker()}</div>
     <div class="stack">${ratingPanel(s)}
     <div class="ask"><b>For discussion</b><span>Should a lead hydrologist be asked again when a newer rating table is stored, or is the flag on the correction enough?</span></div></div>`;
 }
@@ -1317,34 +1314,47 @@ function impRows(){
     return {r,s,out};});
 }
 const TPL={
-  manual:{file:'manual_readings_template.csv',text:'station_code,date,time,stage_m,note\nNP-0101,2026-12-01,08:15,2.41,staff gauge read by observer\nNP-0101,2026-12-02,08:20,2.38,\nNP-0107,2026-12-01,09:05,1.87,after rain\n',
-    rules:['One row per reading: station_code, date (YYYY-MM-DD), time (HH:MM, Nepal local time), stage_m, note (optional).','stage_m is the manual gauge level in metres, with a decimal point (2.41, not 2,41).','No two rows with the same station and timestamp.','One station per file; station_code must match the station chosen above. UTF-8 CSV with a header row, at most 8 MB (the importer limit).']},
+  manual:{file:'manual_readings_template.csv',text:'station_code,date,time,stage_m,note\nNP-0101,2026-12-01,08:15,2.41,staff gauge read by observer\nNP-0101,2026-12-02,08:20,2.38,\nNP-0101,2026-12-03,08:10,2.52,after rain\n',
+    rules:['One row per reading: station_code, date (YYYY-MM-DD), time (HH:MM, Nepal local time), stage_m, note (optional).','stage_m is the manual gauge level in metres, with a decimal point (2.41, not 2,41).','No two rows with the same station and timestamp.','One station per file: every row uses the same station_code, and it must match the station chosen at the top of the page. UTF-8 CSV with a header row, at most 8 MB (the importer limit).']},
   rating:{file:'rating_table_template.csv',text:'stage_m,discharge_m3s\n0.50,0.8\n1.00,4.2\n1.50,11.6\n2.00,24.0\n',
     rules:['Two columns: stage_m (metres) and discharge_m3s (cubic metres per second), with a decimal point.','Stage strictly increasing, discharge never decreasing.','One station per file. The valid-from date is entered in the form, not in the file.','UTF-8 CSV with a header row, at most 8 MB (the importer limit).']}};
 function saveBlob(x){ const u=URL.createObjectURL(new Blob([x.text],{type:'text/csv'})), a=document.createElement('a'); a.href=u; a.download=x.file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); toast('Template downloaded: '+x.file); }
 function uploadAid(k){
   const x=TPL[k];
-  return `<div class="stepbox stack"><div class="row between"><b>What the file must contain</b><span class="row"><span class="tag warn">Not built yet in the dashboard</span><button class="btn small" data-act="tpl" data-k="${k}" type="button">Download template (${x.file})</button></span></div>
+  return `<div class="stepbox stack"><div class="row between"><b>What the file must contain</b><span class="row"><button class="btn small" data-act="tpl" data-k="${k}" type="button">Download template (${x.file})</button></span></div>
     <ul class="list">${x.rules.map(r=>`<li>${r}</li>`).join('')}</ul>
     <span class="muted">Today an operator imports the CHWRR delivery layout from the command line. The command-line importers do not read this CSV. This template is the proposed dashboard format and needs the importer to accept it.</span></div>`;
 }
-function dqReadings(){
-  const z=S.mr, s=byId(S.focus), can_=can('correct'), done=z.saved===s.id;
+function upManual(s){
+  const z=S.mr, can_=can('correct'), done=z.saved===s.id;
   const imps=S.mrImp.slice().reverse().map(i=>`<tr><td class="mono">${esc(i.f)}</td><td>${esc(byId(i.st).name)}</td><td class="num r">${i.n}</td><td>${fmtD(i.from)} – ${fmtD(i.to)}</td><td>${esc(i.who)}<div class="muted" style="font-size:.76rem">${esc(i.when)}</div></td></tr>`).join('');
   const fname=z.file||'manual_'+s.id+'_example.csv';
-  return `<div class="stack"><div class="panel panel-pad stack"><div class="row between"><h2>Import manual readings from a file</h2><span class="tag warn">Not built yet in the dashboard</span></div>
+  return `<div class="stack"><div class="panel panel-pad stack"><div class="row between"><h2>Manual water level readings</h2><span class="tag warn">Not built yet in the dashboard</span></div>
     <p class="muted">Readings taken by hand at the staff gauge. They are paired with the automatic gauge on Level corrections. The check comes first and changes nothing; the file is saved only after you accept it.</p>
-    <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">${stPicker()}
+    ${uploadAid('manual')}
+    <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">
       <div class="field"><label for="mr-file">File (CSV)</label><input id="mr-file" type="file" accept=".csv,text/csv" data-act="mrfile"${can_?'':' disabled'}></div>
       <button class="btn primary" data-act="mr-check" type="button" disabled title="${can_?'Choose a file first':'Your role cannot do this'}">Check the file (dry run)</button></div>
     ${can_?'':'<div class="callout info">You are viewing as '+esc(S.role)+'. Uploading follows the right to add level corrections: a hydrologist or lead hydrologist does it. You can still download the template and see earlier imports.</div>'}
-    <span class="muted">Rating tables are uploaded under <button class="btn link" style="display:inline;padding:0" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Rating tables</button>.</span>
-    ${uploadAid('manual')}
     ${z.ran?`<div class="callout info"><b>Dry run: nothing was saved.</b> File ${esc(fname)} for ${esc(s.name)}: 12 rows read, 9 new, 2 already recorded (duplicates), 1 rejected.</div>
       <div class="scroll"><table><thead><tr><th>Line</th><th>Result</th><th>Detail</th></tr></thead><tbody><tr><td class="num">8</td><td><span class="pill bad">Rejected</span></td><td>stage_m "2,41" uses a comma: write 2.41</td></tr><tr><td class="num">4, 5</td><td><span class="pill idle">Duplicate</span></td><td>already recorded for this station and time</td></tr></tbody></table></div>
       <span class="muted">Date range 1 Dec – 14 Dec 2026 · stage range 1.62 – 2.47 m. Saving records who, when, the file name and a checksum of the file.</span>
       <div class="row"><button class="btn primary" data-act="mr-do" type="button"${done||!can_?' disabled':''}>${done?'Saved to the station':'Save 9 readings to '+esc(s.name)}</button>${can_?'':'<span class="muted">Your role cannot save.</span>'}</div>`:''}</div>
     <div class="panel panel-pad stack"><h2>Previous imports</h2><div class="scroll"><table><thead><tr><th>File</th><th>Station</th><th class="r">Rows</th><th>Dates</th><th>By</th></tr></thead><tbody>${imps}</tbody></table></div></div></div>`;
+}
+function upRating(s){
+  const can_=alPerm(), f=S.al&&S.al.id===s.id?S.al:null;
+  return `<div class="panel panel-pad stack"><div class="row between"><h2>Rating tables</h2><span class="tag warn">Not built yet in the dashboard</span></div>
+    <p class="muted">A new table for the station chosen at the top, valid from a date you choose. It ends the old one. The versions are listed under Rating tables.</p>
+    ${uploadAid('rating')}
+    <div class="row"><button class="btn primary" data-act="al-open" data-kind="rating" type="button"${dis(can_)}>Add a new rating table…</button>${can_?'':'<span class="muted">Only a lead hydrologist adds rating tables.</span>'}</div>
+    ${f&&f.kind==='rating'?alForm(s):''}</div>`;
+}
+function uploads(){
+  const s=byId(S.focus);
+  return `<div class="page-head"><div><div class="eyebrow">Operational hydrology <span class="tag warn">Concept, screen not built yet</span></div><h1>Data uploads</h1>
+    <p class="muted">Files you upload: manual water level readings and rating tables. Download a template, check the file first, then save. The station you pick applies to both uploads.</p></div>${stPicker()}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px;align-items:start">${upManual(s)}${upRating(s)}</div>`;
 }
 function dqImport(){
   const z=S.imp, can_=can('correct'), res=z.ran?impRows():null, n=res?res.filter(x=>x.out[0]==='Would add').length:0;
@@ -1359,11 +1369,11 @@ function dqImport(){
       <div class="row"><button class="btn primary" data-act="imp-do" type="button"${n&&can('confirm')?'':' disabled'}>Import the ${n} rows that can be added</button>${can('confirm')?'':'<span class="muted">A lead hydrologist imports, after the check.</span>'}<span class="muted">Conflicts are never overwritten: end the old correction first, then check again.</span></div>`:''}</div></div>`;
 }
 function dq(){
-  const tab=S.dqTab, tabs=[['marks','Mark periods'],['readings','Import manual readings'],['import','Import level corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
+  const tab=S.dqTab, tabs=[['marks','Mark periods'],['import','Import level corrections']].map(([k,t])=>`<button data-act="dqtab" data-t="${k}" role="tab" aria-selected="${tab===k}" type="button">${t}</button>`).join('');
   return `<div class="page-head"><div><div class="eyebrow">Data quality <span class="tag warn">Concept, screen not built yet</span></div><h1>Is the data fit to forecast with?</h1>
     <p class="muted">A separate, simple place for the hydrologist on duty: mark values you do not trust, correct the level when the gauge reads wrongly. The forecast system only ever receives the checked series. What arrived overnight is on the Morning check.</p></div></div>
     <div class="tabs" role="tablist">${tabs}</div>
-    ${tab==='marks'?dqMarks():tab==='readings'?dqReadings():dqImport()}
+    ${tab==='marks'?dqMarks():dqImport()}
     <div class="ask"><b>Assumption</b><span>Look first (on the Morning check), then mark, then correct. A marked value is a gap for the forecast: nothing is filled in. Proposed: hydrologists can mark and correct; a lead hydrologist confirms, imports files and activates stations. Please tell us if the Morning check is missing something you check at 06:00.</span></div>`;
 }
 function setupTab(s){
@@ -1441,7 +1451,7 @@ function actionArea(s,i,stp,c,perm){
   }
   if(stp.kind==='hydro'){
     return `<div class="stepbox"><h3>Do this in Operational hydrology</h3>${S.hyd?`<ul class="list"><li>Check alignment and level corrections for ${esc(s.name)}</li><li>Check that a rating table is in use</li></ul>
-      <div class="row" style="margin-top:10px"><button class="btn" data-act="hydlink" data-id="${s.id}" data-v="levels" type="button">Open Level corrections</button><button class="btn" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Open Rating tables</button></div>`
+      <div class="row" style="margin-top:10px"><button class="btn" data-act="hydlink" data-id="${s.id}" data-v="levels" type="button">Open Level corrections</button><button class="btn" data-act="hydlink" data-id="${s.id}" data-v="ratings" type="button">Open Rating tables</button><button class="btn" data-act="hydlink" data-id="${s.id}" data-v="uploads" type="button">Open Data uploads</button></div>`
       :`<p>Operational hydrology tools are switched off for this deployment. This check is done in your own tools; record here that it was done.</p>`}</div>${why}
       <div class="stack">${actorField()}<div class="row"><button class="btn primary" data-act="apply" type="button"${gate}>I did this, record it and continue</button></div></div>`;
   }
@@ -1698,7 +1708,7 @@ function shell(content){
   const pend=S.arts.filter(a=>a.status==='pending_approval').length;
   const sel={station:'stations',review:'models'}[S.view]||S.view;
   const btn=([k,t,c])=>`<button data-act="nav" data-view="${k}" type="button"${sel===k?' aria-current="page"':''}>${t}${c!==''?`<span class="count num">${c}</span>`:''}</button>`;
-  const nav=(S.hyd?`<div class="navhead">Operational hydrology</div>`+[['morning','Morning check',''],['dq','Data quality',''],['levels','Level corrections',''],['ratings','Rating tables','']].map(btn).join(''):'')
+  const nav=(S.hyd?`<div class="navhead">Operational hydrology</div>`+[['morning','Morning check',''],['dq','Data quality',''],['levels','Level corrections',''],['ratings','Rating tables',''],['uploads','Data uploads','']].map(btn).join(''):'')
     +`<div class="navhead">Forecasting</div>`+[['overview','Overview',''],['models','Models',pend],['alerts','Alerts · draft',''],['stations','Station setup',needs]].map(btn).join('')
     +`<hr style="margin:8px 0">`+[['admin','Administration · proposed',''],['people','People & roles · draft','']].map(btn).join('');
   return `<div class="shell"><aside class="side"><div class="brand"><i></i><div>SAPPHIRE Flow<small>Administration</small></div></div>
@@ -1709,8 +1719,8 @@ function shell(content){
       <span class="avatar" aria-hidden="true">${S.role[0]}</span><button class="btn small" data-act="logout" type="button">Sign out</button></div></div>
       ${content}</main></div>`;
 }
-const VIEWS={overview,morning,levels,ratings,admin,stations:stationsPage,station,models,review,dq,alerts,people};
-const HYDV=['morning','dq','levels','ratings'];
+const VIEWS={overview,morning,levels,ratings,uploads,admin,stations:stationsPage,station,models,review,dq,alerts,people};
+const HYDV=['morning','dq','levels','ratings','uploads'];
 function render(){ if(!S.hyd&&HYDV.includes(S.view)) S.view='overview'; $('#app').innerHTML = S.view==='login'?login():shell(VIEWS[S.view]()); }
 
 /* ---------- actions ---------- */
@@ -1795,7 +1805,7 @@ document.addEventListener('click',e=>{
     case 'tpl': { const x=TPL[el.dataset.k]; if(window.claude&&window.claude.use){ window.claude.use('downloads').then(dl=>{ if(dl) return dl.save({filename:x.file,data:x.text}).then(()=>toast('Template downloaded: '+x.file)); return saveBlob(x); }).catch(()=>toast('Download was not saved.')); break; } saveBlob(x); break; }
     case 'mr-check': S.mr.ran=true; S.mr.saved=null; render(); toast('Dry run done. Nothing was saved.'); break;
     case 'mr-do': { const s=byId(S.focus); S.mrImp.push({f:S.mr.file||'manual_'+s.id+'_example.csv',st:s.id,n:9,from:'2026-12-01',to:'2026-12-14',who:myName(),when:dayNow()}); S.mr.saved=s.id; render(); toast('Mock: 9 readings saved. Nothing is really stored.'); break; }
-    case 'mr-go': S.focus=id; S.dqTab='readings'; S.mr.ran=false; S.mr.saved=null; go('dq'); break;
+    case 'mr-go': S.focus=id; S.al=null; S.mr.ran=false; S.mr.saved=null; go('uploads'); break;
     case 'imp-check': S.imp.ran=true; render(); toast('Dry run done. Nothing was saved.'); break;
     case 'imp-do': { const add=impRows().filter(x=>x.out[0]==='Would add'); add.forEach(({r,s})=>{s.of.push({id:'o'+(s.of.length+1)+'-'+hex4(),state:'estimated',conf:null,rtv:(curRt(s)||{}).v||null,method:'constant',hand:true,c0:r.c0,k:0,h0:0,lo:null,hi:null,n:0,basis:'surv',sby:'(from file)',sdate:'',from:r.from,to:r.to,why:r.why,who:'Imported from file',when:dayNow()});s.of.sort((a,b)=>a.from<b.from?-1:1);S.audit.push({sid:s.id,t:stamp(),who:nameNow(),what:'Imported a correction '+sgn(r.c0)+' m as estimated',why:r.why});});
       render(); toast(add.length+' corrections imported as estimated. They are applied to the stored series once you confirm the preview.'); break; }
@@ -1890,7 +1900,7 @@ document.addEventListener('input',e=>{
   if(el.dataset.mk&&(el.type==='date'||el.tagName==='TEXTAREA'))mkForm()[el.dataset.mk]=el.value;
   if(el.dataset.alf&&S.al)S.al.f[el.dataset.alf]=el.type==='checkbox'?el.checked:el.value;
 });
-const ROUTES=['login','overview','morning','levels','ratings','admin','stations','station','models','review','dq','alerts','people'];
+const ROUTES=['login','overview','morning','levels','ratings','uploads','admin','stations','station','models','review','dq','alerts','people'];
 function go(v){S.view=v;S.excOpen=false;if(location.hash!=='#'+v)location.hash=v;render();window.scrollTo(0,0);}
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(ROUTES.includes(v)&&v!==S.view){S.view=v;render();}});
 {const v=location.hash.slice(1);if(ROUTES.includes(v))S.view=v;}

@@ -50,6 +50,8 @@ from sapphire_flow.services.scoreboard.score import (
 from sapphire_flow.types.datetime import UtcDatetime, ensure_utc
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Sequence
+
     import sqlalchemy as sa
 
     from sapphire_flow.protocols.stores import PipelineHealthStore
@@ -157,6 +159,16 @@ def _db_stores(conn: sa.Connection) -> ForecastLabStores:
     return _forecast_lab_stores(conn)
 
 
+def sap3_model_filter(
+    wanted: Sequence[str], shadow_model_ids: Collection[str]
+) -> Callable[[str], bool]:
+    """Plan 805 A5e: `--model-id` names win (shadow models included); without
+    one, shadow models are out (their stored times are start-stamped)."""
+    if wanted:
+        return frozenset(wanted).__contains__
+    return lambda model_id: model_id not in shadow_model_ids
+
+
 def _run_extract_db(args: argparse.Namespace) -> None:
     from sapphire_flow.db.engine import create_engine_from_env
     from sapphire_flow.services.forecast_lab.db_sources import fetch_eligible_stations
@@ -172,14 +184,16 @@ def _run_extract_db(args: argparse.Namespace) -> None:
         ]
         by_id = {s.id: s.code for s in stations}
         if args.source == "sap3":
-            wanted = set(args.model_id)
+            from sapphire_flow.config.deployment import load_config
+
+            keep = sap3_model_filter(args.model_id, load_config().shadow_model_ids)
             forecasts = [
                 f
                 for s in stations
                 for f in stores.forecast_store.fetch_forecasts_in_range(
                     s.id, args.start, args.end, parameter="discharge"
                 )
-                if not wanted or f.model_id in wanted
+                if keep(f.model_id)
             ]
             table = extract.sap3_forecasts_to_long(forecasts, by_id)
             table.write_parquet(args.output)

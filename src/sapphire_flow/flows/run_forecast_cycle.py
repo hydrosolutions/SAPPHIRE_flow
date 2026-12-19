@@ -1276,6 +1276,24 @@ def _record_station_dark(
     )
 
 
+def _without_shadow_models(
+    all_ensembles: dict[StationId, dict[ModelId, dict[str, ForecastEnsemble]]],
+    shadow_model_ids: frozenset[ModelId],
+) -> dict[StationId, dict[ModelId, dict[str, ForecastEnsemble]]]:
+    """Plan 805 A5e: evaluation-only models never reach the alert step, in an
+    all-shadow run or a mixed one (a station left with none is dropped, so no
+    fallback-only suppression record either)."""
+    kept = {
+        station_id: {
+            model_id: ensembles
+            for model_id, ensembles in model_ensembles.items()
+            if model_id not in shadow_model_ids
+        }
+        for station_id, model_ensembles in all_ensembles.items()
+    }
+    return {station_id: models for station_id, models in kept.items() if models}
+
+
 def _partition_alert_eligible_ensembles(
     all_ensembles: dict[StationId, dict[ModelId, dict[str, ForecastEnsemble]]],
     models: dict[ModelId, ForecastModel],
@@ -5621,7 +5639,7 @@ def run_forecast_cycle_flow(
 
         alert_eligible_ensembles, alert_suppressed = (
             _partition_alert_eligible_ensembles(
-                all_ensembles,
+                _without_shadow_models(all_ensembles, config.shadow_model_ids),
                 models,
                 pipeline_health_store,
                 checked_at=clock(),

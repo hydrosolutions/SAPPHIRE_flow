@@ -1495,3 +1495,66 @@ def test_assigned_active_artifact_without_output_has_specific_reason(
         f for f in response.json()["items"][0]["forecasts"] if f["model_id"] == model
     )
     assert entry["absence_reason"] == "no_eligible_forecast_in_lookback"
+
+
+@pytest.mark.parametrize("listed_as_shadow", [False, True])
+def test_shadow_models_are_hidden_from_the_overview_only(
+    overview_case: tuple, listed_as_shadow: bool
+) -> None:
+    """Plan 805 A5e / D5: a model in `shadow_model_ids` has no forecast row and
+    no absence row in the overview; the station forecast list still shows it."""
+    from sapphire_flow.api.deps import get_deployment_config
+    from sapphire_flow.config.deployment import DeploymentConfig
+    from sapphire_flow.types.ids import ForecastId, ModelId
+
+    conn, client, native, ordinary, network, _ = overview_case
+    conn.execute(sa.text("RESET ROLE"))
+    shadow_with_forecast = _seed_model(conn, "shadow-with-forecast")
+    shadow_without_forecast = _seed_model(conn, "shadow-without-forecast")
+    for model in (shadow_with_forecast, shadow_without_forecast):
+        _seed_artifact(conn, native.station_id, model)
+        conn.execute(
+            sa.insert(model_assignments).values(
+                station_id=native.station_id,
+                model_id=model,
+                time_step=timedelta(days=1),
+                status="active",
+            )
+        )
+    PgForecastStore(
+        conn,
+        data_use=ordinary.data_use,
+        transaction_factory=savepoint_factory(conn),
+    ).store_forecast(
+        replace(ordinary, id=ForecastId(uuid4()), model_id=shadow_with_forecast)
+    )
+    conn.execute(sa.text("SET LOCAL ROLE sapphire_api"))
+    shadow_ids: frozenset[ModelId] = (
+        frozenset({shadow_with_forecast, shadow_without_forecast})
+        if listed_as_shadow
+        else frozenset()
+    )
+    config = DeploymentConfig(max_retention_days=1000, shadow_model_ids=shadow_ids)
+    app.dependency_overrides[get_deployment_config] = lambda: config
+
+    overview = client.get(f"/api/v1/networks/{network}/overview?view=summary")
+    listing = client.get(
+        f"/api/v1/stations/{ordinary.station_id}/forecasts",
+        params={
+            "data_use": "standard",
+            "start": (ordinary.issued_at - timedelta(days=1)).isoformat(),
+            "end": (ordinary.issued_at + timedelta(days=1)).isoformat(),
+        },
+    )
+
+    assert overview.status_code == 200, overview.text
+    assert listing.status_code == 200, listing.text
+    shown = {
+        entry["model_id"]
+        for item in overview.json()["items"]
+        for entry in item["forecasts"]
+    }
+    assert ordinary.model_id in shown
+    assert (shadow_with_forecast in shown) is not listed_as_shadow
+    assert (shadow_without_forecast in shown) is not listed_as_shadow
+    assert shadow_with_forecast in {i["model_id"] for i in listing.json()["items"]}

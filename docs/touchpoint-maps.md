@@ -873,9 +873,10 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   Combined forecasts: GROUP-scoped shadow runs never reach
   `build_combined_forecasts` (Phase B stations only); two shadow STATION-scope
   models on one station under a non-PRIMARY strategy are not covered (latent,
-  for A5). Known limitation: shadow runs may still write
-  `ALERT_SUPPRESSED_FALLBACK` WARNING records (A5/A8c). An empty field leaves the
-  cycle unchanged. Tests: `tests/unit/flows/test_run_forecast_cycle_shadow.py`.
+  for A5). Alerts (A5e): `_without_shadow_models` removes shadow-listed models from
+  the ensembles before the alert partition, so an all-shadow or mixed run never
+  alert-checks a shadow ensemble and writes no `ALERT_SUPPRESSED_FALLBACK` record for
+  one. An empty field leaves the cycle unchanged. Tests: `tests/unit/flows/test_run_forecast_cycle_shadow.py`.
   Scheduling (A5a): the `forecast-cycle-shadow` deployment (see the deployment map).
 - shadow issue (Plan 805 A5b, `services/shadow_issue.py`), all-shadow runs only.
   ONE flow variable, `shadow_ledger` (`ShadowIssueLedger`; inactive, `issue=None`,
@@ -943,6 +944,11 @@ Before planning or implementation, inspect the relevant touchpoints below and in
   a gauge-issue counted twice raises). The watchdog's dead-man (A9, off unless
   `--shadow-issue-health-detail-url`) ages the newest `cycle_time` of a page.
   Changing the detail shape, subject or `cycle_time` breaks both.
+  Display readers (A5e, D5): the network overview drops `shadow_model_ids` in
+  `NetworkOverviewReader._assignments` (the header query and the absence rows both
+  start from that set); `extract sap3` without `--model-id` excludes them
+  (`sap3_model_filter`, ids from `load_config()`); the station forecast list and
+  Forecast Lab still show them.
 - GROUP dispatch: `discover_group_runs` / `run_group_forecast`, dedup via
   `group_produced_pairs`. `assemble_group_operational_inputs_outcome` retains the
   expected execution roster and typed per-member input exclusions; the legacy
@@ -3205,6 +3211,8 @@ Batched reads remain in observation, forecast and daily stores; observation trus
 composes `unit_read_predicate`. Future preparation currentness must compose at this
 same store boundary, not copy a private predicate into the API.
 
+Models in `config.shadow_model_ids` (evaluation-only, Plan 805 A5e) are filtered out of
+the assignment set in `_assignments`, so they get neither a forecast nor an absence entry.
 Preserve daily whole-summary/publication-before-value authority, scoped native
 lineage, consumer protected-delivery exclusion, all old routes and frozen evidence.
 Reviewer-only `manual_gauge_check` (map contract 3.24): `store/manual_check_store.py`
