@@ -10,13 +10,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from sapphire_flow.api.deps import get_connection
+from sapphire_flow.api.forecast_level import (
+    ForecastLevelReader,
+    LevelForecastResponse,
+    get_forecast_level_reader,
+)
 from sapphire_flow.api.model_visibility import model_tier_for_model_id
 from sapphire_flow.api.routes.tables import PAGE_SIZE, get_reflected, visible_columns
 from sapphire_flow.api.weather_evidence import read_weather_summary
 from sapphire_flow.store.forecast_period_codec import parse_forecast_period
 from sapphire_flow.store.forecast_store import PgForecastStore
 from sapphire_flow.types.datetime import ensure_utc
-from sapphire_flow.types.enums import ForecastDataUse
+from sapphire_flow.types.enums import ForecastDataUse, LevelForecastMode
 from sapphire_flow.types.forecast_lineage import ForecastInputLineage
 from sapphire_flow.types.ids import ForecastId, ModelId, StationId
 
@@ -96,6 +101,7 @@ def forecast_detail(
     forecast_id: str,
     data_use: Literal["standard", "provisional_rating"] = Query("standard"),
     conn: sa.Connection = Depends(get_connection),
+    level_reader: ForecastLevelReader = Depends(get_forecast_level_reader),
 ) -> HTMLResponse:
     from sapphire_flow.api import templates
 
@@ -142,10 +148,27 @@ def forecast_detail(
         {
             "forecast": forecast,
             "values": values,
+            "level": _level_block(conn, level_reader, forecast_id, data_use),
             "active_nav": "forecasts",
             "data_use": data_use,
         },
     )
+
+
+def _level_block(
+    conn: sa.Connection,
+    reader: ForecastLevelReader,
+    forecast_id: str,
+    data_use: Literal["standard", "provisional_rating"],
+) -> LevelForecastResponse | None:
+    """The same read-time block the API serves; None (no extra query) when off."""
+    if not isinstance(reader, ForecastLevelReader) or reader.mode is not (
+        LevelForecastMode.ON
+    ):
+        return None
+    store = PgForecastStore(conn, data_use=ForecastDataUse(data_use))
+    forecast = store.fetch_forecast(ForecastId(UUID(forecast_id)))
+    return None if forecast is None else reader.read(forecast)
 
 
 @router.get("/api/v1/forecasts/{forecast_id}/data.json")

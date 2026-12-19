@@ -40,7 +40,7 @@
   </table>
 </div>
 
-{% if values %}
+{% if level %}{% include "forecasts/_level_section.html" %}<div id="discharge-view">{% endif %}{% if values %}
 <h3>Ensemble Chart</h3>
 <div id="ensemble-chart" style="height:400px;"></div>
 
@@ -144,5 +144,5 @@ fetch("/api/v1/forecasts/{{ forecast.id }}/data.json?data_use={{ data_use }}")
 </script>
 {% else %}
 <p class="muted">No forecast values found.</p>
-{% endif %}
+{% endif %}{% if level %}</div>{% endif %}
 {% endblock %}
