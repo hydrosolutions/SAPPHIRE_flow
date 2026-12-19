@@ -1,5 +1,6 @@
 ---
-status: DRAFT
+status: READY
+ready_scope: M1 only (pure level-chain core: no database, no wiring, no grants). Independently reviewed at 81db0128c on 2026-12-19 (four review rounds). M2 onward is NOT READY: two text fixes from the last review (the confirm route cannot call the reconcile; M8 must set the flag before the reconcile) and owner questions 1-6 and 8-14 must be settled first.
 created: 2026-12-19
 parent: docs/plans/2026-12-10-level-correction-stage2.md
 related: docs/plans/2026-12-09-level-correction-alignment.md, docs/plans/2026-12-12-level-correction-time-linear.md, docs/plans/2026-12-09-local-human-sign-in.md
@@ -8,7 +9,7 @@ scope: Chain from automatic gauge level to a corrected, labelled FORECAST WATER 
 
 # Level correction: the full chain, forecast water level and thresholds
 
-Plan status: DRAFT. Implementation agents must not start. Only the orchestrator sets READY after an independent review.
+Plan status: READY for M1 only (see `ready_scope`). Implementation agents may build M1 and nothing else; M2 onward stays DRAFT until re-reviewed.
 Facts were checked on `origin/main` at `9c9db539b` (2026-12-19). The analyst report in the scratchpad was the map; every line number below was re-read.
 Note: `AGENTS.md` cites `docs/workflow.md`, which does not exist in the tree. The review rules used here are those in `AGENTS.md` and the Stage 2 plan's "protected change" convention.
 
