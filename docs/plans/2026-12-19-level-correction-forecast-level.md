@@ -47,7 +47,7 @@ CHWRR sees a water-level forecast next to the discharge forecast. With no confir
 | Direction of a record | It maps the AUTOMATIC level onto the rating-table (manual) frame: `types/level_correction.py:1-6`, `apply_level_correction` `:447`. Frame stage = raw + effective offset (0 if owner-assumed same zero, else the proof's `offset_m`): `services/rating_derived.py:178-188`. |
 | Methods | `constant`, `linear` (in stage, pivot, checked range) and `linear_time` (drift between `offset_m` and `offset_end_m`, needs an end date, no stage range): `types/level_correction.py:23,104-128`. Residual is clamped to 4 m (`:32,100`). Half-open validity `covers` `:230`. |
 | Inverse exists | `remove_level_correction` (`:470-491`): 80-step bisection, valid for every method because corrected = stage + clamped residual with slope above -1 is strictly increasing in stage. Used in one place, the peak comparison (`api/forecast_peak_comparison.py:249-275`), which subtracts the effective offset last and so returns a level on the SENSOR scale. |
-| Inverse needs the instant | For `linear_time` the residual is only defined inside the record's period and raises outside it (`:78-84`). |
+| Inverse outside a period | `apply` of a `linear_time` residual raises outside its period (`:78-84`), but `remove_level_correction` first filters by `covers` and returns its input UNCHANGED when the instant is outside (`:476-481`): silently uncorrected. Callers must check `covers`. Slope is capped at 0.2 in size (`MAX_SLOPE`). |
 | Stage range flag | `RangeFlag` WITHIN/ABOVE/BELOW comes from `range_min_m/range_max_m` (`:88-98`). Required for estimated and `linear` records (`:201-206`). `linear_time` and surveyed constants have NO range, so "above the paired range" cannot be flagged for them today. |
 | Rating forward | `RatingConverter.convert` clamps at the table ends (`services/rating_conversion.py:117-149`). The live path uses `convert_provisional_level` (`:200-226`), which extrapolates linearly along the end segment with NO distance bound, LINEAR tables only, and adds the warning `extrapolated_above/below` (`rating_derived.py:195-198`). |
 | Rating inverse | `RatingConverter.inverse` (`:151-182`): exact inside the table, BELOW/ABOVE with no level outside it, AMBIGUOUS on a discharge plateau (tied discharges). |
@@ -56,8 +56,13 @@ CHWRR sees a water-level forecast next to the discharge forecast. With no confir
 | Existing level display | `peak_water_level_comparison` on the forecast detail (`api/routes/api_forecasts.py:184,236`) converts only the remaining PEAKS, uses the curve named in the deployment config (not the table at issue), and the clock "now". It stays as it is. |
 | Thresholds | `station_thresholds`: parameter `discharge` or `water_level`, no scale column (`types/domain.py:77-84`). The existing exceedance display uses discharge thresholds only, strictly greater-than (`api/forecast_probabilities.py:76-120`). |
 | Alerts | Forecast alerts are in memory on raw model output, STANDARD cycle only, behind `enable_forecast_alerts` (`flows/run_forecast_cycle.py:5656-5675`). The provisional cycle never alerts (`:252,2864`). |
-| One record at a time | The store refuses a new record that overlaps another of the station (`store/level_correction_store.py:98-117`). So an open-ended record BLOCKS adding a newer one until someone ends it by hand. The owner rule "applies until a newer one is added" is not what the write side does today. |
-| Confirmation | `confirmed_by/confirmed_at` exist (nullable, set together, `types/level_correction.py:219`). No route sets them. The alignment plan lists second-person confirmation as a non-goal. |
+| One record at a time | The store refuses a new record that overlaps another (`store/level_correction_store.py:98-117`). A `change` route already exists: it ends the old record where the new one starts and adds the new one in ONE writer transaction under the station lock (`api/routes/api_level_correction_write.py:433-490`). Both `end` and `change` refuse a start or end in the past on purpose (`:399-403`, `:457-461`; `linear_time` excepted on `change`). So "applies until a newer one" already works through `change`; plain add on an open-ended station is refused. |
+| Confirmation | `confirmed_by/confirmed_at` exist (nullable, set together, `types/level_correction.py:219`). No route sets them. The alignment plan lists second-person confirmation as a non-goal. `requested_by`, `confirmed_by`, `ended_by` hold DISPLAY NAMES (`_person` returns `user.display_name`, `api_level_correction_write.py:134-138`), not user ids; display names are not unique and no author id is stored on the record. The 0112 UPDATE guard refuses every update that is not "end an open record" (`alembic/versions/0112...:47-53`) and hard-codes tenant `chwrr` (`:65-70`). |
+| Forward conversion differs per site | `rating_derived.py:195` extrapolates (`convert_provisional_level`, LINEAR only); `provisional_discharge.py:141-145` uses `RatingConverter.convert` and REJECTS an out-of-range level ("level is outside curve range"); `station_rating.py:183` uses `convert`, clamps and counts below/above. With a correction, an expired or not-yet-valid table becomes a rejected sample (`RatingGapError`) instead of today's warning. |
+| Nepal curve choice | The provisional (Nepal) cycle binds no curve (`run_forecast_cycle.py:556`); the derive path uses the curve bound by the reference proof (`provisional_discharge.py:121-128`, `rating_derived.py`), which need not equal the curve valid at issue. |
+| Two detail paths | Standard `ForecastDetail` and `ProvisionalForecastDetail` (`api/schemas.py:381`, `api/routes/api_forecasts.py:208-211`, the latter behind `require_provisional_role`). |
+| Table browser | Every app table not in `_PROTECTED_INPUT_TABLES` is auto-listed (`api/routes/tables.py:30`). |
+| Frozen thresholds | Thresholds are frozen into forecast evidence at issue (`_bind_rating_curve` / `with_thresholds`, `run_forecast_cycle.py:539-551`). |
 | Pairing | `level_corrections.rating_curve_id` records the table active when the record was added (server-set, migration 0113); only displayed. Apply never compares it. |
 | Migrations | Latest is `0114`. |
 
@@ -65,10 +70,10 @@ CHWRR sees a water-level forecast next to the discharge forecast. With no confir
 
 1. The live extrapolation is described as "bounded" in the project notes (above the table top by 1.0 m, below 0.5 x bottom discharge). It is NOT bounded in code: `convert_provisional_level` has no limit, and no bound constant exists anywhere in `src/`. This plan puts the bound on the NEW inverse only (golden test forbids changing the forward numbers) and lists the forward path as a finding.
 2. The analysis said the peak path uses "the curve bound at issue". It uses the curve named in deployment config and "now" for validity. Not the table at issue.
-3. The analysis said `apply_level_correction` "raises if two cover an instant" is a resolver gap. In practice the write side never lets two overlap; the real gap is the reverse: an open-ended record prevents adding a newer one.
+3. The analysis said `apply_level_correction` "raises if two cover an instant" is a resolver gap. The write side never lets two overlap, and a `change` route already ends the old record and adds the new one. (Draft 1 of this plan wrongly said nothing did; the independent review caught it.) The real subtlety is that only CONFIRMED records apply (see M2).
 4. The analysis asked for "which direction" as an open question; the owner has since decided (sensor scale), and the existing inverse already does that.
 5. Not in the analysis: "above the paired range" cannot be flagged for time-linear or surveyed records (no stage range stored).
-6. `docs/workflow.md` is referenced by `AGENTS.md` but is missing.
+6. The review also found, and this revision folds in: names not ids for the confirm rule; the 0112 guard; inconsistent context-row rules; curve actually used on the Nepal path; per-site forward conversion; daily-mean labelling; extrapolation spec gaps; reader hardening. `docs/workflow.md` is referenced by `AGENTS.md` but is missing.
 7. Line numbers marked `~` in the report were re-read; the alert block is `run_forecast_cycle.py:5656-5675` (the report had the right numbers), the rating bind is `:539-572`.
 
 ## Reconciliation with the Stage 2 plan
@@ -76,7 +81,7 @@ CHWRR sees a water-level forecast next to the discharge forecast. With no confir
 | Stage 2 milestone | This plan |
 |---|---|
 | M6a (evidence, guards, seam) | Merged. Unchanged. This plan relies on it. |
-| M6b (apply in live paths behind activation, worker reader) | NARROWED and REPLACED by M4 below (worker reader, activation gate, wiring, table-mismatch warning), plus M2 (confirm) which M6b assumed. The "route the frozen record into the peak inverse" item is replaced by the new read-time chain (M5); the old peak comparison is left as is. |
+| M6b (apply in live paths behind activation, worker reader) | NARROWED and REPLACED by M3 below (worker reader, activation gate, wiring, table-mismatch warning) and M4 (level context row), plus M2 (confirm, user ids) which M6b assumed. The "route the frozen record into the peak inverse" item is replaced by the new read-time chain (M5); the old peak comparison is left as is. |
 | M6c (training source) | SHELVED. Training stays on the manual/CHWRR discharge. |
 | M6d (recompute, archive key) | SHELVED. See "What would reopen M6c and M6d". |
 | M2-write, M2c, M2d | Merged, unchanged. M2 below adds one confirm route and one rule to the same write side. |
@@ -95,130 +100,126 @@ Owner answer 5 in the Stage 2 plan ("every drift needs an end date") stays: a `l
 | Reproducible | Yes, by storing | Yes, by freezing the inputs; same pure function |
 | Risk to existing forecasts | Higher: new rows next to model output | Lower: additive row, nothing existing changes |
 
-Recommendation: B. Only quantiles are shown, so only quantiles need converting; members are not converted. The frozen context lives in ONE new table `forecast_level_context` (forecast id primary key), written by the worker in the same transaction as the forecast, read by the API. It is a new table, not a new column in the forecast evidence, so evidence fingerprints and the evidence backup job are untouched. No row (older forecasts, cycle off) means "no level context": the level is derived uncorrected from today's table if one exists and labelled so, or not shown.
+Recommendation: B. Only quantiles are shown, so only quantiles need converting; members are not converted. The frozen context lives in ONE new table `forecast_level_context` (forecast id primary key), written by the worker in the same transaction as the forecast, read by the API. It is a new table, not a new column in the forecast evidence, so evidence fingerprints and the evidence backup job are untouched. No row (forecasts issued before this feature) means no level block; see D5.
 
-### D2. Which correction, which table
+### D2. Which correction, which table (what the forecast display and the context row record)
 
-- Correction: the CONFIRMED record that covers the issue instant (open-ended records cover everything after their start until ended). Held for the whole forecast, evaluated at the issue instant for every lead time (so a `linear_time` record uses its value at issue, and no lead time falls outside its period). If none: uncorrected.
-- Table: the table in force at issue (`fetch_curve_at(station, issue)`). Label: table id, version, valid dates. Never switches mid-forecast.
-- Step 1 for the model INPUT (derived discharge from past sensor readings) uses the record covering each reading's own time, as the existing seam already does. Only the forecast-length display uses the issue-time record.
+- Correction: the CONFIRMED record that covers the issue instant (an open-ended record covers everything from its start until a `change` ends it). Held for the whole forecast and evaluated at the issue instant for every lead time (so a `linear_time` record uses its value at issue). Because `remove_level_correction` silently returns its input outside a record's period, every caller checks `covers` first. If none: uncorrected.
+- Table: the table the cycle ACTUALLY USED for that forecast's inputs, recorded by id. On the standard path that is the curve bound at issue; on the Nepal provisional path (no curve bound, `run_forecast_cycle.py:556`) it is the reference-bound curve the derive path uses. `fetch_curve_at(issue)` is used only as a fallback labelled `table_not_the_one_used`. Label: table id, version, valid dates.
+- Step 1 for the model INPUT (past sensor readings) uses the record covering each reading's own time, as the seam already does.
+- For a station with the switch on, an expired or not-yet-valid table makes a corrected reading a rejected sample (`RatingGapError`, as M6a built it) instead of today's warning. Stated here so nobody is surprised.
 
 ### D3. Is the threshold comparison equivalent to converting back?
 
-Recommended method: convert each station's sensor-scale threshold FORWARD once per forecast (add effective offset, apply the issue-time correction, rate with the issue-time table) giving a discharge-equivalent threshold, then compare the stored discharge ensemble with it. Level forecasts are for display only.
+Recommended method: convert each station's sensor-scale threshold FORWARD once per forecast (add effective offset, apply the issue-time correction, rate with the table of D2) giving a discharge-equivalent threshold, then compare the stored discharge ensemble with it. The forward function used is the PROVISIONAL one (`convert_provisional_level`, the one that feeds the model inputs on the Nepal path), with its extrapolation labelled; the clamping and rejecting variants in `provisional_discharge.py` and `station_rating.py` are not used for display. Level forecasts are for display only.
 
-Equivalence: let g be "frame stage to corrected stage at the issue instant". g is strictly increasing for every method (slope above -1, clamped residual), and is the same for every lead because D2 fixes the instant. The level route says the sensor level exceeds threshold T when rating-inverse(Q) is above g(T + offset). The forward route says Q is above rating(g(T + offset)). These are the same statement wherever the rating is strictly increasing, for constant, stage-linear and time-linear records alike. Quantiles carry through the inverse unchanged because every step is monotone, so a level quantile is the level of the discharge quantile.
+Equivalence: let g be "frame stage to corrected stage at the issue instant". g is strictly increasing for every method (slope in [-0.2, 0.2], clamped residual) and is the same for every lead (D2). The level route says the sensor level exceeds T when rating-inverse(Q) is above g(T + offset). The forward route says Q is above rating(g(T + offset)). Identical wherever the rating is strictly increasing, for constant, stage-linear and time-linear records. The reviewer checked this numerically with the real functions (10 cases, 0 mismatches; round-trip error about 1e-15 m). Quantiles carry through because every step is monotone.
 
-Where they DIFFER (and the plan states the choice for each):
-- Discharge plateau in the table (tied discharges): the inverse is ambiguous; the forward route is not. The forward route wins.
-- Outside the table: the inverse is limited by the extrapolation limit, the forward route extends the end segment without limit today. Beyond the limit the level is not shown; the discharge comparison still is, labelled extrapolated.
-- Equality: the existing display uses strictly greater-than; kept.
-- Float noise below 1e-12 m around a stage-linear pivot (known M6a follow-up (a)): ignored for display.
-Both the level threshold (converted) and the stored discharge threshold are kept; when they disagree about exceedance the display says so.
+Where they DIFFER: discharge plateaus (inverse ambiguous, forward route wins); outside the table (inverse limited by D4, forward unlimited and labelled); the strict greater-than convention (kept); sub-1e-12 m noise at a stage-linear pivot (ignored). Which governs when the stored discharge threshold and the converted level threshold disagree: the display shows both and flags the disagreement; neither is declared authoritative (Open question 9).
+
+Daily means: the models forecast DAILY discharge. The inverse of a daily mean discharge is "the level equivalent of the daily mean discharge", not the daily mean level, and sensor thresholds are instantaneous, so the display understates peaks. Every level value and the dashboard carry that label.
 
 ### D4. Extrapolation rule for the new inverse (stated bound)
 
-Above the table top: extend the top segment (linear, as the forward path), shown only up to top stage + 1.0 m. Below: down to 0.5 x the bottom discharge. Both limits are constants in one place, with the label "EXTRAPOLATED" and the amount over the table top. Beyond them: no level; discharge shown with "beyond extrapolation limit". Reason (owner note 2026-09-20): validated at +0.1 m (about 0%) and +1.0 m (about 4% under); worse beyond; true uncertainty 25% to a factor of two. Bound only the new inverse; do not change the forward path.
+All bounds are in the RATING-FRAME (corrected) stage, before the correction is removed and the offset subtracted, because that is the axis of the table.
+- Above: only if the top segment is rising (q1 > q0). Extend it linearly, shown up to top stage + 1.0 m. A plateau on the top segment, or any non-rising end segment, gives `beyond_limit` (no division by zero).
+- Below: only if the bottom segment is rising and the bottom discharge is greater than 0; shown down to 0.5 x bottom discharge. Bottom discharge 0 gives `beyond_limit` below the table (the limit would be 0).
+- LOG_LINEAR tables: no extrapolation, status `beyond_limit` outside the table (the forward provisional path also refuses them).
+- Beyond the limit: no level; discharge shown, labelled. Constants live in one place. Reason (owner note 2026-09-20): validated near 0% at +0.1 m, about 4% under at +1.0 m, worse beyond; true uncertainty 25% to a factor of two. Bound the new inverse only; the forward path is unchanged.
 
-### D5. Per-station activation
+### D5. Per-station activation and the context row
 
-`level_correction_active` (existing, default false) gates everything, per station: the worker reader returns a record only for stations with it true, and the API level context uses the same flag recorded at issue. `discharge_source` is NOT used; it stays `manual_converted` (training source) and only the shelved M6c would ever set `corrected_automatic`. Setting the flag is a lead action (CLI with dry run, audit; see M8), and it is refused unless a confirmed record exists and the station has a table and a reference.
+`level_correction_active` (existing, default false) gates the correction: the worker reader returns a record only for stations with it true, and the flag is recorded in the context row. `discharge_source` is NOT used; it stays `manual_converted` (training source), and only the shelved M6c would ever set `corrected_automatic`. Setting the flag is a lead action (M8).
+
+ONE rule for the context row: the cycle writes a `forecast_level_context` row for EVERY forecast of a station that has a rating table or reference (switch on or off), recording the switch state, the correction (or none), the table actually used, and the status. A forecast with no row (issued before this feature) shows NO level block ("level context not recorded"); the read path never substitutes today's table for an old forecast. The row holds a foreign key to the table with ON DELETE RESTRICT (as `fk_level_corrections_rating_curve`), so the table cannot vanish under a stored forecast.
 
 ### D6. Who may confirm (one configurable line)
 
-Deployment setting `level_correction.confirm_rule` with values `other_correct_holder` (default recommendation) or `any_correct_holder`. Confirm needs the existing Correct-data capability; `other_correct_holder` also refuses the person who saved it. Changing the answer is a config change, not a migration.
+Deployment setting `level_correction.confirm_rule`: `other_correct_holder` (default recommendation) or `any_correct_holder`. The rule is enforced by comparing USER IDS, so M2 adds `requested_by_user_id`, `confirmed_by_user_id` (and `ended_by_user_id`) columns next to the display names. Confirm needs the Correct-data capability. Whether an administrator may confirm, and whether an already-ended record may be confirmed, are owner questions; default in the code is no to both.
 
 ## Milestones (small PRs, in order)
 
-Risk key: HIGH = touches SECURITY DEFINER functions, grants, migrations, the forecast cycle, or evidence fingerprints. HIGH needs independent Claude AND Codex patch reviews (Stage 2 protected-change convention) and owner PR approval. Others need one independent reviewer with relevant expertise. All PRs bump the patch version and update the affected docs (security standard for grants, operations notes for the new labels).
+Risk key: HIGH = touches SECURITY DEFINER functions, grants, migrations, the forecast cycle, or evidence fingerprints. Each PR gets one independent reviewer with the relevant expertise; HIGH reviewers must know Postgres roles and grants. The owner approves every PR. Each PR bumps the patch version and updates affected docs (security standard for grants).
 
 ### M1. Pure core, no wiring (size M, risk medium)
 
-New module `services/level_chain.py` (pure, no I/O, clock injected):
-- `correction_in_force(records, at)`: confirmed records only, covers `at`; one or none.
-- `forecast_level(discharge, curve, correction, effective_offset_m, at, limits)` returning level on the sensor scale, status (`in_range`, `extrapolated_above`, `extrapolated_below`, `beyond_limit`, `ambiguous`, `uncorrected`), amount above the table top, and `above_paired_range`.
-- `threshold_to_discharge(threshold_level, curve, correction, effective_offset_m, at)` (forward route of D3).
-- Inverse for every method: `remove_level_correction` already does the work; M1 adds tests only, and fixes a bug if the tests find one.
+New `services/level_chain.py` (frozen dataclasses, no I/O, clock injected): `correction_in_force(records, at)` (confirmed only, checks `covers`); `forecast_level(...)` returning the sensor-scale level, a `LevelStatus` Enum (`in_range`, `extrapolated_above`, `extrapolated_below`, `beyond_limit`, `ambiguous_plateau`, `uncorrected`), metres above the table top, and `above_paired_range`; `threshold_to_discharge(...)` (forward route, D3); the D4 spec.
+Tests (`tests/unit/test_level_chain.py`): round trip for constant, stage-linear (slopes +0.2 and -0.2, big offsets into the 4 m clamp, inside and outside the checked range) and time-linear (start, middle, end, and just after the end, which must be reported as uncorrected, never silently identity); hypothesis tests of strict monotonicity of g; forward-versus-level threshold equivalence with plateaus asserted as the documented exception; D4 cases (exactly top + 1.0 m, rising and plateau top segment, bottom discharge 0, LOG_LINEAR); unconfirmed record ignored.
+Exit gates: unit tests, ruff, pyright.
 
-Files: new module and tests (`tests/unit/test_level_chain.py`). No existing file changes.
-Tests: round trip `forecast_level(rate(correct(x))) = x` to 1e-9 m for constant, stage-linear (inside and outside the checked range, at the clamp, negative slope above -1) and time-linear (start, middle, end); property tests (hypothesis) of strict monotonicity of g; forward-vs-level threshold equivalence on random records and tables (exceedance identical except on plateaus, which are asserted as the documented exception); extrapolation limits at exactly top+1.0 m and 0.5 x bottom; ambiguous plateau; `above_paired_range` for stage methods; unconfirmed record is ignored; no record gives `uncorrected`.
-Exit gates: unit tests, ruff, pyright; reviewer reads the D3 argument against the code.
+### M2. Confirm step, user ids and paired range, one migration (size M, risk HIGH: migration, protected table, grants)
 
-### M2. Confirm step and "until a newer one" rule (size M, risk HIGH: migration, grant, protected table)
+One migration (next after 0114) so the protected table is touched once:
+- Columns `requested_by_user_id`, `confirmed_by_user_id`, `ended_by_user_id` (nullable for old rows) and `paired_max_stage_m` (nullable; for `constant`/`linear` estimated records it is read as `range_max_m`; for `linear_time` and surveyed records it is optional, absent shows "paired range unknown"; NOT added to frozen evidence, so the SECURITY DEFINER validator is untouched).
+- REWRITE the 0112 guard function and its triggers. Today they refuse every update except "end an open record" and hard-code tenant `chwrr`. New text: the writer may also set `confirmed_by`, `confirmed_at`, `confirmed_by_user_id` once, from null, on a record of the station, and nothing else; the tenant check keeps its current meaning. Grants and the role re-narrowing in `docker/bootstrap-roles.sql` follow. Downgrade restores the old function.
+- Route `POST .../records/{record_id}/confirm`, same sign-in and writer-login gates and audit as `end`/`change`; the D6 rule on user ids; a confirmed record cannot be edited (it can be ended and replaced).
+- Succession rule (finding 1): a newer record does NOT switch the confirmed one off. The existing `change` route is reused as it is (it ends the old record where the new one starts, in one transaction). Because only confirmed records apply, a draft successor must not end a confirmed predecessor. Rule: `change` is split into "add draft" (predecessor stays in force, the two intervals are allowed to touch only at confirm) and the end of the predecessor happens inside the CONFIRM transaction of the successor. The not-in-the-past rule on starts and ends (`:399-403`, `:457-461`) is kept. Backdating is NOT a side effect; it is Open question 7.
+Tests: author cannot confirm under `other_correct_holder` (compared by id, same display name does not matter); `any_correct_holder` allows; no Correct-data gives 403; double confirm refused; ended record refused (default); draft successor leaves the confirmed predecessor in force; confirming the successor ends the predecessor atomically and the intervals do not overlap; migration up/down on a dump copy including the rewritten guard; grant allowlist test; existing correction tests unchanged.
+Exit gates: full suite, integration tests with the PostGIS container, role/grant test, one independent HIGH review.
 
-- Migration (next number after 0114): the correction-writer role may update `confirmed_by`/`confirmed_at` (today it may only set the end columns); `docker/bootstrap-roles.sql` re-narrows after restore; guard trigger admits only that column pair, only from null, only if the rule in D6 holds is enforced in the route (database refuses overwriting or un-confirming).
-- Route `POST /api/v1/stations/{id}/level-corrections/{record_id}/confirm`, same sign-in and writer-login gates as add/end, audited like them; the rule from D6.
-- Adding a record auto-ends an open-ended predecessor at the new record's `valid_from` in the same transaction (audited; `ended_by` = the adding person, reason "superseded by <id>"). A new record starting at or before the predecessor's start is refused as today. Already-captured derived rows are not rewritten (recompute is shelved), so a backdated record affects only observations not yet captured.
-- Reads: list and detail show confirmed state and who.
-Tests: confirm by author refused under `other_correct_holder`, allowed under `any_correct_holder`; a caller without Correct-data gets 403; double confirm refused; writes off gives 404; adding a record ends the open predecessor and the intervals do not overlap; migration up and down on a dump copy; grant allowlist test updated; existing level-correction tests unchanged.
-Exit gates: full suite, integration tests with the PostGIS container, role/grant test, both patch reviews.
-
-### M3. Paired range for every method (size S, risk HIGH: migration on a protected table)
-
-Nullable `paired_max_stage_m` on `level_corrections`. For `constant`/`linear` estimated records it is read as `range_max_m` (no new input). For `linear_time` and surveyed records the writer may enter it (optional); absent means "range not recorded" and the result says "paired range unknown" (never "within range"). Write route, preview and detail show it. NOT added to the frozen evidence record (that would change the 11/12-field validator `level_correction_validate` and so a SECURITY DEFINER function); the API reads it from the table as of issue.
-Tests: stored and shown; absent yields "unknown"; migration up/down; evidence and fingerprints byte-identical for existing records.
-Exit gates as M2. May run in parallel with M2 if the two migrations are numbered at merge.
-
-### M4. Worker reader, activation gate, wiring (size L, risk HIGH: grants, forecast cycle, derived-discharge fingerprints)
+### M3. Worker reader, activation gate, wiring (size L, risk HIGH: grants, SECURITY DEFINER, forecast-cycle inputs, derived-discharge fingerprints)
 
 Narrowed M6b.
-- Narrow reader: a SECURITY DEFINER function (preferred over a table grant, so reasons and names never reach the worker) returning only the numeric fields of the CONFIRMED record covering an instant for a station whose `level_correction_active` is true. EXECUTE to the worker only; entry in the restricted-reader allowlist test naming the one module that calls it; `search_path` fixed; re-narrowed by `bootstrap-roles.sql`.
-- Wire the record into the derive sites (`rating_derived.py`, `provisional_discharge.py` and its protected writer, `station_rating.py`) at the call sites that today pass nothing. The seam already freezes the record into evidence.
-- Table-mismatch warning: when the record's `rating_curve_id` differs from the table used for the reading, add the warning `correction_worked_out_against_other_table` to the sample warnings and the API label. It warns; it never blocks.
-- Cycle writes `forecast_level_context` (new migration: table, worker INSERT only, api SELECT only) with correction, table, offset, paired top, limits. Rows exist for every operational forecast of an active station, with status `uncorrected` where there is none.
-- Verification (extra check 1): a test that the daily input equals the mean of per-reading discharges, with an explicit non-linear table, and differs from rating(mean level). Result of the check on main: the code rates each reading and then averages, which is the right order; no fix needed. If the test ever fails, the daily aggregation is changed (small) in this PR.
-Tests: GOLDEN: with no confirmed record (and with the flag off), derived rows, fingerprints, forecast discharge and evidence are byte-identical to before at every classified conversion site (the Stage 2 classifier test stays green); with a confirmed record each site equals apply-then-rate; unconfirmed record ignored; worker can call only the reader; inactive station ignored; mismatch warning; the extra `forecast_level_context` row does not change any existing table.
-Exit gates: full suite, golden, grant tests, migration up/down on a dump copy, both patch reviews; M6a follow-up (c) (lock the curve during the check) decided here.
+- Reader: `level_correction_in_force(station, from, to)` as a SECURITY DEFINER SQL function: owned by the migration role; `SET search_path = pg_catalog, pg_temp`; body schema-qualified; `REVOKE ALL ... FROM PUBLIC`, then `GRANT EXECUTE ... TO sapphire_worker` only; the same block repeated in `bootstrap-roles.sql` (as for `level_correction_apply`). `confirmed` and `level_correction_active` are WHERE clauses INSIDE the function, so the worker cannot read drafts or inactive stations. It returns numeric fields only (no reasons, no names). It is range-based (one call per station and window, not per reading). Existing helpers are SECURITY INVOKER and are no precedent, so this one gets its own tests and a new restricted-reader allowlist entry (the current allowlist test does not cover `level_corrections`). State in the PR: the capture guard validates evidence SHAPE only, it does not decide whether a record may apply.
+- Wire the record into the three derive sites at the call sites that pass nothing today. Table-edge golden cases per site (extrapolate, reject, clamp-and-count) because the three differ.
+- Mismatch warning `correction_worked_out_against_other_table` (warn, never block).
+- Test (extra check 1): the daily input equals the mean of per-reading rated discharges with an explicit non-linear table and differs from rating(mean level). Result on main: rate-then-average, correct; no fix needed.
+Tests: GOLDEN over the whole cycle: with no confirmed record, or the switch off, derived rows, fingerprints, forecast discharge and evidence are byte-identical at every classified conversion site (the Stage 2 classifier test stays green); with a confirmed record each site equals apply-then-rate; unconfirmed ignored; inactive station ignored; worker can call only the reader.
+Exit gates: full suite, golden, grant tests, one HIGH review; the M6a follow-up (c) (curve lock) decided here.
 
-### M5. Level forecast at read time (size M, risk medium: API only, no migration)
+### M4. Level context row written by the cycle (size M, risk HIGH: migration, forecast cycle)
 
-New response block `level_forecast` on the forecast detail: per valid time and quantile, the sensor-scale level, status, and labels: `uncorrected`, `above_paired_range`, `extrapolated` (with metres above the table top), `beyond_extrapolation_limit`, `ambiguous_plateau`, plus `correction_id`, `rating_table_id`, `rating_table_version`, `rating_table_valid_from/to`, `correction_held_from_issue_time`, and a one-line "not for warning decisions". Computed from the stored discharge quantiles and the frozen context, never from "now". Without a context row: uncorrected level from the table at issue if any, else the block is `unavailable` with the reason. Old `peak_water_level_comparison` is untouched.
-Tests: golden (no confirmed correction gives the same discharge and the old fields byte-identical; block present and labelled `uncorrected`); reproducibility (the same forecast read before and after the correction is ended or a newer table appears gives the same level); each label; extrapolated above top and beyond limit; non-constant methods end to end.
-Exit gates: API contract file regenerated and committed, full suite, one independent review.
+New table `forecast_level_context` (D5): worker INSERT, api SELECT, FK to the table used (RESTRICT), switch state, frozen correction, table id and version, effective offset, paired top, limits, `LevelStatus`, and a `mixed_correction_window` flag. Written in the same transaction as the forecast; additive, nothing existing changes. The table is added to the table-browser decision (`tables.py`) and checked against the backup exclude list FK closure (`config/backup.py`).
+Tests: row exists for on and off stations; golden (everything else byte-identical, including evidence fingerprints); FK refuses deleting a used table; both cycle paths (standard and provisional) write it.
+Exit gates: full suite, migration up/down, one HIGH review.
+
+### M5. Level forecast at read time (size M, risk medium: API only)
+
+Block `level_forecast` on BOTH forecast detail responses: standard `ForecastDetail` and `ProvisionalForecastDetail`. Who sees it: the same principals that see the discharge of that response (the provisional one stays behind `require_provisional_role`); Open question 8 asks whether CHWRR users need more. Per valid time and quantile: sensor-scale level, `LevelStatus`, labels `uncorrected`, `above_paired_range`, `extrapolated` with metres over the table top, `beyond_limit`, `ambiguous_plateau`, `daily_mean_equivalent`, plus `correction_id`, `rating_table_id`, `rating_table_version`, validity dates, `correction_held_from_issue_time`, "not for warning decisions". Computed from stored discharge quantiles and the context row only; no row means "level context not recorded". `peak_water_level_comparison` untouched.
+Tests: golden (old fields byte-identical); reproducibility (same level after the correction is ended or a new table appears); each label; both responses and the role gate; non-constant methods end to end.
+Exit gates: contract file regenerated, full suite, one independent review.
 
 ### M6. Threshold comparison, display only (size S, risk medium)
 
-Add to the forecast detail: for each station threshold, the threshold on both scales (sensor level, discharge-equivalent via D3), the discharge exceedance probability as today, the level-route exceedance for the displayed quantiles, and a `thresholds_disagree` flag when the stored discharge threshold and the converted level threshold differ in exceedance. Always carries "not for warning decisions". Alerts code, `enable_forecast_alerts` and the observation alert checker are not touched. Observed levels stay raw sensor level.
-Tests: golden (existing exceedance output unchanged); conversion equals M1; disagreement flag; no threshold gives nothing; alert checker tests untouched and green.
+Uses the thresholds FROZEN in forecast evidence at issue, not read-time thresholds (an edited threshold must not change an old forecast's display). Shows each threshold on both scales, the existing discharge exceedance, the level-route exceedance for displayed quantiles, `thresholds_disagree`, and "not for warning decisions". Alert code, `enable_forecast_alerts` and the observation checker are not touched; observed levels stay raw sensor level.
+Tests: golden (existing exceedance unchanged); conversion equals M1; disagreement flag; frozen thresholds used.
 Exit gates: full suite, one independent review.
 
 ### M7. Dashboard (size M, risk low)
 
-Forecast view shows discharge and level together. Labels as badges: `UNCORRECTED` (grey), `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner over the affected level points, dotted line style, also in the table view), `BEYOND LIMIT` (level omitted, text says why), table version and correction id in the caption. Thresholds drawn on the sensor scale with the "not for warning decisions" note. Uses the M5/M6 fields only.
-Tests: template tests for each label; extrapolated is visible in text and not by colour alone; screenshot check on a fixture.
-Exit gates: UI tests, one independent review (hydrologist reads the labels).
+Both forecast views show discharge and level. Badges: `UNCORRECTED` (grey), `ABOVE PAIRED RANGE` (amber), `EXTRAPOLATED +0.4 m above table top` (large red banner, dotted line, text in the table too, not colour alone), `BEYOND LIMIT` (level omitted, says why), `LEVEL EQUIVALENT OF DAILY MEAN DISCHARGE`, table version and correction id in the caption, thresholds on the sensor scale with "not for warning decisions".
+Tests: template tests per label; fixture screenshot. Exit gates: UI tests, one review (a hydrologist reads the labels).
 
 ### M8. Activation, rollout, rollback (size S, risk HIGH: sets the flag that changes forecasts)
 
-CLI `activate-level-correction` (dry run default, `--apply`, audit, tenant check) sets `level_correction_active`; refuses unless a confirmed record exists, the table and reference resolve, and the 1 m caution has been seen; `--deactivate` restores today's behaviour exactly. Runbook page for the hydrologist: how to check the preview, confirm, activate, deactivate.
-Tests: refused without confirmed record; deactivate then derived output equals golden.
-Exit gates: full suite; rehearsal on the staging host with one station before any other.
+CLI `activate-level-correction` (dry run default, `--apply`, audit, tenant check) sets `level_correction_active`; refuses unless a confirmed record exists and the table and reference resolve, and the 1 m caution was shown; `--deactivate` restores today's behaviour. Runbook for the hydrologist.
+Tests: refused without a confirmed record; deactivate restores golden output. Exit gates: full suite; rehearsal on staging with one station.
 
 ## Rollout order and rollback
 
-1. M1 (nothing visible). 2. M2, M3 (confirm and range stored; no effect on forecasts). 3. M4 deployed with every station off: outputs identical, new context rows written as `uncorrected`. 4. M5, M6, M7: levels appear, uncorrected, labelled. 5. M8: one station on staging, a hydrologist confirms one record and activates; compare the next two cycles against the previous ones. 6. Further stations one at a time.
+1. M1. 2. M2 (confirm and ids; no effect on forecasts). 3. M3 with every station off: outputs identical. 4. M4: context rows written (switch state off, status `uncorrected`). 5. M5, M6, M7: levels appear, uncorrected, labelled. 6. M8: one station on staging, a hydrologist confirms one record and activates; compare the next two cycles with the previous ones. 7. Further stations one at a time.
 
-Rollback: per station, deactivate (M8); inputs return to today's numbers from the next reconcile. Already-stored derived rows keep their frozen values (they carry the record id). Whole feature: leave all flags false; the context table and new fields are additive and can stay. A migration downgrade is available for M2/M3/M4 but is not needed for rollback.
+Rollback: deactivate per station (inputs return to today's numbers from the next reconcile; stored derived rows keep their frozen values and record ids). Whole feature: leave every switch false; the new table and fields are additive and can stay.
 
-Transition caution (a real effect, not a guess): derived discharge is stored per reading when captured. Turning a station on changes only readings captured afterwards, so the model's look-back window will mix uncorrected old days and corrected new days for the first days. The offset is centimetres, so the step is small, but it exists. MVP choice: accept and label (`mixed_correction_window` warning in the context row) rather than build the shelved recompute. See Open question 3.
+Transition caution: derived discharge is stored per reading when captured, so switching a station on changes only readings captured afterwards; the model's look-back window mixes uncorrected old and corrected new days for the first days. The offset is centimetres, so the step is small. MVP choice: accept and label (`mixed_correction_window`) rather than build the shelved recompute (Open question 3).
 
 ## What stays out (non-goals)
 
 - Alerting from forecasts, any change to alert code or `enable_forecast_alerts`, observation alerts (they stay on the raw sensor level, which already is the threshold scale).
 - M6c (training source) and M6d (recompute, archive key): SHELVED.
 - Second-person confirmation workflows beyond the one configurable rule.
-- Putting level rows into the forecast tables, forecast QC of levels, converting individual ensemble members.
+- Putting level rows into the forecast tables, forecast QC of levels, converting individual ensemble members, sub-daily levels.
 - Changing the forward (level to discharge) extrapolation: it stays unbounded as today and is reported as a finding.
 - Per-lead-time correction changes inside one forecast.
 
 ### What would reopen M6c and M6d
 
-M6c (train on corrected automatic discharge) and M6d (recompute history when a correction changes) reopen only if (a) CHWRR cannot supply manual discharge for a station (so the only training series is the calculated one), or (b) the measured gap between the corrected live input and the manual series stays larger than the model's own error for a full season, or (c) the owner wants forecasts to be consistent with a corrected archive. Until then the aim is only that the corrected live input approaches what the models were trained on. M2 and M4 do not close that door (records, ids and evidence are kept).
+M6c (train on corrected automatic discharge) and M6d (recompute history when a correction changes) reopen only if (a) CHWRR cannot supply manual discharge for a station (so the only training series is the calculated one), or (b) the measured gap between the corrected live input and the manual series stays larger than the model's own error for a full season, or (c) the owner wants forecasts to be consistent with a corrected archive. Until then the aim is only that the corrected live input approaches what the models were trained on. M2 and M3 do not close that door (records, ids and evidence are kept).
 
 ## Risks
 
 1. Silent shift of every input discharge when a station is switched on (HIGH). Mitigated by: per-station switch, confirm step, preview, golden test, mixed-window label, one-station rehearsal.
-2. Grants and SECURITY DEFINER changes (M2, M3, M4). Mitigated by: a reader that returns numbers only, allowlist test, both reviews, bootstrap re-narrowing.
+2. Grants, a rewritten SECURITY DEFINER-adjacent guard and a new definer reader (M2, M3, M4). Mitigated by: a reader that returns numbers only, allowlist test, both reviews, bootstrap re-narrowing.
 3. A wrong large offset shifts discharge strongly. The 1 m caution and 4 m limit exist; confirm adds a second pair of eyes.
 4. Extrapolated flood levels look authoritative. Mitigated by: limit, banner, no level beyond it, "not for warning decisions".
 5. Training and live input stay slightly different (training is manual, input is corrected automatic). Intended; measured, not hidden.
@@ -226,13 +227,22 @@ M6c (train on corrected automatic discharge) and M6d (recompute history when a c
 7. Rating table changes after a correction was worked out: warned, not blocked.
 8. Missing `docs/workflow.md` means the review rules in this plan are quoted from `AGENTS.md`.
 
+## Decisions already made by the owner and CHWRR (2026-12-19, not reopened)
+
+Thresholds are on the automatic sensor scale; offsets are per station; CHWRR wants non-constant offsets and water-level forecasts shown next to discharge; a correction with no end date applies until a newer one; the forecast uses the correction and the rating table in force at issue, for its whole length; only confirmed corrections apply; above the table the level is shown with a very prominent EXTRAPOLATED label; alerts are off and forecasts are not used for alerting; observed levels stay on the raw sensor scale; training stays on the manual/CHWRR discharge.
+
 ## Open questions for the owner
 
-1. Who confirms a correction? Recommendation: a lead hydrologist other than the person who saved it. The system has no "lead" role today, only the Correct-data capability, so the first version enforces "another person with Correct data" and one setting can relax it to "anyone with Correct data" if the team is too small. A true lead role can be added later.
-2. After a time-linear correction reaches its end date and no newer one exists, should the last value be held, or should the forecast show "uncorrected, correction expired"? Recommendation: uncorrected and labelled, so a drift never extends beyond the last gauge visit (owner answer 5); the hydrologist adds the next one.
-3. When a station is switched on, accept a mixed look-back window for the first days (old days uncorrected, new days corrected), or ask for a small bounded re-calculation of the look-back window at switch-on? Recommendation: accept and label for the MVP; reopen if forecasts jump at switch-on.
-4. The extrapolation limit for levels above the table top: +1.0 m (and 0.5 x bottom discharge below). Recommendation: keep these, from the earlier check against delivered tables. Please confirm, because beyond +1.0 m no level is shown at all.
-5. The rating tables' live conversion currently extends above the top without any limit. Should that also be limited (this changes today's input numbers, so it is outside this plan)? Recommendation: yes, as its own small plan after the MVP test.
-6. For stations where the correction records no paired range (time-linear, surveyed), is "paired range unknown" an acceptable label? Recommendation: yes, and ask the hydrologist to enter the highest paired stage when known.
-7. A backdated correction (starting before today) only affects readings not yet captured, because recompute is shelved. Acceptable? Recommendation: yes for the MVP.
-8. The old peak comparison (opt-in) and the new level forecast: retire the old one later? Recommendation: leave it for now, retire once CHWRR has used the new block.
+1. Who confirms a correction? Recommendation: a lead hydrologist other than the person who saved it. There is no "lead" role yet, only Correct-data, so the first version enforces "another person with Correct data", and one setting relaxes it to "anyone with Correct data" if the team is too small.
+2. After a time-linear correction ends and nothing newer exists, hold the last value or show "uncorrected"? Recommendation: uncorrected and labelled (drift must not extend past the last gauge visit).
+3. At switch-on, accept a mixed look-back window (old days uncorrected, new corrected) or ask for a small re-calculation? Recommendation: accept and label for the MVP.
+4. Extrapolation limit +1.0 m above the table top and 0.5 x bottom discharge below; beyond it no level is shown. Recommendation: keep; please confirm.
+5. The live level-to-discharge conversion extends above the table top without any limit. Limit it too (changes today's inputs, so a separate small plan)? Recommendation: yes, later.
+6. Is "paired range unknown" acceptable for time-linear and surveyed corrections? Recommendation: yes; ask hydrologists to enter the highest paired stage.
+7. May a correction start in the past (backdating)? Today the system refuses it on purpose, and recompute is shelved, so a backdated correction would only affect readings not yet captured. Recommendation: keep refusing for the MVP.
+8. Does a draft successor end a confirmed predecessor? Recommendation: no; the old one keeps applying until the new one is confirmed (this plan's rule).
+9. The level shown is the equivalent of the DAILY MEAN discharge and understates peaks against sensor thresholds. Acceptable with a clear label? Recommendation: yes for the test phase; sub-daily levels come with sub-daily models.
+10. Who sees the level block on the provisional (Nepal) endpoint? Recommendation: the same people who see its discharge.
+11. May an administrator confirm, and may an already-ended record be confirmed? Recommendation: no to both.
+12. When the stored discharge threshold and the converted level threshold disagree, which governs? Recommendation: neither; show both and flag it, until CHWRR says which is authoritative.
+13. Retire the old peak comparison later? Recommendation: after CHWRR has used the new block.
