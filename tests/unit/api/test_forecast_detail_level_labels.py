@@ -92,7 +92,8 @@ class TestNoticeAndViewControl:
             "50.0 m above the table top",
         ):
             assert fragment in html
-        assert html.count("Not for warning decisions") == 1
+        # the thresholds panel carries its own notice; the descriptor states it once
+        assert html.split("level-thresholds")[0].count("Not for warning decisions") == 1
 
     def test_three_way_control_defaults_to_both(self) -> None:
         html = render(block([point("in_range")]))

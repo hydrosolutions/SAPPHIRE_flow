@@ -290,3 +290,40 @@ class TestStandardDetailLevelBlock:
         response = client.get(f"/api/v1/forecasts/{forecast_id}")
         assert response.status_code == 200
         assert response.json()["level_forecast"] is None
+
+
+class TestHtmlDetailPanels:
+    def test_mode_on_page_has_both_panels_and_thresholds(
+        self, client: TestClient, db_connection: sa.Connection
+    ) -> None:
+        from sapphire_flow.api.security import require_admin
+
+        app.dependency_overrides[require_admin] = lambda: _ADMIN
+        register_tenants(db_connection)
+        sid, model_id, curve = _seed(db_connection, TENANT)
+        forecast_id = _forecast(db_connection, sid, model_id)
+        PgStationStore(db_connection).store_thresholds(
+            [
+                StationThreshold(
+                    station_id=sid,
+                    danger_level="High",
+                    parameter="water_level",
+                    value=1.75,
+                    source=ThresholdSource.AUTHORITY,
+                    created_at=_T,
+                    updated_at=_T,
+                )
+            ]
+        )
+        binding = _binding(sid, model_id, curve, TENANT)
+
+        _use_reader(db_connection, LevelForecastMode.ON, binding)
+        on = client.get(f"/forecasts/{forecast_id}/")
+        _use_reader(db_connection, LevelForecastMode.OFF, binding)
+        off = client.get(f"/forecasts/{forecast_id}/")
+
+        assert on.status_code == off.status_code == 200, on.text
+        assert "Old peak comparison (config table, now)" in on.text
+        assert "New thresholds (table at issue, sensor scale)" in on.text
+        assert "discharge 50.00 m3/s" in on.text
+        assert "level-thresholds" not in off.text
