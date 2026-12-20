@@ -1,6 +1,6 @@
 {# Level section (plan 2026-12-19 M7). The block-level descriptor is stated ONCE
    in the notice below; per-value badges only for what differs per value. Every
-   label is text, never colour alone. Follow-up slots (M6-lite): "level-thresholds". #}
+   label is text, never colour alone. #}
 <style>
   .level-banner { background:#b00020; color:#fff; font-size:1.4rem; font-weight:700; padding:1rem; border:4px solid #5c0010; border-radius:6px; margin:1rem 0; }
   .level-notice { border-left:6px solid #004085; background:#eef4fb; padding:0.75rem 1rem; margin:1rem 0; }
@@ -9,7 +9,10 @@
   .level-tag-extrapolated { background:#b00020; color:#fff; }
   .level-tag-info { background:#fff3cd; color:#856404; }
   .level-tag-neutral { background:#f2f2f2; color:#333; }
-  .level-panels { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  .level-tag-disagree { background:#fff3cd; color:#7a3e00; }
+  .level-panels { display:grid; grid-template-columns:1fr 1fr; gap:1rem; align-items:start; }
+  .level-panel { border:1px solid #bbb; border-radius:6px; padding:0.75rem 1rem; overflow-x:auto; }
+  .level-ambiguous { border-left:6px solid #b8860b; background:#fff3cd; color:#5c4400; padding:0.5rem 1rem; margin:1rem 0; }
 </style>
 {% set l = level %}
 {% set reasons = {
@@ -65,6 +68,9 @@
   No confirmed correction in force at issue.
 {% endif %}
 </p>
+{% if l.correction_ambiguous %}
+<div class="level-ambiguous" role="note" id="level-correction-ambiguous"><strong>Correction ambiguous.</strong> {{ l.correction_note }}</div>
+{% endif %}
 
 <div class="table-container">
 <table id="level-table">
@@ -90,7 +96,10 @@
       {% elif p.status == "not_convertible" %}<span class="level-tag level-tag-neutral">no level: not convertible</span>
       {% elif p.status == "member_not_available" %}<span class="level-tag level-tag-neutral">level not available for member forecasts</span>
       {% endif %}
-      {% if p.above_paired_range %}<span class="level-tag level-tag-info">ABOVE PAIRED RANGE</span>{% endif %}
+      {% if p.above_paired_range or p.paired_range == "above" %}<span class="level-tag level-tag-info">ABOVE PAIRED RANGE</span>
+      {% elif p.paired_range == "inside" %}<span class="level-tag level-tag-neutral">INSIDE PAIRED RANGE</span>
+      {% elif p.paired_range == "below" %}<span class="level-tag level-tag-info">BELOW PAIRED RANGE</span>
+      {% elif p.paired_range == "not_evaluated" %}<span class="level-tag level-tag-neutral">PAIRED RANGE NOT EVALUATED</span>{% endif %}
     </td>
     {% endfor %}
   </tr>
@@ -98,8 +107,64 @@
   </tbody>
 </table>
 </div>
-{# M6-lite follow-up: render <div class="level-panels" id="level-thresholds"> here with the
-   two labelled panels and the paired_range not_evaluated and correction-ambiguous badges. #}
+<div class="level-panels" id="level-thresholds">
+  <section class="level-panel" id="panel-old-peak" aria-labelledby="panel-old-peak-h">
+    <h4 id="panel-old-peak-h">Old peak comparison (config table, now)</h4>
+    {% if not peaks %}
+    <p class="muted">Not available for this forecast.</p>
+    {% else %}
+    <p class="muted">{{ peaks.comparison_basis }}</p>
+    {% if peaks.comparison_unavailable_reason %}
+    <p><span class="level-tag level-tag-neutral">NO COMPARISON</span> {{ reasons.get(peaks.comparison_unavailable_reason, peaks.comparison_unavailable_reason) }}</p>
+    {% endif %}
+    {% if peaks.remaining_peaks %}
+    <table id="old-peak-table">
+      <caption>Peak discharge and its level equivalent (as of {{ peaks.as_of }})</caption>
+      <thead><tr><th scope="col">Quantile</th><th scope="col">Discharge (m3/s)</th><th scope="col">Level equivalent (m)</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+      {% for pk in peaks.remaining_peaks %}
+      <tr>
+        <th scope="row">{{ pk.quantile }}</th>
+        <td>{% if pk.discharge is not none %}{{ "%.2f" | format(pk.discharge) }}{% endif %}</td>
+        <td>{% if pk.water_level_equivalent is not none %}{{ "%.2f" | format(pk.water_level_equivalent) }}{% endif %}</td>
+        <td>{{ pk.conversion_status }}{% if pk.range_flag and pk.range_flag != "in_range" %}, {{ pk.range_flag }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% endif %}
+  </section>
+  <section class="level-panel" id="panel-new-thresholds" aria-labelledby="panel-new-thresholds-h">
+    <h4 id="panel-new-thresholds-h">New thresholds (table at issue, sensor scale)</h4>
+    <p class="muted" id="thresholds-notice">{{ l.thresholds_notice }}</p>
+    {% if l.thresholds_disagree %}<p><span class="level-tag level-tag-disagree" id="thresholds-disagree-flag">THRESHOLDS DISAGREE</span> the level and discharge results differ; neither governs.</p>{% endif %}
+    {% if not l.thresholds %}<p class="muted">No thresholds configured for this station.</p>{% endif %}
+    {% for th in l.thresholds %}
+    <table class="threshold-table" id="threshold-{{ th.key }}">
+      <caption>{{ th.danger_level }} ({{ th.source }}): configured {{ th.value }} {{ th.units }};
+        level {% if th.level_m is not none %}{{ "%.2f" | format(th.level_m) }} m{% else %}n/a{% endif %},
+        discharge {% if th.discharge_m3s is not none %}{{ "%.2f" | format(th.discharge_m3s) }} m3/s{% else %}n/a{% endif %}
+        {% if th.conversion_status != "in_range" %}<span class="level-tag level-tag-neutral">{{ th.conversion_status }}</span>{% endif %}
+        {% if th.thresholds_disagree %}<span class="level-tag level-tag-disagree">THRESHOLDS DISAGREE</span>{% endif %}</caption>
+      <thead><tr><th scope="col">Valid time (UTC)</th>{% for q in th.points %}<th scope="col">Q{{ q }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for t in l.valid_times %}
+      {% set i = loop.index0 %}
+      <tr><th scope="row">{{ t }}</th>
+      {% for q, pts in th.points.items() %}
+        {% set tp = pts[i] if i < pts|length else none %}
+        <td>{% if tp is not none %}discharge: {{ "n/a" if tp.discharge_exceeded is none else ("exceeded" if tp.discharge_exceeded else "not exceeded") }};
+          level: {{ "n/a" if tp.level_exceeded is none else ("exceeded" if tp.level_exceeded else "not exceeded") }}
+          {% if tp.thresholds_disagree %}<span class="level-tag level-tag-disagree">THRESHOLDS DISAGREE</span>{% endif %}{% endif %}</td>
+      {% endfor %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endfor %}
+  </section>
+</div>
 {% endif %}
 </div>
 </section>

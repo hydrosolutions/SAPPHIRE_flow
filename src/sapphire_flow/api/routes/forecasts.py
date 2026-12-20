@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -9,11 +10,15 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from sapphire_flow.api.deps import get_connection
+from sapphire_flow.api.deps import get_connection, get_evaluation_clock
 from sapphire_flow.api.forecast_level import (
     ForecastLevelReader,
     LevelForecastResponse,
     get_forecast_level_reader,
+)
+from sapphire_flow.api.forecast_peak_comparison import (
+    ForecastPeakReader,
+    PeakWaterLevelComparisonResponse,
 )
 from sapphire_flow.api.model_visibility import model_tier_for_model_id
 from sapphire_flow.api.routes.tables import PAGE_SIZE, get_reflected, visible_columns
@@ -102,6 +107,7 @@ def forecast_detail(
     data_use: Literal["standard", "provisional_rating"] = Query("standard"),
     conn: sa.Connection = Depends(get_connection),
     level_reader: ForecastLevelReader = Depends(get_forecast_level_reader),
+    as_of: datetime = Depends(get_evaluation_clock),
 ) -> HTMLResponse:
     from sapphire_flow.api import templates
 
@@ -142,13 +148,17 @@ def forecast_detail(
         )
         values = [dict(r) for r in raw]
 
+    level = level_block(conn, level_reader, forecast_id, data_use)
     return templates.TemplateResponse(
         request,
         "forecasts/detail.html",
         {
             "forecast": forecast,
             "values": values,
-            "level": level_block(conn, level_reader, forecast_id, data_use),
+            "level": level,
+            "peaks": peak_block(
+                conn, level_reader, level, forecast_id, data_use, as_of
+            ),
             "active_nav": "forecasts",
             "data_use": data_use,
         },
@@ -167,6 +177,26 @@ def level_block(
     store = PgForecastStore(conn, data_use=ForecastDataUse(data_use))
     forecast = store.fetch_forecast(ForecastId(UUID(forecast_id)))
     return None if forecast is None else reader.read(forecast)
+
+
+def peak_block(
+    conn: sa.Connection,
+    reader: ForecastLevelReader,
+    level: LevelForecastResponse | None,
+    forecast_id: str,
+    data_use: Literal["standard", "provisional_rating"],
+    as_of: datetime,
+) -> PeakWaterLevelComparisonResponse | None:
+    """The old config-table peak comparison, shown beside the level block only."""
+    if level is None:
+        return None
+    store = PgForecastStore(conn, data_use=ForecastDataUse(data_use))
+    forecast = store.fetch_forecast(ForecastId(UUID(forecast_id)))
+    if forecast is None:
+        return None
+    return ForecastPeakReader(
+        stores=reader.stores, bindings=reader.bindings, as_of=ensure_utc(as_of)
+    ).read(forecast)
 
 
 @router.get("/api/v1/forecasts/{forecast_id}/data.json")
