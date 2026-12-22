@@ -1,5 +1,5 @@
 # Official Python 3.14.11 maintenance image; manifest-list pin verified 2026-12-09.
-FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
+FROM python:3.14.11-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS builder
 
 # ghcr.io/astral-sh/uv:0.11.7 (manifest-list digest pinned 2026-04-21 per Plan 064 B5)
 COPY --from=ghcr.io/astral-sh/uv:0.11.7@sha256:240fb85ab0f263ef12f492d8476aa3a2e4e1e333f7d67fbdd923d00a506a516a /uv /usr/local/bin/uv
@@ -65,7 +65,7 @@ RUN test -n "$SAPPHIRE_RELEASE_VERSION" \
 
 
 # Official Python 3.14.11 maintenance image; manifest-list pin verified 2026-12-09.
-FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python:3.14.11-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 
 ARG SAPPHIRE_RELEASE_VERSION
 ARG SAPPHIRE_SOURCE_REVISION
